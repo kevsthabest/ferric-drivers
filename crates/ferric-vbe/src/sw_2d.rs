@@ -169,10 +169,21 @@ mod tests {
         let mut fb = vec![0x5Au8; mode.lfb_size as usize];
         let before = fb.clone();
         let fill = VbeFillReq {
-            x: 1, y: 1, w: 4, h: 4, color: 0, rop: 0x66,
+            x: 1,
+            y: 1,
+            w: 4,
+            h: 4,
+            color: 0,
+            rop: 0x66,
         };
         let blit = VbeBlitReq {
-            src_x: 1, src_y: 1, dst_x: 2, dst_y: 2, w: 4, h: 4, rop: 0x66,
+            src_x: 1,
+            src_y: 1,
+            dst_x: 2,
+            dst_y: 2,
+            w: 4,
+            h: 4,
+            rop: 0x66,
         };
         assert_eq!(sw_fill_rect(&mut fb, &mode, &fill), Err(VBE_ERR_UNSUPPORTED));
         assert_eq!(sw_bit_blt(&mut fb, &mode, &blit), Err(VBE_ERR_UNSUPPORTED));
