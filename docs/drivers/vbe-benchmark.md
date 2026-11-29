@@ -30,4 +30,7 @@ GPU output: write_ticks (hex), copy_ticks (hex), copy_verified (decimal 0/1), ov
 Logical fill throughput = width * height * bytes_per_pixel * 32 * 18.2065 / ticks / 1e6 MB/s.
 Logical copy throughput = width * floor(height/2) * bytes_per_pixel * 32 * 18.2065 / ticks / 1e6 MB/s. This counts destination bytes, not total bus traffic. Zero ticks is insufficient timing resolution. Do not compare unlike resolutions or depths. A failure skips text-mode restore if release failed; reboot rather than issue a video BIOS call.
 
-Pending: build and QEMU CPU smoke, physical Trident GPU qualification, finer timer, host-to-screen upload throughput and row-padding sentinels. No new driver or ABI behavior is required by the benchmark.
+Pending: build and QEMU CPU smoke, physical Trident GPU qualification, finer timer, cold full-frame uploads and row-padding sentinels. No new driver or ABI behavior is required by the benchmark.
+
+## CPU RAM-to-VRAM uploads (/U)
+Run VBEBENCH 800 /U or VBEBENCH 800 /U /S. The source is a precomputed conventional-memory row (at most 4096 bytes), reused for every visible scanline across 32 passes. Uses 386 REP MOVSD for 32bpp and REP MOVSW for 16bpp. All visible pixels are compared after the upload; row padding is not written or checked. The result measures hot-source streaming, not cold full-frame RAM, DMA, MMX or SSE. /U and /G are mutually exclusive. Output is VBEBENCH UPLOAD mode=..., write_bytes(hex), write_ticks, mismatches, errors. The CPU throughput formula above applies. The QEMU smoke now includes three upload resolutions and an explicit 16-bit upload.
