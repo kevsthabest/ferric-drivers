@@ -524,6 +524,28 @@ mod tests {
     }
 
     #[test]
+    fn cached_blit_translates_offscreen_rows_without_reprogramming_pitch() {
+        let mode=mode_1024x768x16();
+        let mut arena=crate::vram_arena::VramArena::new();
+        arena.configure(mode.lfb_size,mode.lfb_size,128*1024,mode.lfb_size+128*1024).unwrap();
+        let h=arena.allocate_scanlines(&mode,16,8).unwrap();
+        let mut engine=Trident2dEngine::new();
+        let mut bus=MockBus::default();
+        let mut pio=MockPio::default();
+        engine.configure_mode(&mut bus,&mut pio,&mode).unwrap();
+        bus.writes.clear();
+        let req=VbeBlitReq {src_x:2,src_y:1,dst_x:10,dst_y:20,w:4,h:4,rop:VBE_ROP_SRCCOPY};
+        assert_eq!(engine.blit_cached(&mut bus,&mode,&arena,h,&req),Ok(()));
+        assert!(bus.writes.contains(&(XP_REG_SRC_XY,(2<<16)|769,4)));
+        assert!(bus.writes.contains(&(XP_REG_DST_XY,(10<<16)|20,4)));
+        assert!(!bus.writes.iter().any(|w|w.0==XP_REG_SRC_OFFSET||w.0==XP_REG_DST_OFFSET));
+        arena.free(h).unwrap();
+        bus.writes.clear();
+        assert!(engine.blit_cached(&mut bus,&mode,&arena,h,&req).is_err());
+        assert!(bus.writes.is_empty());
+    }
+
+    #[test]
     fn release_timeout_retains_mmio_ownership() {
         let mut engine = Trident2dEngine::new();
         engine.mmio_enabled = true;
