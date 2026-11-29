@@ -45,6 +45,8 @@ pub const VBE_CAP_FILL_RECT: u32 = 1 << 2;
 pub const VBE_CAP_BIT_BLT: u32 = 1 << 3;
 pub const VBE_CAP_LFB_MAPPED: u32 = 1 << 4;
 pub const VBE_CAP_PM32_API: u32 = 1 << 5;
+/// Software backend accepts 15-bit RGB555 in two-byte packed storage.
+pub const VBE_CAP_RGB555_SW: u32 = 1 << 6;
 
 /// `VbeCaps.accel_backend` values.
 pub const VBE_ACCEL_NONE: u8 = 0;
@@ -68,7 +70,7 @@ pub struct VbeModeDesc {
     pub height: u16,
     /// Scanline stride in bytes (`>= width * bytes_per_pixel`).
     pub pitch: u32,
-    /// Bits per pixel (`8`, `16`, `24`, or `32`).
+    /// Bits per pixel (`8`, `15`, `16`, `24`, or `32`); 15 occupies two bytes.
     pub bpp: u8,
     /// Red channel bit shift (e.g. 11 for RGB565, 16 for XRGB8888).
     pub red_shift: u8,
@@ -110,7 +112,7 @@ impl VbeModeDesc {
     pub const fn bytes_per_pixel(&self) -> Option<u32> {
         match self.bpp {
             8 => Some(1),
-            16 => Some(2),
+            15 | 16 => Some(2),
             24 => Some(3),
             32 => Some(4),
             _ => None,
@@ -346,8 +348,13 @@ mod tests {
         assert_eq!(good.bytes_per_pixel(), Some(4));
         assert_eq!(good.validate(), Ok(()));
 
-        let bad_bpp = VbeModeDesc { bpp: 15, ..good };
+        let bad_bpp = VbeModeDesc { bpp: 12, ..good };
         assert_eq!(bad_bpp.validate(), Err(VBE_ERR_INVALID_MODE));
+
+        let rgb555 = VbeModeDesc { bpp: 15, pitch: 1280, lfb_size: 1280 * 480, red_shift: 10, green_shift: 5, blue_shift: 0, ..good };
+        assert_eq!(rgb555.bytes_per_pixel(), Some(2));
+        assert_eq!(rgb555.validate(), Ok(()));
+        assert_eq!(VbeModeDesc { pitch: 1279, ..rgb555 }.validate(), Err(VBE_ERR_INVALID_MODE));
 
         let bad_pitch = VbeModeDesc {
             pitch: 640 * 4 - 4,
