@@ -5,7 +5,8 @@
 //! overlap-safe screen-to-screen `BitBlt`.
 
 use abi::vbe_abi::{
-    VBE_ERR_INVALID_MODE, VBE_ERR_INVALID_RECT, VBE_OK, VbeBlitReq, VbeFillReq, VbeModeDesc,
+    VBE_ERR_INVALID_MODE, VBE_ERR_INVALID_RECT, VBE_ERR_UNSUPPORTED, VBE_OK, VBE_ROP_PATCOPY,
+    VBE_ROP_SRCCOPY, VbeBlitReq, VbeFillReq, VbeModeDesc,
 };
 
 /// Fill a rectangle `[x, x+w) x [y, y+h)` in `lfb` with a native-format `color`.
@@ -14,6 +15,9 @@ pub fn sw_fill_rect(lfb: &mut [u8], mode: &VbeModeDesc, req: &VbeFillReq) -> Res
     req.validate_bounds(mode)?;
     if req.w == 0 || req.h == 0 {
         return Ok(());
+    }
+    if req.rop != 0 && req.rop != VBE_ROP_PATCOPY && req.rop != VBE_ROP_SRCCOPY {
+        return Err(VBE_ERR_UNSUPPORTED);
     }
     let pitch = mode.pitch as usize;
     let x0 = req.x as usize;
@@ -88,6 +92,9 @@ pub fn sw_bit_blt(lfb: &mut [u8], mode: &VbeModeDesc, req: &VbeBlitReq) -> Resul
         return Ok(());
     }
 
+    if req.rop != 0 && req.rop != VBE_ROP_SRCCOPY {
+        return Err(VBE_ERR_UNSUPPORTED);
+    }
     let pitch = mode.pitch as usize;
     let sx = req.src_x as usize;
     let sy = req.src_y as usize;
@@ -137,7 +144,6 @@ pub fn sw_bit_blt(lfb: &mut [u8], mode: &VbeModeDesc, req: &VbeBlitReq) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
-    use abi::vbe_abi::{VBE_ROP_PATCOPY, VBE_ROP_SRCCOPY};
 
     fn test_mode(w: u16, h: u16, bpp: u8) -> VbeModeDesc {
         let bpp_bytes = (bpp / 8) as u32;
@@ -155,6 +161,22 @@ mod tests {
             mode_num: 0x4112,
             reserved: 0,
         }
+    }
+
+    #[test]
+    fn unsupported_rops_leave_framebuffer_unchanged() {
+        let mode = test_mode(16, 16, 32);
+        let mut fb = vec![0x5Au8; mode.lfb_size as usize];
+        let before = fb.clone();
+        let fill = VbeFillReq {
+            x: 1, y: 1, w: 4, h: 4, color: 0, rop: 0x66,
+        };
+        let blit = VbeBlitReq {
+            src_x: 1, src_y: 1, dst_x: 2, dst_y: 2, w: 4, h: 4, rop: 0x66,
+        };
+        assert_eq!(sw_fill_rect(&mut fb, &mode, &fill), Err(VBE_ERR_UNSUPPORTED));
+        assert_eq!(sw_bit_blt(&mut fb, &mode, &blit), Err(VBE_ERR_UNSUPPORTED));
+        assert_eq!(fb, before);
     }
 
     #[test]
