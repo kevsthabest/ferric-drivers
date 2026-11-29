@@ -13,6 +13,8 @@
 
 pub mod sw_2d;
 pub mod trident_2d;
+pub mod vram_arena;
+pub mod trident_cursor;
 
 use abi::vbe_abi::{
     FERRIC_VBE_ABI_VERSION, VBE_ACCEL_SW, VBE_ACCEL_TRIDENT_8820, VBE_CAP_BIT_BLT,
