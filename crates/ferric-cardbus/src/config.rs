@@ -6,10 +6,10 @@ pub trait ConfigIo {
     fn read(&mut self, offset: u8) -> u32;
     fn write(&mut self, offset: u8, value: u32);
 }
-const OFFSETS: [u8; 15] = [4, 0x10, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x3c, 0x34, 0x38, 0x44, 0x90, 0xa0];
+const OFFSETS: [u8; 16] = [4, 0x10, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x3c, 0x34, 0x38, 0x44, 0x90, 0xa0, 0x0c];
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error { Absent, Active, Invalid, Readback }
-pub struct Snapshot { values: [u32; 15] }
+pub struct Snapshot { values: [u32; 16] }
 impl Snapshot {
     pub fn capture(io: &mut impl ConfigIo) -> Result<Self, Error> {
         Self::capture_inner(io,None)
@@ -24,7 +24,7 @@ impl Snapshot {
         if io.read(0) != (u32::from(TOPIC95_DID) << 16 | u32::from(TOPIC95_VID)) {
             return Err(Error::Absent);
         }
-        let mut values = [0; 15];
+        let mut values = [0; 16];
         for (i, off) in OFFSETS.iter().enumerate() {
             values[i] = io.read(*off);
             if values[i] == u32::MAX { return Err(Error::Absent); }
@@ -49,7 +49,10 @@ impl Snapshot {
         let ctrl = topic95_bridge_control((self.values[9] >> 16) as u16, rev, true);
         io.write(0x3c, (u32::from(ctrl) << 16) | (self.values[9] & 0xff00) | u32::from(r.irq_line));
         io.write(0x10, r.bar0_phys);
-        io.write(0x18, (self.values[2] & 0xff00_0000) | u32::from(r.sec_bus) * 0x10100);
+        // C4.6: match the proven integrated bridge timing while decode is
+        // disabled and reset asserted. Preserve header/BIST upper bytes.
+        io.write(0x0c, (self.values[15] & 0xffff0000) | 0xa808);
+        io.write(0x18, 0xb0000000 | u32::from(r.sec_bus) * 0x10100);
         io.write(0x1c, r.mem0_base);
         io.write(0x20, r.mem0_limit);
         io.write(0x24, 0xffff_f000);
@@ -68,7 +71,8 @@ impl Snapshot {
         io.write(0x3c,bridge&!(u32::from(crate::CB_BRIDGE_POSTEN)<<16));
         if io.read(0x3c)&(u32::from(crate::CB_BRIDGE_POSTEN)<<16)!=0{return Err(Error::Readback);}
         if io.read(0x10) & !0xfff != r.bar0_phys ||
-            io.read(0x18) & 0x00ff_ffff != u32::from(r.sec_bus) * 0x10100 ||
+            io.read(0x0c) & 0xffff != 0xa808 ||
+            io.read(0x18) != (0xb0000000 | u32::from(r.sec_bus) * 0x10100) ||
             io.read(0x1c) & !0xfff != r.mem0_base ||
             io.read(0x20) & !0xfff != r.mem0_limit {
             return Err(Error::Readback);
@@ -130,6 +134,30 @@ mod tests {
         assert_eq!(m.read(4)&7,7);
         m.regs[4]=0xf7e00000;
         assert!(matches!(Snapshot::capture_dynabook(&mut m,0),Err(Error::Active)));
+    }
+    #[test]
+    fn integrated_timing_is_staged_and_restored() {
+        let mut m=fixture();
+        m.regs[3]=0x00824000; m.regs[6]=0x00030300;
+        let s=Snapshot::capture(&mut m).unwrap();
+        let r=crate::slot_resources(0).unwrap();
+        s.stage(&mut m,r,0x32).unwrap();
+        assert_eq!(m.read(0x0c),0x0082a808);
+        assert_eq!(m.read(0x18),0xb0020200);
+        assert_eq!(m.read(4)&7,0);
+        s.restore(&mut m).unwrap();
+        assert_eq!(m.read(0x0c),0x00824000);
+        assert_eq!(m.read(0x18),0x00030300);
+    }
+    #[test]
+    fn timing_readback_failure_refused() {
+        for offset in [0x0c,0x18] {
+            let mut m=fixture(); let s=Snapshot::capture(&mut m).unwrap();
+            m.ignore=Some(offset);
+            assert_eq!(s.stage(&mut m,crate::slot_resources(0).unwrap(),0x32),Err(Error::Readback));
+            assert_eq!(m.read(4)&7,0);
+            m.ignore=None; s.restore(&mut m).unwrap();
+        }
     }
     #[test]
     fn refuses_active_and_detects_failed_write() {
