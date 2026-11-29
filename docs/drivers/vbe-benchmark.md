@@ -21,4 +21,13 @@ Qualification:
 4. Compare CPU fill rates to later GPU benchmark using identical geometry and pixel format. Validate GPU pixels separately, including untouched neighbors and overlapping blits, before trusting speed.
 5. Keep accelerated application options opt-in, preserve Doom/TTD baseline. No default video policy changes in this slice.
 
-Pending: finer-grained timer, explicit 16/32bpp selection, repeatable GPU readback benchmark, upload and overlap throughput, pitch padding sentinels. Source implementation is not yet build-qualified.
+## GPU path (experimental)
+Load the qualified VBE.JLM, then run VBEBENCH 640 /G, 800 /G, 1024 /G. Add /S to force 16bpp (also works for CPU mode). Run from console; provider must be idle and identify 1023:8820. GPU mode refuses software fallback. It uses DPMI simulated real-mode far calls, not PM heap pointers.
+
+The GPU test times 32 full-screen fills (same logical write volume as CPU mode), synchronizes and verifies every visible pixel. It then reseeds the surface for each 64x64 overlapping copy in six directions, verifies the expected destination against the original source coordinate pattern, and checks all unaffected visible pixels. Finally it times 32 non-overlapping top-half to bottom-half copies, syncs, and verifies the full surface again. 32-bit comparisons ignore the reserved high byte. 16-bit coordinate patterns can collide.
+
+GPU output: write_ticks (hex), copy_ticks (hex), copy_verified (decimal 0/1), overlap_cases (decimal, must equal 6), mismatches (hex, must be zero), release_failed and errors (decimal, must be zero).
+Logical fill throughput = width * height * bytes_per_pixel * 32 * 18.2065 / ticks / 1e6 MB/s.
+Logical copy throughput = width * floor(height/2) * bytes_per_pixel * 32 * 18.2065 / ticks / 1e6 MB/s. This counts destination bytes, not total bus traffic. Zero ticks is insufficient timing resolution. Do not compare unlike resolutions or depths. A failure skips text-mode restore if release failed; reboot rather than issue a video BIOS call.
+
+Pending: build and QEMU CPU smoke, physical Trident GPU qualification, finer timer, host-to-screen upload throughput and row-padding sentinels. No new driver or ABI behavior is required by the benchmark.
