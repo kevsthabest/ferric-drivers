@@ -495,6 +495,7 @@ mod tests {
         assert_ne!(caps.caps_flags & VBE_CAP_SW_2D, 0);
         assert_ne!(caps.caps_flags & VBE_CAP_FILL_RECT, 0);
         assert_ne!(caps.caps_flags & VBE_CAP_BIT_BLT, 0);
+        assert_ne!(caps.caps_flags & VBE_CAP_RGB555_SW, 0);
         assert_eq!(vbe_jlm_sync(), VBE_OK);
         assert_eq!(vbe_jlm_release_hw(), VBE_OK);
     }
