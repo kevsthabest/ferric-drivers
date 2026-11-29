@@ -61,3 +61,6 @@ sha256sum "${OUT_DIR}/CBPROBE.COM" "${OUT_DIR}/CBINIT.COM" "${OUT_DIR}/WPROBE.CO
 # Memory integrity diagnostic (read-only scan).
 nasm -f bin -o "${OUT_DIR}/MCBCHECK.COM" crates/cbprobe/asm/mcbcheck.asm
 sha256sum "${OUT_DIR}/MCBCHECK.COM"
+
+nasm -f bin -o "${OUT_DIR}/VBEDIAG.COM" crates/cbprobe/asm/vbediag.asm
+sha256sum "${OUT_DIR}/VBEDIAG.COM"
