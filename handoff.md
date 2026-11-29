@@ -7,7 +7,7 @@ Updated 2026-11-29. **Read this section first; the historical Gate C handoff bel
 - Driver branch: `stage-i/modularization-foundation`, latest qualified build source `6fdd5dba1dcdf8ee2003e9c392f2131fcd14903b` (build #91, run 46314772155, green host/target/purity/QEMU). The diagnostics source was introduced at `1461b4b110dc915d02c52367d0010750b1432974`; build #90 failed to retain its linker export, fixed by #91.
 - Green archive ID 15331612040, 250395 bytes, SHA-256 `2341359a9bfc0be94227a26f6d736abade32c17a50147301425a04ee214c804a`. Exact per-binary hashes are in the private controller order and RESULT.JSON.
 - Private controller: `kevsthabest/dynabook-agentd`, C4.7a workflow source `91927a7b954b5e5394e1d1b13c54b9772dcf153d`. Physical run 46315399143 attempt 1 failed at CBSTART after passing baseline and verifying all eight binary hashes. Evidence artifact 15332001561; raw cbstart.LOG and RESULT.JSON directly inspected.
-- **Current safety state: interlock retained; cleanup_verified=false. Owner reboot into wired profile 5 requested, NOT yet confirmed at this checkpoint. Do not launch another activation until owner confirms and a fixed recovery check verifies the baseline and archives the exact interlock.** Atheros was not loaded/probed in C4.7a; no DMA.
+- **Current safety state: post-reboot baseline verified; prior transaction cleanup not verified. Owner confirmed reboot; recovery run 46316607169 passed, artifact 15331129423, previous interlock archived. Next activation requires green C4.7c source CI and fixed reviewed order.** Atheros was not loaded/probed in C4.7a; no DMA.
 
 Raw physical result:
 
@@ -20,7 +20,11 @@ Six LE dwords: ABI 1, phase 3 (bridge staging/readback), status 5, bridge 0Ch=00
 
 ## C4.7c candidate — source implementation
 
-The bridge staging verifier now accepts either the exact requested timing pair or the exact observed 0082A800 / 00020200 pair only on the fixed rev32 slot-zero boot profile (original 0Ch=00824000, 18h=00030300, command 0007, exact resource addresses/IRQ). Writes and rollback are unchanged; other pairs, wrong revision, wrong profile or failed routing/primary latency remain rejected. Added masked-hardware mock tests. Source CI and physical validation pending; controller must accept the same exact pair at active validation, without changing strict cleanup. Recovery still requires owner reboot confirmation.
+The bridge staging verifier now accepts either the exact requested timing pair or the exact observed 0082A800 / 00020200 pair only on the fixed rev32 slot-zero boot profile (original 0Ch=00824000, 18h=00030300, command 0007, exact resource addresses/IRQ). Writes and rollback are unchanged; other pairs, wrong revision, wrong profile or failed routing/primary latency remain rejected. Added masked-hardware mock tests. Source CI and physical validation pending; controller must accept the same exact pair at active validation, without changing strict cleanup. Recovery confirmed green at 46316607169.
+
+## CI trigger correction
+
+PR #1 remains open but currently reports mergeable=false; the branch candidate did not receive its normal pull_request CI. Enable explicit pushes on this development branch for source-only hosted CI. Do not merge or resolve unrelated changes blindly. Owner has authorized controlled AgentD reboot once the actual profile routing is qualified; existing ONCE/STICKY/CLEAR verbs do not directly select menu number.
 
 ## Immediate continuation
 

@@ -2,7 +2,7 @@ name: Driver build and host tests
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, stage-i/modularization-foundation]
   workflow_dispatch:
 permissions:
   contents: read
