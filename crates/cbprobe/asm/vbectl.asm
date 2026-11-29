@@ -74,6 +74,8 @@ start:
         dec cx
         or al, 0x20
 %ifdef VBE_BENCH
+        cmp al, 'u'
+        je .set_upload
         cmp al, 'g'
         je .set_gpu
         cmp al, 's'
@@ -91,6 +93,9 @@ start:
         je .set_stress
         jmp .skip_tok
 %ifdef VBE_BENCH
+.set_upload:
+        mov byte [bench_upload], 1
+        jmp .skip_tok
 .set_gpu:
         mov byte [bench_gpu], 1
         jmp .skip_tok
@@ -164,6 +169,11 @@ start:
         mov byte [accel_2d_mode], 0
         mov byte [bank_mode], 0
         mov byte [map_only], 0
+        cmp byte [bench_upload], 0
+        je .bench_args_ok
+        cmp byte [bench_gpu], 0
+        jne .bench_bad_args
+.bench_args_ok:
 %endif
         ; 1. Query VBE 2.0 controller info (INT 10h AX=4F00h)
         mov di, vbe_info
@@ -215,6 +225,12 @@ start:
         cmp word [sel_mode], 0
         jne .have_mode
         jmp .no_mode
+
+.bench_bad_args:
+        mov si, msg_upload_args
+        call print_str_rm
+        mov ax, 0x4C09
+        int 0x21
 
 .no_vbe:
         mov si, msg_no_vbe
@@ -400,11 +416,16 @@ start:
         cmp word [rm_eax], 0x004F
         jne .pm_mode_fail
 
+        cmp byte [bench_upload], 0
+        jne .bench_upload_run
         cmp byte [bench_gpu], 0
         jne .bench_gpu_run
         cmp byte [bench_mode], 0
         jne .bench_run
         jmp .bench_normal
+.bench_upload_run:
+        call bench_upload_test
+        jmp .restore_text
 .bench_gpu_run:
         call bench_gpu_test
         cmp byte [bench_release_failed], 0
@@ -679,6 +700,8 @@ start:
         jnc .cleanup_done
         mov byte [bench_error], 1
 .cleanup_done:
+        cmp byte [bench_upload], 0
+        jne bench_upload_report
         cmp byte [bench_gpu], 0
         jne bench_gpu_report
         cmp byte [bench_mode], 0
@@ -800,6 +823,7 @@ start:
         int 0x21
 
 %include "crates/cbprobe/asm/vbebench_gpu.inc"
+%include "crates/cbprobe/asm/vbebench_upload.inc"
 
 ; DPMI simulated BIOS time-of-day read. No direct BDA selector assumption.
 bench_ticks:
@@ -1437,6 +1461,8 @@ map_only:       db 0
 accel_2d_mode:  db 0
 bench_mode:     db 0
 bench_gpu:      db 0
+bench_upload:   db 0
+msg_upload_args: db 'VBEBENCH: /U and /G are mutually exclusive',13,10,'$'
 bench_force16:  db 0
 bench_release_failed: db 0
 msg_gpu_preflight: db 'VBEBENCH: provider unavailable, active, or failed preflight',13,10,'$'
