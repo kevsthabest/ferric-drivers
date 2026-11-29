@@ -1,4 +1,6 @@
 //! Diagnostic-only MMIO observation, without extra writes or polling.
+//! Version 2 identifies the unconditional initial register sampling build.
+//! Counters and last operation describe the probe, not ancillary samples.
 use ferric_ath5k::registers::RegisterIo;
 #[repr(C)]
 #[derive(Clone,Copy)]
@@ -7,7 +9,7 @@ pub struct Trace {
  pub last_read_offset:u32,pub last_read_value:u32,pub last_write_offset:u32,pub last_write_value:u32,
  pub timer_failed:u32,pub reads:u32,pub writes:u32,
 }
-impl Trace{pub const ZERO:Self=Self{version:1,sleep_initial:u32::MAX,pcicfg_initial:u32::MAX,reset_initial:u32::MAX,last_read_offset:u32::MAX,last_read_value:u32::MAX,last_write_offset:u32::MAX,last_write_value:u32::MAX,timer_failed:0,reads:0,writes:0};}
+impl Trace{pub const ZERO:Self=Self{version:2,sleep_initial:u32::MAX,pcicfg_initial:u32::MAX,reset_initial:u32::MAX,last_read_offset:u32::MAX,last_read_value:u32::MAX,last_write_offset:u32::MAX,last_write_value:u32::MAX,timer_failed:0,reads:0,writes:0};}
 const _:()=assert!(core::mem::size_of::<Trace>()==44);
 pub struct Observed<'a,T>{pub inner:T,pub trace:&'a mut Trace}
 impl<T:RegisterIo> RegisterIo for Observed<'_,T>{
