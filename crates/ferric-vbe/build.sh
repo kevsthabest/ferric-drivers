@@ -22,7 +22,7 @@ JLM_PX="${OUT_DIR}/VBE.JLM"
 echo "[ferric-vbe] 2/5 Partial-linking Rust object and verifying 386 purity..."
 ld -m elf_i386 -r --gc-sections -T crates/gate1-svc/jlm_merge.ld \
     -u vbe_jlm_init -u vbe_jlm_get_caps -u vbe_jlm_set_lfb \
-    -u vbe_jlm_fill_rect -u vbe_jlm_bit_blt -u vbe_jlm_sync -u vbe_jlm_release_hw \
+    -u vbe_jlm_fill_rect -u vbe_jlm_bit_blt -u vbe_jlm_sync -u vbe_jlm_release_hw -u vbe_jlm_upload \
     "${LIB_A}" -o "${JLM_RUST_OBJ}"
 python3 scripts/check_386_purity.py --require-code "${JLM_RUST_OBJ}"
 
