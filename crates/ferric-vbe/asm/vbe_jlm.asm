@@ -42,6 +42,8 @@ extern vbe_jlm_release_hw
 
 section .data align=4
 
+    align 4
+vbe_dispatch_busy: dd 0
     align 16
 vbe_r0_stack:
     times 8192 db 0
@@ -128,6 +130,10 @@ _jlm_control_proc:
 _v86_dispatch:
     VMMCall VMM_SIMULATE_FAR_RET
     and dword [ebp + CLIENT_EFLAGS], ~1     ; clear CF
+    mov eax, 1
+    xchg eax, [vbe_dispatch_busy]
+    test eax, eax
+    jnz .busy
     movzx eax, word [ebp + CLIENT_EAX]
     test eax, eax
     jz .ping
@@ -144,11 +150,13 @@ _v86_dispatch:
     cmp eax, 6
     je .release_hw
     mov word [ebp + CLIENT_EAX], 0xFFFF
+    mov dword [vbe_dispatch_busy], 0
     ret
 
 .ping:
     mov word [ebp + CLIENT_EAX], 0x0001
     mov word [ebp + CLIENT_EBX], VBE_DEVICE_ID
+    mov dword [vbe_dispatch_busy], 0
     ret
 
 .get_caps:
@@ -165,6 +173,7 @@ _v86_dispatch:
     add esp, 8
     pop esp
     mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
     ret
 
 .set_lfb:
@@ -181,6 +190,7 @@ _v86_dispatch:
     add esp, 8
     pop esp
     mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
     ret
 
 .fill_rect:
@@ -197,6 +207,7 @@ _v86_dispatch:
     add esp, 8
     pop esp
     mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
     ret
 
 .bit_blt:
@@ -213,6 +224,7 @@ _v86_dispatch:
     add esp, 8
     pop esp
     mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
     ret
 
 .sync:
@@ -222,6 +234,7 @@ _v86_dispatch:
     call vbe_jlm_sync
     pop esp
     mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
     ret
 
 .release_hw:
@@ -231,6 +244,11 @@ _v86_dispatch:
     call vbe_jlm_release_hw
     pop esp
     mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+ .busy:
+    mov word [ebp + CLIENT_EAX], 8
     ret
 
 ; Protected-mode (DPMI / HDPMI32i / DJGPP) API dispatcher.
@@ -238,6 +256,10 @@ _v86_dispatch:
 _pm_dispatch:
     VMMCall VMM_SIMULATE_FAR_RET
     and dword [ebp + CLIENT_EFLAGS], ~1     ; clear CF
+    mov eax, 1
+    xchg eax, [vbe_dispatch_busy]
+    test eax, eax
+    jnz .busy
     movzx eax, word [ebp + CLIENT_EAX]
     test eax, eax
     jz .pm_ping
@@ -254,11 +276,13 @@ _pm_dispatch:
     cmp eax, 6
     je .pm_release_hw
     mov dword [ebp + CLIENT_EAX], 0xFFFF
+    mov dword [vbe_dispatch_busy], 0
     ret
 
 .pm_ping:
     mov word [ebp + CLIENT_EAX], 0x0001
     mov word [ebp + CLIENT_EBX], VBE_DEVICE_ID
+    mov dword [vbe_dispatch_busy], 0
     ret
 
 .pm_get_caps:
@@ -272,6 +296,7 @@ _pm_dispatch:
     add esp, 8
     pop esp
     mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
     ret
 
 .pm_set_lfb:
@@ -285,6 +310,7 @@ _pm_dispatch:
     add esp, 8
     pop esp
     mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
     ret
 
 .pm_fill_rect:
@@ -298,6 +324,7 @@ _pm_dispatch:
     add esp, 8
     pop esp
     mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
     ret
 
 .pm_bit_blt:
@@ -311,6 +338,7 @@ _pm_dispatch:
     add esp, 8
     pop esp
     mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
     ret
 
 .pm_sync:
@@ -320,6 +348,7 @@ _pm_dispatch:
     call vbe_jlm_sync
     pop esp
     mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
     ret
 
 .pm_release_hw:
@@ -329,6 +358,11 @@ _pm_dispatch:
     call vbe_jlm_release_hw
     pop esp
     mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+ .busy:
+    mov dword [ebp + CLIENT_EAX], 8
     ret
 
 ; PE32 DLL entry point (stdcall: hModule, ulReason, pvReserved).
