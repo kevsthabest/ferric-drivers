@@ -582,17 +582,26 @@ start:
         mov word [rm_eax], 0x0003
         mov bx, 0x0010
         call dpmi_rm_int
+        jc .restore_failed
+        jmp .cleanup_and_report
+.restore_failed:
+        mov byte [bench_error], 1
 
 .cleanup_and_report:
         ; 10. Clean up LDT selector and physical mapping
         mov bx, [lfb_sel]
         mov ax, 0x0001
         int 0x31
+        jnc .cleanup_unmap
+        mov byte [bench_error], 1
+.cleanup_unmap:
         mov cx, [lfb_lin + 0]
         mov bx, [lfb_lin + 2]
         mov ax, 0x0801
         int 0x31
-
+        jnc .cleanup_done
+        mov byte [bench_error], 1
+.cleanup_done:
         cmp byte [bench_mode], 0
         jne bench_report
         ; 11. Format and print PASS report via DPMI RM INT 21h AH=09h
@@ -716,6 +725,13 @@ bench_ticks:
         call clear_rmregs
         mov bx, 0x001A
         call dpmi_rm_int
+        jnc .timer_host_ok
+        mov byte [bench_error], 1
+.timer_host_ok:
+        test word [rm_flags], 1
+        jz .timer_bios_ok
+        mov byte [bench_error], 1
+.timer_bios_ok:
         movzx eax, word [rm_ecx]
         shl eax, 16
         mov ax, [rm_edx]
@@ -757,14 +773,21 @@ bench_report:
         call append_str
         mov eax, [bench_mismatches]
         call append_hex32
+        mov si, msg_bench_error
+        call append_str
+        movzx ax, byte [bench_error]
+        call append_dec16
         mov si, msg_crlf
         call append_str
         mov byte [di], '$'
         mov dx, out_buf
         call print_str_pm
         mov ax, 0x4C00
+        cmp byte [bench_error], 0
+        jne .failed
         cmp dword [bench_mismatches], 0
         je .exit
+.failed:
         inc ax
 .exit:
         int 0x21
@@ -1324,6 +1347,8 @@ bank_mode:      db 0
 map_only:       db 0
 accel_2d_mode:  db 0
 bench_mode:     db 0
+bench_error:    db 0
+msg_bench_error: db ' errors=$'
 bench_remaining: dw 0
 bench_start:    dd 0
 bench_write_ticks: dd 0
