@@ -81,6 +81,42 @@ impl VramArena {
         self.slots[h.slot as usize].surface = None;
         Ok(())
     }
+    /// Copy an offscreen cached rectangle to the visible framebuffer.
+    /// CPU fallback: no hardware register or DMA assumptions. Same packed
+    /// pixel format on both surfaces. The arena must have been configured
+    /// beyond all scanout storage.
+    pub fn blit_to_visible(&self, h: SurfaceHandle, mapped: &mut [u8],
+                           mode: &abi::vbe_abi::VbeModeDesc,
+                           req: &abi::vbe_abi::VbeBlitReq) -> Result<(),u32> {
+        let surface = self.get(h)?;
+        let bytes = mode.bytes_per_pixel().ok_or(VBE_ERR_INVALID_MODE)?;
+        if bytes != u32::from(surface.pixel_bytes)
+            || req.w == 0 || req.h == 0
+            || (req.rop != 0 && req.rop != abi::vbe_abi::VBE_ROP_SRCCOPY)
+            || u32::from(req.src_x)+u32::from(req.w)>u32::from(surface.width)
+            || u32::from(req.src_y)+u32::from(req.h)>u32::from(surface.height)
+            || u32::from(req.dst_x)+u32::from(req.w)>u32::from(mode.width)
+            || u32::from(req.dst_y)+u32::from(req.h)>u32::from(mode.height) {
+            return Err(VBE_ERR_INVALID_RECT);
+        }
+        let visible = mode.pitch.checked_mul(u32::from(mode.height)).ok_or(VBE_ERR_INVALID_MODE)?;
+        if mode.pitch < u32::from(mode.width)*bytes || visible > self.start
+            || visible as usize > mapped.len() || (surface.offset+surface.length) as usize > mapped.len() {
+            return Err(VBE_ERR_MAP_FAILED);
+        }
+        let (screen, offscreen) = mapped.split_at_mut(visible as usize);
+        let base = (surface.offset-visible) as usize;
+        let row = usize::from(req.w)*bytes as usize;
+        for y in 0..usize::from(req.h) {
+            let src = base+(usize::from(req.src_y)+y)*surface.pitch as usize+usize::from(req.src_x)*bytes as usize;
+            let dst = (usize::from(req.dst_y)+y)*mode.pitch as usize+usize::from(req.dst_x)*bytes as usize;
+            for (out,input) in screen[dst..dst+row].iter_mut().zip(&offscreen[src..src+row]) {
+                unsafe { core::ptr::write_volatile(out,*input); }
+            }
+        }
+        Ok(())
+    }
+
     /// Write a complete packed surface within an existing verified mapping.
     /// CPU stores only: caller must synchronize any GPU use first.
     pub fn upload(&self, h: SurfaceHandle, mapped: &mut [u8], pixels: &[u8]) -> Result<(),u32> {
@@ -136,6 +172,29 @@ mod tests {
         let before=fb.clone();
         assert!(a.upload(h,&mut fb,&data[..data.len()-1]).is_err());
         assert_eq!(fb,before);
+    }
+    #[test]
+    fn cached_blit_preserves_visible_padding_and_source() {
+        let mut a=VramArena::new();
+        a.configure(1024,1024,3072,4096).unwrap();
+        let h=a.allocate(8,4,2,16).unwrap();
+        let mut fb=vec![0xA5;4096];
+        let data:Vec<u8>=(0..64).map(|i|i as u8).collect();
+        a.upload(h,&mut fb,&data).unwrap();
+        let mode=abi::vbe_abi::VbeModeDesc {
+            width:16,height:16,pitch:40,bpp:16,red_shift:11,green_shift:5,blue_shift:0,
+            lfb_phys:0xFC000000,lfb_size:640,mode_num:0,reserved:0
+        };
+        let req=abi::vbe_abi::VbeBlitReq {src_x:1,src_y:1,dst_x:3,dst_y:4,w:5,h:2,rop:0xCC};
+        let mut expected=fb.clone();
+        for i in 0..2 {
+            expected[(4+i)*40+6..(4+i)*40+16].copy_from_slice(&data[(1+i)*16+2..(1+i)*16+12]);
+        }
+        a.blit_to_visible(h,&mut fb,&mode,&req).unwrap();
+        assert_eq!(fb,expected);
+        let bad=abi::vbe_abi::VbeBlitReq {dst_x:15,..req};
+        assert!(a.blit_to_visible(h,&mut fb,&mode,&bad).is_err());
+        assert_eq!(fb,expected);
     }
     #[test]
     fn slot_exhaustion_and_alignment() {
