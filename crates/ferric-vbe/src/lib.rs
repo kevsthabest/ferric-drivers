@@ -17,9 +17,9 @@ pub mod trident_2d;
 use abi::vbe_abi::{
     FERRIC_VBE_ABI_VERSION, VBE_ACCEL_SW, VBE_ACCEL_TRIDENT_8820, VBE_CAP_BIT_BLT,
     VBE_CAP_FILL_RECT, VBE_CAP_HW_TRIDENT_2D, VBE_CAP_LFB_MAPPED, VBE_CAP_PM32_API,
-    VBE_CAP_SW_2D, VBE_CAP_RGB555_SW, VBE_ERR_BUSY, VBE_ERR_HW_TIMEOUT, VBE_ERR_INVALID_MODE, VBE_ERR_INVALID_PTR,
+    VBE_CAP_SW_2D, VBE_CAP_RGB555_SW, VBE_CAP_UPLOAD, VBE_ERR_BUSY, VBE_ERR_HW_TIMEOUT, VBE_ERR_INVALID_MODE, VBE_ERR_INVALID_PTR,
     VBE_ERR_MAP_FAILED, VBE_ERR_NOT_CONFIGURED, VBE_ERR_UNSUPPORTED, VBE_OK, VbeBlitReq,
-    VbeCaps, VbeFillReq, VbeModeDesc,
+    VbeCaps, VbeFillReq, VbeModeDesc, VbeUploadReq,
 };
 use core::cell::UnsafeCell;
 use trident_2d::{
@@ -223,7 +223,7 @@ pub extern "C" fn vbe_jlm_init() -> u32 {
 fn build_caps(st: &VbeState) -> VbeCaps {
     let mut caps = VbeCaps::empty();
     caps.abi_version = FERRIC_VBE_ABI_VERSION;
-    let mut flags = VBE_CAP_SW_2D | VBE_CAP_FILL_RECT | VBE_CAP_BIT_BLT | VBE_CAP_PM32_API | VBE_CAP_RGB555_SW;
+    let mut flags = VBE_CAP_SW_2D | VBE_CAP_FILL_RECT | VBE_CAP_BIT_BLT | VBE_CAP_PM32_API | VBE_CAP_RGB555_SW | VBE_CAP_UPLOAD;
     if st.lfb_mapped && st.mode.width != 0 {
         flags |= VBE_CAP_LFB_MAPPED;
     }
@@ -418,6 +418,39 @@ pub unsafe extern "C" fn vbe_jlm_bit_blt(req_lin: u32, is_pm32: u32) -> u32 {
     }
 }
 
+/// Negotiated upload: caller-owned conventional-memory header + inline pixels.
+/// No nested pointers. Synchronize the engine before any CPU framebuffer write.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vbe_jlm_upload(req_lin: u32, is_pm32: u32) -> u32 {
+    if !is_valid_caller_buf(req_lin, VbeUploadReq::SIZE as u32, is_pm32 != 0) {
+        return VBE_ERR_INVALID_PTR;
+    }
+    let req = unsafe { core::ptr::read_unaligned(req_lin as *const VbeUploadReq) };
+    let st = state();
+    if st.hw_fault { return VBE_ERR_HW_TIMEOUT; }
+    if !st.lfb_mapped || st.lfb_lin == 0 || st.mode.width == 0 {
+        return VBE_ERR_NOT_CONFIGURED;
+    }
+    if let Err(code) = req.validate(&st.mode) { return code; }
+    let total = VbeUploadReq::SIZE as u32 + req.payload_bytes;
+    if !is_valid_caller_buf(req_lin, total, is_pm32 != 0) {
+        return VBE_ERR_INVALID_PTR;
+    }
+    if st.mmio_lin != 0 && st.trident.is_hw_ready() {
+        let mut bus = LiveMmioBus::new(st.mmio_lin);
+        if let Err(code) = st.trident.sync(&mut bus) {
+            st.hw_fault = true;
+            return code;
+        }
+    }
+    let src = unsafe { core::slice::from_raw_parts((req_lin + VbeUploadReq::SIZE as u32) as *const u8, req.payload_bytes as usize) };
+    let lfb = unsafe { core::slice::from_raw_parts_mut(st.lfb_lin as *mut u8, st.mode.lfb_size as usize) };
+    match sw_2d::sw_upload(lfb, &st.mode, &req, src) {
+        Ok(()) => VBE_OK,
+        Err(code) => code,
+    }
+}
+
 /// V86/PM32 API `AX=0x0005`: wait for hardware 2D engine idle (no-op on SW path).
 #[unsafe(no_mangle)]
 pub extern "C" fn vbe_jlm_sync() -> u32 {
@@ -496,6 +529,7 @@ mod tests {
         assert_ne!(caps.caps_flags & VBE_CAP_FILL_RECT, 0);
         assert_ne!(caps.caps_flags & VBE_CAP_BIT_BLT, 0);
         assert_ne!(caps.caps_flags & VBE_CAP_RGB555_SW, 0);
+        assert_ne!(caps.caps_flags & VBE_CAP_UPLOAD, 0);
         assert_eq!(vbe_jlm_sync(), VBE_OK);
         assert_eq!(vbe_jlm_release_hw(), VBE_OK);
     }
