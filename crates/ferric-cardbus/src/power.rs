@@ -66,7 +66,11 @@ fn start(io: &mut impl SocketIo) -> Result<u32, Error> {
     if !stable { return Err(Error::Timeout); }
     delay(io, 100)?;
     if !io.set_reset(false) { return Err(Error::Reset); }
-    delay(io, 100)?;
+    // C4.8b: isolate additional post-reset settling before child PCI setup.
+    // The reference integrated path used 100 ms nominally, but its PIT
+    // arithmetic differs; this conservative experiment changes only the
+    // post-reset interval. All voltage, power-good and rollback gates stay.
+    delay(io, 500)?;
     let s = io.state();
     if s == u32::MAX { return Err(Error::Absent); }
     if !decode_socket_state(s).card_present { return Err(Error::Empty); }
@@ -89,7 +93,7 @@ pub fn power_on(io: &mut impl SocketIo) -> Result<u32, Error> {
 mod tests {
     use super::*;
     use crate::{CB_CBCARD, CB_3VCARD, CB_5VCARD, CB_CDETECT1};
-    struct Mock { status: u32, ctrl: u32, reset: bool, fail_delay: bool, ever_powered: bool, power_status: u32, after_reset: Option<u32> }
+    struct Mock { status: u32, ctrl: u32, reset: bool, fail_delay: bool, ever_powered: bool, power_status: u32, after_reset: Option<u32>, delays: [u32; 8], delay_count: usize }
     impl SocketIo for Mock {
         fn state(&mut self)->u32 { if self.ctrl != 0 { if !self.reset { self.after_reset.unwrap_or(self.power_status) } else {self.power_status} } else { self.status } }
         fn control(&mut self)->u32 { self.ctrl }
@@ -101,12 +105,22 @@ mod tests {
         fn force(&mut self,_:u32) {}
         fn delay_ms(&mut self,_:u32)->bool { !self.fail_delay }
     }
-    fn fixture()->Mock { Mock { status:CB_CBCARD|CB_3VCARD,ctrl:0,reset:false,fail_delay:false,ever_powered:false,power_status:CB_CBCARD|CB_3VCARD|CB_PWRCYCLE,after_reset:None } }
+    fn fixture()->Mock { Mock { status:CB_CBCARD|CB_3VCARD,ctrl:0,reset:false,fail_delay:false,ever_powered:false,power_status:CB_CBCARD|CB_3VCARD|CB_PWRCYCLE,after_reset:None, delays:[0;8], delay_count:0 } }
     #[test]
     fn successful_cycle() {
         let mut m=fixture(); assert!(power_on(&mut m).is_ok());
         assert_eq!(m.ctrl,CB_SC_VCC_3V); assert!(!m.reset);
         power_off(&mut m).unwrap(); assert_eq!(m.ctrl,0); assert!(m.reset);
+    }
+    #[test]
+    fn extended_post_reset_settle_only() {
+        let mut m=fixture();
+        power_on(&mut m).unwrap();
+        assert_eq!(&m.delays[..m.delay_count], &[250,25,10,100,500]);
+        power_off(&mut m).unwrap();
+        assert_eq!(m.delays[5],250);
+        assert!(m.reset);
+        assert_eq!(m.ctrl,0);
     }
     #[test]
     fn power_cycle_bit_can_clear_after_reset_release() {
