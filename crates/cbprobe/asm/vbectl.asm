@@ -30,6 +30,7 @@ start:
         mov byte [bank_mode], 0
         mov byte [map_only], 0
         mov byte [accel_2d_mode], 0
+        mov word [stress_count], 0
 
         movzx cx, byte [0x0080]
         mov si, 0x0081
@@ -73,6 +74,8 @@ start:
         je .set_map_only
         cmp al, '2'
         je .set_2d
+        cmp al, 't'
+        je .set_stress
         jmp .skip_tok
 .set_quiet:
         mov byte [quiet_mode], 1
@@ -82,6 +85,11 @@ start:
         jmp .skip_tok
 .set_map_only:
         mov byte [map_only], 1
+        jmp .skip_tok
+.set_stress:
+        mov byte [accel_2d_mode], 1
+        mov byte [quiet_mode], 1
+        mov word [stress_count], 256
         jmp .skip_tok
 .set_2d:
         mov byte [accel_2d_mode], 1
@@ -822,6 +830,11 @@ do_vbe_jlm_2d:
         push cs
         pop es
 
+        test ax, ax
+        jz .v2d_caps_ok
+        mov [rc_setlfb], ax
+        jmp .v2d_restore
+.v2d_caps_ok:
         ; 1) Fill full screen dark navy
         mov word [vbe_fill_req + 0], 0
         mov word [vbe_fill_req + 2], 0
@@ -841,6 +854,8 @@ do_vbe_jlm_2d:
         push cs
         pop es
         mov [rc_fill], ax
+        test ax, ax
+        jnz .v2d_restore
 
         ; 2) Draw Red, Green, Blue boxes across top row (y=40, h=120)
         mov word [vbe_fill_req + 0], 40
@@ -857,6 +872,9 @@ do_vbe_jlm_2d:
         call far [vbejlm_off]
         push cs
         pop es
+        mov [rc_fill], ax
+        test ax, ax
+        jnz .v2d_restore
 
         mov word [vbe_fill_req + 0], 240
         mov dword [vbe_fill_req + 8], 0x0020FF20
@@ -869,6 +887,9 @@ do_vbe_jlm_2d:
         call far [vbejlm_off]
         push cs
         pop es
+        mov [rc_fill], ax
+        test ax, ax
+        jnz .v2d_restore
 
         mov word [vbe_fill_req + 0], 440
         mov dword [vbe_fill_req + 8], 0x002080FF
@@ -881,6 +902,9 @@ do_vbe_jlm_2d:
         call far [vbejlm_off]
         push cs
         pop es
+        mov [rc_fill], ax
+        test ax, ax
+        jnz .v2d_restore
 
         ; 3) Hardware BitBlt top row (40,40,580,120) -> (40,200)
         mov word [vbe_blit_req + 0], 40
@@ -896,6 +920,8 @@ do_vbe_jlm_2d:
         push cs
         pop es
         mov [rc_blt], ax
+        test ax, ax
+        jnz .v2d_restore
 
         ; 4) Sync 2D GE (AX=0x0005)
         mov ax, 0x0005
@@ -904,6 +930,62 @@ do_vbe_jlm_2d:
         pop es
         mov [rc_sync], ax
 
+        ; Optional bounded stress workload, same surface and legal rectangles.
+        cmp word [stress_count], 0
+        je .v2d_wait
+        cmp word [rc_sync], 0
+        jne .v2d_restore
+        cmp word [rc_fill], 0
+        jne .v2d_restore
+        cmp word [rc_blt], 0
+        jne .v2d_restore
+        ; Read BIOS tick counter directly; no video BIOS while MMIO owned.
+        push ds
+        mov ax, 0x40
+        mov ds, ax
+        mov eax, [0x6C]
+        pop ds
+        mov [stress_start], eax
+.v2d_stress:
+        xor dword [vbe_fill_req + 8], 0x0000FFFF
+        mov di, vbe_fill_req
+        mov ax, 3
+        call far [vbejlm_off]
+        push cs
+        pop es
+        mov [rc_fill], ax
+        test ax, ax
+        jnz .v2d_stress_done
+        mov di, vbe_blit_req
+        mov ax, 4
+        call far [vbejlm_off]
+        push cs
+        pop es
+        mov [rc_blt], ax
+        test ax, ax
+        jnz .v2d_stress_done
+        mov ax, 5
+        call far [vbejlm_off]
+        push cs
+        pop es
+        mov [rc_sync], ax
+        test ax, ax
+        jnz .v2d_stress_done
+        inc word [stress_passed]
+        dec word [stress_count]
+        jnz .v2d_stress
+.v2d_stress_done:
+        push ds
+        mov ax, 0x40
+        mov ds, ax
+        mov eax, [0x6C]
+        pop ds
+        sub eax, [stress_start]
+        jnc .v2d_ticks_ok
+        add eax, 0x1800B0
+.v2d_ticks_ok:
+        mov [stress_ticks], eax
+.v2d_wait:
         ; Wait for key unless /Q
         cmp byte [quiet_mode], 0
         jne .v2d_restore
@@ -917,6 +999,8 @@ do_vbe_jlm_2d:
         push cs
         pop es
         mov [rc_rel], ax
+        test ax, ax
+        jnz .v2d_release_failed
 
         mov ax, 0x0003
         int 0x10
@@ -974,7 +1058,43 @@ do_vbe_jlm_2d:
 
         mov si, out_buf
         call print_str_rm
+        cmp word [stress_count], 0
+        jne .v2d_report_stress
+        cmp word [stress_passed], 0
+        je .v2d_exit
+.v2d_report_stress:
+        mov di, out_buf
+        mov si, msg_stress
+        call append_str
+        mov ax, [stress_passed]
+        call append_dec16
+        mov si, msg_ticks
+        call append_str
+        mov eax, [stress_ticks]
+        call append_hex32
+        mov al, 13
+        call append_ch
+        mov al, 10
+        call append_ch
+        mov al, '$'
+        call append_ch
+        mov si, out_buf
+        call print_str_rm
+.v2d_exit:
+        mov ax, [rc_setlfb]
+        or ax, [rc_fill]
+        or ax, [rc_blt]
+        or ax, [rc_sync]
+        or ax, [rc_rel]
+        jnz .v2d_fail
         mov ax, 0x4C00
+        int 0x21
+.v2d_fail:
+        mov ax, 0x4C01
+        int 0x21
+.v2d_release_failed:
+        ; Do not issue INT 10h while MMIO ownership is uncertain.
+        mov ax, 0x4C01
         int 0x21
 
 ; --- Data ---
@@ -985,6 +1105,12 @@ quiet_mode:     db 0
 bank_mode:      db 0
 map_only:       db 0
 accel_2d_mode:  db 0
+stress_count:   dw 0
+stress_passed:  dw 0
+stress_start:   dd 0
+stress_ticks:   dd 0
+msg_stress:     db 'VBECTL stress: completed=$'
+msg_ticks:      db ' ticks(hex)=$'
 vbejlm_off:     dw 0
 vbejlm_seg:     dw 0
 rc_setlfb:      dw 0

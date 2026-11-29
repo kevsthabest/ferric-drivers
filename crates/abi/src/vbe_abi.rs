@@ -35,6 +35,8 @@ pub const VBE_ERR_INVALID_RECT: u32 = 4;
 pub const VBE_ERR_MAP_FAILED: u32 = 5;
 pub const VBE_ERR_UNSUPPORTED: u32 = 6;
 pub const VBE_ERR_HW_TIMEOUT: u32 = 7;
+/// A nested API call was rejected before touching the shared driver stack.
+pub const VBE_ERR_BUSY: u32 = 8;
 
 /// `VbeCaps.caps_flags` bit definitions.
 pub const VBE_CAP_SW_2D: u32 = 1 << 0;
@@ -138,7 +140,12 @@ impl VbeModeDesc {
         if self.lfb_size < min_size || self.lfb_size > VBE_MAX_LFB_SIZE {
             return Err(VBE_ERR_INVALID_MODE);
         }
-        if self.lfb_phys.checked_add(self.lfb_size).is_none() {
+        // The mapping helper commits whole pages, not just the visible bytes.
+        // Never map a low-memory aperture through the packed LFB API.
+        let rounded_size = (self.lfb_size + 4095) & !4095;
+        if self.lfb_phys < 0x0010_0000
+            || self.lfb_phys.checked_add(rounded_size).is_none()
+        {
             return Err(VBE_ERR_INVALID_MODE);
         }
         Ok(())
@@ -359,6 +366,22 @@ mod tests {
             ..good
         };
         assert_eq!(too_small.validate(), Err(VBE_ERR_INVALID_MODE));
+
+        let low_phys = VbeModeDesc {
+            lfb_phys: 0x000A_0000,
+            ..good
+        };
+        assert_eq!(low_phys.validate(), Err(VBE_ERR_INVALID_MODE));
+
+        let rounded_wrap = VbeModeDesc {
+            width: 1,
+            height: 1,
+            pitch: 4,
+            lfb_phys: 0xFFFF_F000,
+            lfb_size: 4,
+            ..good
+        };
+        assert_eq!(rounded_wrap.validate(), Err(VBE_ERR_INVALID_MODE));
 
         let wrap_phys = VbeModeDesc {
             lfb_phys: 0xFFFF_F000,

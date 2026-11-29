@@ -259,6 +259,7 @@ impl Accel2d for Trident2dEngine {
             return Err(VBE_ERR_INVALID_MODE);
         };
 
+        self.hw_ready = false;
         self.enable_ge_and_mmio(pio);
         self.wait_idle(bus)?;
 
@@ -364,13 +365,14 @@ impl Accel2d for Trident2dEngine {
             self.hw_ready = false;
             return Ok(());
         }
-        let res = self.wait_idle(bus);
+        // Keep MMIO ownership on timeout so release can be retried safely.
+        self.wait_idle(bus)?;
         bus.write8(XP_MMIO_CRTC_IDX, 0x39);
         let pci_reg = bus.read8(XP_MMIO_CRTC_DATA);
         bus.write8(XP_MMIO_CRTC_DATA, pci_reg & !0x01);
         self.mmio_enabled = false;
         self.hw_ready = false;
-        res
+        Ok(())
     }
 }
 
@@ -506,6 +508,25 @@ mod tests {
         assert_eq!(info.rev, 0x82);
         assert_eq!(info.lfb_bar0_phys, 0xFC00_0000);
         assert_eq!(info.mmio_bar1_phys, 0xE400_0000);
+    }
+
+    #[test]
+    fn release_timeout_retains_mmio_ownership() {
+        let mut engine = Trident2dEngine::new();
+        engine.mmio_enabled = true;
+        engine.hw_ready = true;
+        let mut bus = MockBus {
+            status: XP_STATUS_BUSY,
+            crtc39: 1,
+            ..Default::default()
+        };
+        assert_eq!(engine.release_hw(&mut bus), Err(VBE_ERR_HW_TIMEOUT));
+        assert!(engine.mmio_enabled);
+        assert_eq!(bus.crtc39, 1);
+        bus.status = 0;
+        assert_eq!(engine.release_hw(&mut bus), Ok(()));
+        assert!(!engine.mmio_enabled);
+        assert_eq!(bus.crtc39, 0);
     }
 
     #[test]
