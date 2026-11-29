@@ -17,7 +17,7 @@ pub mod trident_2d;
 use abi::vbe_abi::{
     FERRIC_VBE_ABI_VERSION, VBE_ACCEL_SW, VBE_ACCEL_TRIDENT_8820, VBE_CAP_BIT_BLT,
     VBE_CAP_FILL_RECT, VBE_CAP_HW_TRIDENT_2D, VBE_CAP_LFB_MAPPED, VBE_CAP_PM32_API,
-    VBE_CAP_SW_2D, VBE_ERR_INVALID_PTR, VBE_ERR_MAP_FAILED, VBE_ERR_NOT_CONFIGURED, VBE_OK,
+    VBE_CAP_SW_2D, VBE_ERR_INVALID_PTR, VBE_ERR_MAP_FAILED, VBE_ERR_NOT_CONFIGURED, VBE_ERR_UNSUPPORTED, VBE_OK,
     VbeBlitReq, VbeCaps, VbeFillReq, VbeModeDesc,
 };
 use core::cell::UnsafeCell;
@@ -301,8 +301,14 @@ pub unsafe extern "C" fn vbe_jlm_fill_rect(req_lin: u32, is_pm32: u32) -> u32 {
 
     if st.mmio_lin != 0 && st.trident.is_hw_ready() {
         let mut bus = LiveMmioBus::new(st.mmio_lin);
-        if st.trident.fill_rect(&mut bus, &st.mode, &req).is_ok() {
-            return VBE_OK;
+        match st.trident.fill_rect(&mut bus, &st.mode, &req) {
+            Ok(()) => return VBE_OK,
+            Err(VBE_ERR_UNSUPPORTED) => {
+                if let Err(code) = st.trident.sync(&mut bus) {
+                    return code;
+                }
+            }
+            Err(code) => return code,
         }
     }
 
@@ -334,8 +340,14 @@ pub unsafe extern "C" fn vbe_jlm_bit_blt(req_lin: u32, is_pm32: u32) -> u32 {
 
     if st.mmio_lin != 0 && st.trident.is_hw_ready() {
         let mut bus = LiveMmioBus::new(st.mmio_lin);
-        if st.trident.bit_blt(&mut bus, &st.mode, &req).is_ok() {
-            return VBE_OK;
+        match st.trident.bit_blt(&mut bus, &st.mode, &req) {
+            Ok(()) => return VBE_OK,
+            Err(VBE_ERR_UNSUPPORTED) => {
+                if let Err(code) = st.trident.sync(&mut bus) {
+                    return code;
+                }
+            }
+            Err(code) => return code,
         }
     }
 
