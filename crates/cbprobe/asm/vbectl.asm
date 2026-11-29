@@ -129,6 +129,9 @@ start:
         mov word [want_h], 480
         jmp .skip_tok
 .chk_text:
+%ifdef VBE_BENCH
+        jmp .skip_tok
+%endif
         ; Check if "text" (next char 'e' or 'E')
         test cx, cx
         jz .args_done
@@ -506,7 +509,7 @@ start:
         mov es, [lfb_sel]
 .bench_fill_pass:
         movzx eax, word [bench_remaining]
-        imul eax, eax, 0x01010101
+        imul eax, eax, 0x00010101
         xor edi, edi
         movzx ebx, word [sel_h]
 .bench_fill_row:
@@ -533,6 +536,37 @@ start:
         add eax, 0x1800B0
 .bench_write_ok:
         mov [bench_write_ticks], eax
+        push es
+        mov es, [lfb_sel]
+        xor esi, esi
+        xor edi, edi
+.bench_final_row:
+        push edi
+        movzx ecx, word [sel_w]
+.bench_final_pixel:
+        cmp byte [sel_bpp], 32
+        jne .bench_final16
+        mov eax, [es:edi]
+        and eax, 0x00FFFFFF
+        cmp eax, 0x00010101
+        lea edi, [edi+4]
+        jmp .bench_final_cmp
+.bench_final16:
+        cmp word [es:edi], 0x0101
+        lea edi, [edi+2]
+.bench_final_cmp:
+        je .bench_final_next
+        inc dword [bench_mismatches]
+.bench_final_next:
+        dec ecx
+        jnz .bench_final_pixel
+        pop edi
+        movzx edx, word [sel_pitch]
+        add edi, edx
+        inc esi
+        cmp si, [sel_h]
+        jb .bench_final_row
+        pop es
 
         ; Verify a position-dependent pattern across the entire visible area.
         ; This detects row aliasing and swapped coordinates, unlike a flat fill.
@@ -585,7 +619,9 @@ start:
         xor eax, 0x005A1234
         cmp byte [sel_bpp], 32
         jne .bench_verify16
-        cmp eax, [es:edi]
+        mov ecx, [es:edi]
+        and ecx, 0x00FFFFFF
+        cmp eax, ecx
         lea edi, [edi+4]
         jmp .bench_compare
 .bench_verify16:
@@ -855,7 +891,15 @@ find_lfb_mode:
         pop cx
         mov ax, 0x4F01
         mov di, mode_info
+        push bx
+        push cx
+        push ds
+        push es
         int 0x10
+        pop es
+        pop ds
+        pop cx
+        pop bx
         cmp ax, 0x004F
         jne .fl_next
         mov ax, [mode_info + 0]
