@@ -6,7 +6,7 @@
 
 use abi::vbe_abi::{
     VBE_ERR_INVALID_MODE, VBE_ERR_INVALID_RECT, VBE_ERR_UNSUPPORTED, VBE_OK, VBE_ROP_PATCOPY,
-    VBE_ROP_SRCCOPY, VbeBlitReq, VbeFillReq, VbeModeDesc,
+    VBE_ROP_SRCCOPY, VbeBlitReq, VbeFillReq, VbeModeDesc, VbeUploadReq,
 };
 
 /// Fill a rectangle `[x, x+w) x [y, y+h)` in `lfb` with a native-format `color`.
@@ -86,6 +86,43 @@ fn fill_packed(dst: &mut [u8], bytes_pp: usize, color: u32) {
         unsafe { core::ptr::write_volatile(ptr.add(i), c[i % bytes_pp]); }
         i += 1;
     }
+}
+
+/// Copy packed source pixels into a validated, pitched destination.
+/// Does not touch row padding; source is already staged in caller-owned RAM.
+pub fn sw_upload(lfb: &mut [u8], mode: &VbeModeDesc, req: &VbeUploadReq, src: &[u8]) -> Result<(), u32> {
+    let row = req.validate(mode)? as usize;
+    let pitch = mode.pitch as usize;
+    let bytes = mode.bytes_per_pixel().ok_or(VBE_ERR_INVALID_MODE)? as usize;
+    if src.len() != req.payload_bytes as usize || pitch < mode.width as usize * bytes {
+        return Err(VBE_ERR_INVALID_RECT);
+    }
+    let x = req.x as usize * bytes;
+    let y = req.y as usize;
+    let h = req.h as usize;
+    let end = (y + h - 1).checked_mul(pitch)
+        .and_then(|r| r.checked_add(x + row)).ok_or(VBE_ERR_INVALID_RECT)?;
+    if end > lfb.len() { return Err(VBE_ERR_INVALID_RECT); }
+    for i in 0..h {
+        let dst = &mut lfb[(y+i)*pitch+x..(y+i)*pitch+x+row];
+        let src_row = &src[i*row..(i+1)*row];
+        let mut j = 0;
+        // Align destination for packed stores; source can be unaligned.
+        while j < row && (dst.as_ptr() as usize + j) & 3 != 0 {
+            unsafe { core::ptr::write_volatile(dst.as_mut_ptr().add(j), src_row[j]); }
+            j += 1;
+        }
+        while row - j >= 4 {
+            let word = u32::from_le_bytes([src_row[j],src_row[j+1],src_row[j+2],src_row[j+3]]).to_le();
+            unsafe { core::ptr::write_volatile(dst.as_mut_ptr().add(j).cast::<u32>(), word); }
+            j += 4;
+        }
+        while j < row {
+            unsafe { core::ptr::write_volatile(dst.as_mut_ptr().add(j), src_row[j]); }
+            j += 1;
+        }
+    }
+    Ok(())
 }
 
 /// Overlap-safe screen-to-screen BitBLT within `lfb`.
@@ -331,6 +368,36 @@ mod tests {
                     };
                     assert_eq!(sw_bit_blt(&mut fb, &mode, &req), Ok(()));
                     assert_eq!(fb, expected, "bpp={bpp} padding={padding} shift=({sx},{sy})->({dx},{dy})");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn upload_preserves_padding_neighbors_and_guards() {
+        for bpp in [8u8,15,16,24,32] {
+            let bytes = usize::from(bpp).div_ceil(8);
+            for pad in [0usize,1,3,7] {
+                for align in 0..4usize {
+                    let mut mode = test_mode(11,7,bpp);
+                    mode.pitch += pad as u32;
+                    mode.lfb_size = mode.pitch * u32::from(mode.height);
+                    let n = mode.lfb_size as usize;
+                    let pitch = mode.pitch as usize;
+                    let mut fb = vec![0xA5; align+n+16];
+                    let mut expected = fb.clone();
+                    let row = 7*bytes;
+                    let src: Vec<u8> = (0..row*5).map(|i| (i*73+11) as u8).collect();
+                    let req = VbeUploadReq { x:2,y:1,w:7,h:5,payload_bytes:src.len() as u32,reserved:0 };
+                    for y in 0..5 {
+                        let pos = align+(y+1)*pitch+2*bytes;
+                        expected[pos..pos+row].copy_from_slice(&src[y*row..(y+1)*row]);
+                    }
+                    assert_eq!(sw_upload(&mut fb[align..align+n],&mode,&req,&src),Ok(()));
+                    assert_eq!(fb,expected);
+                    let before=fb.clone();
+                    assert_eq!(sw_upload(&mut fb[align..align+n],&mode,&req,&src[..src.len()-1]),Err(VBE_ERR_INVALID_RECT));
+                    assert_eq!(fb,before);
                 }
             }
         }
