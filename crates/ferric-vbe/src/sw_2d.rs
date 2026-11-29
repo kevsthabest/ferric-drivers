@@ -120,21 +120,21 @@ pub fn sw_bit_blt(lfb: &mut [u8], mode: &VbeModeDesc, req: &VbeBlitReq) -> Resul
     let dx_off = dx * bytes_pp;
 
     let copy_bottom_up = dy > sy;
-    let copy_right_to_left = dy == sy && dx > sx;
+    // A tightly packed full-width rectangle is one contiguous memmove.
+    // Do not include padding or pixels outside a partial-width request.
+    if sx_off == 0 && dx_off == 0 && row_bytes == pitch {
+        let src_start = sy * pitch;
+        let dst_start = dy * pitch;
+        lfb.copy_within(src_start..src_end, dst_start);
+        return Ok(());
+    }
 
     for step in 0..h {
         let row = if copy_bottom_up { h - 1 - step } else { step };
         let src_start = (sy + row) * pitch + sx_off;
         let dst_start = (dy + row) * pitch + dx_off;
-        if copy_right_to_left {
-            let mut i = row_bytes;
-            while i > 0 {
-                i -= 1;
-                lfb[dst_start + i] = lfb[src_start + i];
-            }
-        } else {
-            lfb.copy_within(src_start..src_start + row_bytes, dst_start);
-        }
+        // copy_within has memmove semantics, including horizontal overlap.
+        lfb.copy_within(src_start..src_start + row_bytes, dst_start);
     }
 
     let _ = VBE_OK;
@@ -261,6 +261,42 @@ mod tests {
                     let got = u32::from_le_bytes(fb[off..off + 4].try_into().unwrap());
                     let expected = (((4 + ry) as u32) << 8) | ((4 + rx) as u32);
                     assert_eq!(got, expected, "shift=({dx},{dy}) rx={rx} ry={ry}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn blit_matches_snapshot_with_padding_and_odd_offsets() {
+        for bpp in [8u8, 16, 24, 32] {
+            let bytes = (bpp / 8) as usize;
+            for padding in [0usize, 1, 3, 8] {
+                let mut mode = test_mode(9, 7, bpp);
+                mode.pitch += padding as u32;
+                mode.lfb_size = mode.pitch * u32::from(mode.height);
+                let pitch = mode.pitch as usize;
+                for (sx, sy, dx, dy, w, h) in [
+                    (0, 0, 0, 1, 9, 6), (0, 1, 0, 0, 9, 6),
+                    (1, 1, 2, 1, 6, 4), (2, 1, 1, 1, 6, 4),
+                    (1, 1, 2, 2, 6, 4), (2, 2, 1, 1, 6, 4),
+                ] {
+                    let mut fb: Vec<u8> = (0..mode.lfb_size as usize + 16)
+                        .map(|i| (i.wrapping_mul(73) ^ (i >> 3)) as u8).collect();
+                    let before = fb.clone();
+                    let mut expected = before.clone();
+                    for row in 0..h {
+                        let src = (sy + row) * pitch + sx * bytes;
+                        let dst = (dy + row) * pitch + dx * bytes;
+                        expected[dst..dst + w * bytes]
+                            .copy_from_slice(&before[src..src + w * bytes]);
+                    }
+                    let req = VbeBlitReq {
+                        src_x: sx as u16, src_y: sy as u16,
+                        dst_x: dx as u16, dst_y: dy as u16,
+                        w: w as u16, h: h as u16, rop: VBE_ROP_SRCCOPY,
+                    };
+                    assert_eq!(sw_bit_blt(&mut fb, &mode, &req), Ok(()));
+                    assert_eq!(fb, expected, "bpp={bpp} padding={padding} shift=({sx},{sy})->({dx},{dy})");
                 }
             }
         }
