@@ -27,6 +27,9 @@ def main() -> int:
                 b"VBEBENCH.COM 640 > COM1\r\n"
                 b"VBEBENCH.COM 800 > COM1\r\n"
                 b"VBEBENCH.COM 1024 > COM1\r\n"
+                b"VBEBENCH.COM 640 /U > COM1\r\n"
+                b"VBEBENCH.COM 800 /U /S > COM1\r\n"
+                b"VBEBENCH.COM 1024 /U > COM1\r\n"
                 b"ECHO VBEBENCH_DONE > COM1\r\n",
             ),
         ):
@@ -58,7 +61,7 @@ def main() -> int:
             stderr=subprocess.DEVNULL,
         )
         try:
-            deadline = time.time() + 120.0
+            deadline = time.time() + 240.0
             text = ""
             while time.time() < deadline:
                 if log.exists():
@@ -79,6 +82,10 @@ def main() -> int:
                 for line in text.splitlines()
             )) for w, h in ((640,480),(800,600),(1024,768))
         ]
+        checks.extend((f"{mode} upload readback", any(
+            f"VBEBENCH UPLOAD mode={mode}" in line and "mismatches=00000000" in line and "errors=0" in line
+            for line in text.splitlines()
+        )) for mode in ("640x480x", "800x600x16", "1024x768x"))
         checks.append(("guest reached end", "VBEBENCH_DONE" in text))
         ok = True
         for name, passed in checks:
