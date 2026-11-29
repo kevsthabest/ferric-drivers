@@ -215,6 +215,41 @@ bench_gpu_test:
         inc word [gpu_case]
         cmp word [gpu_case], 6
         jb .case_loop
+        ; Time 32 non-overlapping copies of a half-screen rectangle.
+        ; Seed once, then verify the final destination and all neighbors.
+        call gpu_seed
+        mov dword [vbe_blit_req], 0
+        mov ax, [sel_h]
+        shr ax, 1
+        mov [vbe_blit_req+6], ax
+        mov word [vbe_blit_req+4], 0
+        mov [vbe_blit_req+10], ax
+        mov ax, [sel_w]
+        mov [vbe_blit_req+8], ax
+        mov word [bench_remaining], 32
+        call bench_ticks
+        mov [bench_start], eax
+.copy_loop:
+        mov ax, 4
+        mov di, vbe_blit_req
+        call bench_provider
+        test ax, ax
+        jnz .fail
+        dec word [bench_remaining]
+        jnz .copy_loop
+        call gpu_sync
+        test ax, ax
+        jnz .fail
+        call bench_ticks
+        sub eax, [bench_start]
+        jnc .copy_ticks
+        add eax, 1800B0h
+.copy_ticks:
+        mov [gpu_copy_ticks], eax
+        call gpu_verify
+        cmp dword [bench_mismatches], 0
+        jne .fail
+        mov byte [gpu_copy_done], 1
         jmp .release
 .fail:
         mov byte [bench_error], 1
@@ -296,13 +331,15 @@ gpu_verify:
         cmp eax, ecx
         jb .expected
         sub eax, ecx
-        cmp eax, 64
+        movzx ecx, word [vbe_blit_req+8]
+        cmp eax, ecx
         jae .original
         movzx ecx, word [vbe_blit_req+6]
         cmp edx, ecx
         jb .original
         sub edx, ecx
-        cmp edx, 64
+        movzx ecx, word [vbe_blit_req+10]
+        cmp edx, ecx
         jae .original
         movzx ecx, word [vbe_blit_req]
         add eax, ecx
@@ -359,6 +396,14 @@ bench_gpu_report:
         call append_str
         mov eax, [bench_write_ticks]
         call append_hex32
+        mov si, gpu_msg_copy
+        call append_str
+        mov eax, [gpu_copy_ticks]
+        call append_hex32
+        mov si, gpu_msg_copy_done
+        call append_str
+        movzx ax, byte [gpu_copy_done]
+        call append_dec16
         mov si, gpu_msg_cases
         call append_str
         mov ax, [gpu_case]
@@ -384,6 +429,8 @@ bench_gpu_report:
         cmp byte [bench_error], 0
         jne .bad
         cmp word [gpu_case], 6
+        jne .bad
+        cmp byte [gpu_copy_done], 1
         je .exit
 .bad:
         inc ax
@@ -394,6 +441,8 @@ gpu_op dw 0
 gpu_arg dw 0
 gpu_rc dw 0
 gpu_case dw 0
+gpu_copy_ticks dd 0
+gpu_copy_done db 0
 ; sx,sy,dx,dy: horizontal both directions, vertical both directions,
 ; diagonal both directions. All 64x64 and overlapping.
 gpu_cases:
@@ -404,5 +453,7 @@ gpu_cases:
         dw 32,32,48,48
         dw 48,48,32,32
 gpu_msg db 'VBEBENCH GPU mode=$'
+gpu_msg_copy db ' copy_ticks=$'
+gpu_msg_copy_done db ' copy_verified=$'
 gpu_msg_cases db ' overlap_cases=$'
 gpu_msg_release db ' release_failed=$'
