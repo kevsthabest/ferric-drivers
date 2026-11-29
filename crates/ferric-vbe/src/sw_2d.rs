@@ -1,7 +1,7 @@
 //! Clean software Linear Framebuffer (LFB) 2D engine.
 //!
 //! Pure `#![no_std]` Rust, strictly 386-safe, zero panics on invalid input,
-//! supporting 8bpp, 16bpp, 24bpp, and 32bpp packed-pixel formats and
+//! supporting 8bpp, 15bpp, 16bpp, 24bpp, and 32bpp packed-pixel formats and
 //! overlap-safe screen-to-screen `BitBlt`.
 
 use abi::vbe_abi::{
@@ -33,55 +33,59 @@ pub fn sw_fill_rect(lfb: &mut [u8], mode: &VbeModeDesc, req: &VbeFillReq) -> Res
         return Err(VBE_ERR_INVALID_RECT);
     }
 
-    let c0 = (req.color & 0xFF) as u8;
-    let c1 = ((req.color >> 8) & 0xFF) as u8;
-    let c2 = ((req.color >> 16) & 0xFF) as u8;
-    let c3 = ((req.color >> 24) & 0xFF) as u8;
-
     let x_byte_off = x0 * bytes_pp;
     let row_bytes = w * bytes_pp;
-
-    for row in 0..h {
-        let start = (y0 + row) * pitch + x_byte_off;
-        let dst = &mut lfb[start..start + row_bytes];
-        match bytes_pp {
-            1 => {
-                for b in dst.iter_mut() {
-                    *b = c0;
-                }
-            }
-            2 => {
-                let mut i = 0usize;
-                while i + 2 <= dst.len() {
-                    dst[i] = c0;
-                    dst[i + 1] = c1;
-                    i += 2;
-                }
-            }
-            3 => {
-                let mut i = 0usize;
-                while i + 3 <= dst.len() {
-                    dst[i] = c0;
-                    dst[i + 1] = c1;
-                    dst[i + 2] = c2;
-                    i += 3;
-                }
-            }
-            4 => {
-                let mut i = 0usize;
-                while i + 4 <= dst.len() {
-                    dst[i] = c0;
-                    dst[i + 1] = c1;
-                    dst[i + 2] = c2;
-                    dst[i + 3] = c3;
-                    i += 4;
-                }
-            }
-            _ => return Err(VBE_ERR_INVALID_MODE),
+    if x_byte_off == 0 && row_bytes == pitch {
+        fill_packed(&mut lfb[y0 * pitch..last_row_end], bytes_pp, req.color);
+    } else {
+        for row in 0..h {
+            let start = (y0 + row) * pitch + x_byte_off;
+            fill_packed(&mut lfb[start..start + row_bytes], bytes_pp, req.color);
         }
     }
 
     Ok(())
+}
+
+/// Native packed color, little endian. Work in aligned four-byte stores
+/// when possible; prefix and tail never cross the validated slice.
+/// For RGB888 the 12-byte period preserves the three-byte pixel phase.
+/// Volatile stores avoid compiler elision/reordering of framebuffer writes.
+fn fill_packed(dst: &mut [u8], bytes_pp: usize, color: u32) {
+    let c = color.to_le_bytes();
+    let mut pattern = [0u8; 12];
+    for (i, p) in pattern.iter_mut().enumerate() {
+        *p = c[i % bytes_pp];
+    }
+    let ptr = dst.as_mut_ptr();
+    let mut i = 0usize;
+    while i < dst.len() && ((ptr as usize + i) & 3) != 0 {
+        // SAFETY: i is within the validated destination slice.
+        unsafe { core::ptr::write_volatile(ptr.add(i), pattern[i % bytes_pp]); }
+        i += 1;
+    }
+    let phase = i % bytes_pp;
+    let mut words = [0u32; 3];
+    let period_words = if bytes_pp == 3 { 3 } else { 1 };
+    for (w, word) in words.iter_mut().take(period_words).enumerate() {
+        let j = phase + w * 4;
+        *word = u32::from_le_bytes([
+            c[j % bytes_pp], c[(j + 1) % bytes_pp],
+            c[(j + 2) % bytes_pp], c[(j + 3) % bytes_pp],
+        ]).to_le();
+    }
+    while dst.len() - i >= period_words * 4 {
+        for (w, word) in words.iter().take(period_words).enumerate() {
+            // SAFETY: prefix aligns the address; the full period fits in dst.
+            unsafe { core::ptr::write_volatile(ptr.add(i + w * 4).cast::<u32>(), *word); }
+        }
+        i += period_words * 4;
+    }
+    while i < dst.len() {
+        // SAFETY: the scalar tail remains inside the slice.
+        unsafe { core::ptr::write_volatile(ptr.add(i), c[i % bytes_pp]); }
+        i += 1;
+    }
 }
 
 /// Overlap-safe screen-to-screen BitBLT within `lfb`.
@@ -146,7 +150,7 @@ mod tests {
     use super::*;
 
     fn test_mode(w: u16, h: u16, bpp: u8) -> VbeModeDesc {
-        let bpp_bytes = (bpp / 8) as u32;
+        let bpp_bytes = u32::from(bpp).div_ceil(8);
         let pitch = (w as u32) * bpp_bytes;
         VbeModeDesc {
             width: w,
@@ -192,7 +196,7 @@ mod tests {
 
     #[test]
     fn fill_rect_all_bpps() {
-        for &bpp in &[8u8, 16, 24, 32] {
+        for &bpp in &[8u8, 15, 16, 24, 32] {
             let mode = test_mode(16, 16, bpp);
             let mut fb = vec![0u8; mode.lfb_size as usize];
             let color = 0x1122_3344u32;
@@ -205,7 +209,7 @@ mod tests {
                 rop: VBE_ROP_PATCOPY,
             };
             assert_eq!(sw_fill_rect(&mut fb, &mode, &req), Ok(()));
-            let bpp_bytes = (bpp / 8) as usize;
+            let bpp_bytes = usize::from(bpp).div_ceil(8);
             let pitch = mode.pitch as usize;
             for y in 0..16usize {
                 for x in 0..16usize {
@@ -218,6 +222,36 @@ mod tests {
                             0
                         };
                         assert_eq!(fb[off + b], expected, "bpp={bpp} x={x} y={y} b={b}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn packed_fills_match_scalar_reference_with_padding_and_unaligned_base() {
+        for bpp in [8u8, 15, 16, 24, 32] {
+            let bytes = usize::from(bpp).div_ceil(8);
+            for pad in [0usize, 1, 2, 3, 7] {
+                for offset in 0..4usize {
+                    for (x, y, w, h) in [(0,0,11,7), (1,1,9,5), (2,2,1,1), (0,3,11,1), (3,0,7,7)] {
+                        let mut mode = test_mode(11, 7, bpp);
+                        mode.pitch += pad as u32;
+                        mode.lfb_size = mode.pitch * u32::from(mode.height);
+                        let pitch = mode.pitch as usize;
+                        let size = mode.lfb_size as usize;
+                        let mut fb = vec![0xA5; offset + size + 16];
+                        let mut expected = fb.clone();
+                        let color = 0x8123_4567u32;
+                        for row in y..y+h {
+                            for col in x..x+w {
+                                let pos = offset + row * pitch + col * bytes;
+                                expected[pos..pos+bytes].copy_from_slice(&color.to_le_bytes()[..bytes]);
+                            }
+                        }
+                        let req = VbeFillReq { x:x as u16, y:y as u16, w:w as u16, h:h as u16, color, rop:VBE_ROP_PATCOPY };
+                        assert_eq!(sw_fill_rect(&mut fb[offset..offset+size], &mode, &req), Ok(()));
+                        assert_eq!(fb, expected, "bpp={bpp} pad={pad} base={offset} rect={x},{y},{w},{h}");
                     }
                 }
             }
@@ -268,8 +302,8 @@ mod tests {
 
     #[test]
     fn blit_matches_snapshot_with_padding_and_odd_offsets() {
-        for bpp in [8u8, 16, 24, 32] {
-            let bytes = (bpp / 8) as usize;
+        for bpp in [8u8, 15, 16, 24, 32] {
+            let bytes = usize::from(bpp).div_ceil(8);
             for padding in [0usize, 1, 3, 8] {
                 let mut mode = test_mode(9, 7, bpp);
                 mode.pitch += padding as u32;
