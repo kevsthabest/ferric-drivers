@@ -1,0 +1,150 @@
+//! Off-screen VRAM bookkeeping, independent of physical mapping.
+//! A caller must establish an exclusive, verified aperture before constructing
+//! an arena. BIOS total-memory size alone is NOT proof of usable off-screen VRAM.
+use abi::vbe_abi::{VBE_ERR_INVALID_RECT, VBE_ERR_INVALID_MODE, VBE_ERR_MAP_FAILED, VBE_ERR_UNSUPPORTED};
+
+pub const MAX_SURFACES: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SurfaceHandle { slot: u8, serial: u32 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Surface { pub offset: u32, pub length: u32, pub pitch: u32, pub width: u16, pub height: u16, pub pixel_bytes: u8 }
+
+#[derive(Clone, Copy)]
+struct Slot { serial: u32, surface: Option<Surface> }
+const EMPTY: Slot = Slot { serial: 0, surface: None };
+
+pub struct VramArena {
+    start: u32,
+    end: u32,
+    serial: u32,
+    slots: [Slot; MAX_SURFACES],
+}
+
+impl VramArena {
+    pub const fn new() -> Self { Self { start: 0, end: 0, serial: 0, slots: [EMPTY; MAX_SURFACES] } }
+
+    /// Reinitialization invalidates every prior handle, even for identical modes.
+    /// Region must be outside all scanout pages and fit inside a separately
+    /// established mapped/exclusive aperture. Zero size disables allocation.
+    pub fn configure(&mut self, scanout_end: u32, offscreen_start: u32, offscreen_bytes: u32, verified_end: u32) -> Result<(),u32> {
+        self.invalidate();
+        let end = offscreen_start.checked_add(offscreen_bytes).ok_or(VBE_ERR_INVALID_MODE)?;
+        if offscreen_bytes == 0 || offscreen_start < scanout_end || end > verified_end {
+            return Err(VBE_ERR_INVALID_MODE);
+        }
+        self.start = offscreen_start;
+        self.end = end;
+        Ok(())
+    }
+    pub fn invalidate(&mut self) {
+        self.slots = [EMPTY; MAX_SURFACES];
+        self.start = 0;
+        self.end = 0;
+        // serial never resets, so a prior handle cannot alias a new allocation.
+    }
+    pub fn allocate(&mut self, width: u16, height: u16, pixel_bytes: u8, alignment: u32) -> Result<SurfaceHandle,u32> {
+        if self.start >= self.end || width == 0 || height == 0 || !(1..=4).contains(&pixel_bytes)
+            || alignment == 0 || !alignment.is_power_of_two() || alignment > 4096 {
+            return Err(VBE_ERR_INVALID_RECT);
+        }
+        let slot = self.slots.iter().position(|s| s.surface.is_none()).ok_or(VBE_ERR_MAP_FAILED)?;
+        let pitch = u32::from(width).checked_mul(u32::from(pixel_bytes)).ok_or(VBE_ERR_INVALID_RECT)?;
+        let length = pitch.checked_mul(u32::from(height)).ok_or(VBE_ERR_INVALID_RECT)?;
+        let mut candidate = self.start;
+        loop {
+            candidate = candidate.checked_add(alignment-1).ok_or(VBE_ERR_MAP_FAILED)? & !(alignment-1);
+            let end = candidate.checked_add(length).ok_or(VBE_ERR_MAP_FAILED)?;
+            if end > self.end { return Err(VBE_ERR_MAP_FAILED); }
+            let mut next = candidate;
+            for entry in self.slots.iter().filter_map(|s| s.surface) {
+                let entry_end = entry.offset + entry.length;
+                if candidate < entry_end && entry.offset < end {
+                    next = next.max(entry_end);
+                }
+            }
+            if next == candidate { break; }
+            candidate = next;
+        }
+        let serial = self.serial.checked_add(1).ok_or(VBE_ERR_UNSUPPORTED)?;
+        self.serial = serial;
+        self.slots[slot] = Slot { serial, surface: Some(Surface { offset: candidate, length, pitch, width, height, pixel_bytes }) };
+        Ok(SurfaceHandle { slot: slot as u8, serial })
+    }
+    pub fn get(&self, h: SurfaceHandle) -> Result<Surface,u32> {
+        let slot = self.slots.get(h.slot as usize).ok_or(VBE_ERR_INVALID_RECT)?;
+        if slot.serial != h.serial { return Err(VBE_ERR_INVALID_RECT); }
+        slot.surface.ok_or(VBE_ERR_INVALID_RECT)
+    }
+    pub fn free(&mut self, h: SurfaceHandle) -> Result<(),u32> {
+        self.get(h)?;
+        self.slots[h.slot as usize].surface = None;
+        Ok(())
+    }
+    /// Write a complete packed surface within an existing verified mapping.
+    /// CPU stores only: caller must synchronize any GPU use first.
+    pub fn upload(&self, h: SurfaceHandle, mapped: &mut [u8], pixels: &[u8]) -> Result<(),u32> {
+        let s = self.get(h)?;
+        if pixels.len() != s.length as usize { return Err(VBE_ERR_INVALID_RECT); }
+        let dst = mapped.get_mut(s.offset as usize..(s.offset+s.length) as usize).ok_or(VBE_ERR_MAP_FAILED)?;
+        for (out, input) in dst.iter_mut().zip(pixels) {
+            // SAFETY: iterator produces a valid unique byte in mapped storage.
+            unsafe { core::ptr::write_volatile(out, *input); }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_unproven_or_overlapping_region_and_stale_handles() {
+        let mut a = VramArena::new();
+        assert!(a.configure(1024, 512, 1024, 4096).is_err());
+        assert!(a.configure(1024, 1024, 4096, 4096).is_err());
+        assert!(a.configure(1024, u32::MAX-8, 16, u32::MAX).is_err());
+        assert!(a.allocate(4,4,2,4).is_err());
+        a.configure(1024, 1024, 3072, 4096).unwrap();
+        let first = a.allocate(16,16,4,1024).unwrap();
+        let second = a.allocate(16,16,4,1024).unwrap();
+        assert_eq!(a.get(first).unwrap().offset,1024);
+        assert_eq!(a.get(second).unwrap().offset,2048);
+        assert!(a.allocate(64,64,4,1).is_err());
+        a.free(first).unwrap();
+        let third=a.allocate(16,16,4,1024).unwrap();
+        assert_eq!(a.get(third).unwrap().offset,1024);
+        assert!(a.get(first).is_err());
+        a.invalidate();
+        a.configure(1024,1024,3072,4096).unwrap();
+        let fourth=a.allocate(16,16,4,1024).unwrap();
+        assert!(a.get(third).is_err());
+        assert_ne!(third,fourth);
+    }
+    #[test]
+    fn allocation_upload_preserves_neighbors() {
+        let mut a=VramArena::new();
+        a.configure(1024,1024,3072,4096).unwrap();
+        let h=a.allocate(7,5,3,4).unwrap();
+        let s=a.get(h).unwrap();
+        let mut fb=vec![0xA5;4096];
+        let data=vec![0x42;s.length as usize];
+        a.upload(h,&mut fb,&data).unwrap();
+        assert!(fb[..s.offset as usize].iter().all(|v| *v==0xA5));
+        assert_eq!(&fb[s.offset as usize..(s.offset+s.length) as usize],data.as_slice());
+        assert!(fb[(s.offset+s.length) as usize..].iter().all(|v| *v==0xA5));
+        let before=fb.clone();
+        assert!(a.upload(h,&mut fb,&data[..data.len()-1]).is_err());
+        assert_eq!(fb,before);
+    }
+    #[test]
+    fn slot_exhaustion_and_alignment() {
+        let mut a=VramArena::new();
+        a.configure(1,7,4096,8192).unwrap();
+        for _ in 0..MAX_SURFACES {
+            let h=a.allocate(1,1,1,64).unwrap();
+            assert_eq!(a.get(h).unwrap().offset%64,0);
+        }
+        assert!(a.allocate(1,1,1,64).is_err());
+    }
+}
