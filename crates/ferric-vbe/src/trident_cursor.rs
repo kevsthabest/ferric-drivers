@@ -74,6 +74,13 @@ impl<'a, B: CursorRegs> CursorSession<'a, B> {
             arena.free(handle)?;
             return Err(VBE_ERR_UNSUPPORTED);
         }
+        // A hidden previous cursor can still have an image worth preserving.
+        // Never overwrite the saved cursor's backing region.
+        let previous=(u32::from(saved[4]) | (u32::from(saved[5])<<8))*1024;
+        if s.offset < previous+1024 && previous < s.offset+s.length {
+            arena.free(handle)?;
+            return Err(VBE_ERR_BUSY);
+        }
         if let Err(code)=arena.upload(handle,mapped,image) {
             arena.free(handle)?;
             return Err(code);
@@ -176,6 +183,10 @@ mod tests {
         assert!(CursorSession::acquire(&mut bus,&mut a,&mut fb,800,600,16,&[0;1024]).is_err());
         assert!(bus.writes.is_empty());
         bus.regs[0x50]=0;
+        bus.regs[0x44]=4;
+        assert!(CursorSession::acquire(&mut bus,&mut a,&mut fb,800,600,16,&[0;1024]).is_err());
+        assert!(bus.writes.is_empty());
+        bus.regs[0x44]=0;
         assert!(CursorSession::acquire(&mut bus,&mut a,&mut fb[..4096],800,600,16,&[0;1024]).is_err());
         assert!(bus.writes.is_empty());
         assert!(CursorSession::acquire(&mut bus,&mut a,&mut fb,800,600,8,&[0;1024]).is_err());
