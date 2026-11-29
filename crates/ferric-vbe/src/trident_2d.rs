@@ -161,6 +161,19 @@ impl Trident2dEngine {
         }
     }
 
+    /// Experimental cached image presentation. Caller must establish a
+    /// verified, exclusively mapped offscreen range and same native format.
+    /// No current JLM opcode invokes this before silicon qualification.
+    pub fn blit_cached<B: MmioBus>(&mut self,bus:&mut B,mode:&VbeModeDesc,
+        arena:&crate::vram_arena::VramArena,handle:crate::vram_arena::SurfaceHandle,
+        req:&VbeBlitReq)->Result<(),u32>{
+        if !self.hw_ready || self.active_pitch!=mode.pitch || self.active_bpp!=mode.bpp {
+            return Err(VBE_ERR_UNSUPPORTED);
+        }
+        let (virtual_mode,translated)=arena.gpu_blit_plan(handle,mode,req)?;
+        self.bit_blt(bus,&virtual_mode,&translated)
+    }
+
     /// Replicate packed color across 32 bits for BladeXP `XP_REG_FG_COLOR (0x2158)`.
     #[inline]
     pub const fn replicate_color(color: u32, bpp: u8) -> u32 {
