@@ -6,7 +6,7 @@ use ferric_cardbus::{CardBusSlotInfo, TOPIC95_DID, TOPIC95_VID, TOPIC95_PCI_DEV}
 use ferric_hw::pci::read32;
 mod platform;
 use platform::Hardware;
-use ferric_cardbus::provider::Session;
+use ferric_cardbus::provider::{Session,StartTrace};
 use core::cell::UnsafeCell;
 struct Active { session:Session, hw:Hardware }
 struct Slots(UnsafeCell<[Option<Active>;2]>);
@@ -105,27 +105,41 @@ pub extern "C" fn cb_audit(slot:u32)->u32{
     let Some(r)=ferric_cardbus::slot_resources(slot as usize)else{return 1;};
     ferric_cardbus::audit::inspect(&mut AuditPci,slot as u8,r) as u32
 }
+struct TraceCell(UnsafeCell<[u32;6]>);
+unsafe impl Sync for TraceCell {}
+static START_TRACE:TraceCell=TraceCell(UnsafeCell::new([1,0,0,u32::MAX,u32::MAX,u32::MAX]));
+fn set_trace(phase:u32,status:u32,t:StartTrace){unsafe{*START_TRACE.0.get()=[1,phase,status,t.timing,t.buses,t.command];}}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cb_start_trace(dst:*mut u8)->u32{
+    if dst.is_null(){return 1;}
+    unsafe{core::ptr::copy_nonoverlapping(START_TRACE.0.get().cast::<u8>(),dst,24);}
+    0
+}
 /// Slot-zero gated start: 0 ready, 1 invalid, 2 busy, 5 preflight or
 /// transaction failed, 6 incomplete authorization, 7 cleanup retained.
 #[unsafe(no_mangle)]
 pub extern "C" fn cb_start_audited(slot:u32)->u32 {
+    set_trace(0,1,StartTrace::EMPTY);
     if slot!=0{return 1;}
-    if slots()[0].is_some(){return 2;}
-    if cb_audit(slot)!=0{return 5;}
-    if !ferric_cardbus::dynabook::matches_capture(&mut AuditPci){return 5;}
+    if slots()[0].is_some(){set_trace(0,2,StartTrace::EMPTY);return 2;}
+    if cb_audit(slot)!=0{set_trace(10,5,StartTrace::EMPTY);return 5;}
+    if !ferric_cardbus::dynabook::matches_capture(&mut AuditPci){set_trace(11,5,StartTrace::EMPTY);return 5;}
     // Independently measured firmware/PCI resource evidence is only for
     // this exact fixed candidate; a changed inventory fails closed above.
     const EVIDENCE:ferric_cardbus::authorization::Evidence<'static>=ferric_cardbus::dynabook::EVIDENCE;
     let Some(r)=ferric_cardbus::slot_resources(0)else{return 1;};
-    if !ferric_cardbus::dynabook::authorize(r){return 6;}
+    if !ferric_cardbus::dynabook::authorize(r){set_trace(12,6,StartTrace::EMPTY);return 6;}
     let cell=&mut slots()[slot as usize];if cell.is_some(){return 2;}
     let info=discover(slot,|f,o|unsafe{read32(0,TOPIC95_PCI_DEV,f,o)});
     if info.present==0{return 1;}
     let Ok(session)=Session::new(slot as u8,r,EVIDENCE.occupied,EVIDENCE.occupied_buses) else{return 1;};
     let mut a=Active{session,hw:Hardware::new(slot as u8,r)};
     let result=a.session.start(&mut a.hw,info.rev);
+    let trace=a.session.start_trace();
     if a.session.is_held(){*cell=Some(a);}
-    if result.is_ok(){0}else if cell.is_some(){7}else{5}
+    let status=if result.is_ok(){0}else if cell.is_some(){7}else{5};
+    set_trace(trace.phase,status,trace);
+    status
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn cb_shutdown()->u32 {

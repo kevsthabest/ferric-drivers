@@ -14,7 +14,20 @@ pub trait Platform: Broker + ConfigIo + SocketIo {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error { Busy, Resources, Config, Mapping, Power, Consumer, Cleanup }
+/// Last start attempt, captured before rollback. No privileged addresses.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StartTrace {
+    pub phase:u32,
+    pub timing:u32,
+    pub buses:u32,
+    pub command:u32,
+}
+impl StartTrace {
+    pub const EMPTY:Self=Self{phase:0,timing:u32::MAX,buses:u32::MAX,command:u32::MAX};
+}
 pub struct Session {
+    trace: StartTrace,
     lease: Lease,
     resources: SlotResources,
     slot:u8,
@@ -26,10 +39,12 @@ pub struct Session {
 }
 impl Session {
     pub fn new(slot:u8,r:SlotResources,occupied:&[Range],buses:&[u8])->Result<Self,Error> {
-        Ok(Self { lease:Lease::new(slot,r,occupied,buses).map_err(|_|Error::Resources)?,
+        Ok(Self { trace:StartTrace::EMPTY, lease:Lease::new(slot,r,occupied,buses).map_err(|_|Error::Resources)?,
             resources:r,slot,snapshot:None,socket_attempted:false,socket_open:false,ready:false,child_attempted:false })
     }
     pub fn start(&mut self,io:&mut impl Platform,rev:u8)->Result<u32,Error> {
+        self.trace=StartTrace::EMPTY;
+        self.trace.phase=1; // resource acquisition
         if self.lease.is_held() { return Err(Error::Busy); }
         self.lease.acquire(io).map_err(|_|Error::Resources)?;
         let result=self.start_claimed(io,self.resources,rev);
@@ -39,16 +54,27 @@ impl Session {
         }
     }
     fn start_claimed(&mut self,io:&mut impl Platform,r:SlotResources,rev:u8)->Result<u32,Error> {
+        self.trace.phase=2; // snapshot
         self.snapshot=Some(Snapshot::capture_dynabook(io,self.slot).map_err(|_|Error::Config)?);
-        self.snapshot.as_ref().ok_or(Error::Config)?.stage(io,r,rev).map_err(|_|Error::Config)?;
+        self.trace.phase=3; // bridge stage/readback
+        let staged=self.snapshot.as_ref().ok_or(Error::Config)?.stage(io,r,rev);
+        self.trace.timing=io.read(0x0c);
+        self.trace.buses=io.read(0x18);
+        self.trace.command=io.read(4);
+        staged.map_err(|_|Error::Config)?;
+        self.trace.phase=4; // socket mapping
         self.socket_attempted=true;
         if !io.open_socket(r.bar0_phys){return Err(Error::Mapping);}
         self.socket_open=true;
+        self.trace.phase=5; // socket power
         let state=power::power_on(io).map_err(|_|Error::Power)?;
+        self.trace.phase=6; // child preparation
         self.child_attempted=true;
         if !io.prepare_child(){return Err(Error::Resources);}
+        self.trace.phase=7; // ready
         Ok(state)
     }
+    pub fn start_trace(&self)->StartTrace{self.trace}
     pub fn attach(&mut self,id:u16)->Result<(),Error> {
         if !self.ready{return Err(Error::Consumer);}
         self.lease.attach_consumer(id).map_err(|_|Error::Consumer)
@@ -122,6 +148,7 @@ mod tests{
  #[test]fn successful_session_and_consumer_pin(){
   let mut m=fixture();let initial=m.cfg;let mut s=session();
   assert!(s.start(&mut m,0x32).is_ok());assert!(m.mapped&&m.child);
+  assert_eq!(s.start_trace().phase,7);assert_eq!(s.start_trace().timing&0xffff,0xa808);
   s.attach(0xfd0a).unwrap();assert_eq!(s.stop(&mut m),Err(Error::Consumer));
   s.detach(0xfd0a).unwrap();s.stop(&mut m).unwrap();
   assert_eq!(m.cfg,initial);assert_eq!(m.claims,0);assert!(!s.is_held());
@@ -130,6 +157,7 @@ mod tests{
   for child in [false,true]{
    let mut m=fixture();let initial=m.cfg;m.fail_open=!child;m.fail_child=child;let mut s=session();
    assert!(s.start(&mut m,0x32).is_err());assert_eq!(m.cfg,initial);
+   assert_eq!(s.start_trace().phase,if child{6}else{4});assert_eq!(s.start_trace().buses,0xb0020200);
    assert_eq!(m.claims,0);assert!(!m.mapped&&!m.child&&!s.is_held());
   }
  }
