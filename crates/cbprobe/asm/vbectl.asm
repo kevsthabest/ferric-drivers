@@ -1055,7 +1055,28 @@ do_vbe_jlm_2d:
         call append_ch
         mov al, 10
         call append_ch
-        mov al, '
+        mov al, '$'
+        call append_ch
+        mov si, out_buf
+        call print_str_rm
+.v2d_exit:
+        mov ax, [rc_setlfb]
+        or ax, [rc_fill]
+        or ax, [rc_blt]
+        or ax, [rc_sync]
+        or ax, [rc_rel]
+        jnz .v2d_fail
+        mov ax, 0x4C00
+        int 0x21
+.v2d_fail:
+        mov ax, 0x4C01
+        int 0x21
+.v2d_release_failed:
+        ; Do not issue INT 10h while MMIO ownership is uncertain.
+        mov ax, 0x4C01
+        int 0x21
+
+; --- Data ---
 want_w:         dw 800
 want_h:         dw 600
 want_bpp:       db 32
@@ -1067,8 +1088,7 @@ stress_count:   dw 0
 stress_passed:  dw 0
 stress_start:   dd 0
 stress_ticks:   dd 0
-msg_stress:     db 'VBECTL stress: completed=',0
-msg_ticks:      db ' ticks(hex)=',0
+msg_stress:     db 'VBECTL stress: completed=
 vbejlm_off:     dw 0
 vbejlm_seg:     dw 0
 rc_setlfb:      dw 0
@@ -1165,34 +1185,103 @@ rm_stack_base:  times 2048 db 0
 rm_stack_top:
 prog_end:
 
-        call append_ch
-        mov si, out_buf
-        call print_str_rm
-.v2d_exit:
-        mov ax, [rc_setlfb]
-        or ax, [rc_fill]
-        or ax, [rc_blt]
-        or ax, [rc_sync]
-        or ax, [rc_rel]
-        jnz .v2d_fail
-        mov ax, 0x4C00
-        int 0x21
-.v2d_fail:
-        mov ax, 0x4C01
-        int 0x21
-.v2d_release_failed:
-        ; Do not issue INT 10h while MMIO ownership is uncertain.
-        mov ax, 0x4C01
-        int 0x21
+msg_ticks:      db ' ticks(hex)=
+vbejlm_off:     dw 0
+vbejlm_seg:     dw 0
+rc_setlfb:      dw 0
+rc_fill:        dw 0
+rc_blt:         dw 0
+rc_sync:        dw 0
+rc_rel:         dw 0
+vbe_mode_desc:  times 24 db 0
+vbe_caps_buf:   times 40 db 0
+vbe_fill_req:   times 16 db 0
+vbe_blit_req:   times 16 db 0
 
-; --- Data ---
-want_w:         dw 800
-want_h:         dw 600
-want_bpp:       db 32
-quiet_mode:     db 0
-bank_mode:      db 0
-map_only:       db 0
-accel_2d_mode:  db 0
+mode_count:     dw 0
+sel_mode:       dw 0
+sel_w:          dw 0
+sel_h:          dw 0
+sel_bpp:        db 0
+sel_pitch:      dw 0
+sel_phys:       dd 0
+fb_size:        dd 0
+lfb_lin:        dd 0
+lfb_sel:        dw 0
+readback_px:    dd 0
+
+dpmi_off:       dw 0
+dpmi_seg:       dw 0
+rm_cs:          dw 0
+
+; 8 vertical SMPTE-like bars: White, Yellow, Cyan, Green, Magenta, Red, Blue, DarkGray
+bar_colors_32:
+        dd 0x00FFFFFF, 0x00FFFF00, 0x0000FFFF, 0x0000FF00
+        dd 0x00FF00FF, 0x00FF0000, 0x000000FF, 0x00202020
+bar_colors_16:
+        dw 0xFFFF, 0xFFE0, 0x07FF, 0x07E0
+        dw 0xF81F, 0xF800, 0x001F, 0x2104
+
+msg_no_vbe:     db 'VBECTL: ERROR VBE 2.0 BIOS not detected', 13, 10, '$'
+msg_no_mode:    db 'VBECTL: ERROR requested LFB mode not found', 13, 10, '$'
+msg_no_dpmi:    db 'VBECTL: ERROR 32-bit DPMI host (HDPMI32i) not loaded', 13, 10, '$'
+msg_map_fail:   db 'VBECTL: ERROR DPMI 0800h LFB physical mapping failed', 13, 10, '$'
+msg_sel_fail:   db 'VBECTL: ERROR DPMI LDT selector setup failed', 13, 10, '$'
+msg_mode_fail:  db 'VBECTL: ERROR VBE AX=4F02h mode switch failed', 13, 10, '$'
+msg_text_ok:    db 'VBECTL: restored 80x25 text mode (0x03)', 13, 10, '$'
+msg_bank_ok:    db 'VBECTL: BANKED mode switch + 0xA000 write PASS', 13, 10, '$'
+msg_step0:      db 'VBECTL: [0] VBE mode found, entering DPMI...', 13, 10, '$'
+msg_step1:      db 'VBECTL: [1] DPMI entered, mapping LFB...', 13, 10, '$'
+msg_step2:      db 'VBECTL: [2] LFB mapped, setting 32-bit LDT selector...', 13, 10, '$'
+msg_step3:      db 'VBECTL: [3] Selector ready, switching VBE LFB mode...', 13, 10, '$'
+msg_pass_a:     db 'VBECTL: PASS mode=0x$'
+msg_pass_phys:  db ' phys=0x$'
+msg_pass_lin:   db ' lin=0x$'
+msg_pass_px:    db ' px0=0x$'
+msg_no_vbejlm:  db 'VBECTL: VBE.JLM (0xFD04) not loaded (run JLOAD VBE.JLM first)', 13, 10, '$'
+msg_2d_hdr:     db 'VBECTL 2D: backend=$'
+msg_2d_hw:      db 'TRIDENT_8820$'
+msg_2d_sw:      db 'SW_2D$'
+msg_2d_pci:     db ' pci=$'
+msg_2d_mmio:    db ' mmio=0x$'
+msg_2d_rcs:     db ' rc(set/fill/blt/sync/rel)=$'
+msg_crlf:       db 13, 10, '$'
+
+; DPMI Real-Mode Call Structure (50 bytes)
+        align 4
+rm_regs:
+rm_edi:         dd 0
+rm_esi:         dd 0
+rm_ebp:         dd 0
+rm_res:         dd 0
+rm_ebx:         dd 0
+rm_edx:         dd 0
+rm_ecx:         dd 0
+rm_eax:         dd 0
+rm_flags:       dw 0
+rm_es:          dw 0
+rm_ds:          dw 0
+rm_fs:          dw 0
+rm_gs:          dw 0
+rm_ip:          dw 0
+rm_cs_reg:      dw 0
+rm_sp:          dw 0
+rm_ss:          dw 0
+
+out_buf:        times 128 db 0
+
+        align 16
+vbe_info:       times 512 db 0
+mode_info:      times 256 db 0
+mode_list:      times 128 dw 0
+        align 16
+stack_base:     times 2048 db 0
+stack_top:
+        align 16
+rm_stack_base:  times 2048 db 0
+rm_stack_top:
+prog_end:
+
 vbejlm_off:     dw 0
 vbejlm_seg:     dw 0
 rc_setlfb:      dw 0
