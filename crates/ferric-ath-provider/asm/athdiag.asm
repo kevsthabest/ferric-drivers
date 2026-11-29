@@ -206,12 +206,7 @@ msg_stage: db 'ATHDIAG: stage=$'
 msg_stub: db 'ATHDIAG: stub_bytes=$'
 trace: times 44 db 0
 map_trace: times 16 db 0
-msg_map: db 'ATHDIAG: map_hex=
-msg_info: db 'ATHDIAG: info_hex=$'
-msg_trace: db 'ATHDIAG: trace_hex=$'
-msg_stop: db 'ATHDIAG: stop=$'
-crlf: db 13,10,'$'
-
+msg_map: db 'ATHDIAG: map_hex=$'
 msg_info: db 'ATHDIAG: info_hex=$'
 msg_trace: db 'ATHDIAG: trace_hex=$'
 msg_stop: db 'ATHDIAG: stop=$'
