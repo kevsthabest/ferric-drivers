@@ -17,8 +17,9 @@ pub mod trident_2d;
 use abi::vbe_abi::{
     FERRIC_VBE_ABI_VERSION, VBE_ACCEL_SW, VBE_ACCEL_TRIDENT_8820, VBE_CAP_BIT_BLT,
     VBE_CAP_FILL_RECT, VBE_CAP_HW_TRIDENT_2D, VBE_CAP_LFB_MAPPED, VBE_CAP_PM32_API,
-    VBE_CAP_SW_2D, VBE_ERR_INVALID_PTR, VBE_ERR_MAP_FAILED, VBE_ERR_NOT_CONFIGURED, VBE_ERR_UNSUPPORTED, VBE_OK,
-    VbeBlitReq, VbeCaps, VbeFillReq, VbeModeDesc,
+    VBE_CAP_SW_2D, VBE_ERR_HW_TIMEOUT, VBE_ERR_INVALID_MODE, VBE_ERR_INVALID_PTR,
+    VBE_ERR_MAP_FAILED, VBE_ERR_NOT_CONFIGURED, VBE_ERR_UNSUPPORTED, VBE_OK, VbeBlitReq,
+    VbeCaps, VbeFillReq, VbeModeDesc,
 };
 use core::cell::UnsafeCell;
 use trident_2d::{
@@ -125,6 +126,7 @@ struct VbeState {
     lfb_mapped_size: u32,
     mode: VbeModeDesc,
     trident: Trident2dEngine,
+    hw_fault: bool,
 }
 
 impl VbeState {
@@ -138,6 +140,7 @@ impl VbeState {
             lfb_mapped_size: 0,
             mode: VbeModeDesc::empty(),
             trident: Trident2dEngine::new(),
+            hw_fault: false,
         }
     }
 
@@ -150,6 +153,7 @@ impl VbeState {
         self.lfb_mapped_size = 0;
         self.mode = VbeModeDesc::empty();
         self.trident = Trident2dEngine::new();
+        self.hw_fault = false;
     }
 }
 
@@ -206,7 +210,7 @@ fn build_caps(st: &VbeState) -> VbeCaps {
     let mut caps = VbeCaps::empty();
     caps.abi_version = FERRIC_VBE_ABI_VERSION;
     let mut flags = VBE_CAP_SW_2D | VBE_CAP_FILL_RECT | VBE_CAP_BIT_BLT | VBE_CAP_PM32_API;
-    if st.lfb_mapped {
+    if st.lfb_mapped && st.mode.width != 0 {
         flags |= VBE_CAP_LFB_MAPPED;
     }
     if let Some(info) = st.pci {
@@ -256,6 +260,16 @@ pub unsafe extern "C" fn vbe_jlm_set_lfb(desc_lin: u32, is_pm32: u32) -> u32 {
     }
 
     let st = state();
+    if st.hw_fault {
+        return VBE_ERR_HW_TIMEOUT;
+    }
+    // On the known Trident controller, do not map a caller-supplied address
+    // outside the known framebuffer base. BAR length qualification is separate.
+    if let Some(pci) = st.pci {
+        if pci.lfb_bar0_phys == 0 || desc.lfb_phys != pci.lfb_bar0_phys {
+            return VBE_ERR_INVALID_MODE;
+        }
+    }
     // Reuse existing mapping if physical base and mapped size already cover this mode.
     if !(st.lfb_mapped
         && st.lfb_mapped_phys == desc.lfb_phys
@@ -276,7 +290,12 @@ pub unsafe extern "C" fn vbe_jlm_set_lfb(desc_lin: u32, is_pm32: u32) -> u32 {
     if st.mmio_lin != 0 {
         let mut bus = LiveMmioBus::new(st.mmio_lin);
         let mut pio = LiveVgaPio;
-        let _ = st.trident.configure_mode(&mut bus, &mut pio, &st.mode);
+        if let Err(code) = st.trident.configure_mode(&mut bus, &mut pio, &st.mode) {
+            if code != VBE_ERR_INVALID_MODE || st.trident.mmio_enabled {
+                st.hw_fault = true;
+                return code;
+            }
+        }
     }
     VBE_OK
 }
@@ -289,7 +308,10 @@ pub unsafe extern "C" fn vbe_jlm_fill_rect(req_lin: u32, is_pm32: u32) -> u32 {
     }
     let req = unsafe { core::ptr::read_unaligned(req_lin as *const VbeFillReq) };
     let st = state();
-    if !st.lfb_mapped || st.lfb_lin == 0 {
+    if st.hw_fault {
+        return VBE_ERR_HW_TIMEOUT;
+    }
+    if !st.lfb_mapped || st.lfb_lin == 0 || st.mode.width == 0 {
         return VBE_ERR_NOT_CONFIGURED;
     }
     if let Err(code) = req.validate_bounds(&st.mode) {
@@ -305,10 +327,16 @@ pub unsafe extern "C" fn vbe_jlm_fill_rect(req_lin: u32, is_pm32: u32) -> u32 {
             Ok(()) => return VBE_OK,
             Err(VBE_ERR_UNSUPPORTED) => {
                 if let Err(code) = st.trident.sync(&mut bus) {
+                    st.hw_fault = true;
                     return code;
                 }
             }
-            Err(code) => return code,
+            Err(code) => {
+                if code == VBE_ERR_HW_TIMEOUT {
+                    st.hw_fault = true;
+                }
+                return code;
+            }
         }
     }
 
@@ -328,7 +356,10 @@ pub unsafe extern "C" fn vbe_jlm_bit_blt(req_lin: u32, is_pm32: u32) -> u32 {
     }
     let req = unsafe { core::ptr::read_unaligned(req_lin as *const VbeBlitReq) };
     let st = state();
-    if !st.lfb_mapped || st.lfb_lin == 0 {
+    if st.hw_fault {
+        return VBE_ERR_HW_TIMEOUT;
+    }
+    if !st.lfb_mapped || st.lfb_lin == 0 || st.mode.width == 0 {
         return VBE_ERR_NOT_CONFIGURED;
     }
     if let Err(code) = req.validate_bounds(&st.mode) {
@@ -344,10 +375,16 @@ pub unsafe extern "C" fn vbe_jlm_bit_blt(req_lin: u32, is_pm32: u32) -> u32 {
             Ok(()) => return VBE_OK,
             Err(VBE_ERR_UNSUPPORTED) => {
                 if let Err(code) = st.trident.sync(&mut bus) {
+                    st.hw_fault = true;
                     return code;
                 }
             }
-            Err(code) => return code,
+            Err(code) => {
+                if code == VBE_ERR_HW_TIMEOUT {
+                    st.hw_fault = true;
+                }
+                return code;
+            }
         }
     }
 
@@ -363,11 +400,17 @@ pub unsafe extern "C" fn vbe_jlm_bit_blt(req_lin: u32, is_pm32: u32) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn vbe_jlm_sync() -> u32 {
     let st = state();
+    if st.hw_fault {
+        return VBE_ERR_HW_TIMEOUT;
+    }
     if st.mmio_lin != 0 && st.trident.is_hw_ready() {
         let mut bus = LiveMmioBus::new(st.mmio_lin);
         return match st.trident.sync(&mut bus) {
             Ok(()) => VBE_OK,
-            Err(code) => code,
+            Err(code) => {
+                st.hw_fault = true;
+                code
+            }
         };
     }
     VBE_OK
@@ -381,10 +424,18 @@ pub extern "C" fn vbe_jlm_release_hw() -> u32 {
     if st.mmio_lin != 0 {
         let mut bus = LiveMmioBus::new(st.mmio_lin);
         return match st.trident.release_hw(&mut bus) {
-            Ok(()) => VBE_OK,
-            Err(code) => code,
+            Ok(()) => {
+                st.hw_fault = false;
+                st.mode = VbeModeDesc::empty();
+                VBE_OK
+            }
+            Err(code) => {
+                st.hw_fault = true;
+                code
+            }
         };
     }
+    st.mode = VbeModeDesc::empty();
     VBE_OK
 }
 
