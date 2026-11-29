@@ -6,6 +6,14 @@ pub enum Error{Absent,Unsupported,Active,Range,Readback}
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
 pub struct Child {pub vendor:u16,pub device:u16,pub revision:u8,pub subsystem:u32,pub bar:u32,pub irq:u8}
 pub const AR2413_MMIO_BYTES:u32=65536;
+// Verify the exact PM capability layout observed on the qualified AR2413.
+// Do not write PMCSR: a D-state transition is a separate experiment.
+fn power_d0(io:&mut impl ConfigIo)->bool{
+    if io.read(4)&0x00100000==0{return false;}
+    if io.read(0x34)&0xff!=0x44{return false;}
+    let cap=io.read(0x44);let csr=io.read(0x48);
+    cap!=u32::MAX&&cap&0xff==1&&csr!=u32::MAX&&csr&3==0
+}
 pub fn enumerate(io:&mut impl ConfigIo,r:SlotResources)->Result<Child,Error>{
     let id=io.read(0);
     if id==u32::MAX||id as u16==0{return Err(Error::Absent);}
@@ -29,6 +37,7 @@ impl ChildConfig{
         if cmd==u32::MAX||cmd&7!=0{return Err(Error::Active);}
         let bar=io.read(0x10);let irq=io.read(0x3c);
         if bar!=0||irq==u32::MAX{return Err(Error::Active);}
+        if !power_d0(io){return Err(Error::Unsupported);}
         let timing=io.read(0x0c);
         if timing==u32::MAX{return Err(Error::Absent);}
         let old=Self{command:cmd as u16,bar,irq,timing};
@@ -41,7 +50,7 @@ impl ChildConfig{
         Ok(old)
     }
     pub fn verify(io:&mut impl ConfigIo,c:Child)->Result<(),Error>{
-        if io.read(0)!=0x001a168c || io.read(0x10)&!0xf!=c.bar || io.read(4)&7!=2 || io.read(0x0c)&0xffff!=PCI_TIMING || io.read(0x3c)&0xff!=u32::from(c.irq){return Err(Error::Readback);}
+        if io.read(0)!=0x001a168c || !power_d0(io) || io.read(0x10)&!0xf!=c.bar || io.read(4)&7!=2 || io.read(0x0c)&0xffff!=PCI_TIMING || io.read(0x3c)&0xff!=u32::from(c.irq){return Err(Error::Readback);}
         Ok(())
     }
     /// Caller must have masked interrupts, stopped engines and verified idle.
@@ -64,9 +73,9 @@ mod tests{
     struct Mock{regs:[u32;64]}
     impl ConfigIo for Mock{
         fn read(&mut self,o:u8)->u32{self.regs[o as usize/4]}
-        fn write(&mut self,o:u8,v:u32){if o==4{assert_eq!(v>>16,0);}self.regs[o as usize/4]=v;}
+        fn write(&mut self,o:u8,v:u32){if o==4{assert_eq!(v>>16,0);}self.regs[o as usize/4]=if o==4{(self.regs[1]&0xffff0000)|(v&0xffff)}else{v};}
     }
-    fn fixture()->Mock{let mut m=Mock{regs:[0;64]};m.regs[0]=0x001a168c;m.regs[2]=0x02000001;m.regs[11]=0x3b081186;m}
+    fn fixture()->Mock{let mut m=Mock{regs:[0;64]};m.regs[0]=0x001a168c;m.regs[1]=0x00100000;m.regs[13]=0x44;m.regs[17]=1;m.regs[2]=0x02000001;m.regs[11]=0x3b081186;m}
     #[test]fn enumeration_and_memory_only(){
         let mut m=fixture();let c=enumerate(&mut m,crate::slot_resources(0).unwrap()).unwrap();
         assert_eq!(c.bar,0xf7d00000);assert_eq!(c.subsystem,0x3b081186);
@@ -74,9 +83,14 @@ mod tests{
         assert_eq!(m.read(4)&7,2);assert_eq!(m.read(0x0c)&0xffff,PCI_TIMING);
         s.restore(&mut m).unwrap();assert_eq!(m.read(4)&7,0);assert_eq!(m.read(0x0c),0);
     }
+    #[test]fn reject_non_d0_without_configuring(){
+        let mut m=fixture();let c=enumerate(&mut m,crate::slot_resources(0).unwrap()).unwrap();
+        m.regs[18]=3;assert!(matches!(ChildConfig::prepare(&mut m,c),Err(Error::Unsupported)));
+        assert_eq!(m.read(4)&7,0);assert_eq!(m.read(0x10),0);assert_eq!(m.read(0x0c),0);
+    }
     #[test]fn reject_wrong_card_and_active_dma(){
-        let mut m=fixture();let r=crate::slot_resources(0).unwrap();m.regs[1]=4;
-        assert_eq!(enumerate(&mut m,r),Err(Error::Active));m.regs[1]=0;m.regs[0]=0x12345678;
+        let mut m=fixture();let r=crate::slot_resources(0).unwrap();m.regs[1]|=4;
+        assert_eq!(enumerate(&mut m,r),Err(Error::Active));m.regs[1]&=!4;m.regs[0]=0x12345678;
         assert_eq!(enumerate(&mut m,r),Err(Error::Unsupported));
     }
 }
@@ -136,7 +150,7 @@ mod lease_tests {
     struct Mock { regs:[u32;64],held:bool,fail_release:bool,ignore_bar:bool }
     impl ConfigIo for Mock{
         fn read(&mut self,o:u8)->u32{self.regs[o as usize/4]}
-        fn write(&mut self,o:u8,v:u32){if !(o==0x10 && self.ignore_bar){self.regs[o as usize/4]=v;}}
+        fn write(&mut self,o:u8,v:u32){if !(o==0x10 && self.ignore_bar){self.regs[o as usize/4]=if o==4{(self.regs[1]&0xffff0000)|(v&0xffff)}else{v};}}
     }
     impl Broker for Mock{
         fn claim(&mut self,_:Claim)->bool{if self.held{return false;}self.held=true;true}
@@ -144,7 +158,7 @@ mod lease_tests {
     }
     fn fixture()->Mock{
         let mut m=Mock{regs:[0;64],held:false,fail_release:false,ignore_bar:false};
-        m.regs[0]=0x001a168c;m.regs[2]=0x02000001;m
+        m.regs[0]=0x001a168c;m.regs[1]=0x00100000;m.regs[13]=0x44;m.regs[17]=1;m.regs[2]=0x02000001;m
     }
     #[test]fn active_dma_and_failed_release_pin_claim(){
         let mut m=fixture();let r=crate::slot_resources(0).unwrap();let mut l=ChildLease::new(r.sec_bus);
