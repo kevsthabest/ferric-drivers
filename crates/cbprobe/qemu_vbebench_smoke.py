@@ -75,7 +75,7 @@ def main() -> int:
 
         checks = [
             (f"{w}x{h} full visible readback", any(
-                f"VBEBENCH mode={w}x{h}x" in line and "mismatches=00000000" in line
+                f"VBEBENCH mode={w}x{h}x" in line and "mismatches=00000000" in line and "errors=0" in line
                 for line in text.splitlines()
             )) for w, h in ((640,480),(800,600),(1024,768))
         ]
