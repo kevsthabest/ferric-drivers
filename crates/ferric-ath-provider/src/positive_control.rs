@@ -14,7 +14,7 @@ impl Io for Platform{
     fn config(&mut self,offset:u32)->u32{unsafe{ath_ohci_cfg(offset)}}
     fn map(&mut self)->u32{unsafe{ath_map(BAR,1)}}
     fn read_revision(&mut self,linear:u32)->u32{Mmio(linear).read(0)}
-    fn unmap(&mut self,linear:u32)->bool{unsafe{ath_unmap(linear)}!=0}
+    fn unmap(&mut self,linear:u32)->bool{unsafe{ath_unmap(linear)!=0}}
 }
 pub(crate) fn run(io:&mut impl Io,retained:&mut u32,child_active:bool)->[u32;8]{
     let mut r=[1,2,u32::MAX,u32::MAX,u32::MAX,u32::MAX,u32::MAX,u32::MAX];
