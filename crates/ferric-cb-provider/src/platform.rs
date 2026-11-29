@@ -51,6 +51,13 @@ impl Hardware {
             a.is_ok()&&b.is_ok()
         }
     }
+    /// Both bridge and child must have memory decoding only in Gate C.
+    pub fn memory_only(&self)->bool{
+        let bridge=unsafe{read32(0,TOPIC95_PCI_DEV,self.slot,4)};
+        let id=unsafe{read32(self.resources.sec_bus,0,0,0)};
+        let child=unsafe{read32(self.resources.sec_bus,0,0,4)};
+        bridge&7==2 && id==0x001a168c && child&7==2
+    }
     pub fn child(&self)->Option<Child>{self.child.child()}
     pub fn socket_state(&self)->u32{self.r32(8)}
     pub fn socket_control(&self)->u32{self.r32(0x10)}
@@ -93,7 +100,7 @@ impl Platform for Hardware {
     fn open_socket(&mut self,physical:u32)->bool{
         if self.linear!=0 || physical!=self.resources.bar0_phys{return false;}
         let cmd=self.read(4);if cmd==u32::MAX{return false;}
-        self.write(4,(cmd&0xffff)|2);
+        self.write(4,(cmd&0xfff8)|2);
         if self.read(4)&7!=2{return false;}
         self.linear=unsafe{cb_map(physical,1)};
         self.linear!=0
@@ -109,15 +116,19 @@ impl Platform for Hardware {
         true
     }
     fn prepare_child(&mut self)->bool{
-        self.child.setup(&mut ChildIo(self.resources.sec_bus),self.resources).is_ok()
+        self.child.setup(&mut ChildIo(self.resources.sec_bus),self.resources).is_ok() && self.memory_only()
     }
     fn release_child(&mut self)->bool{
         self.child.cleanup(&mut ChildIo(self.resources.sec_bus)).is_ok()
     }
     fn child_idle(&mut self)->bool{
         // No consumer may be attached here. Refuse if the child still masters.
+        let bridge=self.read(4);
+        if bridge==u32::MAX||bridge&4!=0{return false;}
         let cmd=unsafe{read32(self.resources.sec_bus,0,0,4)};
-        cmd==u32::MAX || cmd&4==0
+        // If no child lease was acquired, absence is expected during
+        // power-on failure. A held child may not disappear silently.
+        (cmd==u32::MAX&&!self.child.is_held())||(cmd!=u32::MAX&&cmd&4==0)
     }
 }
 #[cfg(target_arch="x86")]

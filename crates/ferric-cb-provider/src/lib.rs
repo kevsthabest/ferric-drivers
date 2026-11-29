@@ -1,5 +1,5 @@
-//! Resident CardBus provider. Discovery only until the platform-specific
-//! firmware resource audit and physical activation gate are implemented.
+//! Resident CardBus provider. Explicit, fixed slot-zero experimental start
+//! on the independently captured DynaBook BIOS 1.20 resource profile.
 #![cfg_attr(not(test), no_std)]
 #![deny(warnings)]
 use ferric_cardbus::{CardBusSlotInfo, TOPIC95_DID, TOPIC95_VID, TOPIC95_PCI_DEV};
@@ -54,7 +54,7 @@ pub unsafe extern "C" fn cb_query(slot:u32,dst:*mut u8)->u32 {
             info.is_cardbus=u8::from(d.is_cardbus);
             info.powered_3v3=u8::from(a.hw.socket_control()==ferric_cardbus::CB_SC_VCC_3V);
             if let Some(child)=a.hw.child(){
-                if d.card_present && d.is_cardbus && info.powered_3v3!=0 {
+                if a.session.is_ready() && d.card_present && d.is_cardbus && info.powered_3v3!=0 && a.hw.memory_only() {
                     info.stage=5;info.card_vid=child.vendor;info.card_did=child.device;
                     info.card_rev=child.revision;info.card_subsys_vid=child.subsystem as u16;
                     info.card_subsys_did=(child.subsystem>>16) as u16;
@@ -73,7 +73,7 @@ pub extern "C" fn cb_acquire(slot:u32,consumer:u32)->u32 {
     let Some(a)=slots()[slot as usize].as_mut() else{return 5;};
     if consumer!=0xfd0a || a.hw.child().is_none(){return 5;}
     let d=ferric_cardbus::decode_socket_state(a.hw.socket_state());
-    if !d.card_present || !d.is_cardbus{return 5;}
+    if !d.card_present || !d.is_cardbus || !d.supports_3v3 || a.hw.socket_control()!=ferric_cardbus::CB_SC_VCC_3V || !a.hw.memory_only(){return 5;}
     if a.session.attach(consumer as u16).is_ok(){0}else{2}
 }
 #[unsafe(no_mangle)]
@@ -113,14 +113,11 @@ pub extern "C" fn cb_start_audited(slot:u32)->u32 {
     if slots()[0].is_some(){return 2;}
     if cb_audit(slot)!=0{return 5;}
     if !ferric_cardbus::dynabook::matches_capture(&mut AuditPci){return 5;}
-    // Read-only PCI audit does not authorize any physical address range.
-    // This gate must not be bypassed by a future V86 wrapper.
+    // Independently measured firmware/PCI resource evidence is only for
+    // this exact fixed candidate; a changed inventory fails closed above.
     const EVIDENCE:ferric_cardbus::authorization::Evidence<'static>=ferric_cardbus::dynabook::EVIDENCE;
     let Some(r)=ferric_cardbus::slot_resources(0)else{return 1;};
-    if !ferric_cardbus::dynabook::endpoint_bounds_clear(r){return 5;}
-    if ferric_cardbus::authorization::check_known(0,r,&EVIDENCE).is_err(){return 5;}
-    if ferric_cardbus::authorization::check(0,r,&EVIDENCE).is_err(){return 6;}
-    // A PCI-only scan is insufficient; platform firmware authorization remains absent.
+    if !ferric_cardbus::dynabook::authorize(r){return 6;}
     let cell=&mut slots()[slot as usize];if cell.is_some(){return 2;}
     let info=discover(slot,|f,o|unsafe{read32(0,TOPIC95_PCI_DEV,f,o)});
     if info.present==0{return 1;}
