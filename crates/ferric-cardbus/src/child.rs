@@ -18,7 +18,9 @@ pub fn enumerate(io:&mut impl ConfigIo,r:SlotResources)->Result<Child,Error>{
     if r.mem0_base==0||r.mem0_base&(AR2413_MMIO_BYTES-1)!=0||end>u64::from(r.mem0_limit)+4096{return Err(Error::Range);}
     Ok(Child{vendor:id as u16,device:(id>>16) as u16,revision:io.read(8) as u8,subsystem:io.read(0x2c),bar:r.mem0_base,irq:r.irq_line})
 }
-pub struct ChildConfig{command:u16,bar:u32,irq:u32}
+// The known working AR2413 configuration uses 32-byte cache lines and latency A8.
+const PCI_TIMING:u32=0xa808;
+pub struct ChildConfig{command:u16,bar:u32,irq:u32,timing:u32}
 impl ChildConfig{
     /// Configure memory decoding only. No DMA permission is granted here.
     pub fn prepare(io:&mut impl ConfigIo,c:Child)->Result<Self,Error>{
@@ -27,7 +29,10 @@ impl ChildConfig{
         if cmd==u32::MAX||cmd&7!=0{return Err(Error::Active);}
         let bar=io.read(0x10);let irq=io.read(0x3c);
         if bar!=0||irq==u32::MAX{return Err(Error::Active);}
-        let old=Self{command:cmd as u16,bar,irq};
+        let timing=io.read(0x0c);
+        if timing==u32::MAX{return Err(Error::Absent);}
+        let old=Self{command:cmd as u16,bar,irq,timing};
+        io.write(0x0c,(timing&0xffff0000)|PCI_TIMING);
         io.write(0x10,c.bar);
         io.write(0x3c,(irq&0xffffff00)|u32::from(c.irq));
         io.write(4,u32::from(old.command)|2);
@@ -36,7 +41,7 @@ impl ChildConfig{
         Ok(old)
     }
     pub fn verify(io:&mut impl ConfigIo,c:Child)->Result<(),Error>{
-        if io.read(0)!=0x001a168c || io.read(0x10)&!0xf!=c.bar || io.read(4)&7!=2 || io.read(0x3c)&0xff!=u32::from(c.irq){return Err(Error::Readback);}
+        if io.read(0)!=0x001a168c || io.read(0x10)&!0xf!=c.bar || io.read(4)&7!=2 || io.read(0x0c)&0xffff!=PCI_TIMING || io.read(0x3c)&0xff!=u32::from(c.irq){return Err(Error::Readback);}
         Ok(())
     }
     /// Caller must have masked interrupts, stopped engines and verified idle.
@@ -44,9 +49,10 @@ impl ChildConfig{
         if io.read(0)!=0x001a168c{return Err(Error::Absent);}
         io.write(4,u32::from(self.command)&!7);
         if io.read(4)&7!=0{return Err(Error::Readback);}
+        io.write(0x0c,self.timing);
         io.write(0x10,self.bar);
         io.write(0x3c,self.irq);
-        if io.read(0x10)!=self.bar||io.read(0x3c)!=self.irq{return Err(Error::Readback);}
+        if io.read(0x0c)!=self.timing||io.read(0x10)!=self.bar||io.read(0x3c)!=self.irq{return Err(Error::Readback);}
         io.write(4,u32::from(self.command));
         if io.read(4)&0xffff!=u32::from(self.command){return Err(Error::Readback);}
         Ok(())
@@ -65,7 +71,8 @@ mod tests{
         let mut m=fixture();let c=enumerate(&mut m,crate::slot_resources(0).unwrap()).unwrap();
         assert_eq!(c.bar,0xf7d00000);assert_eq!(c.subsystem,0x3b081186);
         let s=ChildConfig::prepare(&mut m,c).unwrap();ChildConfig::verify(&mut m,c).unwrap();
-        assert_eq!(m.read(4)&7,2);s.restore(&mut m).unwrap();assert_eq!(m.read(4)&7,0);
+        assert_eq!(m.read(4)&7,2);assert_eq!(m.read(0x0c)&0xffff,PCI_TIMING);
+        s.restore(&mut m).unwrap();assert_eq!(m.read(4)&7,0);assert_eq!(m.read(0x0c),0);
     }
     #[test]fn reject_wrong_card_and_active_dma(){
         let mut m=fixture();let r=crate::slot_resources(0).unwrap();m.regs[1]=4;
