@@ -9,6 +9,10 @@ Next: compare integrated known-working socket/reset/ExCA sequencing and bridge f
 
 Updated 2026-11-29. **Read this section first; the historical Gate C handoff below is not the current execution order.**
 
+## C4.8a candidate (source)
+
+C4.8a candidate: single change to standalone ExCA byte-write ordering (same-address volatile byte read immediately following each write, matching historical integrated Ferric 30094b0 exca_w8). No new writes, no changes to ExCA offsets/order, reset, voltage, bridge configuration, waits, DMA or cleanup gates. This tests posted-write completion, not register writability. Source CI and one pinned C4.8a physical diagnostic required. Compare SREV and full restoration to C4.7c; if unchanged, isolate next variable. Do not repeat previous artifact.
+
 ## Previous checkpoint: C4.7a — physical bridge timing readback failure
 
 - Driver branch: `stage-i/modularization-foundation`, latest qualified build source `6fdd5dba1dcdf8ee2003e9c392f2131fcd14903b` (build #91, run 46314772155, green host/target/purity/QEMU). The diagnostics source was introduced at `1461b4b110dc915d02c52367d0010750b1432974`; build #90 failed to retain its linker export, fixed by #91.

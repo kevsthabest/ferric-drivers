@@ -72,7 +72,13 @@ impl Hardware {
         if self.linear!=0{unsafe{core::ptr::write_volatile((self.linear as usize+off) as *mut u32,value)};let _=self.r32(off);}
     }
     fn w8(&self,off:usize,value:u8){
-        if self.linear!=0{unsafe{core::ptr::write_volatile((self.linear as usize+off) as *mut u8,value)};}
+        // Match the integrated Ferric ExCA write/read ordering. A same-byte
+        // volatile read drains a posted write before the next socket access;
+        // it is not a claim that every register bit is writable.
+        if self.linear!=0 {
+            let addr=(self.linear as usize+off) as *mut u8;
+            unsafe{core::ptr::write_volatile(addr,value);let _=core::ptr::read_volatile(addr);}
+        }
     }
 }
 impl ConfigIo for Hardware {

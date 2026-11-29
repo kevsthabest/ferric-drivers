@@ -156,3 +156,6 @@ Accept 0082A800 / 00020200 only for the exact original rev32 slot-zero boot conf
 
 Next: compare integrated known-working socket/reset/ExCA sequencing and bridge forwarding against standalone. Prefer read-only active socket/bridge/child evidence first, then one narrowly scoped change per candidate. Do not enable bus mastering, change slot 1 or install packet driver. Root OHCI positive control already passed. No evidence that timing correction alone restores MMIO. Owner authorized controlled AgentD reboot but boot profile routing still requires qualification; no uncontrolled retry. C4.7a recovery 46316607169 passed (artifact 15331129423).
 
+
+### C4.8a — ExCA byte write serialization
+C4.8a candidate: single change to standalone ExCA byte-write ordering (same-address volatile byte read immediately following each write, matching historical integrated Ferric 30094b0 exca_w8). No new writes, no changes to ExCA offsets/order, reset, voltage, bridge configuration, waits, DMA or cleanup gates. This tests posted-write completion, not register writability. Source CI and one pinned C4.8a physical diagnostic required. Compare SREV and full restoration to C4.7c; if unchanged, isolate next variable. Do not repeat previous artifact.
