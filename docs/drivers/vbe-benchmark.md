@@ -10,6 +10,7 @@ Output fields (all counters hexadecimal):
 - write_ticks: BIOS ticks for the 32 packed-store full-screen fills, including timing overhead.
 - verify_ticks: ticks for a separate full-screen comparison, including pattern calculation.
 - mismatches: count of pixels different from the coordinate-dependent pattern. Nonzero exits 1.
+- errors: decimal 0/1, flags BIOS timer or DPMI cleanup errors (nonzero exits 1).
 
 Approximate write throughput in decimal MB/s = write_bytes × 18.2065 / write_ticks / 1,000,000. Zero ticks means timing resolution insufficient; report no throughput. Verify timing includes CPU arithmetic and is not raw VRAM read bandwidth. 16-bit patterns are not globally unique; 32-bit patterns use distinct visible coordinates for the supported modes. This test does not prove padding integrity or correctness of GPU fills/overlapping blits.
 
