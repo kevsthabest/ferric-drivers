@@ -73,6 +73,12 @@ start:
         lodsb
         dec cx
         or al, 0x20
+%ifdef VBE_BENCH
+        cmp al, 'g'
+        je .set_gpu
+        cmp al, 's'
+        je .set_16
+%endif
         cmp al, 'q'
         je .set_quiet
         cmp al, 'b'
@@ -84,6 +90,14 @@ start:
         cmp al, 't'
         je .set_stress
         jmp .skip_tok
+%ifdef VBE_BENCH
+.set_gpu:
+        mov byte [bench_gpu], 1
+        jmp .skip_tok
+.set_16:
+        mov byte [bench_force16], 1
+        jmp .skip_tok
+%endif
 .set_quiet:
         mov byte [quiet_mode], 1
         jmp .arg_loop
@@ -186,10 +200,13 @@ start:
         mov [mode_count], cx
 
         ; Search for requested WxH with LFB (prefer 32bpp, fallback 16bpp)
+        cmp byte [bench_force16], 0
+        jne .try16
         mov byte [want_bpp], 32
         call find_lfb_mode
         cmp word [sel_mode], 0
         jne .have_mode
+ .try16:
         mov byte [want_bpp], 16
         call find_lfb_mode
         cmp word [sel_mode], 0
@@ -234,6 +251,14 @@ start:
         add eax, [sel_phys]
         jc .no_mode
 
+        ; Benchmark discovery before DPMI entry; never set video mode when
+        ; a provider already owns the engine.
+        cmp byte [bench_mode], 0
+        je .bench_preflight_done
+        call bench_preflight
+        test ax, ax
+        jnz .bench_preflight_fail
+.bench_preflight_done:
         ; If /2D, run VBE.JLM (0xFD04) Trident BladeXP 2D hardware accel test
         cmp byte [accel_2d_mode], 0
         jne do_vbe_jlm_2d
@@ -243,6 +268,13 @@ start:
         cmp byte [bank_mode], 0
         jne .do_banked_test
 
+        jmp .bench_preflight_continue
+.bench_preflight_fail:
+        mov si, msg_gpu_preflight
+        call print_str_rm
+        mov ax, 0x4C09
+        int 0x21
+.bench_preflight_continue:
         ; 2. Shrink our own COM memory block so DPMI private data alloc succeeds
         mov si, msg_step0
         call print_str_rm
@@ -365,8 +397,17 @@ start:
         cmp word [rm_eax], 0x004F
         jne .pm_mode_fail
 
+        cmp byte [bench_gpu], 0
+        jne .bench_gpu_run
         cmp byte [bench_mode], 0
         jne .bench_run
+        jmp .bench_normal
+.bench_gpu_run:
+        call bench_gpu_test
+        cmp byte [bench_release_failed], 0
+        jne .cleanup_and_report
+        jmp .restore_text
+.bench_normal:
 
         ; 7. Draw 8 vertical color bars + 4-pixel white border directly to LFB!
         push es
@@ -602,6 +643,8 @@ start:
         jnc .cleanup_done
         mov byte [bench_error], 1
 .cleanup_done:
+        cmp byte [bench_gpu], 0
+        jne bench_gpu_report
         cmp byte [bench_mode], 0
         jne bench_report
         ; 11. Format and print PASS report via DPMI RM INT 21h AH=09h
@@ -719,6 +762,8 @@ start:
         call print_str_rm
         mov ax, 0x4C06
         int 0x21
+
+%include "crates/cbprobe/asm/vbebench_gpu.inc"
 
 ; DPMI simulated BIOS time-of-day read. No direct BDA selector assumption.
 bench_ticks:
@@ -1347,6 +1392,10 @@ bank_mode:      db 0
 map_only:       db 0
 accel_2d_mode:  db 0
 bench_mode:     db 0
+bench_gpu:      db 0
+bench_force16:  db 0
+bench_release_failed: db 0
+msg_gpu_preflight: db 'VBEBENCH: provider unavailable, active, or failed preflight',13,10,'$'
 bench_error:    db 0
 msg_bench_error: db ' errors=$'
 bench_remaining: dw 0
@@ -1447,7 +1496,7 @@ rm_cs_reg:      dw 0
 rm_sp:          dw 0
 rm_ss:          dw 0
 
-out_buf:        times 192 db 0
+out_buf:        times 256 db 0
 
         align 16
 vbe_info:       times 512 db 0
