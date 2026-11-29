@@ -149,3 +149,10 @@ Physical C4.7 attempt 2 (46312362000) stopped at CBSTART; no ATHDIAG. Recovery 4
 
 ### C4.7c — exact observed timing pair
 Accept 0082A800 / 00020200 only for the exact original rev32 slot-zero boot configuration and fixed resource proposal. Retain requested pair as normal case. No general writable mask inference; no changed writes or rollback. Test mock masked timing, alternate revision/profile and ignored writes. Controller must validate same active pair and still compare final restoration against actual pre-capture. Physical test remains blocked pending owner-confirmed reboot and recovery.
+
+## Current checkpoint — C4.7c physical transaction passed; SREV still unreadable
+
+2026-11-29. Source build #92 run 46317052271, commit a0f2f4ffeca26cf9cf88eb26683c5cedc32a5fec, artifact 15332546163, ZIP SHA256 bf5e9dfca563c4a3a356258989d9d7ad052236218d93ec2e3c13c743de60f6e0. Controller commit bc089c873cf3c165b64e29055ab0c87fe3d0ad08; physical run 46317431791 passed, evidence artifact 15332746151 (12021 bytes). Actual physical CBSTART trace phase 7 status 0, timing 0082A800, buses 00020200, command 04900000 (pre-rollback/staging sample, not active command). Active bridge and card passed memory-only checks. ATHDIAG probe 8 stage 2; both full and independent 4K SREV reads FFFFFFFF, map status 2, no MMIO writes. CBSTOP and reverse unload succeeded; CB and full PCI restoration verified under existing dynamic-bit policy. Interlock removed; exact artifact marked complete. 32 offline tests passed. No reboot needed.
+
+Next: compare integrated known-working socket/reset/ExCA sequencing and bridge forwarding against standalone. Prefer read-only active socket/bridge/child evidence first, then one narrowly scoped change per candidate. Do not enable bus mastering, change slot 1 or install packet driver. Root OHCI positive control already passed. No evidence that timing correction alone restores MMIO. Owner authorized controlled AgentD reboot but boot profile routing still requires qualification; no uncontrolled retry. C4.7a recovery 46316607169 passed (artifact 15331129423).
+

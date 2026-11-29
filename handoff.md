@@ -1,8 +1,15 @@
 # Ferric Drivers — living handoff
 
+## Current checkpoint — C4.7c physical transaction passed; SREV still unreadable
+
+2026-11-29. Source build #92 run 46317052271, commit a0f2f4ffeca26cf9cf88eb26683c5cedc32a5fec, artifact 15332546163, ZIP SHA256 bf5e9dfca563c4a3a356258989d9d7ad052236218d93ec2e3c13c743de60f6e0. Controller commit bc089c873cf3c165b64e29055ab0c87fe3d0ad08; physical run 46317431791 passed, evidence artifact 15332746151 (12021 bytes). Actual physical CBSTART trace phase 7 status 0, timing 0082A800, buses 00020200, command 04900000 (pre-rollback/staging sample, not active command). Active bridge and card passed memory-only checks. ATHDIAG probe 8 stage 2; both full and independent 4K SREV reads FFFFFFFF, map status 2, no MMIO writes. CBSTOP and reverse unload succeeded; CB and full PCI restoration verified under existing dynamic-bit policy. Interlock removed; exact artifact marked complete. 32 offline tests passed. No reboot needed.
+
+Next: compare integrated known-working socket/reset/ExCA sequencing and bridge forwarding against standalone. Prefer read-only active socket/bridge/child evidence first, then one narrowly scoped change per candidate. Do not enable bus mastering, change slot 1 or install packet driver. Root OHCI positive control already passed. No evidence that timing correction alone restores MMIO. Owner authorized controlled AgentD reboot but boot profile routing still requires qualification; no uncontrolled retry. C4.7a recovery 46316607169 passed (artifact 15331129423).
+
+
 Updated 2026-11-29. **Read this section first; the historical Gate C handoff below is not the current execution order.**
 
-## Current checkpoint: C4.7a — physical bridge timing readback failure
+## Previous checkpoint: C4.7a — physical bridge timing readback failure
 
 - Driver branch: `stage-i/modularization-foundation`, latest qualified build source `6fdd5dba1dcdf8ee2003e9c392f2131fcd14903b` (build #91, run 46314772155, green host/target/purity/QEMU). The diagnostics source was introduced at `1461b4b110dc915d02c52367d0010750b1432974`; build #90 failed to retain its linker export, fixed by #91.
 - Green archive ID 15331612040, 250395 bytes, SHA-256 `2341359a9bfc0be94227a26f6d736abade32c17a50147301425a04ee214c804a`. Exact per-binary hashes are in the private controller order and RESULT.JSON.
