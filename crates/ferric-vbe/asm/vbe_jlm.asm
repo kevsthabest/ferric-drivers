@@ -13,6 +13,7 @@ VBE_DEVICE_ID           equ 0xFD04
 DLL_PROCESS_ATTACH      equ 1
 DLL_PROCESS_DETACH      equ 0
 VMM_SIMULATE_FAR_RET    equ 13          ; VMM_Service Simulate_Far_Ret
+VMM_PAGE_FREE           equ 0x12        ; Jemm _PageFree(linear, flags)
 VMM_PAGE_RESERVE        equ 0x27        ; VMM_Service _PageReserve
 VMM_PAGE_COMMIT_PHYS    equ 0x2A        ; VMM_Service _PageCommitPhys
 PR_SYSTEM               equ 0x80080000  ; _PageReserve system linear arena
@@ -111,14 +112,28 @@ vbe_map_mmio:
     add esp, 16
     or eax, eax
     pop eax                             ; restore linear base (flags preserved)
-    jz .map_fail
+    jz .commit_fail
     pop esi
     pop ebx
     ret
+.commit_fail:
+    push dword 0
+    push eax
+    VMMCall VMM_PAGE_FREE
+    add esp, 8
 .map_fail:
     xor eax, eax
     pop esi
     pop ebx
+    ret
+
+global vbe_unmap_mmio
+vbe_unmap_mmio:
+    mov eax, [esp + 4]
+    push dword 0
+    push eax
+    VMMCall VMM_PAGE_FREE
+    add esp, 8
     ret
 
 _jlm_control_proc:
