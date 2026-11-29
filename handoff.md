@@ -1,6 +1,20 @@
 # Gate C handoff — 2026-11-29
 
-**Deployed to the Toshiba DynaBook SS 2000M. Physical qualification is pending.** The next step is a cold-boot slot-zero activation and rollback test. Collect the PCI snapshots and screen statuses before advancing to Atheros testing.
+**Gate C slot-zero activation and rollback passed on the Toshiba DynaBook SS 2000M.** The operator observed status 0 from both `CBSTART` and `CBSTOP`. ATH5K initialization, scanning and DMA remain unqualified. The DMA enable gate remains closed.
+
+## Physical results
+
+- `CBACTIVE.TXT` shows the active ToPIC95 bridge (`1179:0617`) with socket BAR `F7E00000`, memory window `F7D00000–F7DFFFFF`, secondary bus `02`, IRQ 11 and PCI command `0002` (memory decoding only, bus mastering disabled).
+- On the tested revision, a successful start requires the driver to read child ID `168C:001A` and verify memory-only command bits on both devices. The saved CBPROBE output covers the bridge functions; the child evidence comes from the driver's success path and the operator-reported status.
+- `CBPOST.TXT` matches `CBPRE.TXT` byte for byte across both bridge functions. Function 1 showed a transient change at PCI offset `0x44` during activation (bytes `E1 03` to `01 00`). Its cause remains open. The original bytes were present again after stop.
+
+Each capture downloaded from the test directory was 2,911 bytes. SHA-256 digests:
+
+| Capture | SHA-256 |
+|---|---|
+| CBPRE.TXT | `e93507f831e0a2709ef9c94eeba7895e5e7b0bda9bde555efe9ca96690a8de50` |
+| CBACTIVE.TXT | `e33bcf217955d9c33e28d81382765849c76d43d3f9412cd962d95cb965f8ce20` |
+| CBPOST.TXT | `e93507f831e0a2709ef9c94eeba7895e5e7b0bda9bde555efe9ca96690a8de50` |
 
 ## Build and deployment
 
@@ -10,7 +24,7 @@
 - Reviewed the activation path. It requires the fixed slot-zero resource proposal, the captured PCI inventory and the Linux-derived resource exclusions. The provider checks memory-only command bits on both bridge and child and rejects DMA enable requests.
 - Created a separate `C:\GATEC` directory after FTP connectivity returned. Uploaded the nine binaries and three text files sequentially in binary mode. Verified every remote size and downloaded every file for byte-for-byte comparison. The boot files and installed drivers were left intact.
 
-## Physical test
+## Physical test procedure used for this run
 
 Cold boot the same BIOS 1.20 machine with Jemm loaded and JLOAD available. Leave integrated FERRIC.JLM and competing hardware drivers unloaded. Insert the known AR2413 in slot 0 and leave it there. Run each command individually.
 
