@@ -1,7 +1,7 @@
 ; Experimental standalone AR2413 consumer FD0A. No activation on load.
 cpu 386
 bits 32
-extern ath_version,ath_probe,ath_shutdown,ath_query,ath_trace,ath_map_trace
+extern ath_version,ath_probe,ath_shutdown,ath_query,ath_trace,ath_map_trace,ath_positive_control
 extern ath_packet_api,ath_packet_ready,ath_packet_busy,ath_upcall_next,ath_upcall_after
 extern ath_stub_validate,ath_dos_scan,ath_dos_connect
 %define PKT_BRIDGE_VECTOR 0xF1
@@ -129,6 +129,52 @@ ath_unmap:
 
 
 
+global ath_ohci_cfg
+ath_ohci_cfg:
+    ; Fixed BDF 00:0C.00. Restore mechanism #1 address latch and flags.
+    ; Only whitelisted configuration dword reads; never write CFC.
+    mov eax,[esp+4]
+    cmp eax,0
+    je .ok
+    cmp eax,4
+    je .ok
+    cmp eax,8
+    je .ok
+    cmp eax,0x10
+    je .ok
+    cmp eax,0x34
+    je .ok
+    cmp eax,0x40
+    je .ok
+    cmp eax,0x44
+    jne .bad
+.ok:
+    pushfd
+    cli
+    push ebx
+    push edx
+    mov ebx,eax
+    mov dx,0xcf8
+    in eax,dx
+    push eax
+    mov eax,ebx
+    or eax,0x80006000
+    out dx,eax
+    mov dx,0xcfc
+    in eax,dx
+    mov ebx,eax
+    pop eax
+    mov dx,0xcf8
+    out dx,eax
+    mov eax,ebx
+    pop edx
+    pop ebx
+    popfd
+    ret
+.bad:
+    mov eax,0xffffffff
+    ret
+
 global ath_cb_query,ath_cb_acquire,ath_cb_release,ath_cb_master
 %macro CHECK_CB 0
  push edi
@@ -196,6 +242,8 @@ dispatch:
  je .trace
  cmp eax,0x10
  je .map_trace
+ cmp eax,0x11
+ je .positive_control
  cmp eax,0x20
  je .stub_info
  cmp eax,0x21
@@ -266,6 +314,22 @@ dispatch:
  ja .bad
  push eax
  call ath_map_trace
+ add esp,4
+ mov [ebp+28],eax
+ jmp .done
+.positive_control:
+ movzx eax,word [ebp+60]
+ shl eax,4
+ movzx edx,word [ebp]
+ cmp edx,0xffe0
+ ja .bad
+ add eax,edx
+ cmp eax,0x500
+ jb .bad
+ cmp eax,0x9ffe0
+ ja .bad
+ push eax
+ call ath_positive_control
  add esp,4
  mov [ebp+28],eax
  jmp .done

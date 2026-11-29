@@ -15,6 +15,7 @@ mod nonce;
 mod packet_api;
 mod dos;
 mod trace;
+mod positive_control;
 #[cfg(not(test))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo)->!{loop{}}
@@ -26,6 +27,7 @@ unsafe extern "C"{
     fn ath_cb_master(slot:u32,enable:u32)->u32;
     fn ath_map(physical:u32,pages:u32)->u32;
     fn ath_unmap(linear:u32)->u32;
+    fn ath_ohci_cfg(offset:u32)->u32;
 }
 #[cfg(test)]
 unsafe fn ath_cb_query(_:u32,_:*mut CardBusSlotInfo)->u32{0}
@@ -39,10 +41,12 @@ unsafe fn ath_cb_master(_:u32,_:u32)->u32{5}
 unsafe fn ath_map(_:u32,_:u32)->u32{0}
 #[cfg(test)]
 unsafe fn ath_unmap(_:u32)->u32{0}
-struct Resident{slot:Option<u32>,linear:u32,diag_linear:u32,map_trace:trace::MapTrace,dma:Lease,info:WifiProbeInfo,trace:trace::Trace,scan:WifiScanResult,link:Option<session::Link>,nonce:nonce::Guard}
+#[cfg(test)]
+unsafe fn ath_ohci_cfg(_:u32)->u32{u32::MAX}
+struct Resident{slot:Option<u32>,linear:u32,diag_linear:u32,control_linear:u32,map_trace:trace::MapTrace,dma:Lease,info:WifiProbeInfo,trace:trace::Trace,scan:WifiScanResult,link:Option<session::Link>,nonce:nonce::Guard}
 struct Cell(UnsafeCell<Resident>);
 unsafe impl Sync for Cell{}
-static STATE:Cell=Cell(UnsafeCell::new(Resident{slot:None,linear:0,diag_linear:0,map_trace:trace::MapTrace::ZERO,dma:Lease::new(),info:WifiProbeInfo::ZERO,trace:trace::Trace::ZERO,scan:WifiScanResult::ZERO,link:None,nonce:nonce::Guard::new()}));
+static STATE:Cell=Cell(UnsafeCell::new(Resident{slot:None,linear:0,diag_linear:0,control_linear:0,map_trace:trace::MapTrace::ZERO,dma:Lease::new(),info:WifiProbeInfo::ZERO,trace:trace::Trace::ZERO,scan:WifiScanResult::ZERO,link:None,nonce:nonce::Guard::new()}));
 fn state()->&'static mut Resident{unsafe{&mut *STATE.0.get()}}
 fn eligible(info:&CardBusSlotInfo)->bool{
     info.present!=0&&info.stage==5&&info.card_present!=0&&info.is_cardbus!=0&&info.powered_3v3!=0&&
@@ -55,7 +59,7 @@ pub extern "C" fn ath_version()->u32{0x10000}
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_probe(slot:u32)->u32{
     if slot>=2{return 1;}
-    let s=state();if s.slot.is_some(){return 2;}
+    let s=state();if s.slot.is_some()||s.control_linear!=0{return 2;}
     s.info=WifiProbeInfo::ZERO;s.trace=trace::Trace::ZERO;s.map_trace=trace::MapTrace::ZERO;
     let mut info=CardBusSlotInfo::ZERO;
     if unsafe{ath_cb_query(slot,&mut info)}!=1||!eligible(&info){return 5;}
@@ -195,9 +199,25 @@ pub unsafe extern "C" fn ath_map_trace(dst:*mut trace::MapTrace)->u32{
     if dst.is_null(){return 1;}
     unsafe{core::ptr::write_unaligned(dst,state().map_trace)};0
 }
+/// Fixed-board positive control, independent of CardBus activation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ath_positive_control(dst:*mut u32)->u32{
+    if dst.is_null(){return 1;}
+    let s=state();
+    let mut io=positive_control::Platform;
+    let result=positive_control::run(&mut io,&mut s.control_linear,s.slot.is_some());
+    for (i,value) in result.into_iter().enumerate(){
+        unsafe{core::ptr::write_unaligned(dst.add(i),value);}
+    }
+    0
+}
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_shutdown()->u32{
     let s=state();
+    if s.control_linear!=0{
+        if unsafe{ath_unmap(s.control_linear)}==0{return 7;}
+        s.control_linear=0;
+    }
     let Some(slot)=s.slot else{return 0;};
     if packet_api::ath_packet_busy()!=0{return 2;}
     // Disable application data before attempting shutdown, even on failure.
