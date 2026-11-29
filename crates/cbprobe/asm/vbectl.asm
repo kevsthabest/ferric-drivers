@@ -22,6 +22,7 @@ start:
         pop es
         ; Set stack inside our own COM image BEFORE shrinking via AH=4Ah!
         mov sp, stack_top
+        cld
 
         ; Parse command tail: optional 640 / 800 / 1024 / TEXT, /Q (no wait), /B (banked), /M (map-only)
         mov word [want_w], 800
@@ -30,6 +31,12 @@ start:
         mov byte [bank_mode], 0
         mov byte [map_only], 0
         mov byte [accel_2d_mode], 0
+%ifdef VBE_BENCH
+        mov byte [bench_mode], 1
+        mov byte [quiet_mode], 1
+%else
+        mov byte [bench_mode], 0
+%endif
         mov word [stress_count], 0
 
         movzx cx, byte [0x0080]
@@ -136,6 +143,11 @@ start:
         jmp .skip_tok
 
 .args_done:
+%ifdef VBE_BENCH
+        mov byte [accel_2d_mode], 0
+        mov byte [bank_mode], 0
+        mov byte [map_only], 0
+%endif
         ; 1. Query VBE 2.0 controller info (INT 10h AX=4F00h)
         mov di, vbe_info
         mov cx, 256
@@ -203,6 +215,25 @@ start:
         mul edx
         mov [fb_size], eax
 
+        ; Validate visible row width before any mapping or write.
+        movzx eax, word [sel_w]
+        movzx edx, byte [sel_bpp]
+        shr edx, 3
+        imul eax, edx
+        movzx edx, word [sel_pitch]
+        cmp eax, edx
+        ja .no_mode
+        cmp dword [sel_phys], 0x100000
+        jb .no_mode
+        test dword [sel_phys], 0xFFF
+        jnz .no_mode
+        mov eax, [fb_size]
+        add eax, 4095
+        jc .no_mode
+        and eax, 0xFFFFF000
+        add eax, [sel_phys]
+        jc .no_mode
+
         ; If /2D, run VBE.JLM (0xFD04) Trident BladeXP 2D hardware accel test
         cmp byte [accel_2d_mode], 0
         jne do_vbe_jlm_2d
@@ -222,6 +253,8 @@ start:
         shr bx, 4
         mov ah, 0x4A
         int 0x21
+
+        jc .no_dpmi
 
         ; 3. Detect DPMI host (INT 2Fh AX=1687h)
         mov ax, 0x1687
@@ -332,6 +365,9 @@ start:
         cmp word [rm_eax], 0x004F
         jne .pm_mode_fail
 
+        cmp byte [bench_mode], 0
+        jne .bench_run
+
         ; 7. Draw 8 vertical color bars + 4-pixel white border directly to LFB!
         push es
         mov es, [lfb_sel]
@@ -418,6 +454,120 @@ start:
         mov bx, 0x0016
         call dpmi_rm_int
 
+.bench_run:
+        ; Benchmark 32 full visible-surface fills. Padding is never written.
+        ; Use BIOS ticks (18.2 Hz); readback is timed separately.
+        call bench_ticks
+        mov [bench_start], eax
+        mov word [bench_remaining], 32
+        push es
+        mov es, [lfb_sel]
+.bench_fill_pass:
+        movzx eax, word [bench_remaining]
+        imul eax, eax, 0x01010101
+        mov [bench_pattern], eax
+        xor edi, edi
+        movzx ebx, word [sel_h]
+.bench_fill_row:
+        push edi
+        movzx ecx, word [sel_w]
+        cmp byte [sel_bpp], 32
+        jne .bench_fill16
+        a32 rep stosd
+        jmp .bench_fill_next
+.bench_fill16:
+        a32 rep stosw
+.bench_fill_next:
+        pop edi
+        movzx edx, word [sel_pitch]
+        add edi, edx
+        dec ebx
+        jnz .bench_fill_row
+        dec word [bench_remaining]
+        jnz .bench_fill_pass
+        pop es
+        call bench_ticks
+        sub eax, [bench_start]
+        jnc .bench_write_ok
+        add eax, 0x1800B0
+.bench_write_ok:
+        mov [bench_write_ticks], eax
+
+        ; Verify a position-dependent pattern across the entire visible area.
+        ; This detects row aliasing and swapped coordinates, unlike a flat fill.
+        push es
+        mov es, [lfb_sel]
+        xor esi, esi
+        xor edi, edi
+.bench_pattern_row:
+        xor ebx, ebx
+        push edi
+.bench_pattern_pixel:
+        mov eax, esi
+        imul eax, eax, 257
+        xor eax, ebx
+        xor eax, 0x005A1234
+        cmp byte [sel_bpp], 32
+        jne .bench_pattern16
+        a32 stosd
+        jmp .bench_pattern_next
+.bench_pattern16:
+        a32 stosw
+.bench_pattern_next:
+        inc ebx
+        cmp bx, [sel_w]
+        jb .bench_pattern_pixel
+        pop edi
+        movzx edx, word [sel_pitch]
+        add edi, edx
+        inc esi
+        cmp si, [sel_h]
+        jb .bench_pattern_row
+        pop es
+        call bench_ticks
+        mov [bench_start], eax
+        push es
+        mov es, [lfb_sel]
+        xor esi, esi
+        xor edi, edi
+.bench_verify_row:
+        xor ebx, ebx
+        push edi
+.bench_verify_pixel:
+        mov eax, esi
+        imul eax, eax, 257
+        xor eax, ebx
+        xor eax, 0x005A1234
+        cmp byte [sel_bpp], 32
+        jne .bench_verify16
+        cmp eax, [es:edi]
+        lea edi, [edi+4]
+        jmp .bench_compare
+.bench_verify16:
+        cmp ax, [es:edi]
+        lea edi, [edi+2]
+.bench_compare:
+        je .bench_verify_next
+        inc dword [bench_mismatches]
+.bench_verify_next:
+        inc ebx
+        cmp bx, [sel_w]
+        jb .bench_verify_pixel
+        pop edi
+        movzx edx, word [sel_pitch]
+        add edi, edx
+        inc esi
+        cmp si, [sel_h]
+        jb .bench_verify_row
+        pop es
+        call bench_ticks
+        sub eax, [bench_start]
+        jnc .bench_read_ok
+        add eax, 0x1800B0
+.bench_read_ok:
+        mov [bench_read_ticks], eax
+        jmp .restore_text
+
 .restore_text:
         ; 9. Always restore 80x25 text mode (INT 10h AX=0003h)
         call clear_rmregs
@@ -435,6 +585,8 @@ start:
         mov ax, 0x0801
         int 0x31
 
+        cmp byte [bench_mode], 0
+        jne bench_report
         ; 11. Format and print PASS report via DPMI RM INT 21h AH=09h
         mov di, out_buf
         mov si, msg_pass_a
@@ -549,6 +701,55 @@ start:
         mov si, msg_mode_fail
         call print_str_rm
         mov ax, 0x4C06
+        int 0x21
+
+%ifdef VBE_BENCH
+; Dedicated benchmark must not inherit mode-changing diagnostic options.
+%endif
+; DPMI simulated BIOS time-of-day read. No direct BDA selector assumption.
+bench_ticks:
+        call clear_rmregs
+        mov bx, 0x001A
+        call dpmi_rm_int
+        movzx eax, word [rm_ecx]
+        shl eax, 16
+        mov ax, [rm_edx]
+        ret
+
+bench_report:
+        mov di, out_buf
+        mov si, msg_bench
+        call append_str
+        movzx eax, word [sel_w]
+        movzx edx, word [sel_h]
+        imul eax, edx
+        movzx edx, byte [sel_bpp]
+        shr edx, 3
+        imul eax, edx
+        shl eax, 5
+        call append_hex32
+        mov si, msg_bench_write
+        call append_str
+        mov eax, [bench_write_ticks]
+        call append_hex32
+        mov si, msg_bench_read
+        call append_str
+        mov eax, [bench_read_ticks]
+        call append_hex32
+        mov si, msg_bench_mismatch
+        call append_str
+        mov eax, [bench_mismatches]
+        call append_hex32
+        mov si, msg_crlf
+        call append_str
+        mov byte [di], '$'
+        mov dx, out_buf
+        call print_str_pm
+        mov ax, 0x4C00
+        cmp dword [bench_mismatches], 0
+        je .exit
+        inc ax
+.exit:
         int 0x21
 
 ; --- Real-mode helper: find LFB mode matching want_w x want_h x want_bpp ---
@@ -1105,6 +1306,17 @@ quiet_mode:     db 0
 bank_mode:      db 0
 map_only:       db 0
 accel_2d_mode:  db 0
+bench_mode:     db 0
+bench_remaining: dw 0
+bench_pattern:  dd 0
+bench_start:    dd 0
+bench_write_ticks: dd 0
+bench_read_ticks: dd 0
+bench_mismatches: dd 0
+msg_bench: db 'VBEBENCH write_bytes(hex)=$'
+msg_bench_write: db ' write_ticks=$'
+msg_bench_read: db ' verify_ticks=$'
+msg_bench_mismatch: db ' mismatches=$'
 stress_count:   dw 0
 stress_passed:  dw 0
 stress_start:   dd 0
