@@ -18,6 +18,10 @@ CBSTART: trace_hex=01000000030000000500000000A882000002020000009004
 
 Six LE dwords: ABI 1, phase 3 (bridge staging/readback), status 5, bridge 0Ch=0082A800, 18h=00020200, 04h=04900000 (command low word 0000). Candidate writes requested 0082A808 and B0020200. This proves the exact candidate readback requirements failed; it does **not** yet prove universal writable masks or that correcting validation will restore Atheros MMIO. Primary latency A8 stuck, cache-line 08 and secondary latency B0 did not. Trace is before rollback, not a final configuration capture.
 
+## C4.7c candidate — source implementation
+
+The bridge staging verifier now accepts either the exact requested timing pair or the exact observed 0082A800 / 00020200 pair only on the fixed rev32 slot-zero boot profile (original 0Ch=00824000, 18h=00030300, command 0007, exact resource addresses/IRQ). Writes and rollback are unchanged; other pairs, wrong revision, wrong profile or failed routing/primary latency remain rejected. Added masked-hardware mock tests. Source CI and physical validation pending; controller must accept the same exact pair at active validation, without changing strict cleanup. Recovery still requires owner reboot confirmation.
+
 ## Immediate continuation
 
 1. Check the latest controller and driver CI, and current interlock/recovery state first; another agent or scheduled run may have advanced this checkpoint. Do not repeat completed artifacts.

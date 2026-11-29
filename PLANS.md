@@ -124,3 +124,5 @@ Status: ACTIVE (2026-11-27). Owner-approved direction: develop drivers here firs
 
 ### Current qualification checkpoint — 2026-11-29
 - See [living handoff](handoff.md) for current execution order and exact evidence. C4.5 root MMIO control passed; C4.7a build #91 green, physical run 46315399143 stopped at bridge staging/readback (0Ch=0082A800, 18h=00020200). Interlock retained; awaiting owner-confirmed reboot and verified recovery. Next: revision-specific timing correction with mock readback tests, then pinned qualification. DMA gate remains closed.
+
+- C4.7c: exact observed timing pair accepted only on fixed rev32 slot-zero boot profile; masked-register regression tests added. Candidate CI pending; no physical activation until C4.7a recovery.

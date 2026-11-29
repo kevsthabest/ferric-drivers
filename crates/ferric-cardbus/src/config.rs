@@ -70,9 +70,23 @@ impl Snapshot {
         if bridge==u32::MAX{return Err(Error::Readback);}
         io.write(0x3c,bridge&!(u32::from(crate::CB_BRIDGE_POSTEN)<<16));
         if io.read(0x3c)&(u32::from(crate::CB_BRIDGE_POSTEN)<<16)!=0{return Err(Error::Readback);}
+        // C4.7a physical run 46315399143: the exact rev32 slot-zero
+        // firmware profile latched primary latency A8, but not cache-line
+        // 08 or secondary latency B0. Accept only the observed pair, not
+        // arbitrary masks, and only for the original captured boot state.
+        let timing=io.read(0x0c);
+        let buses=io.read(0x18);
+        let bus_numbers=u32::from(r.sec_bus)*0x10100;
+        let requested=(timing==((self.values[15]&0xffff0000)|0xa808))
+            && buses==(0xb0000000|bus_numbers);
+        let observed=rev==0x32 && r.sec_bus==2
+            && r.bar0_phys==0xf7e00000 && r.mem0_base==0xf7d00000
+            && r.mem0_limit==0xf7dff000 && r.irq_line==11
+            && self.values[15]==0x00824000 && self.values[2]==0x00030300
+            && self.values[0]&0xffff==7
+            && timing==0x0082a800 && buses==0x00020200;
         if io.read(0x10) & !0xfff != r.bar0_phys ||
-            io.read(0x0c) & 0xffff != 0xa808 ||
-            io.read(0x18) != (0xb0000000 | u32::from(r.sec_bus) * 0x10100) ||
+            !(requested || observed) ||
             io.read(0x1c) & !0xfff != r.mem0_base ||
             io.read(0x20) & !0xfff != r.mem0_limit {
             return Err(Error::Readback);
@@ -99,16 +113,17 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    struct Mock { regs: [u32;64], ignore: Option<u8>, bad_status_write: bool }
+    struct Mock { regs: [u32;64], ignore: Option<u8>, bad_status_write: bool, masked_timing: bool }
     impl ConfigIo for Mock {
         fn read(&mut self, o:u8)->u32 { self.regs[o as usize/4] }
         fn write(&mut self,o:u8,v:u32) {
+            let v=if self.masked_timing {match o {0x0c=>v&!0xff,0x18=>v&0x00ffffff,_=>v}}else{v};
             if o==4 && v>>16!=0 { self.bad_status_write=true; }
             if self.ignore!=Some(o) { self.regs[o as usize/4]=v; }
         }
     }
     fn fixture()->Mock {
-        let mut m=Mock{regs:[0;64],ignore:None,bad_status_write:false};
+        let mut m=Mock{regs:[0;64],ignore:None,bad_status_write:false,masked_timing:false};
         m.regs[0]=0x06171179; m.regs[1]=0xabcd0000; m
     }
     #[test]
@@ -157,6 +172,40 @@ mod tests {
             assert_eq!(s.stage(&mut m,crate::slot_resources(0).unwrap(),0x32),Err(Error::Readback));
             assert_eq!(m.read(4)&7,0);
             m.ignore=None; s.restore(&mut m).unwrap();
+        }
+    }
+    fn masked_fixture()->Mock {
+        let mut m=fixture();
+        m.regs[1]=0x04900007; m.regs[2]=0x06070032;
+        m.regs[3]=0x00824000; m.regs[6]=0x00030300; m.regs[15]=0x1ff;
+        m.masked_timing=true;
+        m
+    }
+    #[test]
+    fn observed_rev32_timing_pair_stages_and_restores() {
+        let mut m=masked_fixture(); let before=m.regs;
+        let s=Snapshot::capture_dynabook(&mut m,0).unwrap();
+        s.stage(&mut m,crate::slot_resources(0).unwrap(),0x32).unwrap();
+        assert_eq!(m.read(0x0c),0x0082a800);
+        assert_eq!(m.read(0x18),0x00020200);
+        assert_eq!(m.read(4)&7,0);
+        s.restore(&mut m).unwrap();
+        // Mock models PCI command writes without emulating read-only status.
+        assert_eq!(m.read(4)&0xffff,before[1]&0xffff);
+        assert_eq!(m.read(0x0c),before[3]);
+        assert_eq!(m.read(0x18),before[6]);
+    }
+    #[test]
+    fn observed_timing_is_not_generalized() {
+        for case in 0..4 {
+            let mut m=masked_fixture();
+            if case==1 {m.regs[3]=0x00822000;}
+            let s=Snapshot::capture_dynabook(&mut m,0).unwrap();
+            let rev=if case==0{0x31}else{0x32};
+            if case==2 {m.ignore=Some(0x0c);}
+            if case==3 {m.ignore=Some(0x18);}
+            assert_eq!(s.stage(&mut m,crate::slot_resources(0).unwrap(),rev),Err(Error::Readback));
+            assert_eq!(m.read(4)&7,0);
         }
     }
     #[test]
