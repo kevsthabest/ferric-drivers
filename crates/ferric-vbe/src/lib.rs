@@ -17,7 +17,7 @@ pub mod trident_2d;
 use abi::vbe_abi::{
     FERRIC_VBE_ABI_VERSION, VBE_ACCEL_SW, VBE_ACCEL_TRIDENT_8820, VBE_CAP_BIT_BLT,
     VBE_CAP_FILL_RECT, VBE_CAP_HW_TRIDENT_2D, VBE_CAP_LFB_MAPPED, VBE_CAP_PM32_API,
-    VBE_CAP_SW_2D, VBE_ERR_BUSY, VBE_ERR_HW_TIMEOUT, VBE_ERR_INVALID_MODE, VBE_ERR_INVALID_PTR,
+    VBE_CAP_SW_2D, VBE_CAP_RGB555_SW, VBE_ERR_BUSY, VBE_ERR_HW_TIMEOUT, VBE_ERR_INVALID_MODE, VBE_ERR_INVALID_PTR,
     VBE_ERR_MAP_FAILED, VBE_ERR_NOT_CONFIGURED, VBE_ERR_UNSUPPORTED, VBE_OK, VbeBlitReq,
     VbeCaps, VbeFillReq, VbeModeDesc,
 };
@@ -223,7 +223,7 @@ pub extern "C" fn vbe_jlm_init() -> u32 {
 fn build_caps(st: &VbeState) -> VbeCaps {
     let mut caps = VbeCaps::empty();
     caps.abi_version = FERRIC_VBE_ABI_VERSION;
-    let mut flags = VBE_CAP_SW_2D | VBE_CAP_FILL_RECT | VBE_CAP_BIT_BLT | VBE_CAP_PM32_API;
+    let mut flags = VBE_CAP_SW_2D | VBE_CAP_FILL_RECT | VBE_CAP_BIT_BLT | VBE_CAP_PM32_API | VBE_CAP_RGB555_SW;
     if st.lfb_mapped && st.mode.width != 0 {
         flags |= VBE_CAP_LFB_MAPPED;
     }
@@ -307,7 +307,9 @@ pub unsafe extern "C" fn vbe_jlm_set_lfb(desc_lin: u32, is_pm32: u32) -> u32 {
     }
 
     st.mode = desc;
-    if st.mmio_lin != 0 {
+    // RGB555 has the same storage width as RGB565 but its hardware
+    // engine format is not yet qualified. Keep both representations software-only.
+    if st.mmio_lin != 0 && desc.bpp != 15 && !(desc.bpp == 16 && desc.red_shift == 10) {
         let mut bus = LiveMmioBus::new(st.mmio_lin);
         let mut pio = LiveVgaPio;
         if let Err(code) = st.trident.configure_mode(&mut bus, &mut pio, &st.mode) {
