@@ -127,3 +127,7 @@ The owner's separate working integrated reference has bridge command 0007, child
 
 ### C4.3 independent SREV page mapping
 Hardware result 914f0d7 confirmed trace v2, PCI timing A808, D0, and four all-ones MMIO reads. No card/bridge PCI changes during ATHDIAG; host bridge 00:00.00 dwords 68h and F0h changed, significance unknown. New FD0A AX=10h returns separate 16-byte mapping record (version 1, status, original SREV, independently mapped SREV), printed as map_hex. Status 0 not attempted, 1 mapping failed, 2 read and unmapped, 3 cleanup retained. Only if normal SREV invalid, map BAR+4000h as one page and read offset 20h, then unmap; preserve the original trace ABI and refuse to proceed on retained cleanup. No raw linear addresses or additional MMIO writes, no DMA enable. A second invalid read cannot distinguish hardware forwarding from a common mapping-service fault; a valid second read strongly implicates the multi-page mapping path. No physical qualification yet.
+
+### C4.3 physical result — both SREV mappings unreadable; restoration gate retained
+
+See [hardware qualification handoff](hardware-results/c43-mmio/HANDOFF.md). Source c88d94d, CI #81, physical run 46304760317. Map v1 status 2, both SREV FFFFFFFF, probe=8 stage=2 stop=0, CBSTART/CBSTOP=0; all modules unloaded and CardBus baseline identical. Residual ALi chipset PCI changes at 00:00.00 offsets 68/D4 and 00:07.00 offset 80 failed the strict final comparison, so physical interlock remains. No claim of full restoration or chipset initialization. Investigate read-only; no retry or DMA.
