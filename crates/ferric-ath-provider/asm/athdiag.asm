@@ -103,6 +103,21 @@ start:
  mov di,trace
  mov cx,44
  call dump_bytes
+ push cs
+ pop es
+ mov di,map_trace
+ mov ax,0x10
+ call far [athentry]
+ jc .map_done
+ test ax,ax
+ jnz .map_done
+ mov dx,msg_map
+ mov ah,9
+ int 0x21
+ mov di,map_trace
+ mov cx,16
+ call dump_bytes
+.map_done:
  mov ax,0x0d
  call far [athentry]
  mov si,msg_stop
@@ -190,6 +205,13 @@ msg_probe: db 'ATHDIAG: probe=$'
 msg_stage: db 'ATHDIAG: stage=$'
 msg_stub: db 'ATHDIAG: stub_bytes=$'
 trace: times 44 db 0
+map_trace: times 16 db 0
+msg_map: db 'ATHDIAG: map_hex=
+msg_info: db 'ATHDIAG: info_hex=$'
+msg_trace: db 'ATHDIAG: trace_hex=$'
+msg_stop: db 'ATHDIAG: stop=$'
+crlf: db 13,10,'$'
+
 msg_info: db 'ATHDIAG: info_hex=$'
 msg_trace: db 'ATHDIAG: trace_hex=$'
 msg_stop: db 'ATHDIAG: stop=$'

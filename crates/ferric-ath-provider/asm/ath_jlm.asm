@@ -1,7 +1,7 @@
 ; Experimental standalone AR2413 consumer FD0A. No activation on load.
 cpu 386
 bits 32
-extern ath_version,ath_probe,ath_shutdown,ath_query,ath_trace
+extern ath_version,ath_probe,ath_shutdown,ath_query,ath_trace,ath_map_trace
 extern ath_packet_api,ath_packet_ready,ath_packet_busy,ath_upcall_next,ath_upcall_after
 extern ath_stub_validate,ath_dos_scan,ath_dos_connect
 %define PKT_BRIDGE_VECTOR 0xF1
@@ -194,6 +194,8 @@ dispatch:
  je .query
  cmp eax,0x0f
  je .trace
+ cmp eax,0x10
+ je .map_trace
  cmp eax,0x20
  je .stub_info
  cmp eax,0x21
@@ -248,6 +250,22 @@ dispatch:
  ja .bad
  push eax
  call ath_trace
+ add esp,4
+ mov [ebp+28],eax
+ jmp .done
+.map_trace:
+ movzx eax,word [ebp+60]
+ shl eax,4
+ movzx edx,word [ebp]
+ cmp edx,0xfff0
+ ja .bad
+ add eax,edx
+ cmp eax,0x500
+ jb .bad
+ cmp eax,0x9fff0
+ ja .bad
+ push eax
+ call ath_map_trace
  add esp,4
  mov [ebp+28],eax
  jmp .done

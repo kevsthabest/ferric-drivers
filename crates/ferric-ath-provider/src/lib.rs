@@ -39,10 +39,10 @@ unsafe fn ath_cb_master(_:u32,_:u32)->u32{5}
 unsafe fn ath_map(_:u32,_:u32)->u32{0}
 #[cfg(test)]
 unsafe fn ath_unmap(_:u32)->u32{0}
-struct Resident{slot:Option<u32>,linear:u32,dma:Lease,info:WifiProbeInfo,trace:trace::Trace,scan:WifiScanResult,link:Option<session::Link>,nonce:nonce::Guard}
+struct Resident{slot:Option<u32>,linear:u32,diag_linear:u32,map_trace:trace::MapTrace,dma:Lease,info:WifiProbeInfo,trace:trace::Trace,scan:WifiScanResult,link:Option<session::Link>,nonce:nonce::Guard}
 struct Cell(UnsafeCell<Resident>);
 unsafe impl Sync for Cell{}
-static STATE:Cell=Cell(UnsafeCell::new(Resident{slot:None,linear:0,dma:Lease::new(),info:WifiProbeInfo::ZERO,trace:trace::Trace::ZERO,scan:WifiScanResult::ZERO,link:None,nonce:nonce::Guard::new()}));
+static STATE:Cell=Cell(UnsafeCell::new(Resident{slot:None,linear:0,diag_linear:0,map_trace:trace::MapTrace::ZERO,dma:Lease::new(),info:WifiProbeInfo::ZERO,trace:trace::Trace::ZERO,scan:WifiScanResult::ZERO,link:None,nonce:nonce::Guard::new()}));
 fn state()->&'static mut Resident{unsafe{&mut *STATE.0.get()}}
 fn eligible(info:&CardBusSlotInfo)->bool{
     info.present!=0&&info.stage==5&&info.card_present!=0&&info.is_cardbus!=0&&info.powered_3v3!=0&&
@@ -56,7 +56,7 @@ pub extern "C" fn ath_version()->u32{0x10000}
 pub extern "C" fn ath_probe(slot:u32)->u32{
     if slot>=2{return 1;}
     let s=state();if s.slot.is_some(){return 2;}
-    s.info=WifiProbeInfo::ZERO;s.trace=trace::Trace::ZERO;
+    s.info=WifiProbeInfo::ZERO;s.trace=trace::Trace::ZERO;s.map_trace=trace::MapTrace::ZERO;
     let mut info=CardBusSlotInfo::ZERO;
     if unsafe{ath_cb_query(slot,&mut info)}!=1||!eligible(&info){return 5;}
     if unsafe{ath_cb_acquire(slot)}!=0{return 5;}
@@ -77,6 +77,25 @@ pub extern "C" fn ath_probe(slot:u32)->u32{
     mmio.trace.sleep_initial=mmio.inner.read(0x4004);
     mmio.trace.pcicfg_initial=mmio.inner.read(0x4010);
     mmio.trace.reset_initial=mmio.inner.read(0x4000);
+    // Compare the exact SREV page through an independent one-page mapping.
+    // Only on invalid SREV; no hardware writes, no alias mapping during reset.
+    if rev==0||rev==u32::MAX {
+        s.map_trace.full_srev=rev;
+        s.map_trace.status=1;
+        if let Some(physical)=info.card_bar0.checked_add(0x4000){
+            s.diag_linear=unsafe{ath_map(physical,1)};
+            if s.diag_linear!=0{
+                s.map_trace.status=2;
+                s.map_trace.single_srev=registers::Mmio(s.diag_linear).read(0x20);
+                if unsafe{ath_unmap(s.diag_linear)}==0{
+                    s.map_trace.status=3;
+                    s.info=p;
+                    return 7;
+                }
+                s.diag_linear=0;
+            }
+        }
+    }
     probe_mapped(&mut mmio,&mut p,rev);
     // PCI reset can alter configuration; recheck mastering even on failure.
     s.info=p;
@@ -170,6 +189,12 @@ pub unsafe extern "C" fn ath_trace(dst:*mut trace::Trace)->u32{
     if dst.is_null(){return 1;}
     unsafe{core::ptr::write_unaligned(dst,state().trace)};0
 }
+/// Separate 16-byte mapping comparison record; no linear addresses exposed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ath_map_trace(dst:*mut trace::MapTrace)->u32{
+    if dst.is_null(){return 1;}
+    unsafe{core::ptr::write_unaligned(dst,state().map_trace)};0
+}
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_shutdown()->u32{
     let s=state();
@@ -184,6 +209,10 @@ pub extern "C" fn ath_shutdown()->u32{
         if s.dma.shutdown(&mut io).is_err(){return 7;}
     }
     if unsafe{ath_cb_master(slot,0)}!=0{return 7;}
+    if s.diag_linear!=0{
+        if unsafe{ath_unmap(s.diag_linear)}==0{return 7;}
+        s.diag_linear=0;
+    }
     if s.linear!=0{
         // No keys were installed on a probe-only path; never write into an
         // invalid BAR during partial initialization cleanup.

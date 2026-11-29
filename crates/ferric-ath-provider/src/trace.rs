@@ -17,3 +17,15 @@ impl<T:RegisterIo> RegisterIo for Observed<'_,T>{
  fn write(&mut self,o:usize,v:u32){self.trace.last_write_offset=o as u32;self.trace.last_write_value=v;self.trace.writes=self.trace.writes.saturating_add(1);self.inner.write(o,v)}
  fn delay_ms(&mut self,ms:u32)->bool{let ok=self.inner.delay_ms(ms);if !ok{self.trace.timer_failed=ms;}ok}
 }
+
+/// Independent mapping result: 0 not attempted, 1 map failed, 2 read and freed,
+/// 3 read but cleanup retained. All values are physical-device observations.
+#[repr(C)]
+#[derive(Clone,Copy)]
+pub struct MapTrace {
+    pub version:u32,pub status:u32,pub full_srev:u32,pub single_srev:u32,
+}
+impl MapTrace {
+    pub const ZERO:Self=Self{version:1,status:0,full_srev:u32::MAX,single_srev:u32::MAX};
+}
+const _:()=assert!(core::mem::size_of::<MapTrace>()==16);
