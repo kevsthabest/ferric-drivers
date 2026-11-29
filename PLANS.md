@@ -14,7 +14,7 @@ Status: ACTIVE (2026-11-27). Owner-approved direction: develop drivers here firs
 | I.0 | Roadmap, safety fixes, independent build/test entry point | Implemented; qualification ongoing |
 | I.1 | Shared no_std PCI/MMIO/IRQ/DMA/time and device ownership interfaces | Active |
 | I.2 | Independent Intel 8255x module and packet facade | QEMU qualified; physical qualification pending |
-| I.3 | CardBus provider and Atheros module | Design / initial extraction |
+| I.3 | CardBus provider and Atheros module | Physical qualification active; C4.7a readback failure, recovery required |
 | I.4 | PS/2 and USB mouse service with INT 33h ownership | Planned |
 | I.5 | OHCI and EHCI providers, common USB enumeration/storage/HID | Planned |
 | I.6 | Native ALi audio and optional SB/OPL/MIDI services | Planned |
@@ -121,3 +121,6 @@ Status: ACTIVE (2026-11-27). Owner-approved direction: develop drivers here firs
 - DMA adapter, passive scanner, WPA2 LinkIo orchestration and packet conversion: implemented, combined CI pending.
 - CardBus explicit authorization and DMA gates: closed; verify real firmware apertures and PCI drain before any activation.
 - Remaining: resident LinkIo transport, entropy/rekey, DOS packet hooks and retained DOS allocation, physical qualification. No parent OS changes.
+
+### Current qualification checkpoint — 2026-11-29
+- See [living handoff](handoff.md) for current execution order and exact evidence. C4.5 root MMIO control passed; C4.7a build #91 green, physical run 46315399143 stopped at bridge staging/readback (0Ch=0082A800, 18h=00020200). Interlock retained; awaiting owner-confirmed reboot and verified recovery. Next: revision-specific timing correction with mock readback tests, then pinned qualification. DMA gate remains closed.

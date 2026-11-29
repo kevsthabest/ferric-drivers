@@ -1,3 +1,55 @@
+# Ferric Drivers — living handoff
+
+Updated 2026-11-29. **Read this section first; the historical Gate C handoff below is not the current execution order.**
+
+## Current checkpoint: C4.7a — physical bridge timing readback failure
+
+- Driver branch: `stage-i/modularization-foundation`, latest qualified build source `6fdd5dba1dcdf8ee2003e9c392f2131fcd14903b` (build #91, run 46314772155, green host/target/purity/QEMU). The diagnostics source was introduced at `1461b4b110dc915d02c52367d0010750b1432974`; build #90 failed to retain its linker export, fixed by #91.
+- Green archive ID 15331612040, 250395 bytes, SHA-256 `2341359a9bfc0be94227a26f6d736abade32c17a50147301425a04ee214c804a`. Exact per-binary hashes are in the private controller order and RESULT.JSON.
+- Private controller: `kevsthabest/dynabook-agentd`, C4.7a workflow source `91927a7b954b5e5394e1d1b13c54b9772dcf153d`. Physical run 46315399143 attempt 1 failed at CBSTART after passing baseline and verifying all eight binary hashes. Evidence artifact 15332001561; raw cbstart.LOG and RESULT.JSON directly inspected.
+- **Current safety state: interlock retained; cleanup_verified=false. Owner reboot into wired profile 5 requested, NOT yet confirmed at this checkpoint. Do not launch another activation until owner confirms and a fixed recovery check verifies the baseline and archives the exact interlock.** Atheros was not loaded/probed in C4.7a; no DMA.
+
+Raw physical result:
+
+```text
+CBSTART: status=5
+CBSTART: trace_hex=01000000030000000500000000A882000002020000009004
+```
+
+Six LE dwords: ABI 1, phase 3 (bridge staging/readback), status 5, bridge 0Ch=0082A800, 18h=00020200, 04h=04900000 (command low word 0000). Candidate writes requested 0082A808 and B0020200. This proves the exact candidate readback requirements failed; it does **not** yet prove universal writable masks or that correcting validation will restore Atheros MMIO. Primary latency A8 stuck, cache-line 08 and secondary latency B0 did not. Trace is before rollback, not a final configuration capture.
+
+## Immediate continuation
+
+1. Check the latest controller and driver CI, and current interlock/recovery state first; another agent or scheduled run may have advanced this checkpoint. Do not repeat completed artifacts.
+2. After owner-confirmed reboot, adapt fixed C4.7 recovery for the precise C4.7a failed run/artifact, pinned read-only probes and recovered baseline. Retain strict active cleanup; do not assume reboot succeeded.
+3. Inspect ToPIC95 revision 32 register semantics and integrated reference (`ferric-dos` historical `30094b0`, cardbus.rs). Distinguish attempted writes from measured physical readbacks. Use observed values to design a narrowly revision-scoped correction, test hardware-masked register behavior, preserve rollback and memory-only gate. No speculative DMA or slot-one activation.
+4. Green source build, pinned ZIP and per-binary hashes, fixed reviewed controller order, offline tests, physical test with exact active/readback and restoration checks. Capture diagnostic if unsuccessful, stop on uncertainty. If SREV becomes valid, qualify MAC/EEPROM before separate DMA work.
+5. Document results and refresh this handoff, PLANS.md, relevant qualification docs and private controller handoff. Never commit credentials, raw private firmware or unreviewed captures to public source. Do not modify the parent OS's working default.
+
+## Prior evidence and design constraints
+
+| Gate | Outcome |
+|---|---|
+| C4 | Slot zero CardBus start/stop passed, child 168C:001A memory-only. SREV unreadable. |
+| C4.3 (46304760317) | Both full and independent 4 KiB SREV reads FFFFFFFF. Cleanup initially blocked on chipset PCI delta. |
+| C4.4 (46306557182), recovery (46306891406) | Characterized bounded ALi dynamic bits; recovery baseline verified. |
+| C4.5 (46310752834) | Root OHCI register revision 00000010 via same Atheros mapping mechanism; no CBSTART. Clean restoration. |
+| C4.7 build #89 | Timing candidate CI passed; physical run 46312362000 attempt 2 stopped at CBSTART status 5. |
+| C4.7 recovery (46313758236) | Baseline verified, old interlock archived. Recovery-only ALi audio error-latch clear C2900007 → 02900007 on eight reported functions; use recovered baseline for new active tests, no broad exemption. |
+| C4.7a (46315399143) | Phase 3 confirmed, above. New interlock retained. |
+
+Machine: Toshiba Dynabook SS2000M, BIOS 1.20, ToPIC95 1179:0617 rev32, known AR2413 168C:001A in slot 0, wired profile 5 with Jemm/JLOAD, no integrated Ferric residents. Socket BAR F7E00000, child window F7D00000–F7DFFFFF, secondary bus 02, IRQ 11. Bridge/child command low word 0002 when active. Slot-one legacy register 44h temporarily changes 000003E1→00000001 during activation; original required at cleanup. Only the empirical C4.4 dynamic masks may differ in active restoration. DMA/bus mastering, packet driver install, scanning and slot-one activation remain blocked during this stage.
+
+## Agent workflow and continuity
+
+Read AGENTS.md in both repositories and this current section before acting. Use GitHub Actions for source CI and the private coordinator's fixed hardware orders on trusted LAZYDOG, shared concurrency group and persistent interlock outside checkout. Inspect actual logs and artifacts, not merely green/red status; distinguish mocked/offline logs from physical output. Prefer autonomous continuation, poll CI within the session when practical; the existing hourly qualification automation can resume long-running jobs. Ask the owner only for genuine intervention such as reboot, access or safety decisions. No background-completion claims without automation. Never repeat an uncertain hardware transaction or force unload.
+
+At each material checkpoint, update this current section with date, branch/commit, exact run/artifact, actual outcomes, safety state, next action and owner blocker. Archive older details below or in qualification docs rather than losing provenance. For a new chat: open this file on the development branch, check private coordinator latest run and AGENTS.md, resume the current checkpoint.
+
+---
+
+## Historical Gate C handoff (retained for provenance)
+
 # Gate C handoff — 2026-11-29
 
 **Gate C slot-zero activation and rollback passed on the Toshiba DynaBook SS 2000M.** The operator observed status 0 from both `CBSTART` and `CBSTOP`. ATH5K initialization, scanning and DMA remain unqualified. The DMA enable gate remains closed.
