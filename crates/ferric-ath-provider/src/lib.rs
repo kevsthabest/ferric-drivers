@@ -71,11 +71,12 @@ pub extern "C" fn ath_probe(slot:u32)->u32{
     p.bar0_phys=info.card_bar0;p.bar0_lin=s.linear;
     let mut mmio=trace::Observed{inner:registers::Mmio(s.linear),trace:&mut s.trace};
     let rev=read_revision(&mut mmio);
-    if rev!=0&&rev!=u32::MAX {
-        mmio.trace.sleep_initial=mmio.inner.read(0x4004);
-        mmio.trace.pcicfg_initial=mmio.inner.read(0x4010);
-        mmio.trace.reset_initial=mmio.inner.read(0x4000);
-    }
+    // Sample the three read-only observations even when SREV is invalid.
+    // These registers are already inside the claimed 64 KiB BAR. Preserve
+    // the last traced operation and counts for the actual probe sequence.
+    mmio.trace.sleep_initial=mmio.inner.read(0x4004);
+    mmio.trace.pcicfg_initial=mmio.inner.read(0x4010);
+    mmio.trace.reset_initial=mmio.inner.read(0x4000);
     probe_mapped(&mut mmio,&mut p,rev);
     // PCI reset can alter configuration; recheck mastering even on failure.
     s.info=p;
