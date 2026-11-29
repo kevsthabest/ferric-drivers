@@ -56,7 +56,10 @@ impl Hardware {
         let bridge=unsafe{read32(0,TOPIC95_PCI_DEV,self.slot,4)};
         let id=unsafe{read32(self.resources.sec_bus,0,0,0)};
         let child=unsafe{read32(self.resources.sec_bus,0,0,4)};
-        bridge&7==2 && id==0x001a168c && child&7==2
+        let sibling=unsafe{read32(self.resources.sec_bus,0,1,0)};
+        let sibling_cmd=unsafe{read32(self.resources.sec_bus,0,1,4)};
+        let sibling_ok=sibling==u32::MAX || (sibling==0xff96168c && sibling_cmd!=u32::MAX && sibling_cmd&7==0);
+        bridge&7==2 && id==0x001a168c && child&7==2 && sibling_ok
     }
     pub fn child(&self)->Option<Child>{self.child.child()}
     pub fn socket_state(&self)->u32{self.r32(8)}

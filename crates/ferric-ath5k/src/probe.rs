@@ -70,28 +70,41 @@ const _: () = {
 /// late PCI reset recovery, if needed, must happen outside this routine.
 pub fn probe_mapped(io:&mut impl RegisterIo,info:&mut WifiProbeInfo,srev:u32){
     info.srev=srev;
+    info.reserved=1;
     if srev==0||srev==u32::MAX{return;}
-    if !wake_chip(io)||!nic_reset(io,AR5K_RESET_CTL_PCU|AR5K_RESET_CTL_BASEBAND|AR5K_RESET_CTL_PCI)
-       ||!wake_chip(io)||!nic_reset(io,0){return;}
+    info.reserved=2;if !wake_chip(io){return;}
+    info.reserved=3;if !nic_reset(io,AR5K_RESET_CTL_PCU|AR5K_RESET_CTL_BASEBAND|AR5K_RESET_CTL_PCI){return;}
+    info.reserved=4;if !wake_chip(io){return;}
+    info.reserved=5;if !nic_reset(io,0){return;}
+    info.reserved=6;
     if srev&0xff>=AR5K_SREV_AR5213A{
         let v=io.read(AR5K_PCICFG);
         if v==u32::MAX{return;}
         io.write(AR5K_PCICFG,v|AR5K_PCICFG_RETRY_FIX);
     }
+    info.reserved=7;
     info.phy_id=io.read(AR5K_PHY_CHIP_ID);
     if info.phy_id==u32::MAX{return;}
     info.stage=3;
+    info.reserved=8;
     let Some(magic)=eeprom_read(io,AR5K_EEPROM_MAGIC)else{return;};
+    info.reserved=9;
     let Some(ver)=eeprom_read(io,AR5K_EEPROM_VERSION)else{return;};
+    info.reserved=10;
     let Some(hdr)=eeprom_read(io,AR5K_EEPROM_HDR)else{return;};
+    info.reserved=11;
     let Some(misc5)=eeprom_read(io,AR5K_EEPROM_MISC5)else{return;};
+    info.reserved=12;
     let Some(regdom)=eeprom_read(io,AR5K_EEPROM_REG_DOMAIN)else{return;};
     info.ee_magic=magic;info.ee_version=ver;info.ee_hdr=hdr;info.ee_misc5=misc5;info.ee_regdom=regdom;
     info.aes_hw=u8::from(decode_aes_support(srev,ver,misc5));
+    info.reserved=13;
     let _=eeprom_read(io,0x20);
     if let (Some(a),Some(b),Some(c))=(eeprom_read(io,0x1f),eeprom_read(io,0x1e),eeprom_read(io,0x1d)){
         if let Some(mac)=decode_eeprom_mac(a,b,c){info.mac=mac;info.mac_ok=1;}
     }
+    if info.mac_ok==0 || info.ee_magic!=0x5aa5 || info.phy_id==0{return;}
+    info.reserved=0;
     info.stage=4;
 }
 pub fn read_revision(io:&mut impl RegisterIo)->u32{io.read(AR5K_SREV)}
@@ -108,5 +121,5 @@ mod tests{
         fn delay_ms(&mut self,_:u32)->bool{true}
     }
     #[test]fn captured_identity(){let mut m=Mock{offset:0,reset:0,absent:false};let mut i=WifiProbeInfo::ZERO;i.stage=2;let s=read_revision(&mut m);probe_mapped(&mut m,&mut i,s);assert_eq!((i.stage,i.phy_id,i.ee_magic,i.aes_hw,i.mac_ok),(4,0x45,0x5aa5,1,1));assert_eq!(i.mac,[0,0x13,0x46,0xd7,0x84,0x8a]);}
-    #[test]fn absent_does_not_advance(){let mut m=Mock{offset:0,reset:0,absent:true};let mut i=WifiProbeInfo::ZERO;i.stage=2;probe_mapped(&mut m,&mut i,u32::MAX);assert_eq!(i.stage,2);}
+    #[test]fn absent_does_not_advance(){let mut m=Mock{offset:0,reset:0,absent:true};let mut i=WifiProbeInfo::ZERO;i.stage=2;probe_mapped(&mut m,&mut i,u32::MAX);assert_eq!(i.stage,2);assert_eq!(i.reserved,1);}
 }

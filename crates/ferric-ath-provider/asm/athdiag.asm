@@ -81,11 +81,28 @@ start:
  jc .wrong
  mov si,msg_stub
  call report
- xor bx,bx
- mov ax,0x22
+ ; No packet driver install request during C4. Print raw ABI fields.
+ mov si,msg_info
+ mov dx,si
+ mov ah,9
+ int 0x21
+ mov di,info
+ mov cx,44
+ call dump_bytes
+ push cs
+ pop es
+ mov di,trace
+ mov ax,0x0f
  call far [athentry]
- mov si,msg_install
- call report
+ jc .wrong
+ test ax,ax
+ jnz .wrong
+ mov dx,msg_trace
+ mov ah,9
+ int 0x21
+ mov di,trace
+ mov cx,44
+ call dump_bytes
  mov ax,0x0d
  call far [athentry]
  mov si,msg_stop
@@ -95,6 +112,41 @@ start:
 .wrong:
  mov ax,0x4c01
  int 0x21
+dump_bytes:
+ push ax
+ push bx
+ push cx
+ push dx
+ push di
+.next:
+ mov bl,[di]
+ mov al,bl
+ shr al,4
+ call nibble
+ mov al,bl
+ and al,15
+ call nibble
+ inc di
+ loop .next
+ mov dx,crlf
+ mov ah,9
+ int 0x21
+ pop di
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ ret
+nibble:
+ add al,'0'
+ cmp al,'9'
+ jbe .digit
+ add al,7
+.digit:
+ mov dl,al
+ mov ah,2
+ int 0x21
+ ret
 report:
  push ax
  mov dx,si
@@ -137,6 +189,8 @@ msg_ath: db 'ATHDIAG: resident=$'
 msg_probe: db 'ATHDIAG: probe=$'
 msg_stage: db 'ATHDIAG: stage=$'
 msg_stub: db 'ATHDIAG: stub_bytes=$'
-msg_install: db 'ATHDIAG: install=$'
+trace: times 44 db 0
+msg_info: db 'ATHDIAG: info_hex=$'
+msg_trace: db 'ATHDIAG: trace_hex=$'
 msg_stop: db 'ATHDIAG: stop=$'
 crlf: db 13,10,'$'
