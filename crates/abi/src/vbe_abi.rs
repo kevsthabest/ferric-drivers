@@ -35,6 +35,8 @@ pub const VBE_ERR_INVALID_RECT: u32 = 4;
 pub const VBE_ERR_MAP_FAILED: u32 = 5;
 pub const VBE_ERR_UNSUPPORTED: u32 = 6;
 pub const VBE_ERR_HW_TIMEOUT: u32 = 7;
+/// A nested API call was rejected before touching the shared driver stack.
+pub const VBE_ERR_BUSY: u32 = 8;
 
 /// `VbeCaps.caps_flags` bit definitions.
 pub const VBE_CAP_SW_2D: u32 = 1 << 0;
