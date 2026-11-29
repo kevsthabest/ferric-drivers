@@ -453,6 +453,7 @@ start:
         mov word [rm_eax], 0x0000
         mov bx, 0x0016
         call dpmi_rm_int
+        jmp .restore_text
 
 .bench_run:
         ; Benchmark 32 full visible-surface fills. Padding is never written.
@@ -465,7 +466,6 @@ start:
 .bench_fill_pass:
         movzx eax, word [bench_remaining]
         imul eax, eax, 0x01010101
-        mov [bench_pattern], eax
         xor edi, edi
         movzx ebx, word [sel_h]
 .bench_fill_row:
@@ -504,14 +504,18 @@ start:
         push edi
 .bench_pattern_pixel:
         mov eax, esi
-        imul eax, eax, 257
-        xor eax, ebx
+        shl eax, 12
+        or eax, ebx
         xor eax, 0x005A1234
         cmp byte [sel_bpp], 32
         jne .bench_pattern16
         a32 stosd
         jmp .bench_pattern_next
 .bench_pattern16:
+        mov eax, esi
+        imul eax, eax, 257
+        xor eax, ebx
+        xor eax, 0x1234
         a32 stosw
 .bench_pattern_next:
         inc ebx
@@ -535,8 +539,8 @@ start:
         push edi
 .bench_verify_pixel:
         mov eax, esi
-        imul eax, eax, 257
-        xor eax, ebx
+        shl eax, 12
+        or eax, ebx
         xor eax, 0x005A1234
         cmp byte [sel_bpp], 32
         jne .bench_verify16
@@ -544,6 +548,10 @@ start:
         lea edi, [edi+4]
         jmp .bench_compare
 .bench_verify16:
+        mov eax, esi
+        imul eax, eax, 257
+        xor eax, ebx
+        xor eax, 0x1234
         cmp ax, [es:edi]
         lea edi, [edi+2]
 .bench_compare:
@@ -703,9 +711,6 @@ start:
         mov ax, 0x4C06
         int 0x21
 
-%ifdef VBE_BENCH
-; Dedicated benchmark must not inherit mode-changing diagnostic options.
-%endif
 ; DPMI simulated BIOS time-of-day read. No direct BDA selector assumption.
 bench_ticks:
         call clear_rmregs
@@ -718,6 +723,18 @@ bench_ticks:
 
 bench_report:
         mov di, out_buf
+        mov si, msg_bench_mode
+        call append_str
+        mov ax, [sel_w]
+        call append_dec16
+        mov al, 'x'
+        call append_ch
+        mov ax, [sel_h]
+        call append_dec16
+        mov al, 'x'
+        call append_ch
+        movzx ax, byte [sel_bpp]
+        call append_dec16
         mov si, msg_bench
         call append_str
         movzx eax, word [sel_w]
@@ -1308,12 +1325,12 @@ map_only:       db 0
 accel_2d_mode:  db 0
 bench_mode:     db 0
 bench_remaining: dw 0
-bench_pattern:  dd 0
 bench_start:    dd 0
 bench_write_ticks: dd 0
 bench_read_ticks: dd 0
 bench_mismatches: dd 0
-msg_bench: db 'VBEBENCH write_bytes(hex)=$'
+msg_bench_mode: db 'VBEBENCH mode=$'
+msg_bench: db ' write_bytes(hex)=$'
 msg_bench_write: db ' write_ticks=$'
 msg_bench_read: db ' verify_ticks=$'
 msg_bench_mismatch: db ' mismatches=$'
@@ -1405,7 +1422,7 @@ rm_cs_reg:      dw 0
 rm_sp:          dw 0
 rm_ss:          dw 0
 
-out_buf:        times 128 db 0
+out_buf:        times 192 db 0
 
         align 16
 vbe_info:       times 512 db 0
