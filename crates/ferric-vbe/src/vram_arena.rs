@@ -48,12 +48,27 @@ impl VramArena {
             || alignment == 0 || !alignment.is_power_of_two() || alignment > 4096 {
             return Err(VBE_ERR_INVALID_RECT);
         }
-        let slot = self.slots.iter().position(|s| s.surface.is_none()).ok_or(VBE_ERR_MAP_FAILED)?;
         let pitch = u32::from(width).checked_mul(u32::from(pixel_bytes)).ok_or(VBE_ERR_INVALID_RECT)?;
+        self.allocate_layout(width,height,pixel_bytes,pitch,alignment)
+    }
+    /// Allocate complete scanlines with exactly the visible pitch. Such a
+    /// cache can later be addressed by the existing hardware BitBLT engine.
+    pub fn allocate_scanlines(&mut self, mode: &abi::vbe_abi::VbeModeDesc,
+                              width:u16,height:u16)->Result<SurfaceHandle,u32> {
+        let bytes=mode.bytes_per_pixel().ok_or(VBE_ERR_INVALID_MODE)?;
+        if self.start>=self.end || width==0 || height==0 || width>mode.width
+            || mode.pitch<u32::from(mode.width)*bytes {
+            return Err(VBE_ERR_INVALID_RECT);
+        }
+        self.allocate_layout(width,height,bytes as u8,mode.pitch,mode.pitch)
+    }
+    fn allocate_layout(&mut self,width:u16,height:u16,pixel_bytes:u8,pitch:u32,alignment:u32)->Result<SurfaceHandle,u32>{
+        let slot = self.slots.iter().position(|s| s.surface.is_none()).ok_or(VBE_ERR_MAP_FAILED)?;
         let length = pitch.checked_mul(u32::from(height)).ok_or(VBE_ERR_INVALID_RECT)?;
         let mut candidate = self.start;
         loop {
-            candidate = candidate.checked_add(alignment-1).ok_or(VBE_ERR_MAP_FAILED)? & !(alignment-1);
+            let remainder=candidate%alignment;
+            if remainder!=0 {candidate=candidate.checked_add(alignment-remainder).ok_or(VBE_ERR_MAP_FAILED)?;}
             let end = candidate.checked_add(length).ok_or(VBE_ERR_MAP_FAILED)?;
             if end > self.end { return Err(VBE_ERR_MAP_FAILED); }
             let mut next = candidate;
@@ -81,6 +96,34 @@ impl VramArena {
         self.slots[h.slot as usize].surface = None;
         Ok(())
     }
+    /// Construct a screen-to-screen request over a bounded virtual height.
+    /// The caller must have established a hardware-readable aperture,
+    /// native-format equivalence, exclusive ownership and an idle engine.
+    /// This does not issue any hardware command.
+    pub fn gpu_blit_plan(&self,h:SurfaceHandle,mode:&abi::vbe_abi::VbeModeDesc,
+                         req:&abi::vbe_abi::VbeBlitReq)->Result<(abi::vbe_abi::VbeModeDesc,abi::vbe_abi::VbeBlitReq),u32>{
+        let s=self.get(h)?;
+        let bytes=mode.bytes_per_pixel().ok_or(VBE_ERR_INVALID_MODE)?;
+        if mode.pitch==0 || s.pitch!=mode.pitch || s.offset%mode.pitch!=0
+            || bytes!=u32::from(s.pixel_bytes) || s.offset/mode.pitch<u32::from(mode.height)
+            || req.w==0 || req.h==0
+            || u32::from(req.src_x)+u32::from(req.w)>u32::from(s.width)
+            || u32::from(req.src_y)+u32::from(req.h)>u32::from(s.height)
+            || u32::from(req.dst_x)+u32::from(req.w)>u32::from(mode.width)
+            || u32::from(req.dst_y)+u32::from(req.h)>u32::from(mode.height)
+            || (req.rop!=0 && req.rop!=abi::vbe_abi::VBE_ROP_SRCCOPY) {
+            return Err(VBE_ERR_INVALID_RECT);
+        }
+        let end=s.offset+s.length;
+        let rows=end/mode.pitch;
+        if rows>4096 || end>self.end {return Err(VBE_ERR_UNSUPPORTED);}
+        let virtual_mode=abi::vbe_abi::VbeModeDesc {height:rows as u16,lfb_size:end,..*mode};
+        virtual_mode.validate()?;
+        let translated=abi::vbe_abi::VbeBlitReq {src_y:(s.offset/mode.pitch+u32::from(req.src_y)) as u16,..*req};
+        translated.validate_bounds(&virtual_mode)?;
+        Ok((virtual_mode,translated))
+    }
+
     /// Copy an offscreen cached rectangle to the visible framebuffer.
     /// CPU fallback: no hardware register or DMA assumptions. Same packed
     /// pixel format on both surfaces. The arena must have been configured
@@ -121,11 +164,16 @@ impl VramArena {
     /// CPU stores only: caller must synchronize any GPU use first.
     pub fn upload(&self, h: SurfaceHandle, mapped: &mut [u8], pixels: &[u8]) -> Result<(),u32> {
         let s = self.get(h)?;
-        if pixels.len() != s.length as usize { return Err(VBE_ERR_INVALID_RECT); }
+        let row=usize::from(s.width)*usize::from(s.pixel_bytes);
+        let rows=usize::from(s.height);
+        if pixels.len() != row*rows { return Err(VBE_ERR_INVALID_RECT); }
         let dst = mapped.get_mut(s.offset as usize..(s.offset+s.length) as usize).ok_or(VBE_ERR_MAP_FAILED)?;
-        for (out, input) in dst.iter_mut().zip(pixels) {
-            // SAFETY: iterator produces a valid unique byte in mapped storage.
-            unsafe { core::ptr::write_volatile(out, *input); }
+        for y in 0..rows {
+            let start=y*s.pitch as usize;
+            for (out,input) in dst[start..start+row].iter_mut().zip(&pixels[y*row..(y+1)*row]) {
+                // SAFETY: iterator produces a valid unique byte in mapped storage.
+                unsafe { core::ptr::write_volatile(out,*input); }
+            }
         }
         Ok(())
     }
@@ -195,6 +243,33 @@ mod tests {
         let bad=abi::vbe_abi::VbeBlitReq {dst_x:15,..req};
         assert!(a.blit_to_visible(h,&mut fb,&mode,&bad).is_err());
         assert_eq!(fb,expected);
+    }
+    #[test]
+    fn scanline_cache_preserves_padding_and_translates_gpu_coordinates() {
+        let mode=abi::vbe_abi::VbeModeDesc {
+            width:800,height:600,pitch:1600,bpp:16,red_shift:11,green_shift:5,blue_shift:0,
+            lfb_phys:0xFC000000,lfb_size:960000,mode_num:0,reserved:0
+        };
+        let mut a=VramArena::new();
+        a.configure(960000,960100,100000,1100000).unwrap();
+        let h=a.allocate_scanlines(&mode,32,8).unwrap();
+        let s=a.get(h).unwrap();
+        assert_eq!(s.offset,961600);
+        assert_eq!(s.pitch,1600);
+        let mut fb=vec![0xA5;1100000];
+        let data=vec![0x42;32*8*2];
+        a.upload(h,&mut fb,&data).unwrap();
+        for y in 0..8 {
+            let start=s.offset as usize+y*1600;
+            assert!(fb[start..start+64].iter().all(|v|*v==0x42));
+            assert!(fb[start+64..start+1600].iter().all(|v|*v==0xA5));
+        }
+        let req=abi::vbe_abi::VbeBlitReq {src_x:1,src_y:2,dst_x:3,dst_y:4,w:8,h:4,rop:0xCC};
+        let (virtual_mode,translated)=a.gpu_blit_plan(h,&mode,&req).unwrap();
+        assert_eq!(translated.src_y,603);
+        assert_eq!(virtual_mode.height,609);
+        assert_eq!(virtual_mode.pitch,mode.pitch);
+        assert!(a.gpu_blit_plan(h,&mode,&abi::vbe_abi::VbeBlitReq {dst_y:599,..req}).is_err());
     }
     #[test]
     fn slot_exhaustion_and_alignment() {
