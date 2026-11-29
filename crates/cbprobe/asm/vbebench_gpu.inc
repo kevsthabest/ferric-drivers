@@ -188,6 +188,15 @@ bench_gpu_test:
         pop es
         cmp dword [bench_mismatches], 0
         jne .fail
+        ; New providers also support bounded packed uploads. The old
+        ; qualified ABI remains usable; report skipped rather than fake pass.
+        test dword [vbe_caps_buf+4], 0x80
+        jz .skip_upload
+        call gpu_check_upload
+        test ax, ax
+        jnz .fail
+        mov byte [gpu_upload_verified], 1
+.skip_upload:
         ; Each overlap case starts from a fresh coordinate pattern. CPU
         ; accesses occur only after successful sync; one blit then sync.
         mov word [gpu_case], 0
@@ -262,6 +271,78 @@ bench_gpu_test:
         mov byte [bench_error], 1
         mov byte [bench_release_failed], 1
 .done:
+        ret
+
+; Validate the new upload opcode using a 16x16 rectangle and a
+; coordinate oracle shared with the independent copy verification.
+gpu_check_upload:
+        call gpu_seed
+        mov dword [vbe_blit_req], 0x00200020
+        mov dword [vbe_blit_req+4], 0x00300030
+        mov dword [vbe_blit_req+8], 0x00100010
+        mov dword [vbe_blit_req+12], 0xCC
+        mov dword [gpu_upload_packet], 0x00300030
+        mov dword [gpu_upload_packet+4], 0x00100010
+        mov dword [gpu_upload_packet+8], 1024
+        cmp byte [sel_bpp],32
+        je .length_ok
+        mov dword [gpu_upload_packet+8],512
+.length_ok:
+        ; Reject a malformed length before any write.
+        dec dword [gpu_upload_packet+8]
+        mov ax,7
+        mov di,gpu_upload_packet
+        call bench_provider
+        cmp ax,4
+        jne .bad
+        inc dword [gpu_upload_packet+8]
+        ; Verify the untouched seed after rejected upload.
+        push dword [vbe_blit_req+4]
+        mov eax,[vbe_blit_req]
+        mov [vbe_blit_req+4],eax
+        call gpu_verify
+        pop dword [vbe_blit_req+4]
+        cmp dword [bench_mismatches],0
+        jne .bad
+        ; Fill tightly packed payload from independent source coordinates.
+        push es
+        push ds
+        pop es
+        xor edi,edi
+        mov di,gpu_upload_packet+16
+        mov esi,32
+.row:
+        mov ebx,32
+.pixel:
+        mov eax,ebx
+        mov edx,esi
+        call gpu_pattern
+        cmp byte [sel_bpp],32
+        jne .word
+        a32 stosd
+        jmp .next
+.word:
+        a32 stosw
+.next:
+        inc ebx
+        cmp ebx,48
+        jb .pixel
+        inc esi
+        cmp esi,48
+        jb .row
+        pop es
+        mov ax,7
+        mov di,gpu_upload_packet
+        call bench_provider
+        test ax,ax
+        jnz .bad
+        call gpu_verify
+        cmp dword [bench_mismatches],0
+        jne .bad
+        xor ax,ax
+        ret
+.bad:
+        mov ax,1
         ret
 
 gpu_sync:
@@ -396,6 +477,10 @@ bench_gpu_report:
         call append_str
         mov eax, [bench_write_ticks]
         call append_hex32
+        mov si, gpu_msg_upload
+        call append_str
+        movzx ax, byte [gpu_upload_verified]
+        call append_dec16
         mov si, gpu_msg_copy
         call append_str
         mov eax, [gpu_copy_ticks]
@@ -443,6 +528,10 @@ gpu_rc dw 0
 gpu_case dw 0
 gpu_copy_ticks dd 0
 gpu_copy_done db 0
+gpu_upload_verified db 0
+gpu_msg_upload db ' upload_verified=$'
+align 4
+gpu_upload_packet times 1040 db 0
 ; sx,sy,dx,dy: horizontal both directions, vertical both directions,
 ; diagonal both directions. All 64x64 and overlapping.
 gpu_cases:
