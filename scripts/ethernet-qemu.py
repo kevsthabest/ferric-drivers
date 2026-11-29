@@ -140,7 +140,7 @@ def main():
         ("no bridge", "ATHDIAG: bridges=0" in s),
         ("no powered child", "ATHDIAG: probe=5" in s),
         ("no packet installation", "ATHDIAG: install=" not in s and "ATHINIT: status=5" in s),
-        ("diagnostic ABI", "ATHDIAG: info_hex=" in s and "ATHDIAG: trace_hex=01000000" in s),
+        ("diagnostic ABI", "ATHDIAG: info_hex=" in s and "ATHDIAG: trace_hex=02000000" in s),
         ("scan refused without child", "ATHSCAN: status=5" in s),
         ("connect refused before credentials", "ATHCONN: status=5" in s),
         ("disconnect succeeds", "ATHSTOP: status=0" in s),
