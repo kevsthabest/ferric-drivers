@@ -438,6 +438,14 @@ pub unsafe extern "C" fn vbe_jlm_upload(req_lin: u32, is_pm32: u32) -> u32 {
     if !is_valid_caller_buf(req_lin, total, is_pm32 != 0) {
         return VBE_ERR_INVALID_PTR;
     }
+    // The Rust source and destination slices must be disjoint, including
+    // in the unlikely event a mapping service returned a low linear alias.
+    let Some(lfb_end) = st.lfb_lin.checked_add(st.mode.lfb_size) else {
+        return VBE_ERR_MAP_FAILED;
+    };
+    if st.lfb_lin < req_lin + total && req_lin < lfb_end {
+        return VBE_ERR_MAP_FAILED;
+    }
     if st.mmio_lin != 0 && st.trident.is_hw_ready() {
         let mut bus = LiveMmioBus::new(st.mmio_lin);
         if let Err(code) = st.trident.sync(&mut bus) {
