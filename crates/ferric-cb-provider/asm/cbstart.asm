@@ -18,11 +18,27 @@ org 0x100
  mov ax,9
  jmp .report
 .found:
+ ; Exact DOS tail " /R" (case insensitive); reject every other argument.
  xor bx,bx
  mov ax,0x0b
+ cmp byte [0x80],0
+ je .invoke
+ cmp byte [0x80],3
+ jne .badarg
+ cmp word [0x81],0x2f20
+ jne .badarg
+ mov al,[0x83]
+ and al,0xdf
+ cmp al,'R'
+ jne .badarg
+ mov ax,0x0f
+.invoke:
  call far [entry]
  jnc .report
  mov ax,8
+ jmp .report
+.badarg:
+ mov ax,1
 .report:
  mov [status],ax
  mov dx,msg

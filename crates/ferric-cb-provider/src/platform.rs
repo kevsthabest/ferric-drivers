@@ -62,6 +62,14 @@ impl Hardware {
         let sibling_ok=sibling==u32::MAX || (sibling==0xff96168c && sibling_cmd!=u32::MAX && sibling_cmd&7==0);
         bridge&7==2 && id==0x001a168c && child&7==2 && sibling_ok
     }
+    pub fn reassert_stage5(&mut self)->bool{
+        let r=self.resources;
+        let d=ferric_cardbus::decode_socket_state(self.socket_state());
+        if self.slot!=0||self.linear==0||!d.card_present||!d.is_cardbus||!d.supports_3v3
+            ||self.socket_control()!=ferric_cardbus::CB_SC_VCC_3V||!self.memory_only(){return false;}
+        if ferric_cardbus::config::reassert_memory_window(self,r).is_err(){return false;}
+        self.child.reassert_stage5(&mut ChildIo(r.sec_bus)).is_ok() && delay(10) && self.memory_only()
+    }
     pub fn child(&self)->Option<Child>{self.child.child()}
     pub fn socket_state(&self)->u32{self.r32(8)}
     pub fn socket_control(&self)->u32{self.r32(0x10)}

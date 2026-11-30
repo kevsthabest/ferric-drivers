@@ -125,6 +125,21 @@ impl ChildLease {
         if result.is_err() && self.cleanup(io).is_err(){return Err(Error::Readback);}
         result
     }
+    /// Reapply only the already owned, verified configuration; original
+    /// snapshot stays intact. Never change D-state or grant bus mastering.
+    pub fn reassert_stage5(&mut self,io:&mut impl ConfigIo)->Result<(),Error>{
+        let c=self.child.ok_or(Error::Active)?;
+        if !self.held||self.snapshot.is_none(){return Err(Error::Active);}
+        ChildConfig::verify(io,c)?;
+        if io.read(4)&0xffff!=2||io.read(0x40)==u32::MAX||io.read(0x40)&0xff00!=0{return Err(Error::Unsupported);}
+        let timing=io.read(0x0c);
+        io.write(0x0c,(timing&0xffff0000)|PCI_TIMING);
+        io.write(0x10,c.bar);
+        io.write(4,2);
+        ChildConfig::verify(io,c)?;
+        if io.read(4)&0xffff!=2{return Err(Error::Readback);}
+        Ok(())
+    }
     pub fn cleanup(&mut self,io:&mut (impl ConfigIo+Broker))->Result<(),Error>{
         if let Some(s)=&self.snapshot{
             // Do not tear down an active bus master. If removed, the
@@ -159,6 +174,15 @@ mod lease_tests {
     fn fixture()->Mock{
         let mut m=Mock{regs:[0;64],held:false,fail_release:false,ignore_bar:false};
         m.regs[0]=0x001a168c;m.regs[1]=0x00100000;m.regs[13]=0x44;m.regs[17]=1;m.regs[2]=0x02000001;m
+    }
+    #[test]fn stage5_reassert_keeps_original_snapshot(){
+        let mut m=fixture();let r=crate::slot_resources(0).unwrap();let mut l=ChildLease::new(r.sec_bus);
+        assert!(l.reassert_stage5(&mut m).is_err());
+        l.setup(&mut m,r).unwrap();let active=m.regs;
+        l.reassert_stage5(&mut m).unwrap();assert_eq!(m.regs,active);
+        m.regs[1]|=4;let bad=m.regs;assert!(l.reassert_stage5(&mut m).is_err());assert_eq!(m.regs,bad);
+        m.regs[1]&=!4;m.regs[16]=0x100;assert!(l.reassert_stage5(&mut m).is_err());
+        m.regs[16]=0;l.cleanup(&mut m).unwrap();assert_eq!(m.regs[4],0);assert_eq!(m.regs[1]&7,0);assert!(!m.held);
     }
     #[test]fn active_dma_and_failed_release_pin_claim(){
         let mut m=fixture();let r=crate::slot_resources(0).unwrap();let mut l=ChildLease::new(r.sec_bus);

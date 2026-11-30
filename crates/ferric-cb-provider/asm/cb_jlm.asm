@@ -1,7 +1,7 @@
 ; CARDBUS.JLM experimental discovery provider (FD09).
 cpu 386
 bits 32
-extern cb_version, cb_probe_count, cb_query, cb_acquire, cb_release, cb_shutdown, cb_audit, cb_dma_master, cb_start_audited, cb_start_trace
+extern cb_version, cb_probe_count, cb_query, cb_acquire, cb_release, cb_shutdown, cb_audit, cb_dma_master, cb_start_audited, cb_start_trace, cb_reassert_stage5
 %define VMM_PAGE_FREE 0x12
 %define VMM_PAGE_RESERVE 0x27
 %define VMM_PAGE_COMMIT_PHYS 0x2A
@@ -150,6 +150,8 @@ dispatch:
  je .stop
  cmp eax,0x0e
  je .start_trace
+ cmp eax,0x0f
+ je .reassert
  jmp .bad
 .ping:
  mov word [ebp+28],1
@@ -175,6 +177,10 @@ dispatch:
  jmp .done
 .stop:
  call cb_shutdown
+ mov [ebp+28],eax
+ jmp .done
+.reassert:
+ call cb_reassert_stage5
  mov [ebp+28],eax
  jmp .done
 .start_trace:

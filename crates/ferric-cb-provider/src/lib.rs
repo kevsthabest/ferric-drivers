@@ -8,7 +8,7 @@ mod platform;
 use platform::Hardware;
 use ferric_cardbus::provider::{Session,StartTrace};
 use core::cell::UnsafeCell;
-struct Active { session:Session, hw:Hardware }
+struct Active { session:Session, hw:Hardware, recovery_attempted:bool }
 struct Slots(UnsafeCell<[Option<Active>;2]>);
 unsafe impl Sync for Slots {}
 static SLOTS:Slots=Slots(UnsafeCell::new([None,None]));
@@ -133,13 +133,21 @@ pub extern "C" fn cb_start_audited(slot:u32)->u32 {
     let info=discover(slot,|f,o|unsafe{read32(0,TOPIC95_PCI_DEV,f,o)});
     if info.present==0{return 1;}
     let Ok(session)=Session::new(slot as u8,r,EVIDENCE.occupied,EVIDENCE.occupied_buses) else{return 1;};
-    let mut a=Active{session,hw:Hardware::new(slot as u8,r)};
+    let mut a=Active{session,hw:Hardware::new(slot as u8,r),recovery_attempted:false};
     let result=a.session.start(&mut a.hw,info.rev);
     let trace=a.session.start_trace();
     if a.session.is_held(){*cell=Some(a);}
     let status=if result.is_ok(){0}else if cell.is_some(){7}else{5};
     set_trace(trace.phase,status,trace);
     status
+}
+/// One explicit diagnostic retry; no attached consumer, no DMA, same lease.
+#[unsafe(no_mangle)]
+pub extern "C" fn cb_reassert_stage5()->u32{
+    let Some(a)=slots()[0].as_mut()else{return 5;};
+    if !a.session.is_ready()||a.session.consumer_is(0xfd0a)||a.recovery_attempted{return 2;}
+    a.recovery_attempted=true;
+    if a.hw.reassert_stage5(){0}else{7}
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn cb_shutdown()->u32 {
