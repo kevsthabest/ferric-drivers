@@ -22,7 +22,7 @@ pub const TRIDENT_MMIO_PAGES: u32 = 32;
 // Verified BladeXP (`xp_*`) MMIO register offsets relative to PCI BAR1:
 pub const XP_REG_STATUS: u32 = 0x2120; // 8-bit: bit 7 (0x80) = GE busy; write 0x00 to reset
 pub const XP_REG_COMMAND: u32 = 0x2124; // 8-bit: write 0x01 (GE_BLT) to trigger
-pub const XP_REG_OPER: u32 = 0x2125; // 8-bit: depth | stride_hint (| 0x40 post-fill)
+pub const XP_REG_OPER: u32 = 0x2125; // 8-bit: depth | stride_hint | 0x40 (0x40 must be present in the register for downward copies to execute; set at configure and re-programmed by every op)
 pub const XP_REG_CLIP_CTL: u32 = 0x2126; // 8-bit: write 0x03 on init
 pub const XP_REG_ROP: u32 = 0x2127; // 8-bit: Windows ROP3 (0xF0 = PATCOPY, 0xCC = SRCCOPY)
 pub const XP_REG_DRAW_MODE: u32 = 0x2128; // 32-bit: 0x4000 SOLIDFILL, 0x0004 SCR2SCR (+ XNEG/YNEG)
@@ -292,8 +292,16 @@ impl Accel2d for Trident2dEngine {
         self.enable_ge_and_mmio(pio);
         self.wait_idle(bus)?;
 
-        bus.write8(XP_REG_OPER, oper);
+        // Program OPER with the 0x40 bit already set, not just in
+        // `eng_oper`: the GE only executes a downward screen-to-screen
+        // copy correctly while OPER carries that bit, and a blit issued
+        // before the session's first fill would otherwise run against
+        // a register that never received it (proven on silicon: such
+        // blits leave the destination untouched and damage rows below
+        // the rectangle). The register must hold the post-fill value
+        // from configuration time on.
         self.eng_oper = oper | 0x40;
+        bus.write8(XP_REG_OPER, self.eng_oper);
         bus.write32(XP_REG_DST_OFFSET, v1);
         bus.write32(XP_REG_SRC_OFFSET, v1);
         bus.write8(XP_REG_CLIP_CTL, 0x03);
@@ -376,6 +384,13 @@ impl Accel2d for Trident2dEngine {
         bus.write32(XP_REG_SRC_XY, (sx << 16) | sy);
         bus.write32(XP_REG_DST_XY, (dx << 16) | dy);
         bus.write32(XP_REG_DIM_WH, ((req.w as u32) << 16) | (req.h as u32));
+        // Program OPER before triggering: that state is the blit's own
+        // responsibility, not something a previous fill may happen to
+        // have left behind. Without the 0x40 bit in the register, a
+        // downward copy degenerates on the hardware (destination left
+        // untouched, rows below the rectangle damaged), so a blit must
+        // never depend on session history for it.
+        bus.write8(XP_REG_OPER, self.eng_oper);
         bus.write8(XP_REG_COMMAND, XP_CMD_GE_BLT);
         Ok(())
     }
@@ -695,13 +710,15 @@ mod tests {
 
         assert_eq!(engine.configure_mode(&mut bus, &mut pio, &mode), Ok(()));
         assert!(engine.is_hw_ready());
-        // 16bpp depth=1, stride_bytes=2048 -> hint=0x08 -> oper=0x09, eng_oper=0x49
+        // 16bpp depth=1, stride_bytes=2048 -> hint=0x08 -> oper=0x09, eng_oper=0x49.
+        // The register itself is programmed with eng_oper (0x40 bit set)
+        // at configure time, so no op depends on a fill having run first.
         // pitch_px = 1024, shift = 19 -> v1 = 1024 << 19 = 0x2000_0000
         assert_eq!(engine.eng_oper, 0x49);
         assert_eq!(
             bus.writes,
             vec![
-                (XP_REG_OPER, 0x09, 1),
+                (XP_REG_OPER, 0x49, 1),
                 (XP_REG_DST_OFFSET, 1024 << 19, 4),
                 (XP_REG_SRC_OFFSET, 1024 << 19, 4),
                 (XP_REG_CLIP_CTL, 0x03, 1),
@@ -752,6 +769,7 @@ mod tests {
                 (XP_REG_SRC_XY, (10 << 16) | 25, 4), // sy + h - 1 = 25
                 (XP_REG_DST_XY, (10 << 16) | 35, 4), // dy + h - 1 = 35
                 (XP_REG_DIM_WH, (32 << 16) | 16, 4),
+                (XP_REG_OPER, 0x49, 1),
                 (XP_REG_COMMAND, XP_CMD_GE_BLT as u32, 1),
             ]
         );
@@ -761,5 +779,55 @@ mod tests {
         assert_eq!(engine.release_hw(&mut bus), Ok(()));
         assert!(!engine.is_hw_ready());
         assert_eq!(bus.crtc39 & 0x01, 0);
+    }
+
+    #[test]
+    fn downward_blit_before_any_fill_programs_oper() {
+        // Regression for the silicon failure where a downward
+        // screen-to-screen copy issued before the session's first fill
+        // left the destination untouched and damaged rows below the
+        // rectangle: OPER only reached the register (with its 0x40 bit)
+        // as a side effect of fill_rect, so the blit's execution
+        // depended on session history. This is the failing history —
+        // configure, then a downward overlapping blit with NO fill in
+        // between — and the blit must program OPER = eng_oper itself,
+        // before its COMMAND.
+        let mode = mode_1024x768x16();
+        let mut engine = Trident2dEngine::new();
+        let mut bus = MockBus {
+            crtc39: 0x01,
+            ..Default::default()
+        };
+        let mut pio = MockPio::default();
+
+        assert_eq!(engine.configure_mode(&mut bus, &mut pio, &mode), Ok(()));
+        // Configure alone must already leave the register holding
+        // eng_oper, 0x40 bit included.
+        assert_eq!(bus.writes[0], (XP_REG_OPER, engine.eng_oper as u32, 1));
+        assert_eq!(engine.eng_oper & 0x40, 0x40);
+
+        bus.writes.clear();
+        let blit = VbeBlitReq {
+            src_x: 10,
+            src_y: 10,
+            dst_x: 10,
+            dst_y: 20,
+            w: 32,
+            h: 16,
+            rop: VBE_ROP_SRCCOPY,
+        };
+        assert_eq!(engine.bit_blt(&mut bus, &mode, &blit), Ok(()));
+        assert_eq!(
+            bus.writes,
+            vec![
+                (XP_REG_DRAW_MODE, XP_MODE_SCR2SCR | XP_DIR_YNEG, 4),
+                (XP_REG_ROP, 0xCC, 1),
+                (XP_REG_SRC_XY, (10 << 16) | 25, 4),
+                (XP_REG_DST_XY, (10 << 16) | 35, 4),
+                (XP_REG_DIM_WH, (32 << 16) | 16, 4),
+                (XP_REG_OPER, engine.eng_oper as u32, 1),
+                (XP_REG_COMMAND, XP_CMD_GE_BLT as u32, 1),
+            ]
+        );
     }
 }
