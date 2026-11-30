@@ -53,6 +53,18 @@ extern vbe_jlm_cursor_move
 extern vbe_jlm_cursor_show
 extern vbe_jlm_cursor_hide
 extern vbe_jlm_cursor_release
+extern vbe_jlm_set_display_start
+extern vbe_jlm_get_display_start
+extern vbe_jlm_set_scanline
+extern vbe_jlm_get_scanline
+extern vbe_jlm_set_dac_format
+extern vbe_jlm_get_dac_format
+extern vbe_jlm_set_palette_data
+extern vbe_jlm_get_palette_data
+extern vbe_jlm_window_control
+extern vbe_jlm_get_current_mode
+extern vbe_jlm_set_power_state
+extern vbe_jlm_get_power_state
 extern vbe_jlm_detach
 
 section .data align=4
@@ -204,6 +216,30 @@ _v86_dispatch:
     je .cursor_hide
     cmp eax, 19
     je .cursor_release
+    cmp eax, 20
+    je .set_display_start
+    cmp eax, 21
+    je .get_display_start
+    cmp eax, 22
+    je .set_scanline
+    cmp eax, 23
+    je .get_scanline
+    cmp eax, 24
+    je .set_dac_format
+    cmp eax, 25
+    je .get_dac_format
+    cmp eax, 26
+    je .set_palette_data
+    cmp eax, 27
+    je .get_palette_data
+    cmp eax, 28
+    je .window_control
+    cmp eax, 29
+    je .get_current_mode
+    cmp eax, 30
+    je .set_power_state
+    cmp eax, 31
+    je .get_power_state
     mov word [ebp + CLIENT_EAX], 6          ; VBE_ERR_UNSUPPORTED
     mov dword [vbe_dispatch_busy], 0
     ret
@@ -482,6 +518,210 @@ _v86_dispatch:
     mov dword [vbe_dispatch_busy], 0
     ret
 
+.set_display_start:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_set_display_start
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.get_display_start:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_get_display_start
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.set_scanline:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_set_scanline
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.get_scanline:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_get_scanline
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.set_dac_format:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_set_dac_format
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.get_dac_format:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_get_dac_format
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.set_palette_data:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_set_palette_data
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.get_palette_data:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_get_palette_data
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.window_control:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_window_control
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.get_current_mode:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_get_current_mode
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.set_power_state:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_set_power_state
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.get_power_state:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_get_power_state
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
 .sync:
     mov edx, esp
     mov esp, vbe_r0_stack_top
@@ -556,6 +796,30 @@ _pm_dispatch:
     je .pm_cursor_hide
     cmp eax, 19
     je .pm_cursor_release
+    cmp eax, 20
+    je .pm_set_display_start
+    cmp eax, 21
+    je .pm_get_display_start
+    cmp eax, 22
+    je .pm_set_scanline
+    cmp eax, 23
+    je .pm_get_scanline
+    cmp eax, 24
+    je .pm_set_dac_format
+    cmp eax, 25
+    je .pm_get_dac_format
+    cmp eax, 26
+    je .pm_set_palette_data
+    cmp eax, 27
+    je .pm_get_palette_data
+    cmp eax, 28
+    je .pm_window_control
+    cmp eax, 29
+    je .pm_get_current_mode
+    cmp eax, 30
+    je .pm_set_power_state
+    cmp eax, 31
+    je .pm_get_power_state
     mov dword [ebp + CLIENT_EAX], 6         ; VBE_ERR_UNSUPPORTED
     mov dword [vbe_dispatch_busy], 0
     ret
@@ -787,6 +1051,174 @@ _pm_dispatch:
     mov esp, vbe_r0_stack_top
     push edx
     call vbe_jlm_cursor_release
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_set_display_start:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_set_display_start
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_get_display_start:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_get_display_start
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_set_scanline:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_set_scanline
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_get_scanline:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_get_scanline
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_set_dac_format:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_set_dac_format
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_get_dac_format:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_get_dac_format
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_set_palette_data:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_set_palette_data
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_get_palette_data:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_get_palette_data
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_window_control:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_window_control
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_get_current_mode:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_get_current_mode
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_set_power_state:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_set_power_state
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_get_power_state:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_get_power_state
+    add esp, 8
     pop esp
     mov dword [ebp + CLIENT_EAX], eax
     mov dword [vbe_dispatch_busy], 0
