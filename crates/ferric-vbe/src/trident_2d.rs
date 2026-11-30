@@ -269,6 +269,36 @@ impl Trident2dEngine {
         }
         Ok(())
     }
+
+    /// Reprogram the GE stride for an adopted scanline pitch
+    /// (op 0x16), without a full mode reconfigure: OPER and both
+    /// offset registers take the new pitch's encoding, exactly as
+    /// `configure_mode` programs them, so the engine's stride can
+    /// never drift from the mode's. A pitch the GE cannot encode
+    /// degrades the engine to software (`hw_ready` cleared) rather
+    /// than failing the caller — the disposition SetLfb gives
+    /// modes the GE cannot encode — because the adoption is a
+    /// CRTC fact the drawing paths must honour either way.
+    /// Callers sync the engine first: rewriting the stride under
+    /// an in-flight operation would corrupt it.
+    pub fn reprogram_pitch<B: MmioBus>(&mut self, bus: &mut B, mode: &VbeModeDesc) {
+        if !self.hw_ready {
+            return;
+        }
+        match Self::compute_mode_params(mode) {
+            Some((_depth, _shift, oper, v1)) => {
+                self.eng_oper = oper | 0x40;
+                bus.write8(XP_REG_OPER, self.eng_oper);
+                bus.write32(XP_REG_DST_OFFSET, v1);
+                bus.write32(XP_REG_SRC_OFFSET, v1);
+                self.active_bpp = mode.bpp;
+                self.active_pitch = mode.pitch;
+            }
+            None => {
+                self.hw_ready = false;
+            }
+        }
+    }
 }
 
 impl Accel2d for Trident2dEngine {
@@ -635,6 +665,42 @@ mod tests {
         let mode = mode_1024x768x16();
         assert_eq!(engine.configure_mode(&mut bus, &mut pio, &mode), Ok(()));
         assert!(engine.is_hw_ready());
+    }
+
+    #[test]
+    fn reprogram_pitch_rewrites_stride_and_degrades_when_unencodable() {
+        let mode = mode_1024x768x16();
+        let mut engine = Trident2dEngine::new();
+        let mut bus = MockBus::default();
+        let mut pio = MockPio::default();
+        assert_eq!(engine.configure_mode(&mut bus, &mut pio, &mode), Ok(()));
+        assert!(engine.is_hw_ready());
+        bus.writes.clear();
+
+        // Adopt a wider pitch: both offset registers take the new
+        // encoding and OPER is refreshed with the 0x40 bit set, in
+        // the same shape configure_mode writes them.
+        let wide = VbeModeDesc { pitch: 4096, lfb_size: 4096 * 768, ..mode };
+        engine.reprogram_pitch(&mut bus, &wide);
+        let (_d, _s, oper, v1) = Trident2dEngine::compute_mode_params(&wide).unwrap();
+        assert!(bus.writes.contains(&(XP_REG_OPER, (oper | 0x40) as u32, 1)));
+        assert!(bus.writes.contains(&(XP_REG_DST_OFFSET, v1, 4)));
+        assert!(bus.writes.contains(&(XP_REG_SRC_OFFSET, v1, 4)));
+        assert_eq!(engine.active_pitch, 4096);
+        assert!(engine.is_hw_ready());
+
+        // A pitch the GE cannot encode (24bpp pitch not divisible
+        // by 3) degrades the engine to software instead of arming
+        // it with a stride it cannot represent.
+        let unencodable = VbeModeDesc {
+            bpp: 24,
+            pitch: 4112,
+            lfb_size: 4112 * 768,
+            ..mode
+        };
+        assert!(Trident2dEngine::compute_mode_params(&unencodable).is_none());
+        engine.reprogram_pitch(&mut bus, &unencodable);
+        assert!(!engine.is_hw_ready());
     }
 
     #[test]
