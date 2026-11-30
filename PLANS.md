@@ -1,5 +1,9 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## Shared ExCA control
+
+Local a4d15fa refuses a nonzero shared ExCA global-control byte and stops writing it. Local host, target and QEMU gates passed. Its physical initial value and ExCA 802/816 restoration remain unverified. See handoff for the hardware gate.
+
 ## EEPROM read hardening
 
 Local commit 109e4e2 rejects an absent EEPROM data register read. Host, target and QEMU gates passed locally. Physical SREV remains unresolved.

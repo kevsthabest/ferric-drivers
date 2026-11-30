@@ -1,5 +1,9 @@
 # Ferric Drivers — living handoff
 
+## Shared ExCA global control gate
+
+The ToPIC97 register specification identifies ExCA 1E/81E as global control shared by both sockets. Standalone power sequencing wrote zero there without recording its original value. Source a4d15faff550b575f83f0b75397e739308ef3f7c now checks the mapped byte is zero before any socket power sequencing and never writes it. A nonzero or FF read fails closed and releases the mapping and claims when cleanup succeeds. This preserves the known zero case without restoring a shared register that another function might own. A regression verifies refusal before power and clean rollback. Local host and target builds passed, including 300 Rust tests, three Python tests and seven QEMU scenarios. Physical initial ExCA 81E has not been captured, so the gate may refuse on the DynaBook. ExCA 802 and 816 remain outside the PCI snapshot and require independent rollback review. This is a prerequisite improvement, not a C4.11 contrast. Do not submit hardware until current source CI, pinned artifact and controller order are reviewed.
+
 ## Forwarding comparison
 
 The Intel 21153 PCI-to-PCI bridge documentation specifies memory enable for downstream memory forwarding and master enable for upstream memory forwarding (https://downloads.bl4ckb0x.de/download.intel.com/design/archives/pci_bridges/21153/27807001.pdf). This is an independent bridge implementation and does not establish ToPIC100 behavior. It weakens the inference that a secondary-bus transaction necessarily requires setting the primary command master bit. The ToPIC97 family document does not independently resolve that dependency. Do not treat bridge mastering as a proven fix.
