@@ -1,5 +1,10 @@
 # Ferric Drivers — living handoff
 
+## Root-cause research checkpoint
+
+See [C4.8 MMIO root-cause investigation](docs/c48-mmio-root-cause.md). Correct identity ToPIC100 1179:0617 (Linux TOPIC97 path), actual C4.7c/C4.8a artifacts compared; no new status flags and identical bridge/card active values, both mappings FFFFFFFF. Historical integrated success confirmed. Prioritize same-session socket/OHCI/child mapping and immediate PCI status/PTE evidence, reviewed no-DMA integrated-derived control, then targeted aperture or sequencing experiment. C4.8b #95 mock recorder fixed by 6cd784b, #96 pending. No physical deployment from failed CI.
+
+
 C4.8b build #95 (46325980698) failed host regression only: mock delay recorder was not wired, observed [] instead of [250,25,10,100,500]. Corrected mock implementation only; production candidate unchanged. No physical deployment. Await new green CI.
 
 ## Current checkpoint — C4.8a complete; C4.8b candidate

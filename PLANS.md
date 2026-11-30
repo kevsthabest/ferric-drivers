@@ -134,3 +134,5 @@ Status: ACTIVE (2026-11-27). Owner-approved direction: develop drivers here firs
 - C4.8a physical 46322357776 passed restoration; SREV still FFFFFFFF. C4.8b candidate extends post-reset settle only (100→500 ms), with exact sequence regression; source CI pending.
 
 - C4.8b build #95 (46325980698) failed host regression only: mock delay recorder was not wired, observed [] instead of [250,25,10,100,500]. Corrected mock implementation only; production candidate unchanged. No physical deployment. Await new green CI.
+
+- Root-cause investigation: [C4.8 research](docs/c48-mmio-root-cause.md); prioritize localized read-only diagnostic and integrated-derived control over additional delay experiments.
