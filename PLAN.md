@@ -380,3 +380,18 @@ beyond that list is a new plan, not scope creep on this one.
 - The 2026-11-30 VBE review (main @ 46572be) and the
   integration-branch review (@ ac56d99) — Phase 0 and the
   Phase 1/3 open items.
+
+Follow-up (2026-11-30, post-Phase-1): a silicon-only defect the
+phase gates could not see — Trident downward BitBlts issued
+before the session's first FillRect left the destination
+untouched and damaged rows below the rectangle, because
+configure_mode left the OPER register without the 0x40 bit that
+only fill_rect ever programmed and bit_blt never wrote OPER at
+all. Found by the maintainer's eye during the step-4 Dillo run;
+isolated with the VBESCRL/VBESCRL2 diagnostic clients (sections:
+no-fill fails at 16bpp and 32bpp alike, fill-first is clean).
+Fixed on this branch (configure programs oper|0x40, bit_blt
+programs OPER before COMMAND, host regression test covers the
+configure-then-blit history). Silicon re-proof with VBESCRL2
+against the rebuilt JLM is the remaining step before this
+branch's merge call.
