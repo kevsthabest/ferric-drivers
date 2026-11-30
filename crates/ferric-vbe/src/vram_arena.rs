@@ -36,10 +36,32 @@ pub struct VramArena {
     end: u32,
     serial: u32,
     slots: [Slot; MAX_SURFACES],
+    /// Driver-owned region carved out of the configured range for
+    /// the hardware cursor image. It is deliberately not a slot:
+    /// client surfaces can neither allocate over it nor exhaust it,
+    /// so a client that fills the whole table still cannot starve
+    /// the cursor. Its offset never crosses the ABI — protection is
+    /// by non-disclosure, matching the no-owner-token model the
+    /// surface ops already use.
+    reserved: Option<Surface>,
 }
 
 impl VramArena {
-    pub const fn new() -> Self { Self { start: 0, end: 0, serial: 0, slots: [EMPTY; MAX_SURFACES] } }
+    pub const fn new() -> Self { Self { start: 0, end: 0, serial: 0, slots: [EMPTY; MAX_SURFACES], reserved: None } }
+
+    /// The validation half of [`VramArena::configure`], split out so
+    /// a caller can learn whether a reconfigure would succeed before
+    /// committing to side effects that must precede it (the cursor
+    /// session's register restore has to happen before the arena it
+    /// lives in is invalidated, but only for a configure that will
+    /// actually take effect).
+    pub fn validate_configure(&self, scanout_end: u32, offscreen_start: u32, offscreen_bytes: u32, verified_end: u32) -> Result<(),u32> {
+        let end = offscreen_start.checked_add(offscreen_bytes).ok_or(VBE_ERR_INVALID_MODE)?;
+        if offscreen_bytes == 0 || offscreen_start < scanout_end || end > verified_end {
+            return Err(VBE_ERR_INVALID_MODE);
+        }
+        Ok(())
+    }
 
     /// Reinitialization invalidates every prior handle, even for identical modes.
     /// Region must be outside all scanout pages and fit inside a separately
@@ -50,20 +72,79 @@ impl VramArena {
         // handles intact, because callers probe configurations and
         // an error here is not a request to drop surfaces they are
         // already using.
-        let end = offscreen_start.checked_add(offscreen_bytes).ok_or(VBE_ERR_INVALID_MODE)?;
-        if offscreen_bytes == 0 || offscreen_start < scanout_end || end > verified_end {
-            return Err(VBE_ERR_INVALID_MODE);
-        }
+        self.validate_configure(scanout_end, offscreen_start, offscreen_bytes, verified_end)?;
         self.invalidate();
         self.start = offscreen_start;
-        self.end = end;
+        self.end = offscreen_start + offscreen_bytes;
         Ok(())
     }
     pub fn invalidate(&mut self) {
         self.slots = [EMPTY; MAX_SURFACES];
+        self.reserved = None;
         self.start = 0;
         self.end = 0;
         // serial never resets, so a prior handle cannot alias a new allocation.
+    }
+
+    /// Carve the driver-owned reserved region out of the configured
+    /// range: the first aligned block of `length` bytes that ends at
+    /// or below `limit` and overlaps no live surface. Called once,
+    /// right after a successful configure, before any client surface
+    /// exists — first-fit then places the reservation ahead of every
+    /// client allocation, and the allocator treats the region as
+    /// occupied from then on. Returns the region, or `None` when the
+    /// configured range cannot hold it under the limit (the arena
+    /// still serves surfaces; only the reservation's consumer is
+    /// unavailable). Re-calling replaces nothing: an existing
+    /// reservation is returned as-is.
+    pub fn reserve_region(&mut self, length: u32, alignment: u32, limit: u32) -> Option<Surface> {
+        if let Some(region) = self.reserved {
+            return Some(region);
+        }
+        if self.start >= self.end || length == 0 || alignment == 0 || !alignment.is_power_of_two() {
+            return None;
+        }
+        let ceiling = self.end.min(limit);
+        let mut candidate = self.start;
+        loop {
+            let remainder = candidate % alignment;
+            if remainder != 0 {
+                candidate = candidate.checked_add(alignment - remainder)?;
+            }
+            let end = candidate.checked_add(length)?;
+            if end > ceiling {
+                return None;
+            }
+            let mut next = candidate;
+            for entry in self.slots.iter().filter_map(|s| s.surface) {
+                let entry_end = entry.offset + entry.length;
+                if candidate < entry_end && entry.offset < end {
+                    next = next.max(entry_end);
+                }
+            }
+            if next == candidate {
+                break;
+            }
+            candidate = next;
+        }
+        // The reserved block is a raw byte range, not a client
+        // surface: its width/pitch describe a linear 1-byte layout
+        // purely so the generic upload path can address it.
+        let region = Surface {
+            offset: candidate,
+            length,
+            pitch: length,
+            width: length.min(u32::from(u16::MAX)) as u16,
+            height: 1,
+            pixel_bytes: 1,
+        };
+        self.reserved = Some(region);
+        Some(region)
+    }
+
+    /// The driver-owned reserved region, if one is held.
+    pub fn reserved_region(&self) -> Option<Surface> {
+        self.reserved
     }
     /// Whether a region is currently configured for allocation.
     /// Configuration is per-mode and fail-closed, so this is also
@@ -104,7 +185,10 @@ impl VramArena {
             let end = candidate.checked_add(length).ok_or(VBE_ERR_NO_SURFACE_SPACE)?;
             if end > self.end { return Err(VBE_ERR_NO_SURFACE_SPACE); }
             let mut next = candidate;
-            for entry in self.slots.iter().filter_map(|s| s.surface) {
+            // The reserved region is occupied space like any live
+            // surface: client allocations step over it, never into it.
+            let occupied = self.slots.iter().filter_map(|s| s.surface).chain(self.reserved);
+            for entry in occupied {
                 let entry_end = entry.offset + entry.length;
                 if candidate < entry_end && entry.offset < end {
                     next = next.max(entry_end);
@@ -193,6 +277,25 @@ impl VramArena {
             for (out,input) in screen[dst..dst+row].iter_mut().zip(&offscreen[src..src+row]) {
                 unsafe { core::ptr::write_volatile(out,*input); }
             }
+        }
+        Ok(())
+    }
+
+    /// Write a complete byte range into an explicitly named region
+    /// of the arena — the reserved region's upload path, for driver
+    /// consumers whose backing never becomes a client handle. The
+    /// payload must cover the region exactly. CPU stores only:
+    /// caller must synchronize any GPU use first.
+    pub fn upload_to(&self, region: &Surface, mapped: &mut [u8], pixels: &[u8]) -> Result<(),u32> {
+        if pixels.len() != region.length as usize {
+            return Err(VBE_ERR_INVALID_RECT);
+        }
+        let dst = mapped
+            .get_mut(region.offset as usize..(region.offset + region.length) as usize)
+            .ok_or(VBE_ERR_MAP_FAILED)?;
+        for (out, input) in dst.iter_mut().zip(pixels.iter()) {
+            // SAFETY: iterator produces a valid unique byte in mapped storage.
+            unsafe { core::ptr::write_volatile(out, *input); }
         }
         Ok(())
     }
@@ -440,6 +543,89 @@ mod tests {
         assert_eq!(a.upload_rect(h, &mut fb, 0, 0, 4, 2, &data), Err(VBE_ERR_STALE_HANDLE));
         assert_eq!(fb, before);
     }
+    #[test]
+    fn validate_configure_agrees_with_configure() {
+        let mut a = VramArena::new();
+        // Every rejection configure produces is predicted by the
+        // split validation, and every acceptance configures.
+        for (scanout, start, bytes, verified) in [
+            (1024, 512, 1024, 4096),
+            (1024, 1024, 0, 4096),
+            (1024, 1024, 4096, 4096),
+            (1024, u32::MAX - 8, 16, u32::MAX),
+        ] {
+            assert_eq!(
+                a.validate_configure(scanout, start, bytes, verified),
+                a.configure(scanout, start, bytes, verified)
+            );
+            assert!(a.validate_configure(scanout, start, bytes, verified).is_err());
+        }
+        assert_eq!(a.validate_configure(1024, 1024, 3072, 4096), Ok(()));
+        assert_eq!(a.configure(1024, 1024, 3072, 4096), Ok(()));
+    }
+
+    #[test]
+    fn reserved_region_is_first_fit_and_clients_step_over_it() {
+        let mut a = VramArena::new();
+        a.configure(1024, 1024, 7168, 8192).unwrap();
+        let region = a.reserve_region(1024, 1024, u32::MAX).unwrap();
+        assert_eq!(region.offset, 1024);
+        assert_eq!(region.length, 1024);
+        assert_eq!(a.reserved_region(), Some(region));
+        // Re-calling is a no-op: the same region comes back.
+        assert_eq!(a.reserve_region(1024, 1024, u32::MAX), Some(region));
+        // Client allocations begin after the reservation, not on it.
+        let h = a.allocate(16, 16, 4, 1024).unwrap();
+        assert_eq!(a.get(h).unwrap().offset, 2048);
+        // Filling the rest of the arena never disturbs the region,
+        // and invalidating releases it back to the pool.
+        a.invalidate();
+        assert_eq!(a.reserved_region(), None);
+        a.configure(1024, 1024, 7168, 8192).unwrap();
+        let h = a.allocate(16, 16, 4, 1024).unwrap();
+        assert_eq!(a.get(h).unwrap().offset, 1024);
+    }
+
+    #[test]
+    fn reserved_region_respects_its_limit() {
+        // A range that starts above the limit holds surfaces fine
+        // but cannot hold the reservation.
+        let mut a = VramArena::new();
+        a.configure(4096, 4096, 4096, 8192).unwrap();
+        assert_eq!(a.reserve_region(1024, 1024, 4096), None);
+        assert_eq!(a.reserved_region(), None);
+        // A block that would straddle the limit is refused too...
+        let mut b = VramArena::new();
+        b.configure(3584, 3584, 4096, 8192).unwrap();
+        assert_eq!(b.reserve_region(1024, 1024, 4096), None);
+        // ...while one ending exactly at the limit is accepted.
+        let mut c = VramArena::new();
+        c.configure(3072, 3072, 4096, 8192).unwrap();
+        let region = c.reserve_region(1024, 1024, 4096).unwrap();
+        assert_eq!(region.offset + region.length, 4096);
+        // Unconfigured arenas reserve nothing.
+        let mut d = VramArena::new();
+        assert_eq!(d.reserve_region(1024, 1024, u32::MAX), None);
+    }
+
+    #[test]
+    fn upload_to_writes_exactly_the_region() {
+        let mut a = VramArena::new();
+        a.configure(1024, 1024, 3072, 4096).unwrap();
+        let region = a.reserve_region(1024, 1024, u32::MAX).unwrap();
+        let mut fb = vec![0xA5; 4096];
+        let data = vec![0x42; 1024];
+        a.upload_to(&region, &mut fb, &data).unwrap();
+        assert!(fb[..1024].iter().all(|v| *v == 0xA5));
+        assert!(fb[1024..2048].iter().all(|v| *v == 0x42));
+        assert!(fb[2048..].iter().all(|v| *v == 0xA5));
+        // Wrong-sized payloads and short mappings write nothing.
+        let before = fb.clone();
+        assert_eq!(a.upload_to(&region, &mut fb, &data[..1023]), Err(VBE_ERR_INVALID_RECT));
+        assert_eq!(a.upload_to(&region, &mut fb[..2047], &data), Err(VBE_ERR_MAP_FAILED));
+        assert_eq!(fb, before);
+    }
+
     #[test]
     fn handle_abi_packing_roundtrips() {
         let mut a = VramArena::new();
