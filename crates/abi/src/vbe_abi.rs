@@ -7,8 +7,8 @@
 /// JEMM DDB device ID reserved for the standalone VBE + 2D Acceleration JLM (`VBE.JLM`).
 pub const FERRIC_VBE_DDB_ID: u16 = 0xFD04;
 
-/// Portable VBE JLM ABI version (`major << 16 | minor`): v1.2.
-pub const FERRIC_VBE_ABI_VERSION: u32 = 0x0001_0002;
+/// Portable VBE JLM ABI version (`major << 16 | minor`): v1.3.
+pub const FERRIC_VBE_ABI_VERSION: u32 = 0x0001_0003;
 
 /// V86 / PM32 API opcodes dispatched via `INT 2Fh AX=1684h BX=0xFD04` entry point.
 /// - `AX = 0x0000`: Ping -> `AX = 0x0001`, `BX = 0xFD04`
@@ -30,6 +30,18 @@ pub const FERRIC_VBE_ABI_VERSION: u32 = 0x0001_0002;
 /// - `AX = 0x0011`: CursorShow (no request block)
 /// - `AX = 0x0012`: CursorHide (no request block)
 /// - `AX = 0x0013`: CursorRelease (no request block)
+/// - `AX = 0x0014`: SetDisplayStart (-> [`VbeSetDisplayStartReq`])
+/// - `AX = 0x0015`: GetDisplayStart (-> [`VbeGetDisplayStartReq`], driver-filled)
+/// - `AX = 0x0016`: SetScanlineLength (-> [`VbeSetScanlineReq`], fills actuals)
+/// - `AX = 0x0017`: GetScanlineLength (-> [`VbeGetScanlineReq`], driver-filled)
+/// - `AX = 0x0018`: SetDacFormat (-> [`VbeSetDacFormatReq`], fills `actual_bits`)
+/// - `AX = 0x0019`: GetDacFormat (-> [`VbeGetDacFormatReq`], driver-filled)
+/// - `AX = 0x001A`: SetPaletteData (-> [`VbeSetPaletteDataReq`] + inline payload)
+/// - `AX = 0x001B`: GetPaletteData (-> [`VbeGetPaletteDataReq`]; v1.3 answers UNSUPPORTED)
+/// - `AX = 0x001C`: WindowControl (-> [`VbeWindowReq`]; deliberate INVALID_MODE in LFB modes)
+/// - `AX = 0x001D`: GetCurrentMode (-> [`VbeGetCurrentModeReq`], driver-filled)
+/// - `AX = 0x001E`: SetPowerState (-> [`VbeSetPowerStateReq`])
+/// - `AX = 0x001F`: GetPowerState (-> [`VbeGetPowerStateReq`], driver-filled)
 pub const VBE_OP_PING: u16 = 0x0000;
 pub const VBE_OP_GET_CAPS: u16 = 0x0001;
 pub const VBE_OP_SET_LFB: u16 = 0x0002;
@@ -65,6 +77,37 @@ pub const VBE_OP_CURSOR_SHOW: u16 = 0x0011;
 pub const VBE_OP_CURSOR_HIDE: u16 = 0x0012;
 /// Release the cursor session, restoring the saved CRTC state (v1.2).
 pub const VBE_OP_CURSOR_RELEASE: u16 = 0x0013;
+/// Set the display start (first displayed byte) by LFB byte offset (v1.3).
+pub const VBE_OP_SET_DISPLAY_START: u16 = 0x0014;
+/// Read the tracked display start and scheduled-flip status (v1.3).
+pub const VBE_OP_GET_DISPLAY_START: u16 = 0x0015;
+/// Set the logical scanline length, adopting it as the mode pitch (v1.3).
+pub const VBE_OP_SET_SCANLINE: u16 = 0x0016;
+/// Read the current and maximum scanline lengths (v1.3).
+pub const VBE_OP_GET_SCANLINE: u16 = 0x0017;
+/// Set the DAC width in bits per primary colour (v1.3).
+pub const VBE_OP_SET_DAC_FORMAT: u16 = 0x0018;
+/// Read the current DAC width and whether it can be switched (v1.3).
+pub const VBE_OP_GET_DAC_FORMAT: u16 = 0x0019;
+/// Load palette registers from an inline payload (v1.3).
+pub const VBE_OP_SET_PALETTE_DATA: u16 = 0x001A;
+/// Read palette registers back. Allocated in v1.3 but not
+/// implemented: the op returns `VBE_ERR_UNSUPPORTED` in every
+/// state, the refusal VBE 3.0 expressly permits for this function,
+/// until a later minor implements it on a proven DAC readback route.
+pub const VBE_OP_GET_PALETTE_DATA: u16 = 0x001B;
+/// Display window control (the 4F05 analogue). Every mode this
+/// provider serves is an LFB mode, where the VBE spec mandates
+/// failure with AH=03h, so the op exists to return
+/// `VBE_ERR_INVALID_MODE` deliberately rather than the dispatcher's
+/// generic unsupported-opcode answer (v1.3).
+pub const VBE_OP_WINDOW_CONTROL: u16 = 0x001C;
+/// Report the mode number registered by SetLfb (v1.3).
+pub const VBE_OP_GET_CURRENT_MODE: u16 = 0x001D;
+/// Set the VBE/PM power state (v1.3).
+pub const VBE_OP_SET_POWER_STATE: u16 = 0x001E;
+/// Report the supported power-state mask and current state (v1.3).
+pub const VBE_OP_GET_POWER_STATE: u16 = 0x001F;
 
 /// Status codes returned in `EAX` / `AX` by `VBE.JLM` operations.
 pub const VBE_OK: u32 = 0;
@@ -107,11 +150,82 @@ pub const VBE_CAP_SURFACES: u32 = 1 << 8;
 /// the build, and a client never discovers a missing reservation by
 /// failing a CursorAcquire.
 pub const VBE_CAP_HW_CURSOR: u32 = 1 << 9;
+/// Provider offers the v1.3 display-start ops (0x14/0x15). Like
+/// the surface and cursor bits this is configuration state, not a
+/// build property — and it is proof-gated: it is set only while a
+/// mode is active AND the provider's CRTC start-address route is
+/// silicon-proven on the probed chip. A route that is merely
+/// written never raises the bit.
+pub const VBE_CAP_DISPLAY_START: u32 = 1 << 10;
+/// Provider offers the v1.3 scanline ops (0x16/0x17) with pitch
+/// adoption semantics. Proof-gated exactly like
+/// [`VBE_CAP_DISPLAY_START`]: mode active plus a silicon-proven
+/// CRTC offset route.
+pub const VBE_CAP_SCANLINE: u32 = 1 << 11;
+/// Provider offers the v1.3 DAC format ops (0x18/0x19).
+/// Proof-gated like [`VBE_CAP_DISPLAY_START`], plus a mode active.
+pub const VBE_CAP_DAC_FORMAT: u32 = 1 << 12;
+/// Provider offers the v1.3 palette-data set (op 0x1A). The bit
+/// promises the set only: GetPaletteData (0x1B) is allocated in
+/// v1.3 but returns `VBE_ERR_UNSUPPORTED`, and a later minor that
+/// implements it does so under this same bit. Proof-gated like
+/// [`VBE_CAP_DISPLAY_START`], plus a mode active.
+pub const VBE_CAP_PALETTE: u32 = 1 << 13;
+/// Provider offers the v1.3 power-state ops (0x1E/0x1F). Set only
+/// while a Trident is probed and the DPMS register route is
+/// silicon-proven; power is a controller function and does not
+/// require an active mode.
+pub const VBE_CAP_POWER: u32 = 1 << 14;
 /// Maximum inline payload, excluding the upload header.
 pub const VBE_UPLOAD_MAX_BYTES: u32 = 4096;
 /// Fixed size of the chipset-native cursor image carried inline by
 /// the cursor acquire / set-image ops (64x64, two-colour).
 pub const VBE_CURSOR_IMAGE_BYTES: u32 = 1024;
+
+/// `VbeSetDisplayStartReq.flags` bit definitions.
+/// Schedule the flip to latch at the next vertical retrace
+/// (the 4F07 BL=02h form). RESERVED in v1.3 and must be 0: whether
+/// the hardware latches start-address writes at the frame boundary
+/// is a silicon property no probe has proven yet, so the bit has
+/// no defined semantics to offer — a request with it set is a
+/// flags violation (`VBE_ERR_INVALID_RECT`). A later minor defines
+/// it, without renumbering, once the latch is proven.
+pub const VBE_DS_SCHEDULED: u32 = 1 << 0;
+/// Return only after the next vertical retrace begins (the 4F07
+/// BL=80h form), implemented by polling Input Status 0 with a
+/// bounded spin.
+pub const VBE_DS_WAIT: u32 = 1 << 1;
+
+/// `VbeSetScanlineReq.flags` bit definitions.
+/// The requested length is in bytes; without this bit it is in pixels.
+pub const VBE_SL_BYTES: u32 = 1 << 0;
+
+/// `VbeSetPaletteDataReq.flags` / `VbeGetPaletteDataReq.flags` bits.
+/// Address the secondary palette instead of the primary. The
+/// secondary palette does not exist on this hardware, so any
+/// request with this bit returns `VBE_ERR_UNSUPPORTED` — the
+/// AH=02h analogue the VBE spec prescribes for exactly this case.
+pub const VBE_PAL_SECONDARY: u32 = 1 << 0;
+/// Perform the set during vertical retrace (the 4F09 BL=80h form,
+/// for fade sequences), implemented by polling Input Status 0
+/// with a bounded spin.
+pub const VBE_PAL_WAIT_RETRACE: u32 = 1 << 1;
+
+/// `VbeWindowReq.flags` bit definitions.
+/// Report the window position instead of setting it. Both forms
+/// fail identically in an LFB mode; the bit exists so the layout
+/// can carry a real banked analogue if one is ever designed.
+pub const VBE_WIN_GET: u32 = 1 << 0;
+
+/// VBE/PM power states (`VbeSetPowerStateReq.state`,
+/// `VbeGetPowerStateReq.current_state`), in the spec's BH encoding.
+pub const VBE_PM_ON: u32 = 0;
+pub const VBE_PM_STANDBY: u32 = 1;
+pub const VBE_PM_SUSPEND: u32 = 2;
+pub const VBE_PM_OFF: u32 = 4;
+pub const VBE_PM_REDUCED_ON: u32 = 8;
+/// VBE/PM version reported by GetPowerState (`0x10` = 1.0).
+pub const VBE_PM_VERSION: u32 = 0x10;
 
 /// `VbeCaps.accel_backend` values.
 pub const VBE_ACCEL_NONE: u8 = 0;
@@ -624,6 +738,255 @@ impl VbeCursorMoveReq {
     pub const SIZE: usize = 12;
 }
 
+/// SetDisplayStart request (op 0x14): the 4F07 set forms with the
+/// byte-offset input the spec prefers. The (x, y) form is not
+/// offered — it is lossy in 24bpp modes by the spec's own account,
+/// and every client that knows its pitch can compute the offset.
+/// The flip target is deliberately not restricted to the reserved
+/// scanout pages: a page-sized surface's offset is a legal target,
+/// which is what makes zero-copy present possible. The drawing
+/// ops are unaffected — they address offset-0 page space, always.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeSetDisplayStartReq {
+    /// Display start as a byte offset into the LFB.
+    pub offset: u32,
+    /// Scheduling flags (`VBE_DS_*`). 0 = immediate (BL=00h form).
+    pub flags: u32,
+    /// Must be 0 in v1.3.
+    pub reserved: u32,
+}
+
+impl VbeSetDisplayStartReq {
+    pub const SIZE: usize = 12;
+}
+
+/// GetDisplayStart request (op 0x15); the driver fills all fields.
+/// The values are driver-tracked state, never a CRTC readback:
+/// the values are exact for every start set through op 0x14, and
+/// a start programmed behind the provider's back (a client's own
+/// INT 10h 4F07) is invisible to this op.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeGetDisplayStartReq {
+    /// Out: the display start currently in effect (byte offset).
+    pub offset: u32,
+    /// Out: the scheduled start, valid while `flip_pending` != 0.
+    /// Always 0 in v1.3: the scheduled form is not implemented.
+    pub pending_offset: u32,
+    /// Out: nonzero while a scheduled flip has not yet occurred
+    /// (the BL=04h status). Always 0 in v1.3.
+    pub flip_pending: u32,
+    /// Must be 0 in v1.3.
+    pub reserved: u32,
+}
+
+impl VbeGetDisplayStartReq {
+    pub const SIZE: usize = 16;
+}
+
+/// SetScanlineLength request (op 0x16). A successful set adopts
+/// the selected pitch as the mode's pitch, with SetLfb-grade
+/// semantics: the GE pitch registers are reprogrammed, the
+/// display start resets to 0, and the arena and cursor session
+/// are invalidated (surfaces are pitch-matched allocations, so
+/// ConfigureArena must be re-run). A failed set changes nothing.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeSetScanlineReq {
+    /// In: desired length, in pixels (or bytes if `VBE_SL_BYTES`).
+    pub requested: u32,
+    /// In: flags (`VBE_SL_*`).
+    pub flags: u32,
+    /// Out: actual bytes per scan line selected.
+    pub actual_bytes: u32,
+    /// Out: actual pixels per scan line selected.
+    pub actual_pixels: u32,
+}
+
+impl VbeSetScanlineReq {
+    pub const SIZE: usize = 16;
+}
+
+/// GetScanlineLength request (op 0x17); the driver fills all
+/// fields from tracked mode state, so the current values are
+/// exact by construction.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeGetScanlineReq {
+    /// Out: current bytes per scan line.
+    pub bytes_per_scanline: u32,
+    /// Out: current pixels per scan line.
+    pub pixels_per_scanline: u32,
+    /// Out: maximum bytes per scan line (the BL=03h form).
+    pub max_bytes: u32,
+    /// Out: maximum pixels per scan line.
+    pub max_pixels: u32,
+    /// Out: maximum scan lines at the current length, given the
+    /// mapped aperture.
+    pub max_lines: u32,
+}
+
+impl VbeGetScanlineReq {
+    pub const SIZE: usize = 20;
+}
+
+/// SetDacFormat request (op 0x18): the 4F08 BL=00h form. If the
+/// hardware cannot select the requested width, the next lower
+/// width it is capable of is selected and returned — requesting
+/// 8 from a 6-bit DAC is a successful set of 6, not a failure.
+/// In a direct-colour mode (bpp > 8) the op fails with
+/// `VBE_ERR_INVALID_MODE`, the spec's AH=03h rule.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeSetDacFormatReq {
+    /// In: desired bits per primary colour.
+    pub desired_bits: u32,
+    /// Out: actual bits per primary colour selected.
+    pub actual_bits: u32,
+}
+
+impl VbeSetDacFormatReq {
+    pub const SIZE: usize = 8;
+}
+
+/// GetDacFormat request (op 0x19); the driver fills all fields.
+/// The width is provider-tracked state (reset to 6 at every mode
+/// set, per the spec), so the get is an exact state echo and
+/// needs no DAC readback.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeGetDacFormatReq {
+    /// Out: current bits per primary colour.
+    pub actual_bits: u32,
+    /// Out: nonzero if the DAC width can be switched.
+    pub switchable: u32,
+}
+
+impl VbeGetDacFormatReq {
+    pub const SIZE: usize = 8;
+}
+
+/// SetPaletteData request (op 0x1A): fixed header followed
+/// immediately by `count` 4-byte entries in spec order (Blue,
+/// Green, Red, alignment). Values pass through at the current
+/// DAC width, unscaled, per the spec. The same trust caveat as
+/// [`VbeUploadReq`] applies to the payload: `payload_bytes` is
+/// cross-checked against `count`, but the driver cannot verify
+/// the caller's buffer is actually that long.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeSetPaletteDataReq {
+    /// First palette register to update.
+    pub first: u16,
+    /// Number of palette registers to update (1..=256).
+    pub count: u16,
+    /// Flags (`VBE_PAL_*`).
+    pub flags: u32,
+    /// Payload size in bytes; must equal `count * 4`.
+    pub payload_bytes: u32,
+    /// Must be 0 in v1.3.
+    pub reserved: u32,
+}
+
+impl VbeSetPaletteDataReq {
+    pub const SIZE: usize = 16;
+}
+
+/// GetPaletteData request (op 0x1B). In v1.3 the op returns
+/// `VBE_ERR_UNSUPPORTED` and writes nothing; the layout is the
+/// one a later minor implements the get under, once the DAC
+/// readback route is proven on silicon.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeGetPaletteDataReq {
+    /// First palette register to read.
+    pub first: u16,
+    /// Number of palette registers to read.
+    pub count: u16,
+    /// Flags (`VBE_PAL_*`).
+    pub flags: u32,
+}
+
+impl VbeGetPaletteDataReq {
+    pub const SIZE: usize = 8;
+}
+
+/// WindowControl request (op 0x1C): the 4F05 analogue. In an LFB
+/// mode every form fails with `VBE_ERR_INVALID_MODE`, per the
+/// spec's AH=03h rule, and no state is read or written; the
+/// layout exists so the op is a designed failure with a stable
+/// shape, and so it can carry a real banked-mode analogue if a
+/// banked consumer ever appears.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeWindowReq {
+    /// Window number: 0 = Window A, 1 = Window B.
+    pub window: u32,
+    /// In (set): window position in granularity units.
+    /// Out (get): current position — never written in v1.3.
+    pub position: u32,
+    /// Flags: bit 0 (`VBE_WIN_GET`) = get instead of set.
+    pub flags: u32,
+}
+
+impl VbeWindowReq {
+    pub const SIZE: usize = 12;
+}
+
+/// GetCurrentMode request (op 0x1D); the driver fills `mode`.
+/// The op reports the SetLfb-registered mode, documented as
+/// such: a mode set behind the provider's back is invisible to
+/// it, the same caveat the spec attaches to 4F03 itself.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeGetCurrentModeReq {
+    /// Out: mode number as registered by SetLfb (bits 0..13),
+    /// with bit 14 set (LFB model) and bit 15 set (the provider
+    /// does not clear display memory at SetLfb).
+    pub mode: u32,
+    /// Must be 0 in v1.3.
+    pub reserved: u32,
+}
+
+impl VbeGetCurrentModeReq {
+    pub const SIZE: usize = 8;
+}
+
+/// SetPowerState request (op 0x1E): the VBE/PM BL=01h form.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeSetPowerStateReq {
+    /// Power state, spec encoding (`VBE_PM_*`).
+    pub state: u32,
+    /// Must be 0 in v1.3.
+    pub reserved: u32,
+}
+
+impl VbeSetPowerStateReq {
+    pub const SIZE: usize = 8;
+}
+
+/// GetPowerState request (op 0x1F); the driver fills all fields.
+/// The capabilities report folds into this op: the supported
+/// mask is a static property of the chip route, and a third op
+/// to fetch it would be bookkeeping about bookkeeping.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeGetPowerStateReq {
+    /// Out: supported-state bitmask (the BL=00h BH report):
+    /// bit 0 standby, bit 1 suspend, bit 2 off, bit 3 reduced-on.
+    pub supported_mask: u32,
+    /// Out: current power state, spec encoding (`VBE_PM_*`).
+    pub current_state: u32,
+    /// Out: VBE/PM version (`VBE_PM_VERSION` = 1.0).
+    pub pm_version: u32,
+}
+
+impl VbeGetPowerStateReq {
+    pub const SIZE: usize = 12;
+}
+
 /// Check whether a provider's VBE ABI version satisfies `(req_major, req_minor)`.
 #[inline]
 pub const fn vbe_abi_compatible(provider_ver: u32, req_major: u16, req_minor: u16) -> bool {
@@ -658,6 +1021,30 @@ const _: () = {
     assert!(core::mem::align_of::<VbeCursorColorsReq>() == 4);
     assert!(core::mem::size_of::<VbeCursorMoveReq>() == VbeCursorMoveReq::SIZE);
     assert!(core::mem::align_of::<VbeCursorMoveReq>() == 4);
+    assert!(core::mem::size_of::<VbeSetDisplayStartReq>() == VbeSetDisplayStartReq::SIZE);
+    assert!(core::mem::align_of::<VbeSetDisplayStartReq>() == 4);
+    assert!(core::mem::size_of::<VbeGetDisplayStartReq>() == VbeGetDisplayStartReq::SIZE);
+    assert!(core::mem::align_of::<VbeGetDisplayStartReq>() == 4);
+    assert!(core::mem::size_of::<VbeSetScanlineReq>() == VbeSetScanlineReq::SIZE);
+    assert!(core::mem::align_of::<VbeSetScanlineReq>() == 4);
+    assert!(core::mem::size_of::<VbeGetScanlineReq>() == VbeGetScanlineReq::SIZE);
+    assert!(core::mem::align_of::<VbeGetScanlineReq>() == 4);
+    assert!(core::mem::size_of::<VbeSetDacFormatReq>() == VbeSetDacFormatReq::SIZE);
+    assert!(core::mem::align_of::<VbeSetDacFormatReq>() == 4);
+    assert!(core::mem::size_of::<VbeGetDacFormatReq>() == VbeGetDacFormatReq::SIZE);
+    assert!(core::mem::align_of::<VbeGetDacFormatReq>() == 4);
+    assert!(core::mem::size_of::<VbeSetPaletteDataReq>() == VbeSetPaletteDataReq::SIZE);
+    assert!(core::mem::align_of::<VbeSetPaletteDataReq>() == 4);
+    assert!(core::mem::size_of::<VbeGetPaletteDataReq>() == VbeGetPaletteDataReq::SIZE);
+    assert!(core::mem::align_of::<VbeGetPaletteDataReq>() == 4);
+    assert!(core::mem::size_of::<VbeWindowReq>() == VbeWindowReq::SIZE);
+    assert!(core::mem::align_of::<VbeWindowReq>() == 4);
+    assert!(core::mem::size_of::<VbeGetCurrentModeReq>() == VbeGetCurrentModeReq::SIZE);
+    assert!(core::mem::align_of::<VbeGetCurrentModeReq>() == 4);
+    assert!(core::mem::size_of::<VbeSetPowerStateReq>() == VbeSetPowerStateReq::SIZE);
+    assert!(core::mem::align_of::<VbeSetPowerStateReq>() == 4);
+    assert!(core::mem::size_of::<VbeGetPowerStateReq>() == VbeGetPowerStateReq::SIZE);
+    assert!(core::mem::align_of::<VbeGetPowerStateReq>() == 4);
     // The handle-bearing requests contain a u64, whose alignment is
     // 4 on i386 and 8 on 64-bit hosts; their field offsets and sizes
     // (asserted above) are identical either way, and every dispatcher
@@ -693,17 +1080,63 @@ mod tests {
     #[test]
     fn vbe_abi_struct_sizes_and_constants() {
         assert_eq!(FERRIC_VBE_DDB_ID, 0xFD04);
-        assert_eq!(FERRIC_VBE_ABI_VERSION, 0x0001_0002);
+        assert_eq!(FERRIC_VBE_ABI_VERSION, 0x0001_0003);
         assert_eq!(size_of::<VbeModeDesc>(), 24);
         assert_eq!(size_of::<VbeCaps>(), 40);
         assert_eq!(size_of::<VbeFillReq>(), 16);
         assert_eq!(size_of::<VbeBlitReq>(), 16);
         // The minor bumps keep serving v1.0 clients and satisfy
-        // clients that require minor 1 or 2.
+        // clients that require minor 1, 2 or 3.
         assert!(vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 1, 0));
         assert!(vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 1, 1));
         assert!(vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 1, 2));
+        assert!(vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 1, 3));
         assert!(!vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 2, 0));
+    }
+
+    #[test]
+    fn core_ops_abi_constants_and_layouts() {
+        assert_eq!(VBE_OP_SET_DISPLAY_START, 0x0014);
+        assert_eq!(VBE_OP_GET_DISPLAY_START, 0x0015);
+        assert_eq!(VBE_OP_SET_SCANLINE, 0x0016);
+        assert_eq!(VBE_OP_GET_SCANLINE, 0x0017);
+        assert_eq!(VBE_OP_SET_DAC_FORMAT, 0x0018);
+        assert_eq!(VBE_OP_GET_DAC_FORMAT, 0x0019);
+        assert_eq!(VBE_OP_SET_PALETTE_DATA, 0x001A);
+        assert_eq!(VBE_OP_GET_PALETTE_DATA, 0x001B);
+        assert_eq!(VBE_OP_WINDOW_CONTROL, 0x001C);
+        assert_eq!(VBE_OP_GET_CURRENT_MODE, 0x001D);
+        assert_eq!(VBE_OP_SET_POWER_STATE, 0x001E);
+        assert_eq!(VBE_OP_GET_POWER_STATE, 0x001F);
+        assert_eq!(VBE_CAP_DISPLAY_START, 1 << 10);
+        assert_eq!(VBE_CAP_SCANLINE, 1 << 11);
+        assert_eq!(VBE_CAP_DAC_FORMAT, 1 << 12);
+        assert_eq!(VBE_CAP_PALETTE, 1 << 13);
+        assert_eq!(VBE_CAP_POWER, 1 << 14);
+        assert_eq!(VBE_DS_SCHEDULED, 1 << 0);
+        assert_eq!(VBE_DS_WAIT, 1 << 1);
+        assert_eq!(VBE_SL_BYTES, 1 << 0);
+        assert_eq!(VBE_PAL_SECONDARY, 1 << 0);
+        assert_eq!(VBE_PAL_WAIT_RETRACE, 1 << 1);
+        assert_eq!(VBE_WIN_GET, 1 << 0);
+        assert_eq!(VBE_PM_ON, 0);
+        assert_eq!(VBE_PM_STANDBY, 1);
+        assert_eq!(VBE_PM_SUSPEND, 2);
+        assert_eq!(VBE_PM_OFF, 4);
+        assert_eq!(VBE_PM_REDUCED_ON, 8);
+        assert_eq!(VBE_PM_VERSION, 0x10);
+        assert_eq!(size_of::<VbeSetDisplayStartReq>(), 12);
+        assert_eq!(size_of::<VbeGetDisplayStartReq>(), 16);
+        assert_eq!(size_of::<VbeSetScanlineReq>(), 16);
+        assert_eq!(size_of::<VbeGetScanlineReq>(), 20);
+        assert_eq!(size_of::<VbeSetDacFormatReq>(), 8);
+        assert_eq!(size_of::<VbeGetDacFormatReq>(), 8);
+        assert_eq!(size_of::<VbeSetPaletteDataReq>(), 16);
+        assert_eq!(size_of::<VbeGetPaletteDataReq>(), 8);
+        assert_eq!(size_of::<VbeWindowReq>(), 12);
+        assert_eq!(size_of::<VbeGetCurrentModeReq>(), 8);
+        assert_eq!(size_of::<VbeSetPowerStateReq>(), 8);
+        assert_eq!(size_of::<VbeGetPowerStateReq>(), 12);
     }
 
     #[test]
