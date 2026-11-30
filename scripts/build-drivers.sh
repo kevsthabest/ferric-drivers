@@ -6,6 +6,9 @@ for crate in ferric-res ferric-cb-provider ferric-ath-provider ferric-ethernet g
     sh "crates/$crate/build.sh"
 done
 
+# wlink writes wall-clock COFF timestamps; normalize every resident module before hashing or upload.
+python3 scripts/normalize_pe_timestamp.py out/*.JLM
+
 # External VSBHDA dependencies are intentionally not part of this build.
 for artifact in FRES.JLM CARDBUS.JLM CBSTART.COM CBSTOP.COM PCIEVID.COM PNPEVID.COM ATH5K.JLM ATHDIAG.COM ATHINIT.COM ATHSCAN.COM ATHCONN.COM ATHSTOP.COM I8255X.JLM ETHINIT.COM FERRIC.JLM EXFAT.JLM NTFS.JLM VBE.JLM PMU.JLM TOSHSD.JLM NETINIT.COM SDPROBE.COM PWRCTL.COM; do
     test -s "out/$artifact"
