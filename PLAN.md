@@ -218,6 +218,38 @@ consumers for surfaces nothing allocates. This phase lands the
 driver capability + harness proof; SDK adoption is the SDK's own
 roadmap item.
 
+Progress 2026-11-30: the combined Phase 2+3 gate build ran in
+the LAZYDOG Docker gate (branch feat/vbe-phase2-3 at 21a225e;
+bundle sha256 266421b6541bd7e04e755a83ccc3eb5873b8f3e13d0cacda173cf69a031574bf;
+image ferric-dos-build:gate1 sha256 3cf83690…; runner exit=0).
+All guardrails green: 386 purity on the intermediate and
+converted objects (3,859 instructions each), asm purity,
+read-only/INT21 guardrail on sources and the final binary,
+temp-then-rename publish. The gate-built VBE.JLM (ABI
+0x0001_0002, surfaces + cursor ops) is 26,624 B, sha256
+0418491c68f6ee4aa5bfd9a6caa1fda0893487b546eeb45ca84c934a15d9ebee,
+pinned in out/ as VBE-V12.JLM. VBESURF (12,912 B, sha256
+4b9e00b1…) then proved the dispatched path end-to-end in QEMU
+against that JLM — 12/12 assertions: the firmware-verbatim
+ConfigureArena is refused fail-closed (rc=3 INVALID_MODE), the
+derived region configures (rc=0), cap bit 8 is advertised,
+create/upload/blit/destroy/release all return 0, the blit
+readback is pixel-exact with the sentinel border untouched
+(mismatches=0), and both a forged handle and the destroyed
+handle are refused with STALE_HANDLE (9). The regression
+clients needed one diagnostic note: pinned VBEUPTST and
+VBESCRL2 hard-require ABI exactly 0x00010000
+(`cmp dword [caps_buf], 0x00010000 / jne`) and refuse the
+v1.2 JLM at that gate — by design, as they are pinned
+Phase 1 / OPER-fix evidence tools. With throwaway copies
+whose only change is relaxing that compare to any 1.x (the
+VBEDIAG rule; diagnostic-only, never committed, pins restored
+and hash-verified afterwards), both suites pass against the
+v1.2 JLM: op 7 upload_verified=1 mismatches=0 errors=0, and
+VBESCRL2 all 6 cases mismatches=0 failures=0, so no v1.0-op
+regression hides behind the version gate. Still outstanding
+for this phase: the FLTK14 harness qualification on silicon.
+
 ## Phase 3 — Hardware cursor (qualify, then enable)
 
 The cursor session code is complete but self-describes as "not
@@ -323,6 +355,19 @@ track visibility state the driver already owns (Decision,
   itself was not probed. VBECURP2 (crates/cbprobe) extends the
   probe to 0x38–0x3A with a report-only read-modify-write
   simulation and rides the future cursor silicon package.
+
+Gate build (2026-11-30, the combined stage recorded in
+Phase 2 above): the v1.2 JLM carrying these ops is gate-built
+and pinned (out/VBE-V12.JLM, 26,624 B, sha256 0418491c…).
+VBECURP2 gate-built at 7,696 B, sha256
+c8aada06b8dc1cb521b6c4dc459d54c2aa92daf84be3ff015c1ff442188f39aa
+— byte-identical to the sandbox build, so either copy can
+ride the silicon package. The VBECURP and VBECURP2 QEMU
+smokes pass 5/5 each against the gate-built JLM
+(degrade-clean; QEMU has no Trident). Silicon qualification
+of the cursor itself — the acquire/release audit and cursor
+over accelerated content — is still outstanding and still
+gates any hardware claim for cap bit 9.
 
 ## Phase 4 — The layerable VBE core surface
 
