@@ -102,6 +102,9 @@ impl Session {
         if self.socket_open {
             if !io.child_idle(){return Err(Error::Cleanup);}
             power::power_off(io).map_err(|_|Error::Cleanup)?;
+            // The accepted baseline is zero for every writable ExCA control
+            // touched by this transaction. Keep the lease if readback differs.
+            if !io.validate_socket(){return Err(Error::Cleanup);}
             self.socket_open=false;
         }
         if self.socket_attempted {
@@ -181,6 +184,14 @@ mod tests{
   assert_eq!(s.start(&mut m,0x32),Err(Error::Mapping));
   assert_eq!(m.ctrl,0);assert!(!m.mapped);assert_eq!(m.cfg,initial);
   assert_eq!(m.claims,0);assert!(!s.is_held());
+ }
+ #[test]fn changed_exca_control_pins_mapping_and_claims(){
+  let mut m=fixture();let mut s=session();assert!(s.start(&mut m,0x32).is_ok());
+  m.valid_socket=false;
+  assert_eq!(s.stop(&mut m),Err(Error::Cleanup));
+  assert!(s.is_held());assert!(m.mapped);assert_eq!(m.claims,4);
+  m.valid_socket=true;s.stop(&mut m).unwrap();
+  assert!(!s.is_held());assert!(!m.mapped);assert_eq!(m.claims,0);
  }
  #[test]fn failed_rollback_retains_claims_until_retry(){
   let mut m=fixture();let initial=m.cfg;m.fail_open=true;m.fail_close=true;let mut s=session();
