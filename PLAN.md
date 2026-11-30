@@ -213,8 +213,8 @@ register-aware JLM *can* honestly add, cheapest first:
    controllers per the spec, but a full-service driver offers it.
 4. **4F05 Display Window Control** — in LFB mode the spec
    *requires* it to fail (AH=03h); implement the correct failure
-   now, and banked-window support only if a banked-mode consumer
-   appears (decision point, below).
+   now. Ruled 2026-11-30: LFB-only — banked-window support only
+   if a banked-mode consumer appears.
 5. **4F03 Return Current Mode** — bookkeeping, truthful only for
    modes set through paths the driver sees; implement as
    SetLfb-registered mode reporting, documented as such.
@@ -235,7 +235,7 @@ internals), 4F15 DDC/EDID (I²C transport, no consumer), stereo /
 dual display start (no hardware evidence or consumer on this
 chip), VBE/AI (not a display function).
 
-API shape decision (Phase 4 entry): expose these as new VBE.JLM
+API shape (ruled 2026-11-30): expose these as new VBE.JLM
 ops in the existing ABI (consistent with ops 0–7) *and* document
 the mapping to their 4Fxx analogues; do not attempt to hook
 INT 10h itself from the JLM.
@@ -305,18 +305,21 @@ beyond that list is a new plan, not scope creep on this one.
 
 ---
 
-## Decisions needed from the user
+## Decisions (ruled 2026-11-30 — the user's call: use the recommendations)
 
-1. ABI versioning for Phases 2–4: minor bumps (v1.1, v1.2…)
-   keeping v1.0 clients working — recommended — or a v2.0 break?
-2. Banked-window support (4F05 real implementation): build it,
-   or LFB-only with the spec-correct failure? Recommended:
-   LFB-only until a banked consumer exists.
-3. Phase 4 API shape: private ops mapped to 4Fxx analogues
-   (recommended) vs attempting INT 10h interception.
-4. The vbe-benchmark branch also carries VBEBENCH tooling —
-   land it with Phase 1, or keep benchmark tooling on its own
-   branch permanently?
+1. **ABI versioning: minor bumps.** Phases 2–4 ship as v1.1,
+   v1.2, …; v1.0 clients keep working throughout. No v2.0 break
+   is planned.
+2. **Banked windows: LFB-only.** 4F05 gets the spec-correct
+   failure in LFB mode; a real banked implementation is built
+   only when a banked-mode consumer exists.
+3. **Phase 4 API shape: private ops mapped to 4Fxx analogues.**
+   New VBE.JLM ops in the existing ABI, documented against their
+   4Fxx counterparts. No INT 10h interception.
+4. **VBEBENCH lands with Phase 1.** The benchmark tooling is the
+   qualification instrument for the upload work; it ships in
+   cbprobe alongside VBECTL/VBEDIAG instead of being stranded on
+   a side branch again.
 
 ## Sources
 
