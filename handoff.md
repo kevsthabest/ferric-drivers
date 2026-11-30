@@ -1,5 +1,9 @@
 # Ferric Drivers — living handoff
 
+## EEPROM data read failure
+
+Local source commit 109e4e2 rejects an all-ones 32-bit EEPROM data register read after completion, while preserving a valid 16-bit FFFF word. The regression and full local build passed, including 299 Rust tests, three Python tests, target modules and seven QEMU scenarios. The first SREV read still fails earlier in C4.10d. This change has no physical qualification or associated published CI.
+
 ## Bridge forwarding hypothesis
 
 The locally held ToPIC97 family register specification describes the first memory window as forwarding PCI memory transactions to CardBus and defines secondary status in terms of the controller acting as a CardBus master. These statements suggest that bridge master enable may affect host reads, but do not establish that this ToPIC100 revision requires it. The historical successful integrated code enables bridge and endpoint mastering; C4.10d uses memory-only command on both. This is a candidate explanation, not a diagnosis. The original constraints exclude DMA and sibling activation. The controller's current order also prohibits a new mastering contrast until a reviewed order and rollback audit exist. The endpoint must remain isolated and a bridge-master experiment needs documented drain and failure recovery before hardware use. No test was submitted.

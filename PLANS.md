@@ -1,5 +1,9 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## EEPROM read hardening
+
+Local commit 109e4e2 rejects an absent EEPROM data register read. Host, target and QEMU gates passed locally. Physical SREV remains unresolved.
+
 ## Physical controller available
 
 Read-only DOS smoke 46437607749 passed. Published reset fix CI 46364344985 passed. See handoff for digests. Obtain revision-specific downstream forwarding semantics or a matched active integrated capture before another activation.
