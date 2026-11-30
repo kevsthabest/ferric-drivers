@@ -18,17 +18,22 @@ pub mod trident_cursor;
 
 use abi::vbe_abi::{
     FERRIC_VBE_ABI_VERSION, VBE_ACCEL_SW, VBE_ACCEL_TRIDENT_8820, VBE_CAP_BIT_BLT,
-    VBE_CAP_FILL_RECT, VBE_CAP_HW_TRIDENT_2D, VBE_CAP_LFB_MAPPED, VBE_CAP_PM32_API,
-    VBE_CAP_SURFACES, VBE_CAP_SW_2D, VBE_CAP_RGB555_SW, VBE_CAP_UPLOAD, VBE_ERR_BUSY, VBE_ERR_HW_TIMEOUT, VBE_ERR_INVALID_MODE, VBE_ERR_INVALID_PTR,
+    VBE_CAP_FILL_RECT, VBE_CAP_HW_TRIDENT_2D, VBE_CAP_HW_CURSOR, VBE_CAP_LFB_MAPPED, VBE_CAP_PM32_API,
+    VBE_CAP_SURFACES, VBE_CAP_SW_2D, VBE_CAP_RGB555_SW, VBE_CAP_UPLOAD, VBE_CURSOR_IMAGE_BYTES, VBE_ERR_BUSY, VBE_ERR_HW_TIMEOUT, VBE_ERR_INVALID_MODE, VBE_ERR_INVALID_PTR,
     VBE_ERR_INVALID_RECT, VBE_ERR_MAP_FAILED, VBE_ERR_NOT_CONFIGURED, VBE_ERR_UNSUPPORTED, VBE_OK, VbeBlitReq,
-    VbeBlitSurfaceReq, VbeCaps, VbeConfigureArenaReq, VbeCreateSurfaceReq, VbeDestroySurfaceReq,
+    VbeBlitSurfaceReq, VbeCaps, VbeConfigureArenaReq, VbeCreateSurfaceReq, VbeCursorAcquireReq,
+    VbeCursorColorsReq, VbeCursorMoveReq, VbeCursorSetImageReq, VbeDestroySurfaceReq,
     VbeFillReq, VbeModeDesc, VbeUploadReq, VbeUploadSurfaceReq,
 };
 use core::cell::UnsafeCell;
 use trident_2d::{
     Accel2d, LiveMmioBus, TRIDENT_MMIO_PAGES, Trident2dEngine, TridentPciInfo, VgaPio,
 };
+use trident_cursor::{CursorRegs, CursorSession, LegacyCursorRegs, CURSOR_ALIGNMENT, CURSOR_BYTES, CURSOR_LIMIT};
 use vram_arena::{SurfaceHandle, VramArena};
+
+// The ABI's fixed image size and the session's must never drift apart.
+const _: () = assert!(CURSOR_BYTES as u32 == VBE_CURSOR_IMAGE_BYTES);
 
 #[cfg(not(test))]
 #[panic_handler]
@@ -145,6 +150,7 @@ struct VbeState {
     trident: Trident2dEngine,
     hw_fault: bool,
     arena: VramArena,
+    cursor: Option<CursorSession>,
 }
 
 impl VbeState {
@@ -160,6 +166,7 @@ impl VbeState {
             trident: Trident2dEngine::new(),
             hw_fault: false,
             arena: VramArena::new(),
+            cursor: None,
         }
     }
 
@@ -196,6 +203,11 @@ impl VbeState {
         self.mode = VbeModeDesc::empty();
         self.trident = Trident2dEngine::new();
         self.hw_fault = false;
+        // The session value is dropped unrestored: reset runs on
+        // (re-)attach, where no live session can exist, and detach —
+        // the path that can hold one — restores the registers
+        // explicitly before it gets here.
+        self.cursor = None;
         // Invalidate rather than replace the arena: its serial
         // counter must survive a detach/re-attach cycle, so a
         // handle issued before detach can never alias one issued
@@ -262,6 +274,16 @@ fn build_caps(st: &VbeState) -> VbeCaps {
     // discover the fail-closed state by failing a CreateSurface.
     if st.arena.is_configured() {
         flags |= VBE_CAP_SURFACES;
+    }
+    // The cursor bit makes the same kind of promise, one level up:
+    // a Trident is probed, a mode is active, and the driver-owned
+    // cursor reservation is actually held in the configured arena.
+    // A latched fault suppresses it like the hardware 2D bit, since
+    // the cursor ops answer HW_TIMEOUT while it is latched.
+    if st.pci.is_some() && st.mode.width != 0 && !st.hw_fault
+        && st.arena.reserved_region().is_some()
+    {
+        flags |= VBE_CAP_HW_CURSOR;
     }
     if let Some(info) = st.pci {
         caps.pci_vendor = info.vendor;
@@ -373,7 +395,9 @@ pub unsafe extern "C" fn vbe_jlm_set_lfb(desc_lin: u32, is_pm32: u32) -> u32 {
     // client re-runs ConfigureArena and creates fresh surfaces.
     // Every failure return above leaves the arena untouched, so a
     // failed reconfigure never destroys surfaces that are still
-    // valid for the mode that remains in force.
+    // valid for the mode that remains in force. The cursor session
+    // dies with the surfaces, registers restored first.
+    teardown_cursor(st);
     st.arena.invalidate();
     st.mode = desc;
     VBE_OK
@@ -555,15 +579,56 @@ fn configure_arena_impl(st: &mut VbeState, req: &VbeConfigureArenaReq) -> u32 {
     let Some(scanout_reserved) = page_rounded.checked_mul(req.image_pages as u32) else {
         return VBE_ERR_INVALID_MODE;
     };
+    // Pre-validate with the arena's own rules: a failed configure
+    // must change nothing at all — in particular it must not tear
+    // down the cursor session — while a successful one invalidates
+    // the arena, so the session living in it has to be restored
+    // first, before its image region can be handed out again.
+    if let Err(code) = st.arena.validate_configure(
+        scanout_reserved,
+        req.offscreen_offset,
+        req.offscreen_size,
+        st.lfb_mapped_size,
+    ) {
+        return code;
+    }
+    teardown_cursor(st);
     match st.arena.configure(
         scanout_reserved,
         req.offscreen_offset,
         req.offscreen_size,
         st.lfb_mapped_size,
     ) {
-        Ok(()) => VBE_OK,
+        Ok(()) => {
+            // Carve the driver-owned cursor reservation out of the
+            // fresh arena, before any client surface exists. If the
+            // region cannot hold it under the cursor limit the arena
+            // still serves surfaces; the cursor cap bit simply stays
+            // clear and CursorAcquire reports NOT_CONFIGURED.
+            let _ = st.arena.reserve_region(CURSOR_BYTES as u32, CURSOR_ALIGNMENT, CURSOR_LIMIT);
+            VBE_OK
+        }
         Err(code) => code,
     }
+}
+
+/// End the held cursor session, if any: hide and restore the saved
+/// CRTC registers through the given bus. Every path that retires
+/// the mode or the arena funnels through here, and it always runs
+/// BEFORE the arena invalidation that returns the cursor's image
+/// region to the allocation pool — the hardware must never be left
+/// displaying an image whose backing a client surface now owns.
+fn teardown_cursor_with<B: CursorRegs>(st: &mut VbeState, bus: &mut B) {
+    if let Some(mut session) = st.cursor.take() {
+        session.teardown(bus);
+    }
+}
+
+/// [`teardown_cursor_with`] over the live legacy CRTC ports.
+fn teardown_cursor(st: &mut VbeState) {
+    let mut pio = LiveVgaPio;
+    let mut regs = LegacyCursorRegs(&mut pio);
+    teardown_cursor_with(st, &mut regs);
 }
 
 /// Backing logic for op 8 (CreateSurface). `req.handle` is zeroed
@@ -779,6 +844,299 @@ pub unsafe extern "C" fn vbe_jlm_upload_surface(req_lin: u32, is_pm32: u32) -> u
     upload_surface_write(st, &req, src)
 }
 
+// ---------------------------------------------------------------------
+// ABI v1.2 hardware cursor ops (0x0D-0x13). The session is global
+// single-client state like everything else in this provider (see
+// the v1.1 note): no owner token, and its image backing is the
+// arena's reserved region, whose offset never crosses the ABI — a
+// client can neither address the region nor free it.
+// ---------------------------------------------------------------------
+
+/// Backing logic for op 0x0D (CursorAcquire).
+fn cursor_acquire_impl<B: CursorRegs>(
+    st: &mut VbeState,
+    bus: &mut B,
+    mapped: &mut [u8],
+    req: &VbeCursorAcquireReq,
+    image: &[u8],
+) -> u32 {
+    if st.hw_fault {
+        return VBE_ERR_HW_TIMEOUT;
+    }
+    if req.reserved != 0 {
+        return VBE_ERR_INVALID_RECT;
+    }
+    if !st.lfb_mapped || st.mode.width == 0 || !st.arena.is_configured() {
+        return VBE_ERR_NOT_CONFIGURED;
+    }
+    if st.pci.is_none() {
+        return VBE_ERR_UNSUPPORTED;
+    }
+    if st.cursor.is_some() {
+        return VBE_ERR_BUSY;
+    }
+    match CursorSession::acquire(
+        bus, &st.arena, mapped, st.mode.width, st.mode.height, st.mode.bpp, image,
+    ) {
+        Ok(mut session) => {
+            session.set_colors(bus, req.fg, req.bg);
+            st.cursor = Some(session);
+            VBE_OK
+        }
+        Err(code) => code,
+    }
+}
+
+/// Backing logic for op 0x0E (CursorSetImage).
+fn cursor_set_image_impl<B: CursorRegs>(
+    st: &mut VbeState,
+    bus: &mut B,
+    mapped: &mut [u8],
+    req: &VbeCursorSetImageReq,
+    image: &[u8],
+) -> u32 {
+    if st.hw_fault {
+        return VBE_ERR_HW_TIMEOUT;
+    }
+    if req.reserved != 0 {
+        return VBE_ERR_INVALID_RECT;
+    }
+    let Some(session) = st.cursor.as_mut() else {
+        return VBE_ERR_NOT_CONFIGURED;
+    };
+    match session.set_image(bus, &st.arena, mapped, image) {
+        Ok(()) => VBE_OK,
+        Err(code) => code,
+    }
+}
+
+/// Backing logic for op 0x0F (CursorSetColors).
+fn cursor_set_colors_impl<B: CursorRegs>(st: &mut VbeState, bus: &mut B, req: &VbeCursorColorsReq) -> u32 {
+    if st.hw_fault {
+        return VBE_ERR_HW_TIMEOUT;
+    }
+    if req.reserved != 0 {
+        return VBE_ERR_INVALID_RECT;
+    }
+    let Some(session) = st.cursor.as_mut() else {
+        return VBE_ERR_NOT_CONFIGURED;
+    };
+    session.set_colors(bus, req.fg, req.bg);
+    VBE_OK
+}
+
+/// Backing logic for op 0x10 (CursorMove).
+fn cursor_move_impl<B: CursorRegs>(st: &mut VbeState, bus: &mut B, req: &VbeCursorMoveReq) -> u32 {
+    if st.hw_fault {
+        return VBE_ERR_HW_TIMEOUT;
+    }
+    if req.reserved != 0 {
+        return VBE_ERR_INVALID_RECT;
+    }
+    let Some(session) = st.cursor.as_mut() else {
+        return VBE_ERR_NOT_CONFIGURED;
+    };
+    session.position(bus, req.x, req.y);
+    VBE_OK
+}
+
+/// Backing logic for op 0x11 (CursorShow).
+fn cursor_show_impl<B: CursorRegs>(st: &mut VbeState, bus: &mut B) -> u32 {
+    if st.hw_fault {
+        return VBE_ERR_HW_TIMEOUT;
+    }
+    let Some(session) = st.cursor.as_mut() else {
+        return VBE_ERR_NOT_CONFIGURED;
+    };
+    session.show(bus);
+    VBE_OK
+}
+
+/// Backing logic for op 0x12 (CursorHide).
+fn cursor_hide_impl<B: CursorRegs>(st: &mut VbeState, bus: &mut B) -> u32 {
+    if st.hw_fault {
+        return VBE_ERR_HW_TIMEOUT;
+    }
+    let Some(session) = st.cursor.as_mut() else {
+        return VBE_ERR_NOT_CONFIGURED;
+    };
+    session.hide(bus);
+    VBE_OK
+}
+
+/// Backing logic for op 0x13 (CursorRelease). Deliberately not
+/// gated on the latched hardware fault: release is the recovery
+/// path, and the register restore has to stay possible while a
+/// fault is latched, or a held session could only be cleared by
+/// unloading the module.
+fn cursor_release_impl<B: CursorRegs>(st: &mut VbeState, bus: &mut B) -> u32 {
+    let Some(mut session) = st.cursor.take() else {
+        return VBE_ERR_NOT_CONFIGURED;
+    };
+    session.teardown(bus);
+    VBE_OK
+}
+
+/// Synchronize the GE before a CPU write into VRAM, exactly as the
+/// upload ops do; a timeout latches the fault.
+fn sync_ge_before_cpu_write(st: &mut VbeState) -> Result<(), u32> {
+    if st.mmio_lin != 0 && st.trident.is_hw_ready() {
+        let mut bus = LiveMmioBus::new(st.mmio_lin);
+        if let Err(code) = st.trident.sync(&mut bus) {
+            st.hw_fault = true;
+            return Err(code);
+        }
+    }
+    Ok(())
+}
+
+/// The mapped LFB as a slice, or an empty slice when no mode is
+/// mapped — the cursor impls report NOT_CONFIGURED before touching
+/// it in that state, and forming a slice over an unmapped base
+/// would be invalid even if it were never read.
+fn mapped_lfb_slice(st: &VbeState) -> &'static mut [u8] {
+    if st.lfb_mapped && st.lfb_lin != 0 {
+        unsafe {
+            core::slice::from_raw_parts_mut(st.lfb_lin as *mut u8, st.lfb_mapped_size as usize)
+        }
+    } else {
+        &mut []
+    }
+}
+
+/// Validate the packet half of a cursor image op: the whole packet
+/// (header + fixed-size image) must be a valid caller buffer and
+/// disjoint from the LFB mapping, as with the upload ops.
+fn cursor_packet_check(st: &VbeState, req_lin: u32, total: u32, is_pm32: u32) -> Result<(), u32> {
+    if !is_valid_caller_buf(req_lin, total, is_pm32 != 0) {
+        return Err(VBE_ERR_INVALID_PTR);
+    }
+    if st.lfb_mapped {
+        let Some(lfb_end) = st.lfb_lin.checked_add(st.lfb_mapped_size) else {
+            return Err(VBE_ERR_MAP_FAILED);
+        };
+        if st.lfb_lin < req_lin + total && req_lin < lfb_end {
+            return Err(VBE_ERR_MAP_FAILED);
+        }
+    }
+    Ok(())
+}
+
+/// V86/PM32 API `AX=0x000D`: acquire the hardware cursor session
+/// (colours + inline image). Starts hidden.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vbe_jlm_cursor_acquire(req_lin: u32, is_pm32: u32) -> u32 {
+    if !is_valid_caller_buf(req_lin, VbeCursorAcquireReq::SIZE as u32, is_pm32 != 0) {
+        return VBE_ERR_INVALID_PTR;
+    }
+    let req = unsafe { core::ptr::read_unaligned(req_lin as *const VbeCursorAcquireReq) };
+    let total = VbeCursorAcquireReq::SIZE as u32 + VBE_CURSOR_IMAGE_BYTES;
+    let st = state();
+    if let Err(code) = cursor_packet_check(st, req_lin, total, is_pm32) {
+        return code;
+    }
+    if st.hw_fault {
+        return VBE_ERR_HW_TIMEOUT;
+    }
+    if let Err(code) = sync_ge_before_cpu_write(st) {
+        return code;
+    }
+    let image = unsafe {
+        core::slice::from_raw_parts(
+            (req_lin + VbeCursorAcquireReq::SIZE as u32) as *const u8,
+            VBE_CURSOR_IMAGE_BYTES as usize,
+        )
+    };
+    let mapped = mapped_lfb_slice(st);
+    let mut pio = LiveVgaPio;
+    let mut regs = LegacyCursorRegs(&mut pio);
+    cursor_acquire_impl(st, &mut regs, mapped, &req, image)
+}
+
+/// V86/PM32 API `AX=0x000E`: replace the held session's cursor image.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vbe_jlm_cursor_set_image(req_lin: u32, is_pm32: u32) -> u32 {
+    if !is_valid_caller_buf(req_lin, VbeCursorSetImageReq::SIZE as u32, is_pm32 != 0) {
+        return VBE_ERR_INVALID_PTR;
+    }
+    let req = unsafe { core::ptr::read_unaligned(req_lin as *const VbeCursorSetImageReq) };
+    let total = VbeCursorSetImageReq::SIZE as u32 + VBE_CURSOR_IMAGE_BYTES;
+    let st = state();
+    if let Err(code) = cursor_packet_check(st, req_lin, total, is_pm32) {
+        return code;
+    }
+    if st.hw_fault {
+        return VBE_ERR_HW_TIMEOUT;
+    }
+    if let Err(code) = sync_ge_before_cpu_write(st) {
+        return code;
+    }
+    let image = unsafe {
+        core::slice::from_raw_parts(
+            (req_lin + VbeCursorSetImageReq::SIZE as u32) as *const u8,
+            VBE_CURSOR_IMAGE_BYTES as usize,
+        )
+    };
+    let mapped = mapped_lfb_slice(st);
+    let mut pio = LiveVgaPio;
+    let mut regs = LegacyCursorRegs(&mut pio);
+    cursor_set_image_impl(st, &mut regs, mapped, &req, image)
+}
+
+/// V86/PM32 API `AX=0x000F`: replace the held session's colours.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vbe_jlm_cursor_set_colors(req_lin: u32, is_pm32: u32) -> u32 {
+    if !is_valid_caller_buf(req_lin, VbeCursorColorsReq::SIZE as u32, is_pm32 != 0) {
+        return VBE_ERR_INVALID_PTR;
+    }
+    let req = unsafe { core::ptr::read_unaligned(req_lin as *const VbeCursorColorsReq) };
+    let st = state();
+    let mut pio = LiveVgaPio;
+    let mut regs = LegacyCursorRegs(&mut pio);
+    cursor_set_colors_impl(st, &mut regs, &req)
+}
+
+/// V86/PM32 API `AX=0x0010`: move the cursor (post-hotspot top-left).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vbe_jlm_cursor_move(req_lin: u32, is_pm32: u32) -> u32 {
+    if !is_valid_caller_buf(req_lin, VbeCursorMoveReq::SIZE as u32, is_pm32 != 0) {
+        return VBE_ERR_INVALID_PTR;
+    }
+    let req = unsafe { core::ptr::read_unaligned(req_lin as *const VbeCursorMoveReq) };
+    let st = state();
+    let mut pio = LiveVgaPio;
+    let mut regs = LegacyCursorRegs(&mut pio);
+    cursor_move_impl(st, &mut regs, &req)
+}
+
+/// V86/PM32 API `AX=0x0011`: show the cursor at its last position.
+#[unsafe(no_mangle)]
+pub extern "C" fn vbe_jlm_cursor_show() -> u32 {
+    let st = state();
+    let mut pio = LiveVgaPio;
+    let mut regs = LegacyCursorRegs(&mut pio);
+    cursor_show_impl(st, &mut regs)
+}
+
+/// V86/PM32 API `AX=0x0012`: hide the cursor, keeping the session.
+#[unsafe(no_mangle)]
+pub extern "C" fn vbe_jlm_cursor_hide() -> u32 {
+    let st = state();
+    let mut pio = LiveVgaPio;
+    let mut regs = LegacyCursorRegs(&mut pio);
+    cursor_hide_impl(st, &mut regs)
+}
+
+/// V86/PM32 API `AX=0x0013`: release the cursor session, restoring
+/// the saved CRTC cursor registers.
+#[unsafe(no_mangle)]
+pub extern "C" fn vbe_jlm_cursor_release() -> u32 {
+    let st = state();
+    let mut pio = LiveVgaPio;
+    let mut regs = LegacyCursorRegs(&mut pio);
+    cursor_release_impl(st, &mut regs)
+}
+
 /// V86/PM32 API `AX=0x0005`: wait for hardware 2D engine idle (no-op on SW path).
 #[unsafe(no_mangle)]
 pub extern "C" fn vbe_jlm_sync() -> u32 {
@@ -811,9 +1169,13 @@ pub extern "C" fn vbe_jlm_release_hw() -> u32 {
                 st.hw_fault = false;
                 match st.clear_lfb_mapping() {
                     // The mode is torn down, so its surfaces die
-                    // with it; a failed release above leaves both
-                    // the mode and its surfaces in force.
+                    // with it — and the cursor session dies with
+                    // them, registers restored before the arena
+                    // invalidation below. A failed release above
+                    // leaves the mode, its surfaces and the session
+                    // all in force.
                     Ok(()) => {
+                        teardown_cursor(st);
                         st.arena.invalidate();
                         VBE_OK
                     }
@@ -828,6 +1190,7 @@ pub extern "C" fn vbe_jlm_release_hw() -> u32 {
     }
     match st.clear_lfb_mapping() {
         Ok(()) => {
+            teardown_cursor(st);
             st.arena.invalidate();
             VBE_OK
         }
@@ -847,6 +1210,10 @@ pub extern "C" fn vbe_jlm_release_hw() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn vbe_jlm_detach() {
     let st = state();
+    // Restore the cursor registers while the module still can: after
+    // unload nothing will, and a cursor left programmed would keep
+    // displaying an image from a mapping that is about to go away.
+    teardown_cursor(st);
     if st.mmio_lin != 0 {
         let mut bus = LiveMmioBus::new(st.mmio_lin);
         let _ = st.trident.release_hw(&mut bus);
@@ -1220,5 +1587,309 @@ mod tests {
             let destroy = VbeDestroySurfaceReq { handle };
             assert_eq!(destroy_surface_impl(&mut st, &destroy), VBE_OK);
         }
+    }
+
+    use crate::trident_cursor::test_support::SiliconPio;
+
+    fn trident_info() -> TridentPciInfo {
+        TridentPciInfo {
+            bus: 1,
+            dev: 0,
+            func: 0,
+            vendor: 0x1023,
+            device: 0x8820,
+            rev: 0x82,
+            lfb_bar0_phys: 0xFC00_0000,
+            mmio_bar1_phys: 0xFBC0_0000,
+        }
+    }
+
+    /// A configured surface state that also probed a Trident, so the
+    /// whole cursor chain (probe + mode + configured arena +
+    /// reservation) is in place. The reserved region lands at the
+    /// arena start, 256*48 = 12288.
+    fn cursor_state() -> VbeState {
+        let mut st = configured_surface_state();
+        st.pci = Some(trident_info());
+        st
+    }
+
+    fn acquire_req() -> VbeCursorAcquireReq {
+        VbeCursorAcquireReq { fg: 0x0011_2233, bg: 0x0044_5566, reserved: 0 }
+    }
+
+    /// Seed the model register file the way firmware that left a
+    /// hidden cursor behind would: a pattern across 0x40..=0x50 with
+    /// the control register hidden (enable bit clear, so acquisition
+    /// may proceed). Returns the seeded range for restore checks.
+    fn seed_hidden_cursor(pio: &mut SiliconPio) -> [u8; 17] {
+        let mut seed = [0u8; 17];
+        for (i, v) in seed.iter_mut().enumerate() {
+            *v = 0xA0 + i as u8;
+            pio.regs[0x40 + i] = *v;
+        }
+        pio.regs[0x50] = 0x41;
+        seed[16] = 0x41;
+        seed
+    }
+
+    #[test]
+    fn cursor_cap_gating_follows_probe_mode_and_reservation() {
+        let mut pio = SiliconPio::new();
+        seed_hidden_cursor(&mut pio);
+        let mut fb = vec![0u8; 0x1_0000];
+        let image = [0x42u8; 1024];
+
+        // No Trident probed: bit clear, and acquire is unsupported
+        // even though mode and arena are fully configured.
+        let mut st = configured_surface_state();
+        assert_eq!(build_caps(&st).caps_flags & VBE_CAP_HW_CURSOR, 0);
+        let mut regs = LegacyCursorRegs(&mut pio);
+        assert_eq!(
+            cursor_acquire_impl(&mut st, &mut regs, &mut fb, &acquire_req(), &image),
+            VBE_ERR_UNSUPPORTED
+        );
+
+        // Trident but no mode committed: bit clear, not configured.
+        let mut st = VbeState::new();
+        st.pci = Some(trident_info());
+        assert_eq!(build_caps(&st).caps_flags & VBE_CAP_HW_CURSOR, 0);
+        let mut regs = LegacyCursorRegs(&mut pio);
+        assert_eq!(
+            cursor_acquire_impl(&mut st, &mut regs, &mut fb, &acquire_req(), &image),
+            VBE_ERR_NOT_CONFIGURED
+        );
+
+        // Trident + mode, but the arena was never configured.
+        let mut st = surface_state();
+        st.pci = Some(trident_info());
+        assert_eq!(build_caps(&st).caps_flags & VBE_CAP_HW_CURSOR, 0);
+
+        // The full chain: the bit is advertised.
+        let st = cursor_state();
+        assert_ne!(build_caps(&st).caps_flags & VBE_CAP_HW_CURSOR, 0);
+
+        // An arena configured entirely above the cursor limit still
+        // serves surfaces, but no reservation can be placed in it:
+        // the bit stays clear and acquire reports NOT_CONFIGURED.
+        let mut st = surface_state();
+        st.pci = Some(trident_info());
+        st.lfb_mapped_size = 0x80_0000;
+        let high = VbeConfigureArenaReq {
+            offscreen_offset: 0x50_0000,
+            offscreen_size: 0x10_0000,
+            image_pages: 1,
+            reserved: 0,
+        };
+        assert_eq!(configure_arena_impl(&mut st, &high), VBE_OK);
+        assert!(st.arena.is_configured());
+        assert_eq!(st.arena.reserved_region(), None);
+        assert_eq!(build_caps(&st).caps_flags & VBE_CAP_HW_CURSOR, 0);
+        let mut regs = LegacyCursorRegs(&mut pio);
+        assert_eq!(
+            cursor_acquire_impl(&mut st, &mut regs, &mut fb, &acquire_req(), &image),
+            VBE_ERR_NOT_CONFIGURED
+        );
+    }
+
+    #[test]
+    fn cursor_lifecycle_against_the_silicon_model() {
+        let mut st = cursor_state();
+        let mut pio = SiliconPio::new();
+        let seed = seed_hidden_cursor(&mut pio);
+        let mut regs = LegacyCursorRegs(&mut pio);
+        let mut fb = vec![0u8; 0x1_0000];
+        let image = [0x42u8; 1024];
+
+        assert_eq!(cursor_acquire_impl(&mut st, &mut regs, &mut fb, &acquire_req(), &image), VBE_OK);
+        let session = st.cursor.as_ref().unwrap();
+        assert!(!session.is_visible());
+        let offset = session.image_offset() as usize;
+        assert_eq!(offset, 256 * 48);
+        // The image landed in the reserved region, and the acquire
+        // colours are in the model's stored slots.
+        assert!(fb[offset..offset + 1024].iter().all(|v| *v == 0x42));
+        assert_eq!(regs.read(0x48), 0x33);
+        assert_eq!(regs.read(0x49), 0x22);
+        assert_eq!(regs.read(0x4A), 0x11);
+        assert_eq!(regs.read(0x4C), 0x66);
+        assert_eq!(regs.read(0x4D), 0x55);
+        assert_eq!(regs.read(0x4E), 0x44);
+
+        // Move shows the cursor; a partially negative position uses
+        // the hardware offset registers instead of wrapping.
+        let mv = VbeCursorMoveReq { x: -3, y: 20, reserved: 0 };
+        assert_eq!(cursor_move_impl(&mut st, &mut regs, &mv), VBE_OK);
+        assert!(st.cursor.as_ref().unwrap().is_visible());
+        assert_eq!(regs.read(0x46), 3);
+        assert_eq!(regs.read(0x40), 0);
+        assert_eq!(regs.read(0x42), 20);
+        assert_eq!(regs.read(0x50), 0xC1);
+
+        // Hide keeps the session; show re-asserts the last position.
+        assert_eq!(cursor_hide_impl(&mut st, &mut regs), VBE_OK);
+        assert_eq!(regs.read(0x50), 0x41);
+        assert_eq!(cursor_show_impl(&mut st, &mut regs), VBE_OK);
+        assert_eq!(regs.read(0x50), 0xC1);
+        assert_eq!(regs.read(0x46), 3);
+
+        // SetColors through the dispatch impl; SetImage replaces the
+        // backing bytes and hides the cursor again.
+        let colors = VbeCursorColorsReq { fg: 0x00AA_BBCC, bg: 0x0012_3456, reserved: 0 };
+        assert_eq!(cursor_set_colors_impl(&mut st, &mut regs, &colors), VBE_OK);
+        assert_eq!(regs.read(0x48), 0xCC);
+        assert_eq!(regs.read(0x4E), 0x12);
+        let set_image = VbeCursorSetImageReq { reserved: 0 };
+        let image2 = [0x99u8; 1024];
+        assert_eq!(cursor_set_image_impl(&mut st, &mut regs, &mut fb, &set_image, &image2), VBE_OK);
+        assert!(fb[offset..offset + 1024].iter().all(|v| *v == 0x99));
+        assert!(!st.cursor.as_ref().unwrap().is_visible());
+
+        // Release restores the seeded range byte-identical, and the
+        // session is gone for every later op.
+        assert_eq!(cursor_release_impl(&mut st, &mut regs), VBE_OK);
+        assert!(st.cursor.is_none());
+        for (i, &want) in seed.iter().enumerate() {
+            let idx = 0x40 + i as u8;
+            // 0x4B/0x4F store nothing on this silicon (the Phase 3
+            // verdict): there is no fourth colour byte to save or
+            // restore, so they read back zero whatever the seed held.
+            let want = if idx == 0x4B || idx == 0x4F { 0 } else { want };
+            assert_eq!(regs.read(idx), want);
+        }
+        assert_eq!(cursor_release_impl(&mut st, &mut regs), VBE_ERR_NOT_CONFIGURED);
+        assert_eq!(cursor_move_impl(&mut st, &mut regs, &mv), VBE_ERR_NOT_CONFIGURED);
+        assert_eq!(cursor_hide_impl(&mut st, &mut regs), VBE_ERR_NOT_CONFIGURED);
+        // The whole lifecycle never once read the index port.
+        assert_eq!(regs.0.index_reads.get(), 0);
+    }
+
+    #[test]
+    fn cursor_busy_on_double_acquire_and_visible_firmware_cursor() {
+        let mut fb = vec![0u8; 0x1_0000];
+        let image = [0x42u8; 1024];
+
+        let mut st = cursor_state();
+        let mut pio = SiliconPio::new();
+        seed_hidden_cursor(&mut pio);
+        let mut regs = LegacyCursorRegs(&mut pio);
+        assert_eq!(cursor_acquire_impl(&mut st, &mut regs, &mut fb, &acquire_req(), &image), VBE_OK);
+        // A second acquire while the session is held is BUSY...
+        assert_eq!(cursor_acquire_impl(&mut st, &mut regs, &mut fb, &acquire_req(), &image), VBE_ERR_BUSY);
+        assert_eq!(cursor_release_impl(&mut st, &mut regs), VBE_OK);
+
+        // ...and a visible firmware cursor is refused by the session
+        // before any register write.
+        let mut st = cursor_state();
+        let mut pio = SiliconPio::new();
+        pio.regs[0x50] = 0xC1;
+        let mut regs = LegacyCursorRegs(&mut pio);
+        assert_eq!(cursor_acquire_impl(&mut st, &mut regs, &mut fb, &acquire_req(), &image), VBE_ERR_BUSY);
+        assert!(regs.0.data_writes().is_empty());
+        assert!(st.cursor.is_none());
+    }
+
+    #[test]
+    fn cursor_reservation_survives_surface_starvation() {
+        let mut st = cursor_state();
+        // Fill every client slot, so the table is the binding limit.
+        let mut handles = Vec::new();
+        for _ in 0..16 {
+            let mut req = create_req(16, 4);
+            assert_eq!(create_surface_impl(&mut st, &mut req), VBE_OK);
+            handles.push(req.handle);
+        }
+        let mut extra = create_req(16, 4);
+        assert_eq!(create_surface_impl(&mut st, &mut extra), NO_SPACE);
+        // Fragment the space that remains: free one surface and take
+        // a smaller one in its hole, leaving a sliver behind.
+        let destroy = VbeDestroySurfaceReq { handle: handles[5] };
+        assert_eq!(destroy_surface_impl(&mut st, &destroy), VBE_OK);
+        let mut small = create_req(16, 2);
+        assert_eq!(create_surface_impl(&mut st, &mut small), VBE_OK);
+
+        // Acquisition still succeeds: its backing was reserved at
+        // ConfigureArena time, ahead of all of this churn, and no
+        // live surface was displaced to make room for it.
+        let mut pio = SiliconPio::new();
+        seed_hidden_cursor(&mut pio);
+        let mut regs = LegacyCursorRegs(&mut pio);
+        let mut fb = vec![0u8; 0x1_0000];
+        assert_eq!(cursor_acquire_impl(&mut st, &mut regs, &mut fb, &acquire_req(), &[0x42; 1024]), VBE_OK);
+        assert_eq!(st.cursor.as_ref().unwrap().image_offset(), 256 * 48);
+        let destroy = VbeDestroySurfaceReq { handle: small.handle };
+        assert_eq!(destroy_surface_impl(&mut st, &destroy), VBE_OK);
+        let destroy = VbeDestroySurfaceReq { handle: handles[0] };
+        assert_eq!(destroy_surface_impl(&mut st, &destroy), VBE_OK);
+    }
+
+    #[test]
+    fn cursor_teardown_precedes_arena_region_reuse() {
+        let mut st = cursor_state();
+        let mut pio = SiliconPio::new();
+        let seed = seed_hidden_cursor(&mut pio);
+        let mut regs = LegacyCursorRegs(&mut pio);
+        let mut fb = vec![0u8; 0x1_0000];
+        assert_eq!(cursor_acquire_impl(&mut st, &mut regs, &mut fb, &acquire_req(), &[0x42; 1024]), VBE_OK);
+        let reserved_offset = st.arena.reserved_region().unwrap().offset;
+
+        // The mode-retirement sequence every provider path uses:
+        // session teardown first, arena invalidation after.
+        teardown_cursor_with(&mut st, &mut regs);
+        assert!(st.cursor.is_none());
+        // The registers are already restored at this point, with the
+        // control register written last...
+        for (i, &want) in seed.iter().enumerate() {
+            let idx = 0x40 + i as u8;
+            // 0x4B/0x4F store nothing on this silicon (the Phase 3
+            // verdict): there is no fourth colour byte to save or
+            // restore, so they read back zero whatever the seed held.
+            let want = if idx == 0x4B || idx == 0x4F { 0 } else { want };
+            assert_eq!(regs.read(idx), want);
+        }
+        let writes = regs.0.data_writes();
+        assert_eq!(writes.last(), Some(&(0x50, seed[16])));
+        // ...while the region is still reserved, so nothing could
+        // have reused it in between.
+        assert_eq!(st.arena.reserved_region().unwrap().offset, reserved_offset);
+
+        // Only arena teardown returns the region to the pool: after
+        // a raw reconfigure with no reservation step, first-fit
+        // hands the cursor's old offset to a client surface.
+        st.arena.invalidate();
+        assert_eq!(st.arena.reserved_region(), None);
+        st.arena
+            .configure(256 * 48, 256 * 48, 0x1_0000 - 256 * 48, 0x1_0000)
+            .unwrap();
+        let mut req = create_req(16, 16);
+        assert_eq!(create_surface_impl(&mut st, &mut req), VBE_OK);
+        let surface = st.arena.get(SurfaceHandle::from_abi(req.handle)).unwrap();
+        assert_eq!(surface.offset, reserved_offset);
+    }
+
+    #[test]
+    fn release_hw_path_drops_the_cursor_session() {
+        let _guard = STATE_LOCK.lock().unwrap();
+        assert_eq!(vbe_jlm_init(), 1);
+        poke_global_surface_mode();
+        state().pci = Some(trident_info());
+        assert_eq!(configure_arena_impl(state(), &configure_req()), VBE_OK);
+        assert_ne!(build_caps(state()).caps_flags & VBE_CAP_HW_CURSOR, 0);
+        let mut fb = vec![0u8; 0x1_0000];
+        let mut pio = SiliconPio::new();
+        seed_hidden_cursor(&mut pio);
+        let mut regs = LegacyCursorRegs(&mut pio);
+        assert_eq!(
+            cursor_acquire_impl(state(), &mut regs, &mut fb, &acquire_req(), &[0x42; 1024]),
+            VBE_OK
+        );
+        assert!(state().cursor.is_some());
+        // The extern ReleaseHw path tears the session down with the
+        // mode. (On host the live port writes are no-ops; the
+        // register-level restore order is proven against the model
+        // in cursor_teardown_precedes_arena_region_reuse.)
+        assert_eq!(vbe_jlm_release_hw(), VBE_OK);
+        assert!(state().cursor.is_none());
+        assert_eq!(vbe_jlm_init(), 1);
     }
 }
