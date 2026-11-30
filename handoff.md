@@ -1,5 +1,11 @@
 # Ferric Drivers — living handoff
 
+## C4.11 hardware preflight stopped
+
+AgentD run 46447590154 stopped at PCIPRE before resident loads or CardBus activation. Eight staged binary hashes and the boot profile passed. Host bridge 00:00.00 offset 58 was 00003000 against qualified reference 00001000, an unapproved XOR 00002000. Evidence artifact 15393275319 has SHA-256 b4b21c6227e4c1eb362d4072e2394f49fa40d72d3161f034d05194772e68955b. No physical interlock was created.
+
+Read-only characterization run 46448553760 passed, evidence 15393371231 SHA-256 d424b247bac2786993329db3c5fa3e59ceb117f9637177b9ab19779ca49de195. Six physical PCI samples all read 00003000 at host 58, while other established dynamic fields varied. CardBus configuration remained unchanged. The ALi M1644 register semantics are unverified. Do not expand the mask or repeat activation based on those observations alone. C4.10d remains the latest CardBus activation result.
+
 ## ExCA preflight CI
 
 CI run 46442488744 passed for source 75234b6cd72568ea811440343d5611eda7469b71. Artifact 15390146905 is 252661 bytes. Its ZIP digest was independently checked after download, together with these member hashes. This artifact includes the ExCA preflight and EEPROM hardening. The physical ExCA baseline is unobserved and no controller order has been submitted.

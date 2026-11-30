@@ -1,5 +1,9 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## C4.11 preactivation gate
+
+Run 46447590154 stopped before resident loads because host bridge 00:00.00/58 differed from the prior baseline. Read-only run 46448553760 observed 00003000 in six samples against reference 00001000. No interlock was created and no CardBus activation occurred. See handoff for artifacts and SHA-256.
+
 ## ExCA preflight CI
 
 CI 46442488744 passed at 75234b6, artifact 15390146905. See handoff for independently checked hashes and the remaining hardware gate.
