@@ -420,6 +420,105 @@ ops in the existing ABI (consistent with ops 0–7) *and* document
 the mapping to their 4Fxx analogues; do not attempt to hook
 INT 10h itself from the JLM.
 
+### Phase 4 status (2026-11-30): designed, ruled, implemented host-side
+
+Design: `docs/phase4-vbe-core-ops.md` (branch
+`docs/phase4-vbe-core-ops`). The eight design questions were
+ruled on 2026-11-30 (Decision: use the recommendations):
+
+1. One ABI bump for the phase: v1.3 (`0x0001_0003`).
+2. Per-family cap bits 1<<10 (display start), 1<<11 (scanline),
+   1<<12 (DAC format), 1<<13 (palette), 1<<14 (power);
+   WindowControl and GetCurrentMode get no cap bit.
+3. SetDisplayStart takes a byte offset only (no (x,y) form).
+4. SetScanlineLength adopts the pitch as `mode.pitch` with
+   SetLfb-grade invalidation.
+5. Scheduled flip ships only after silicon proof: v1.3
+   implements the immediate form; `VBE_DS_SCHEDULED` is
+   reserved-must-be-zero.
+6. Palette is set-only in v1.3: GetPaletteData is allocated
+   (op 0x1B) but returns UNSUPPORTED for the whole v1.3 minor.
+7. 4F0A: no analogue (the JLM's PM32 DDB dispatch already is
+   the protected-mode interface).
+8. WindowControl (op 0x1C) returns `VBE_ERR_INVALID_MODE`
+   deliberately in LFB mode.
+
+Implementation: branch `feat/vbe-core-ops` (off
+`feat/vbe-phase2-3`), commits `9a08b33` (ABI v1.3 contract),
+`aa3c0c5` (register layer), `003f651` (provider + dispatchers),
+`e786d1b` (VBECORQ). Ops 0x14–0x1F are wired through both asm
+dispatchers (V86 + PM32) and the build.sh root set. Register
+access goes through `core_regs::LegacyCoreRegs`, the
+LegacyCursorRegs pattern generalised (index select before every
+access, index port never read); encodings are taken from
+xf86-video-trident and Linux tridentfb (display start in 4-byte
+units across CRTC 0x0C/0x0D/0x1E/0x27; scanline offset pitch/8
+across 0x13/0x29; the DPMS sequence via SR 0x0E unlock, PM port
+0x83C8/0x83C6, GR 0x23). Host tests: 81 green (abi 15 +
+ferric-vbe 66; baseline was 66), including dispatch-level
+coverage per op, scanline adoption tearing down surfaces and a
+held cursor session, and the fault-latch answers. i386
+`cargo check` clean for abi + ferric-vbe; asm purity and
+readonly/INT21 guardrails pass.
+
+Deviations from the design draft, flagged rather than silent:
+
+- **Scanline page-fit check (added).** Beyond the design's
+  stated validation, adoption also requires
+  `actual_pitch × height ≤ mode.lfb_size`, else UNSUPPORTED:
+  every drawing op addresses through `mode.pitch` into a buffer
+  that long, so an adopted pitch whose page overruns the
+  aperture would leave the provider in a state its own ops
+  cannot serve.
+- **Power supported-mask is proof-derived.** GetPowerState
+  reports mask 0 in v1.3 and SetPowerState refuses every
+  non-ON state, per the design's "an unproven state is an
+  unsupported state" — the route's encoding table (mask 0x07)
+  appears only once the VBEPM leg passes, so that leg's
+  qualification build flips `POWER_ROUTE_PROVEN` (the host
+  round-trip test already exercises the proven path against
+  the model).
+- **DAC selection clamps at the floor.** A desired width below
+  the 6-bit reset width selects 6 with OK and a truthful
+  write-back (the spec's next-lower rule has no lower width to
+  select); desired 0 remains INVALID_RECT.
+- **GetPaletteData refuses in every state.** The v1.3 refusal
+  is unconditional (after the fault check) rather than gated
+  on an active mode: the op is unimplemented, not
+  unconfigured, in this minor.
+
+Silicon gates remaining — no silicon claim is made for any
+Phase 4 op, and all five cap bits stay clear behind per-family
+route-proof flags in `build_caps`:
+
+- **Access-route proof (shared, blocking).** Legacy-port CRTC
+  access is proven only in BIOS state (VBECURP); Phase 4 ops
+  run in the live state with the graphics engine enabled,
+  where the Phase 3 work notes VGA PIO may be blocked. The
+  evidence rides the pending Phase 3 silicon package
+  (VBECURP2's CRTC 0x38–0x3A readback probes and VBECURQ's
+  GE-state session); the MMIO-toggle bracket is the named
+  fallback if the legacy route fails there.
+- **Per-family legs.** VBESTART (display start + WAIT),
+  VBESCAN (adoption + invalidation), VBEPAL (palette set +
+  the DAC switch question), VBEPM (attended power round-trip)
+  each flip exactly their family's proof flag, in a later
+  minor, only on collected evidence.
+- **Scheduled-flip proof.** The CRTC start latch behaviour
+  must be proven on silicon before `VBE_DS_SCHEDULED` can be
+  defined; until then the flag stays reserved-must-be-zero.
+
+Client prep: VBECORQ (`crates/cbprobe/asm/vbecorq.asm`,
+VBECORQ.COM sha256
+`bdb7da4f7fabf6f220300cdb5ef90c0bd13f7b25fd50200d327bbaae1ba83669`)
+branches on the provider ABI — dispatched audit on 1.3+,
+real-mode degrade audit below it. Its QEMU smoke pins the
+gate-built v1.2 JLM and passes the degrade path 6/6 (ops 20–31
+all UNSUPPORTED, failures=0); the dispatched expectation set is
+written into the smoke and activates when the pin moves to a
+gate-built v1.3 JLM. Not merged; no gate build has run for
+this branch yet.
+
 ## Phase 5 — Complete the proven BladeXP acceleration set
 
 From tridentfb and X.Org xf86-video-trident (the sources the
