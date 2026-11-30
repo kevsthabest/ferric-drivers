@@ -12,6 +12,8 @@ pub trait SocketIo {
     fn disable_exca_power(&mut self);
     fn force(&mut self, v: u32);
     fn delay_ms(&mut self, ms: u32) -> bool;
+    /// C4.10a: historical reset ordering only for the audited slot-zero profile.
+    fn historical_unpowered_reset_order(&mut self) -> bool { false }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error { Absent, Empty, Unsupported, Voltage, Timer, Reset, Timeout, Cleanup }
@@ -32,8 +34,22 @@ pub fn power_off(io: &mut impl SocketIo) -> Result<(), Error> {
 }
 fn start(io: &mut impl SocketIo) -> Result<u32, Error> {
     if io.state() == u32::MAX || io.control() == u32::MAX { return Err(Error::Absent); }
-    power_off(io)?;
-    if !io.set_reset(false) { return Err(Error::Reset); }
+    if io.historical_unpowered_reset_order() {
+        // The integrated driver released CRST before its initial ExCA
+        // power-disable writes. Only reproduce that order with Vcc/Vpp
+        // already off; never release a powered card as an experiment.
+        if io.control()!=0 { return Err(Error::Voltage); }
+        io.mask_events();
+        if !io.set_reset(false) { return Err(Error::Reset); }
+        io.disable_exca_power();
+        io.set_control(0);
+        io.clear_events();
+        delay(io,250)?;
+        if io.control()!=0 { return Err(Error::Voltage); }
+    } else {
+        power_off(io)?;
+        if !io.set_reset(false) { return Err(Error::Reset); }
+    }
     let mut sensed = false;
     for _ in 0..2 {
         io.force(CB_CVSTEST);
@@ -93,7 +109,7 @@ pub fn power_on(io: &mut impl SocketIo) -> Result<u32, Error> {
 mod tests {
     use super::*;
     use crate::{CB_CBCARD, CB_3VCARD, CB_5VCARD, CB_CDETECT1};
-    struct Mock { status: u32, ctrl: u32, reset: bool, fail_delay: bool, ever_powered: bool, power_status: u32, after_reset: Option<u32>, delays: [u32; 8], delay_count: usize }
+    struct Mock { status: u32, ctrl: u32, reset: bool, fail_delay: bool, ever_powered: bool, power_status: u32, after_reset: Option<u32>, delays: [u32; 8], delay_count: usize, historical: bool, exca_reset: [bool;4], exca_count:usize }
     impl SocketIo for Mock {
         fn state(&mut self)->u32 { if self.ctrl != 0 { if !self.reset { self.after_reset.unwrap_or(self.power_status) } else {self.power_status} } else { self.status } }
         fn control(&mut self)->u32 { self.ctrl }
@@ -101,11 +117,12 @@ mod tests {
         fn set_reset(&mut self,v:bool)->bool { self.reset=v; true }
         fn mask_events(&mut self) {}
         fn clear_events(&mut self) {}
-        fn disable_exca_power(&mut self) {}
+        fn disable_exca_power(&mut self) {self.exca_reset[self.exca_count]=self.reset;self.exca_count+=1;}
+        fn historical_unpowered_reset_order(&mut self)->bool{self.historical}
         fn force(&mut self,_:u32) {}
         fn delay_ms(&mut self,ms:u32)->bool { if self.delay_count < self.delays.len() { self.delays[self.delay_count]=ms; } self.delay_count+=1; !self.fail_delay }
     }
-    fn fixture()->Mock { Mock { status:CB_CBCARD|CB_3VCARD,ctrl:0,reset:false,fail_delay:false,ever_powered:false,power_status:CB_CBCARD|CB_3VCARD|CB_PWRCYCLE,after_reset:None, delays:[0;8], delay_count:0 } }
+    fn fixture()->Mock { Mock { status:CB_CBCARD|CB_3VCARD,ctrl:0,reset:false,fail_delay:false,ever_powered:false,power_status:CB_CBCARD|CB_3VCARD|CB_PWRCYCLE,after_reset:None, delays:[0;8], delay_count:0, historical:false, exca_reset:[false;4],exca_count:0 } }
     #[test]
     fn successful_cycle() {
         let mut m=fixture(); assert!(power_on(&mut m).is_ok());
@@ -121,6 +138,24 @@ mod tests {
         assert_eq!(m.delays[5],250);
         assert!(m.reset);
         assert_eq!(m.ctrl,0);
+    }
+    #[test]
+    fn historical_order_changes_initial_reset_only_and_keeps_cleanup(){
+        let mut m=fixture();m.historical=true;m.reset=true;
+        assert!(power_on(&mut m).is_ok());
+        assert_eq!(m.exca_count,1);assert!(!m.exca_reset[0]);
+        assert_eq!(&m.delays[..m.delay_count], &[250,25,10,100,500]);
+        power_off(&mut m).unwrap();
+        assert!(m.exca_reset[1]&&m.reset);assert_eq!(m.ctrl,0);
+        let mut normal=fixture();power_on(&mut normal).unwrap();
+        assert!(normal.exca_reset[0]);
+    }
+    #[test]
+    fn historical_order_refuses_live_rail_and_powers_off(){
+        let mut m=fixture();m.historical=true;m.ctrl=CB_SC_VCC_3V;m.reset=true;
+        assert_eq!(power_on(&mut m),Err(Error::Voltage));
+        assert!(!m.ever_powered&&m.reset);assert_eq!(m.ctrl,0);
+        assert_eq!(m.exca_count,1);assert!(m.exca_reset[0]);
     }
     #[test]
     fn power_cycle_bit_can_clear_after_reset_release() {

@@ -104,6 +104,13 @@ impl SocketIo for Hardware {
     fn disable_exca_power(&mut self){for o in [0x802,0x816,0x81e]{self.w8(o,0)}}
     fn force(&mut self,v:u32){self.w32(0xc,v)}
     fn delay_ms(&mut self,ms:u32)->bool{delay(ms)}
+    fn historical_unpowered_reset_order(&mut self)->bool{
+        self.slot==0 && self.resources.sec_bus==2 && self.resources.bar0_phys==0xf7e00000
+            && self.resources.mem0_base==0xf7d00000 && self.resources.mem0_limit==0xf7dff000
+            && self.resources.irq_line==11 && self.linear!=0 && self.read(0)==0x06171179
+            && self.read(8)==0x06070032 && self.read(4)&0xffff==2
+            && unsafe{read32(0,0,0,0)}==0x164410b9
+    }
 }
 impl Platform for Hardware {
     fn open_socket(&mut self,physical:u32)->bool{
