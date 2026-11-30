@@ -1,5 +1,7 @@
 # Ferric Drivers — living handoff
 
+C4.10d source #111 run46342705285 green 0f49677d51d6a55a26748e84e7822fe9d8fc9c18 artifact15343150547; independently verified archive 252623 bytes SHA256 5eeb2b0a67645357d26e8d3764f1156ffd7bb148bf7906854927dcd744841a74 and all eight approved binary hashes. Controller c471247403d3263c5f5e1ef5a6a68df9c10f69e2 pins exact artifact, prior C4.10c verified completion and recovery markers, baseline/Jemm, one retry only on valid translations and both invalid SREV, separate MAPAFTER capture and unchanged restoration gates. Physical outcome pending; no DMA or reboot.
+
 C4.10d build #110 run46342074749 host tests/target builds passed, QEMU wireless gate failed: CBSTART > COM1 returned status1 instead of preflight5; new exact PSP tail parser incorrectly rejects whitespace retained by DOS redirection. Accept empty/whitespace-only or exactly case-insensitive /R with optional leading/trailing spaces/tabs, bounded PSP length, reject all other nonblank tails. Add QEMU smoke coverage for normal, /R, /r with trailing whitespace, /RX malformed, retaining original preflight checks. No physical activation. Await replacement source qualification.
 
 C4.10d build #109 run46341739604: all Rust host tests passed, DOS PE32 linker failed E2028 undefined cb_reassert_stage5. New entry was absent from ld --gc-sections root list in crates/ferric-cb-provider/build.sh. Add -u cb_reassert_stage5, preserve existing roots, executable mode and all runtime gates. No physical test performed. Await replacement green build and pinned archive.
