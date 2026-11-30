@@ -65,6 +65,12 @@ falls back to CPU upload.
 
 ## Phase 0 — Fix the review findings (integration branch, before any landing)
 
+**Status: DONE 2026-11-30 (`0c25568`).** All items below landed
+with their proving tests; host suite 37/37, i386 target build
+clean, all cbprobe clients assemble. Not yet proven: the full
+JLM link build (LAZYDOG Docker gate — Phase 1 step 1) and any
+hardware behaviour (Phase 1 coordinator run).
+
 Each item names the finding, the fix, and the test that proves it.
 
 1. **GE stride wrap (FAIL).** `trident_2d.rs` `compute_mode_params`
