@@ -1,5 +1,10 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## C4.11 physical preactivation refusal — 2026-11-30
+
+Driver CI 46446559266 green at 251d87535faca7f5a2013aeaee8d4c029bfe5369, artifact 15392156858 (252696 bytes, SHA256 c1d716a2fccb5b9d19deb076effd1185f72f3b7ac5bbd835a5fbae3b767bfd03); exact eight binary hashes are pinned in controller hardware/orders/c411.json. Controller run 46447590154, job 141949052428, head beeb8414bb6668dc55e719285b8b5458d642a1eb: offline tests and artifact verification passed. Physical profile, staging and CBPRE completed; PCIPRE refused with `Unexpected residual PCI changes: 00:00.00/58`. Evidence artifact 15393275319, 3310 bytes, SHA256 b4b21c6227e4c1eb362d4072e2394f49fa40d72d3161f034d05194772e68955b. The baseline comparison precedes persistent interlock creation and first resident load in the reviewed adapter; no activation occurred. Earlier phase-7 and clean-refusal lines are offline mock output, not physical results. Staging cleanup and actual register values are not yet independently verified. Do not rerun activation or change masks; retrieve raw PCIPRE and compare exact host bridge 58h values with historical evidence and revision-specific semantics, then use read-only characterization if needed. C4.10d remains last completed physical activation. No DMA, slot1 or reboot.
+
+
 ## ExCA preflight CI
 
 CI 46442488744 passed at 75234b6, artifact 15390146905. See handoff for independently checked hashes and the remaining hardware gate.
