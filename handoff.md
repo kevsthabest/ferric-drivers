@@ -1,5 +1,11 @@
 # Ferric Drivers — living handoff
 
+## ATH5K reset release and address evidence
+
+Local source `f2d71d3` stops before writing AR5K_CFG if PCU/baseband reset readback times out. The stuck-release regression observed two writes before the fix and one after. Local driver validation passed 298 Rust tests, three Python tests, target builds and seven QEMU scenarios. Published CI and controller evidence predate this change. The C4.10d SREV failure precedes reset. No new physical order was submitted.
+
+The pinned [PCI0._CRS decode](https://github.com/kevsthabest/ferric-dos/blob/518ad728f884ea35246f110b474ce084badac1ea/docs/hardware/dynabook-ss2000m/research/acpi-resources.md) and [Linux resource record](https://github.com/kevsthabest/ferric-dos/blob/518ad728f884ea35246f110b474ce084badac1ea/docs/hardware/dynabook-ss2000m/research/linux-resource-qualification.md) place the DOS child window inside the firmware high PCI window. This resolves the static containment question. Why child MMIO returns all ones under DOS remains open. Next compare the successful integrated profile and standalone bridge control/window readbacks using existing captures.
+
 ## ATH5K transmit descriptors (local, 2026-11-30)
 
 Source commit `634256ee3c609df3b9efe5ffb36444e4248e1881` groups the four-word transmit descriptor encoder in the shared ATH5K crate. The local Linux build passed 297 Rust tests, three Python tests, target builds and seven QEMU scenarios. Final ATH5K.JLM SHA-256 was `01e93ae08869d93ff4f9d4ff93767dd67c070282783794adfb8500cfcda1ace0`, matching the member in CI artifact 15346768941. Branch CI run 46353985295 covers the preceding published commit 4576f02. The local change has no CI run or controller submission. C4.10d run 46343551887 remains the physical checkpoint. Both SREV observations were FFFFFFFF and restoration passed.

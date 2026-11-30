@@ -1,5 +1,9 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## ATH5K reset release
+
+Local f2d71d3 passed the driver suite and seven emulator scenarios. The high DOS window fits the documented firmware PCI range. Continue comparing bridge forwarding against the integrated profile before selecting a new C4.11 hardware experiment.
+
 ## ATH5K descriptor maintenance (2026-11-30)
 
 Local source 634256e passed the host, target and QEMU checks. Its ATH5K.JLM matches the pinned CI binary. The C4.11 investigation still needs a distinct slot-zero comparison. See the current handoff for run and artifact identifiers.
