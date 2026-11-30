@@ -1,5 +1,10 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## C4.10d completed — C4.11 research gate
+
+Physical resume run 46343551887 green, controller 5f90f828a37e2430a54652a34471409a4c1e1fe0, evidence 15343705431 (13080 bytes, SHA256 59363770a27310fc5f7814dc324645afd6ed804d02352c6815de293c06d24c31), pinned source #111 artifact15343150547. Original run46343137231 failed controller response parsing after DOS recovery succeeded; resume did not repeat activation or /R. Actual physical MAPLOCAL after Stage5 status0, VMM00570005, OHCI10, socket30000829/control30, seven valid PTEs F7E00677 F7EBF617 F7E00617 F7E00617 F7D00617 F7D04417 F7D04617; both SREV FFFFFFFF; PCI status A2100007 04900002 04800080 02900002 unchanged; reverse cleanup/restoration verified. Offline mock output is not physical evidence. Latest source CI 46346647940 green at 88040bbd5a9acaf3b61c823e03d18f6bfb4510b2; subsequent changes since 361300e are documentation only. No new physical order: historical integrated bridge/child memory reassertion already tested; remaining mastering and both-slot differences are outside authorization. Require documented distinct slot0-only memory-safe contrast and rollback audit before C4.11; prioritize offline ToPIC100 forwarding semantics and lower aperture resource feasibility, not speculative writes or repeated delays. No reboot, DMA, or slot1 activation. MAC/EEPROM not qualified.
+
+
 ## C4.10b recovery checkpoint
 
 C4.10b checkpoint: source #106 run46337740336 green 206af9b8706c069e4a7aea221fca678eed530d09 artifact15341051950; physical run46338202372 failed final restoration, evidence15341032700. Both SREV FFFFFFFF, seven valid PTEs, both bridges restored exactly, reverse unload exit0; southbridge 00:07.00/80 01230009->00000009 outside existing mask00100000. Read-only characterization run46338986975 green, artifact15340814952 (17258 bytes), nine samples01230009 and final01330009, all within existing tolerance; interlock explicitly retained. No proof of semantics of transient zero upper bits; do not broaden mask or infer reboot. Next review recovery and historical integrated post-power bridge window reassertion and Stage5 recovery, isolate memory-only changes with strict ownership/rollback, no slot1 activation or mastering. No activation submitted.
@@ -18,7 +23,7 @@ Status: ACTIVE (2026-11-27). Owner-approved direction: develop drivers here firs
 | I.0 | Roadmap, safety fixes, independent build/test entry point | Implemented; qualification ongoing |
 | I.1 | Shared no_std PCI/MMIO/IRQ/DMA/time and device ownership interfaces | Active |
 | I.2 | Independent Intel 8255x module and packet facade | QEMU qualified; physical qualification pending |
-| I.3 | CardBus provider and Atheros module | Physical qualification active; C4.10b residual recovery required |
+| I.3 | CardBus provider and Atheros module | C4.10d restoration verified; C4.11 offline research gate |
 | I.4 | PS/2 and USB mouse service with INT 33h ownership | Planned |
 | I.5 | OHCI and EHCI providers, common USB enumeration/storage/HID | Planned |
 | I.6 | Native ALi audio and optional SB/OPL/MIDI services | Planned |
