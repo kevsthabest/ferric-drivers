@@ -1,0 +1,332 @@
+# VBE.JLM — Full-Service Driver Plan
+
+Status: drafted 2026-11-30, on branch `integration/vbe-benchmark`.
+Base: main `46572be` (post PR #3) + PR #4 (`feat/vbe-benchmark`) merged
+cleanly, zero conflicts. Main is untouched by this plan's work until
+each phase passes its gate.
+
+This plan covers two things:
+
+1. Resolving every concern from the 2026-11-30 review of the VBE
+   drivers on main.
+2. Growing VBE.JLM from a 2D-acceleration helper into a full-service
+   DOS display driver: the complete layerable VBE surface, the full
+   proven BladeXP acceleration set, and the consumer contract the
+   ferric-gui-sdk already programs against.
+
+---
+
+## Where the driver stands today
+
+Shipped on main (ABI v1.0, ops 0–6): Ping, GetCaps, SetLfb (registers
+a mode the BIOS already set), FillRect, BitBlt (screen-to-screen),
+Sync, ReleaseHw. Software LFB engine for any probed mode; Trident
+CyberBlade XP-Ai1 (1023:8820) hardware engine for fill/copy with
+automatic software fallback.
+
+Already built but unmerged (PR #4, now on the integration branch):
+negotiated Upload (op 7, cap bit 7, 16-byte header + ≤4096 B inline
+pixels), a VRAM offscreen arena with generation-safe handles,
+pitch-matched cached-surface hardware blits, an opt-in Trident
+hardware cursor session, RGB555 software support, packed-fill and
+blit reworks in the software engine. The branch's own checkpoint
+commits classify this as prototype coverage, not hardware
+qualification.
+
+The real consumer is already ahead of main: ferric-gui-sdk (main
+`e2280a9`) mirrors op 7 / cap bit 7 and negotiates upload at runtime.
+Against drivers main the negotiation silently disables and the SDK
+falls back to CPU upload.
+
+## Qualification evidence so far (integration branch, 2026-11-30)
+
+- Merge of PR #4 onto current main: clean, zero conflicts.
+- Host tests on the merged tree: **31/31 pass** (abi 11, ferric-vbe
+  20). Baseline on main: 19 (abi 10, ferric-vbe 9). +12 tests, none
+  lost. (Run in a stripped-config harness copy — see Phase 0, item 5:
+  the repo as shipped cannot run its own host tests.)
+- i386 JLM target build of the merged tree: clean
+  (`cargo build --release -p ferric-vbe`).
+- Focused review of the new modules: the live upload path is tight
+  (validation order, LFB-overlap rejection, sync-before-write all
+  verified); arena handle/serial design is sound; cursor
+  save/restore covers every register the session writes. Open items
+  are listed as Phase 1/3 work below.
+- Not yet done: full JLM link build (LAZYDOG Docker gate), QEMU
+  smoke, DynaBook hardware qualification of upload/arena/cursor.
+  Per this repo's AGENTS.md, hardware qualification runs through
+  the private dynabook-agentd coordinator: build and validate here
+  first, pin the source commit + CI run + artifact hashes, and
+  submit a reviewed fixed test adapter and manifest — no ad-hoc
+  hardware runs, and no physical pass is reported without the
+  collected evidence meeting the test's criteria.
+
+---
+
+## Phase 0 — Fix the review findings (integration branch, before any landing)
+
+Each item names the finding, the fix, and the test that proves it.
+
+1. **GE stride wrap (FAIL).** `trident_2d.rs` `compute_mode_params`
+   does `pitch_px.wrapping_shl(shift)` with no range check; an
+   ABI-valid 4096-wide 32bpp mode programs stride 0 and the GE
+   corrupts VRAM while reporting success. Still present on the
+   integration branch.
+   Fix: checked encoding — reject `pitch_px` values that don't fit
+   the offset field for the depth's shift, returning
+   `VBE_ERR_INVALID_MODE` so SetLfb degrades to the software engine
+   (the existing swallow path). Test: host test with 4096×1024×32bpp
+   and an oversized-pitch 16bpp mode asserting `INVALID_MODE` and
+   `hw_ready == false`; existing register-sequence tests unchanged.
+2. **Caps/state truthfulness.** `build_caps` must consult `hw_fault`
+   (no HW backend advertised after a latched fault), `wait_idle`
+   timeout must clear `hw_ready`, and SetLfb must not commit
+   `st.mode` until configure succeeds — on a faulting configure,
+   caps must keep reporting the previous (or no) mode.
+   Tests: mock-bus timeout during configure and during sync, then
+   GetCaps assertions.
+3. **Lifecycle leaks.** DllMain detach must call the release path:
+   sync + disable MMIO, unmap the LFB, and unmap the BAR1 MMIO
+   reservation (today no code path ever unmaps `mmio_lin`).
+   `reset()` must unmap before zeroing. Test: host-level init →
+   set → release → detach sequence asserting both unmaps happen
+   (map/unmap stubs count calls under `cfg(test)`).
+4. **ABI wart cluster.** Unknown opcode returns
+   `VBE_ERR_UNSUPPORTED` (6) instead of the undefined `0xFFFF`, in
+   both dispatchers. PM32 Ping writes full dwords to CLIENT_EAX/EBX
+   like every other PM op. PCI probe: either check the revision
+   against the verified 0x82 or document explicitly that any 8820
+   revision is accepted and why. The colour-shift fields are dead
+   (nothing reads them): either wire them into the software fill
+   path or mark them reserved/informational in the ABI doc.
+5. **Build/test infrastructure.** (a) Make the host suite runnable
+   as shipped: the workspace `.cargo/config` forces the i386
+   build-std onto host targets, so `cargo test` fails out of the
+   box; add a documented host-test entry point (script or config
+   split) and record the command in BUILDING.md. (b) Run the
+   386-purity check on the final linked VBE.DLL as well as the
+   intermediate object. (c) build.sh writes out/VBE.JLM only after
+   all guardrails pass (build to a temp name, rename on success),
+   so a failed or stale artifact can't masquerade as current.
+   (d) Add an INT 21h scan to the read-only checker set, matching
+   the stub header's claim, and run the asm-purity check over the
+   cbprobe clients.
+6. **Qualification clients tell the truth.** VBEDIAG compares
+   `abi_version` against `FERRIC_VBE_ABI_VERSION` and fails on
+   mismatch. VBECTL's 2D path Pings first, validates GetCaps
+   contents (version, backend byte ∈ {0,1,2}), and prints
+   `VBE_ACCEL_NONE` as NONE, not SW_2D.
+7. **Arena configure atomicity** (from the integration-branch
+   review): `VramArena::configure` invalidates the live arena
+   before validating the new parameters, so a rejected reconfigure
+   destroys existing surfaces. Validate first, invalidate only on
+   success. Test: configure → allocate → failed reconfigure →
+   original handle still resolves.
+
+Gate to leave Phase 0: host suite green including the new tests,
+i386 build clean, review pass on the diff.
+
+## Phase 1 — Land the negotiated Upload (op 7)
+
+The SDK contract already exists (gui-sdk `docs/NEGOTIATED-VBE-UPLOAD.md`):
+ABI 1.0 unchanged, cap bit 7 opts in, header + inline payload via
+the guarded conventional-memory transport.
+
+Work: full JLM link build in the LAZYDOG Docker gate (386 purity,
+asm purity, read-only checks on the final artifact); QEMU smoke
+extending `qemu_vbebench_smoke.py` to load VBE.JLM and exercise op 7
+against the software engine; DynaBook qualification through the
+dynabook-agentd coordinator (pinned artifacts, fixed adapter) —
+VBEBENCH visible-upload diagnostic, pixel readback proving
+neighbour pixels untouched, SDK `DILLO_FERRIC_UPLOAD=1` run with
+MMX/SSE upload disabled, measuring negotiated vs direct LFB upload
+at the same mode/content (the SDK doc is explicit: no speedup is
+claimed in advance; correctness first, numbers second).
+Also: document in the ABI that `payload_bytes` is trusted — the
+driver bounds it to conventional memory but cannot verify the
+caller's real buffer length (integration-branch review, item 4).
+
+Gate: silicon pixel-proof + SDK end-to-end run; then the
+integration branch is a merge candidate for main (Phase 6 decides
+the landing order with Phases 2–3).
+
+## Phase 2 — Offscreen surfaces and cached blits (wire the arena)
+
+The arena and `blit_cached` exist but no opcode reaches them.
+Add ops: CreateSurface / DestroySurface / BlitSurface (working
+names), ABI v1.1 (minor bump; v1.0 clients unaffected — the
+version-compat rule already accepts newer minor). Handles cross
+the ABI as (slot, serial) pairs; the arena's generation checks do
+the stale-handle rejection. Offscreen region comes from the
+firmware-reported offscreen offset/length the branch already
+captures; the driver must refuse regions it cannot verify against
+the mapped LFB size.
+Qualification: SDK offscreen path (its compositor currently peaks
+at 0 bytes of offscreen use in Dillo browsing — the tenant is the
+FLTK image-surface backing, so qualify with the FLTK14 harness,
+not Dillo), pixel readback per cached blit, stale-handle fuzz in
+host tests.
+Note the Dillo compositor roadmap item 6 lesson: do not build
+consumers for surfaces nothing allocates. This phase lands the
+driver capability + harness proof; SDK adoption is the SDK's own
+roadmap item.
+
+## Phase 3 — Hardware cursor (qualify, then enable)
+
+The cursor session code is complete but self-describes as "not
+enabled or advertised yet". Two hardware unknowns from review
+must be resolved on silicon or against X.Org `trident_dac.c`
+before any enable:
+1. Cursor colour registers: `set_colors` writes 4 bytes per colour
+   into CRTC 0x48–0x4B / 0x4C–0x4F; if the layout is 3-byte RGB,
+   the 4th byte lands on an unestablished register.
+2. `MmioCursorRegs` reads back the CRTC index through the BAR1
+   MMIO mirror (0x03D4); on classic VGA that port is write-only.
+   Verify the mirror returns the live index on the 8820.
+Then: acquire/release pixel-and-register audit on the DynaBook
+(save range 0x40–0x50 restored byte-identical, control register
+restored last), cursor over accelerated content, and only then
+advertise a cursor cap bit. The resident core's INT 33h graphics
+mouse (Stage G gfx-mouse) is the integration consumer.
+
+## Phase 4 — The layerable VBE core surface
+
+Per the VBE 3.0 spec (VESA Core Functions Standard, 1998): the
+compliance floor is functions 4F00–4F0A; mode tables and mode-set
+programming are inherently BIOS-bound (they live in the ROM), and
+this driver deliberately keeps delegating them. What a
+register-aware JLM *can* honestly add, cheapest first:
+
+1. **4F07 Set/Get Display Start** — CRTC start-address registers.
+   Unlocks page flipping / double buffering and hardware panning;
+   includes the BL=80h retrace-synced variant and, where the CRTC
+   latches it, the 3.0 scheduled-flip subfunctions (02/82).
+   This is the single highest-value missing VBE function for
+   games and for the SDK compositor.
+2. **4F06 Set/Get Logical Scan Line Length** — CRTC offset
+   register; the prerequisite for virtual-screen panning with
+   4F07. Pairs with the driver's existing pitch handling; the
+   stride-wrap fix (Phase 0.1) is a precondition.
+3. **4F08/4F09 DAC palette format + palette data** — standard VGA
+   DAC port sequences; needed by any 8bpp consumer and by
+   palette-fade effects. 4F09 is optional on VGA-compatible
+   controllers per the spec, but a full-service driver offers it.
+4. **4F05 Display Window Control** — in LFB mode the spec
+   *requires* it to fail (AH=03h); implement the correct failure
+   now, and banked-window support only if a banked-mode consumer
+   appears (decision point, below).
+5. **4F03 Return Current Mode** — bookkeeping, truthful only for
+   modes set through paths the driver sees; implement as
+   SetLfb-registered mode reporting, documented as such.
+6. **4F0A-style protected-mode interface** — the driver already is
+   a PM32 provider through its Jemm DDB entry; repackaging the
+   hot functions (window, display start, palette) into the
+   standard table format lets generic clients use them. Lower
+   priority than 1–3; do after the functions themselves exist.
+7. **4F10 VBE/PM (DPMS)** — sync-blanking states; layerable,
+   small, and genuinely useful on the DynaBook's LCD. Optional
+   stretch item.
+
+Explicitly out of scope, with reasons recorded so they aren't
+re-litigated: 4F02 mode-set programming and 4F00/4F01 table
+synthesis (BIOS-bound; UniVBE-style reimplementation is a
+separate project), 4F0B pixel clock / refresh-rate control (PLL
+internals), 4F15 DDC/EDID (I²C transport, no consumer), stereo /
+dual display start (no hardware evidence or consumer on this
+chip), VBE/AI (not a display function).
+
+API shape decision (Phase 4 entry): expose these as new VBE.JLM
+ops in the existing ABI (consistent with ops 0–7) *and* document
+the mapping to their 4Fxx analogues; do not attempt to hook
+INT 10h itself from the JLM.
+
+## Phase 5 — Complete the proven BladeXP acceleration set
+
+From tridentfb and X.Org xf86-video-trident (the sources the
+existing register work already cites):
+
+Proven on this chip, currently missing:
+1. **Full ROP3 on fill and copy.** Both reference drivers pass an
+   arbitrary ROP3 byte to 0x2127; the DOS driver restricts fill
+   to PATCOPY/SRCCOPY and copy to SRCCOPY. Accept the full byte
+   in both engines (software engine implements the 16 binary
+   ROP2-class ops at minimum; document the mapping), with
+   per-ROP pixel-proof tests against a scalar reference.
+2. **Monochrome 8×8 pattern fill.** X.Org only, but shipped and
+   registered: pattern bits at 0x2180/0x2184, FG 0x2158, BG
+   0x215C (or transparent via DRAWFLAG bit 12), PATMONO 0x0020.
+   The one clearly-proven hardware feature beyond fill+copy.
+3. **Lines as fills** — the reference drivers accelerate
+   horizontal/vertical lines as 1-pixel SOLIDFILLs; expose a
+   Line op that does exactly that (no fake Bresenham claim).
+
+Experiments, not ports (register code exists in X.Org only
+inside `#if 0` "TO DO / Needs fixing" blocks — silicon may or
+may not cooperate): Bresenham + dashed lines (GE_BRESLINE 0x04,
+GER_STYLE 0x2144), SRCMONO colour expansion (host-to-screen mono
+blit via the 0x2160 data port — this is the hardware form of
+glyph upload). Each gets a time-boxed DynaBook bring-up with a
+pixel-proof; failure parks it with the evidence recorded.
+No evidence on this chip, do not attempt: hardware clipping
+rectangles (96xx-only per the register map; both reference
+drivers clip in software — the driver already validates full
+rects, keep that), trapezoids/ellipses (96xx-only commands),
+EXA-style compositing (no EXA exists for the 8820 at all).
+
+Also resolve the standing OPER question (review residual risk):
+fill leaves OPER = eng_oper|0x40 and blit never writes OPER, so
+blit register state depends on history. On silicon: run the
+blit-after-fill pixel proof; then make blit write OPER
+explicitly, matching whichever behaviour the proof supports,
+and add the sequence to the register tests.
+
+## Phase 6 — Landing order, docs, and the definition of "full service"
+
+Landing order to main, each as its own PR behind its gate:
+Phase 0 fixes → Phase 1 upload → Phases 2+3 (surfaces, cursor)
+→ Phase 4 (VBE core ops, one function per PR) → Phase 5.
+Main keeps working drivers at every step; the integration branch
+is deleted only after its content has landed or been explicitly
+parked.
+
+Docs to finish with the code: `docs/drivers/vbe.md` gains the
+full op table and the honest envelope (drop "any VBE 2.0+ mode":
+≤4096 wide, ≤32 MiB, 8/15/16/24/32bpp as implemented), VBEDIAG
+listed as a client, BUILDING.md gains the host-test command,
+and the support matrix records which features are
+hardware-qualified vs host-tested vs prototype.
+
+**"Full service" is defined as:** every VBE.JLM op in this plan
+implemented in both engines where the hardware supports it,
+negotiated by capability bits, pixel-proven on the DynaBook for
+the hardware paths, host-tested for the software paths, and
+consumed end-to-end by at least the gui-sdk or VBECTL. Anything
+beyond that list is a new plan, not scope creep on this one.
+
+---
+
+## Decisions needed from the user
+
+1. ABI versioning for Phases 2–4: minor bumps (v1.1, v1.2…)
+   keeping v1.0 clients working — recommended — or a v2.0 break?
+2. Banked-window support (4F05 real implementation): build it,
+   or LFB-only with the spec-correct failure? Recommended:
+   LFB-only until a banked consumer exists.
+3. Phase 4 API shape: private ops mapped to 4Fxx analogues
+   (recommended) vs attempting INT 10h interception.
+4. The vbe-benchmark branch also carries VBEBENCH tooling —
+   land it with Phase 1, or keep benchmark tooling on its own
+   branch permanently?
+
+## Sources
+
+- VESA VBE Core Functions Standard 3.0 (1998) —
+  https://pdos.csail.mit.edu/6.828/2012/readings/hardware/vbe3.pdf
+- Linux tridentfb.c (xp_fill_rect / xp_copy_rect / accel_xp) and
+  X.Org xf86-video-trident xp_accel.c / trident_regs.h —
+  register and capability claims in Phase 5.
+- ferric-gui-sdk docs/NEGOTIATED-VBE-UPLOAD.md and
+  docs/FERRIC-ACCELERATION.md — the consumer contract.
+- The 2026-11-30 VBE review (main @ 46572be) and the
+  integration-branch review (@ ac56d99) — Phase 0 and the
+  Phase 1/3 open items.
