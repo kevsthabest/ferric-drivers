@@ -15,8 +15,10 @@ unsafe extern "C" {
     fn ath_owned_pte(linear:u32)->u32;
 }
 fn valid_pte(pte:u32,physical:u32)->bool{
-    // P=1, R/W=1, PCD=1, Jemm mapped-page marker=1; no user bit.
-    pte&0xfffff000==physical && pte&0x417==0x413
+    // P=1, R/W=1, PCD=1, Jemm mapped-page marker=1.
+    // Jemm 5.87 PageReserve initializes USER; PageCommitPhys preserves
+    // existing low flags. USER/A/D/software reservation bits are not frame errors.
+    pte&0xfffff000==physical && pte&0x413==0x413
 }
 pub(crate) trait Io{
     fn version(&mut self)->u32;
@@ -126,7 +128,7 @@ mod tests{
  #[test]fn fixed_targets_and_unreadable_child(){let mut m=mock();let mut l=0;let r=run(&mut m,&mut l,SOCKET);assert_eq!(r[1],0);assert_eq!(r[7],0x10);assert_eq!(r[8],r[5]);assert_eq!(r[10],u32::MAX);assert_eq!(m.maps,[(ROOT,1),(SOCKET,1),(SOCKET,1),(CHILD,16),(CHILD+0x4000,1)]);assert_eq!(l,0);}
  #[test]fn wrong_version_never_maps_or_reads(){let mut m=mock();m.version=0;let mut l=0;assert_eq!(run(&mut m,&mut l,SOCKET)[1],9);assert!(m.maps.is_empty()&&m.reads.is_empty());}
  #[test]fn wrong_child_pte_stops_before_read_and_releases(){let mut m=mock();m.bad_pte=true;let mut l=0;let r=run(&mut m,&mut l,SOCKET);assert_eq!(r[1],8);assert_eq!(r[30],0);assert_eq!(l,0);assert!(!m.reads.iter().any(|(p,_)|*p==CHILD));}
- #[test]fn flags_checked(){assert!(valid_pte(ROOT|0x613,ROOT));assert!(!valid_pte(ROOT|0x403,ROOT));assert!(!valid_pte(ROOT|0x417,ROOT));assert!(!valid_pte((ROOT+0x1000)|0x413,ROOT));}
+ #[test]fn flags_checked(){assert!(valid_pte(ROOT|0x613,ROOT));assert!(!valid_pte(ROOT|0x403,ROOT));assert!(valid_pte(ROOT|0x417,ROOT));assert!(valid_pte(0xf7e00677,SOCKET));assert!(!valid_pte(ROOT|0x613,SOCKET));assert!(!valid_pte(ROOT|0x213,ROOT));assert!(!valid_pte((ROOT+0x1000)|0x413,ROOT));}
  #[test]fn wrong_bar_refused(){let mut m=mock();m.wrong=true;let mut l=0;assert_eq!(run(&mut m,&mut l,SOCKET)[1],5);assert!(m.maps.is_empty());}
  #[test]fn failed_free_retains_and_stops(){let mut m=mock();m.free=false;let mut l=0;assert_eq!(run(&mut m,&mut l,SOCKET)[1],7);assert_eq!(l,ROOT);assert_eq!(m.maps.len(),1);assert_eq!(run(&mut m,&mut l,SOCKET)[1],5);}
 }
