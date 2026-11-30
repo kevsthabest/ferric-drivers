@@ -33,6 +33,8 @@ start:
     jne damaged
     cmp dword [guard_after], 0C33C5678h
     jne damaged
+    cmp dword [caps], 00010000h
+    jne badabi
     mov si, msg_abi
     call puts
     mov eax, [caps]
@@ -81,6 +83,9 @@ failed:
     jmp error
 damaged:
     mov si, msg_damaged
+    jmp error
+badabi:
+    mov si, msg_badabi
 error:
     call puts
     mov ax, 4C01h
@@ -134,3 +139,4 @@ msg_ok db 13,10,'VBEDIAG: capability buffer guards OK',13,10,0
 msg_missing db 'VBEDIAG: provider unavailable',13,10,0
 msg_failed db 'VBEDIAG: provider call failed',13,10,0
 msg_damaged db 'VBEDIAG: capability buffer guard corrupted',13,10,0
+msg_badabi db 'VBEDIAG: unsupported ABI version (expected 00010000)',13,10,0

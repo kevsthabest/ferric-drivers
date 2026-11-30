@@ -22,7 +22,7 @@ pub const TRIDENT_MMIO_PAGES: u32 = 32;
 // Verified BladeXP (`xp_*`) MMIO register offsets relative to PCI BAR1:
 pub const XP_REG_STATUS: u32 = 0x2120; // 8-bit: bit 7 (0x80) = GE busy; write 0x00 to reset
 pub const XP_REG_COMMAND: u32 = 0x2124; // 8-bit: write 0x01 (GE_BLT) to trigger
-pub const XP_REG_OPER: u32 = 0x2125; // 8-bit: depth | stride_hint (| 0x40 post-fill)
+pub const XP_REG_OPER: u32 = 0x2125; // 8-bit: depth | stride_hint | 0x40 (0x40 must be present in the register for downward copies to execute; set at configure and re-programmed by every op)
 pub const XP_REG_CLIP_CTL: u32 = 0x2126; // 8-bit: write 0x03 on init
 pub const XP_REG_ROP: u32 = 0x2127; // 8-bit: Windows ROP3 (0xF0 = PATCOPY, 0xCC = SRCCOPY)
 pub const XP_REG_DRAW_MODE: u32 = 0x2128; // 32-bit: 0x4000 SOLIDFILL, 0x0004 SCR2SCR (+ XNEG/YNEG)
@@ -161,6 +161,19 @@ impl Trident2dEngine {
         }
     }
 
+    /// Experimental cached image presentation. Caller must establish a
+    /// verified, exclusively mapped offscreen range and same native format.
+    /// No current JLM opcode invokes this before silicon qualification.
+    pub fn blit_cached<B: MmioBus>(&mut self,bus:&mut B,mode:&VbeModeDesc,
+        arena:&crate::vram_arena::VramArena,handle:crate::vram_arena::SurfaceHandle,
+        req:&VbeBlitReq)->Result<(),u32>{
+        if !self.hw_ready || self.active_pitch!=mode.pitch || self.active_bpp!=mode.bpp {
+            return Err(VBE_ERR_UNSUPPORTED);
+        }
+        let (virtual_mode,translated)=arena.gpu_blit_plan(handle,mode,req)?;
+        self.bit_blt(bus,&virtual_mode,&translated)
+    }
+
     /// Replicate packed color across 32 bits for BladeXP `XP_REG_FG_COLOR (0x2158)`.
     #[inline]
     pub const fn replicate_color(color: u32, bpp: u8) -> u32 {
@@ -199,7 +212,16 @@ impl Trident2dEngine {
             _ => 0x00,
         };
         let oper = depth | stride_hint;
-        let v1 = pitch_px.wrapping_shl(shift);
+        // The offset registers hold pitch_px shifted into the top of a
+        // 32-bit field, so a pitch_px with bits at or above the shift
+        // would wrap and silently program a wrong (often zero) stride
+        // while the engine reports ready. Reject those modes instead:
+        // the caller degrades them to the software engine, which has
+        // no such encoding limit.
+        if pitch_px >= (1u32 << (32 - shift)) {
+            return None;
+        }
+        let v1 = pitch_px << shift;
         Some((depth, shift, oper, v1))
     }
 
@@ -229,12 +251,19 @@ impl Trident2dEngine {
     }
 
     /// Wait for BladeXP GE idle (`(read8(0x2120) & 0x80) == 0`); reset GE on timeout.
-    pub fn wait_idle<B: MmioBus>(&self, bus: &mut B) -> Result<(), u32> {
+    ///
+    /// Takes `&mut self` because a timeout changes the engine's truth:
+    /// the timeout path resets the GE, so the configured mode can no
+    /// longer be trusted and `hw_ready` is cleared. Callers must
+    /// reconfigure rather than keep issuing operations against an
+    /// engine whose state was just reset under them.
+    pub fn wait_idle<B: MmioBus>(&mut self, bus: &mut B) -> Result<(), u32> {
         let mut spins = 0u32;
         while (bus.read8(XP_REG_STATUS) & XP_STATUS_BUSY) != 0 {
             spins += 1;
             if spins >= XP_IDLE_TIMEOUT_ITERS {
                 bus.write8(XP_REG_STATUS, 0x00);
+                self.hw_ready = false;
                 return Err(VBE_ERR_HW_TIMEOUT);
             }
         }
@@ -263,8 +292,16 @@ impl Accel2d for Trident2dEngine {
         self.enable_ge_and_mmio(pio);
         self.wait_idle(bus)?;
 
-        bus.write8(XP_REG_OPER, oper);
+        // Program OPER with the 0x40 bit already set, not just in
+        // `eng_oper`: the GE only executes a downward screen-to-screen
+        // copy correctly while OPER carries that bit, and a blit issued
+        // before the session's first fill would otherwise run against
+        // a register that never received it (proven on silicon: such
+        // blits leave the destination untouched and damage rows below
+        // the rectangle). The register must hold the post-fill value
+        // from configuration time on.
         self.eng_oper = oper | 0x40;
+        bus.write8(XP_REG_OPER, self.eng_oper);
         bus.write32(XP_REG_DST_OFFSET, v1);
         bus.write32(XP_REG_SRC_OFFSET, v1);
         bus.write8(XP_REG_CLIP_CTL, 0x03);
@@ -347,6 +384,13 @@ impl Accel2d for Trident2dEngine {
         bus.write32(XP_REG_SRC_XY, (sx << 16) | sy);
         bus.write32(XP_REG_DST_XY, (dx << 16) | dy);
         bus.write32(XP_REG_DIM_WH, ((req.w as u32) << 16) | (req.h as u32));
+        // Program OPER before triggering: that state is the blit's own
+        // responsibility, not something a previous fill may happen to
+        // have left behind. Without the 0x40 bit in the register, a
+        // downward copy degenerates on the hardware (destination left
+        // untouched, rows below the rectangle damaged), so a blit must
+        // never depend on session history for it.
+        bus.write8(XP_REG_OPER, self.eng_oper);
         bus.write8(XP_REG_COMMAND, XP_CMD_GE_BLT);
         Ok(())
     }
@@ -377,6 +421,13 @@ impl Accel2d for Trident2dEngine {
 }
 
 /// Scan PCI buses 0 and 1 (AGP) using a caller-supplied config-read closure.
+///
+/// Any `1023:8820` revision is accepted deliberately: the verified
+/// reference unit is rev `0x82`, but the reference drivers key their
+/// BladeXP sequences off the device ID alone and nothing in the
+/// register programming is revision-sensitive, so gating on one
+/// revision would refuse working hardware for no proven reason.
+/// The found revision is still reported in caps for diagnostics.
 pub fn probe_trident_pci_with<F>(mut read32: F) -> Option<TridentPciInfo>
 where
     F: FnMut(u8, u8, u8, u8) -> u32,
@@ -511,6 +562,124 @@ mod tests {
     }
 
     #[test]
+    fn cached_blit_translates_offscreen_rows_without_reprogramming_pitch() {
+        let mode=mode_1024x768x16();
+        let mut arena=crate::vram_arena::VramArena::new();
+        arena.configure(mode.lfb_size,mode.lfb_size,128*1024,mode.lfb_size+128*1024).unwrap();
+        let h=arena.allocate_scanlines(&mode,16,8).unwrap();
+        let mut engine=Trident2dEngine::new();
+        let mut bus=MockBus::default();
+        let mut pio=MockPio::default();
+        engine.configure_mode(&mut bus,&mut pio,&mode).unwrap();
+        bus.writes.clear();
+        let req=VbeBlitReq {src_x:2,src_y:1,dst_x:10,dst_y:20,w:4,h:4,rop:VBE_ROP_SRCCOPY};
+        assert_eq!(engine.blit_cached(&mut bus,&mode,&arena,h,&req),Ok(()));
+        assert!(bus.writes.contains(&(XP_REG_SRC_XY,(2<<16)|769,4)));
+        assert!(bus.writes.contains(&(XP_REG_DST_XY,(10<<16)|20,4)));
+        assert!(!bus.writes.iter().any(|w|w.0==XP_REG_SRC_OFFSET||w.0==XP_REG_DST_OFFSET));
+        arena.free(h).unwrap();
+        bus.writes.clear();
+        assert!(engine.blit_cached(&mut bus,&mode,&arena,h,&req).is_err());
+        assert!(bus.writes.is_empty());
+    }
+
+    fn mode_4096x1024x32() -> VbeModeDesc {
+        VbeModeDesc {
+            width: 4096,
+            height: 1024,
+            pitch: 4096 * 4,
+            bpp: 32,
+            red_shift: 16,
+            green_shift: 8,
+            blue_shift: 0,
+            lfb_phys: 0xFC00_0000,
+            lfb_size: 4096 * 1024 * 4,
+            mode_num: 0,
+            reserved: 0,
+        }
+    }
+
+    #[test]
+    fn oversized_pitch_modes_are_rejected_instead_of_wrapping_stride() {
+        let mut engine = Trident2dEngine::new();
+        let mut bus = MockBus::default();
+        let mut pio = MockPio::default();
+
+        // 4096 wide at 32bpp: pitch_px = 4096 and the depth shift is
+        // 20, so the encoded offset would wrap to 0. The mode is
+        // valid per the ABI, so the GE must refuse it (the caller
+        // then falls back to the software engine), never arm with a
+        // wrapped stride.
+        let wide = mode_4096x1024x32();
+        assert_eq!(wide.validate(), Ok(()));
+        assert_eq!(
+            engine.configure_mode(&mut bus, &mut pio, &wide),
+            Err(VBE_ERR_INVALID_MODE)
+        );
+        assert!(!engine.is_hw_ready());
+
+        // Same wrap at 16bpp via an oversized pitch rather than an
+        // oversized width: pitch_px = 8192, shift 19.
+        let fat_pitch = VbeModeDesc {
+            pitch: 16384,
+            lfb_size: 16384 * 768,
+            ..mode_1024x768x16()
+        };
+        assert_eq!(
+            engine.configure_mode(&mut bus, &mut pio, &fat_pitch),
+            Err(VBE_ERR_INVALID_MODE)
+        );
+        assert!(!engine.is_hw_ready());
+
+        // Control: the ordinary qualified mode still configures.
+        let mode = mode_1024x768x16();
+        assert_eq!(engine.configure_mode(&mut bus, &mut pio, &mode), Ok(()));
+        assert!(engine.is_hw_ready());
+    }
+
+    #[test]
+    fn wait_idle_timeout_clears_hw_ready() {
+        let mut engine = Trident2dEngine::new();
+        engine.hw_ready = true;
+        let mut bus = MockBus {
+            status: XP_STATUS_BUSY,
+            ..Default::default()
+        };
+        assert_eq!(engine.wait_idle(&mut bus), Err(VBE_ERR_HW_TIMEOUT));
+        assert!(!engine.is_hw_ready());
+    }
+
+    #[test]
+    fn configure_timeout_keeps_previous_mode_parameters() {
+        let mode = mode_1024x768x16();
+        let mut engine = Trident2dEngine::new();
+        let mut bus = MockBus::default();
+        let mut pio = MockPio::default();
+        assert_eq!(engine.configure_mode(&mut bus, &mut pio, &mode), Ok(()));
+        assert!(engine.is_hw_ready());
+
+        // The GE wedges before the next configure completes: the
+        // engine must report not-ready, and the parameters of the
+        // mode that was actually in force must survive, because
+        // nothing new was ever successfully programmed.
+        bus.status = XP_STATUS_BUSY;
+        let other = VbeModeDesc {
+            width: 800,
+            height: 600,
+            pitch: 1600,
+            lfb_size: 1600 * 600,
+            ..mode_1024x768x16()
+        };
+        assert_eq!(
+            engine.configure_mode(&mut bus, &mut pio, &other),
+            Err(VBE_ERR_HW_TIMEOUT)
+        );
+        assert!(!engine.is_hw_ready());
+        assert_eq!(engine.active_pitch, mode.pitch);
+        assert_eq!(engine.active_bpp, mode.bpp);
+    }
+
+    #[test]
     fn release_timeout_retains_mmio_ownership() {
         let mut engine = Trident2dEngine::new();
         engine.mmio_enabled = true;
@@ -541,13 +710,15 @@ mod tests {
 
         assert_eq!(engine.configure_mode(&mut bus, &mut pio, &mode), Ok(()));
         assert!(engine.is_hw_ready());
-        // 16bpp depth=1, stride_bytes=2048 -> hint=0x08 -> oper=0x09, eng_oper=0x49
+        // 16bpp depth=1, stride_bytes=2048 -> hint=0x08 -> oper=0x09, eng_oper=0x49.
+        // The register itself is programmed with eng_oper (0x40 bit set)
+        // at configure time, so no op depends on a fill having run first.
         // pitch_px = 1024, shift = 19 -> v1 = 1024 << 19 = 0x2000_0000
         assert_eq!(engine.eng_oper, 0x49);
         assert_eq!(
             bus.writes,
             vec![
-                (XP_REG_OPER, 0x09, 1),
+                (XP_REG_OPER, 0x49, 1),
                 (XP_REG_DST_OFFSET, 1024 << 19, 4),
                 (XP_REG_SRC_OFFSET, 1024 << 19, 4),
                 (XP_REG_CLIP_CTL, 0x03, 1),
@@ -598,6 +769,7 @@ mod tests {
                 (XP_REG_SRC_XY, (10 << 16) | 25, 4), // sy + h - 1 = 25
                 (XP_REG_DST_XY, (10 << 16) | 35, 4), // dy + h - 1 = 35
                 (XP_REG_DIM_WH, (32 << 16) | 16, 4),
+                (XP_REG_OPER, 0x49, 1),
                 (XP_REG_COMMAND, XP_CMD_GE_BLT as u32, 1),
             ]
         );
@@ -607,5 +779,55 @@ mod tests {
         assert_eq!(engine.release_hw(&mut bus), Ok(()));
         assert!(!engine.is_hw_ready());
         assert_eq!(bus.crtc39 & 0x01, 0);
+    }
+
+    #[test]
+    fn downward_blit_before_any_fill_programs_oper() {
+        // Regression for the silicon failure where a downward
+        // screen-to-screen copy issued before the session's first fill
+        // left the destination untouched and damaged rows below the
+        // rectangle: OPER only reached the register (with its 0x40 bit)
+        // as a side effect of fill_rect, so the blit's execution
+        // depended on session history. This is the failing history —
+        // configure, then a downward overlapping blit with NO fill in
+        // between — and the blit must program OPER = eng_oper itself,
+        // before its COMMAND.
+        let mode = mode_1024x768x16();
+        let mut engine = Trident2dEngine::new();
+        let mut bus = MockBus {
+            crtc39: 0x01,
+            ..Default::default()
+        };
+        let mut pio = MockPio::default();
+
+        assert_eq!(engine.configure_mode(&mut bus, &mut pio, &mode), Ok(()));
+        // Configure alone must already leave the register holding
+        // eng_oper, 0x40 bit included.
+        assert_eq!(bus.writes[0], (XP_REG_OPER, engine.eng_oper as u32, 1));
+        assert_eq!(engine.eng_oper & 0x40, 0x40);
+
+        bus.writes.clear();
+        let blit = VbeBlitReq {
+            src_x: 10,
+            src_y: 10,
+            dst_x: 10,
+            dst_y: 20,
+            w: 32,
+            h: 16,
+            rop: VBE_ROP_SRCCOPY,
+        };
+        assert_eq!(engine.bit_blt(&mut bus, &mode, &blit), Ok(()));
+        assert_eq!(
+            bus.writes,
+            vec![
+                (XP_REG_DRAW_MODE, XP_MODE_SCR2SCR | XP_DIR_YNEG, 4),
+                (XP_REG_ROP, 0xCC, 1),
+                (XP_REG_SRC_XY, (10 << 16) | 25, 4),
+                (XP_REG_DST_XY, (10 << 16) | 35, 4),
+                (XP_REG_DIM_WH, (32 << 16) | 16, 4),
+                (XP_REG_OPER, engine.eng_oper as u32, 1),
+                (XP_REG_COMMAND, XP_CMD_GE_BLT as u32, 1),
+            ]
+        );
     }
 }

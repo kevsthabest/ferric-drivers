@@ -22,6 +22,7 @@ start:
         pop es
         ; Set stack inside our own COM image BEFORE shrinking via AH=4Ah!
         mov sp, stack_top
+        cld
 
         ; Parse command tail: optional 640 / 800 / 1024 / TEXT, /Q (no wait), /B (banked), /M (map-only)
         mov word [want_w], 800
@@ -30,6 +31,12 @@ start:
         mov byte [bank_mode], 0
         mov byte [map_only], 0
         mov byte [accel_2d_mode], 0
+%ifdef VBE_BENCH
+        mov byte [bench_mode], 1
+        mov byte [quiet_mode], 1
+%else
+        mov byte [bench_mode], 0
+%endif
         mov word [stress_count], 0
 
         movzx cx, byte [0x0080]
@@ -66,6 +73,14 @@ start:
         lodsb
         dec cx
         or al, 0x20
+%ifdef VBE_BENCH
+        cmp al, 'u'
+        je .set_upload
+        cmp al, 'g'
+        je .set_gpu
+        cmp al, 's'
+        je .set_16
+%endif
         cmp al, 'q'
         je .set_quiet
         cmp al, 'b'
@@ -77,6 +92,17 @@ start:
         cmp al, 't'
         je .set_stress
         jmp .skip_tok
+%ifdef VBE_BENCH
+.set_upload:
+        mov byte [bench_upload], 1
+        jmp .skip_tok
+.set_gpu:
+        mov byte [bench_gpu], 1
+        jmp .skip_tok
+.set_16:
+        mov byte [bench_force16], 1
+        jmp .skip_tok
+%endif
 .set_quiet:
         mov byte [quiet_mode], 1
         jmp .arg_loop
@@ -108,6 +134,9 @@ start:
         mov word [want_h], 480
         jmp .skip_tok
 .chk_text:
+%ifdef VBE_BENCH
+        jmp .skip_tok
+%endif
         ; Check if "text" (next char 'e' or 'E')
         test cx, cx
         jz .args_done
@@ -136,6 +165,16 @@ start:
         jmp .skip_tok
 
 .args_done:
+%ifdef VBE_BENCH
+        mov byte [accel_2d_mode], 0
+        mov byte [bank_mode], 0
+        mov byte [map_only], 0
+        cmp byte [bench_upload], 0
+        je .bench_args_ok
+        cmp byte [bench_gpu], 0
+        jne .bench_bad_args
+.bench_args_ok:
+%endif
         ; 1. Query VBE 2.0 controller info (INT 10h AX=4F00h)
         mov di, vbe_info
         mov cx, 256
@@ -174,15 +213,24 @@ start:
         mov [mode_count], cx
 
         ; Search for requested WxH with LFB (prefer 32bpp, fallback 16bpp)
+        cmp byte [bench_force16], 0
+        jne .try16
         mov byte [want_bpp], 32
         call find_lfb_mode
         cmp word [sel_mode], 0
         jne .have_mode
+ .try16:
         mov byte [want_bpp], 16
         call find_lfb_mode
         cmp word [sel_mode], 0
         jne .have_mode
         jmp .no_mode
+
+.bench_bad_args:
+        mov si, msg_upload_args
+        call print_str_rm
+        mov ax, 0x4C09
+        int 0x21
 
 .no_vbe:
         mov si, msg_no_vbe
@@ -203,6 +251,33 @@ start:
         mul edx
         mov [fb_size], eax
 
+        ; Validate visible row width before any mapping or write.
+        movzx eax, word [sel_w]
+        movzx edx, byte [sel_bpp]
+        shr edx, 3
+        imul eax, edx
+        movzx edx, word [sel_pitch]
+        cmp eax, edx
+        ja .no_mode
+        cmp dword [sel_phys], 0x100000
+        jb .no_mode
+        test dword [sel_phys], 0xFFF
+        jnz .no_mode
+        mov eax, [fb_size]
+        add eax, 4095
+        jc .no_mode
+        and eax, 0xFFFFF000
+        add eax, [sel_phys]
+        jc .no_mode
+
+        ; Benchmark discovery before DPMI entry; never set video mode when
+        ; a provider already owns the engine.
+        cmp byte [bench_mode], 0
+        je .bench_preflight_done
+        call bench_preflight
+        test ax, ax
+        jnz .bench_preflight_fail
+.bench_preflight_done:
         ; If /2D, run VBE.JLM (0xFD04) Trident BladeXP 2D hardware accel test
         cmp byte [accel_2d_mode], 0
         jne do_vbe_jlm_2d
@@ -212,6 +287,13 @@ start:
         cmp byte [bank_mode], 0
         jne .do_banked_test
 
+        jmp .bench_preflight_continue
+.bench_preflight_fail:
+        mov si, msg_gpu_preflight
+        call print_str_rm
+        mov ax, 0x4C09
+        int 0x21
+.bench_preflight_continue:
         ; 2. Shrink our own COM memory block so DPMI private data alloc succeeds
         mov si, msg_step0
         call print_str_rm
@@ -222,6 +304,8 @@ start:
         shr bx, 4
         mov ah, 0x4A
         int 0x21
+
+        jc .no_dpmi
 
         ; 3. Detect DPMI host (INT 2Fh AX=1687h)
         mov ax, 0x1687
@@ -332,6 +416,23 @@ start:
         cmp word [rm_eax], 0x004F
         jne .pm_mode_fail
 
+        cmp byte [bench_upload], 0
+        jne .bench_upload_run
+        cmp byte [bench_gpu], 0
+        jne .bench_gpu_run
+        cmp byte [bench_mode], 0
+        jne .bench_run
+        jmp .bench_normal
+.bench_upload_run:
+        call bench_upload_test
+        jmp .restore_text
+.bench_gpu_run:
+        call bench_gpu_test
+        cmp byte [bench_release_failed], 0
+        jne .cleanup_and_report
+        jmp .restore_text
+.bench_normal:
+
         ; 7. Draw 8 vertical color bars + 4-pixel white border directly to LFB!
         push es
         mov es, [lfb_sel]
@@ -417,6 +518,161 @@ start:
         mov word [rm_eax], 0x0000
         mov bx, 0x0016
         call dpmi_rm_int
+        jmp .restore_text
+
+.bench_run:
+        ; Benchmark 32 full visible-surface fills. Padding is never written.
+        ; Use BIOS ticks (18.2 Hz); readback is timed separately.
+        call bench_ticks
+        mov [bench_start], eax
+        mov word [bench_remaining], 32
+        push es
+        mov es, [lfb_sel]
+.bench_fill_pass:
+        movzx eax, word [bench_remaining]
+        imul eax, eax, 0x00010101
+        xor edi, edi
+        movzx ebx, word [sel_h]
+.bench_fill_row:
+        push edi
+        movzx ecx, word [sel_w]
+        cmp byte [sel_bpp], 32
+        jne .bench_fill16
+        a32 rep stosd
+        jmp .bench_fill_next
+.bench_fill16:
+        a32 rep stosw
+.bench_fill_next:
+        pop edi
+        movzx edx, word [sel_pitch]
+        add edi, edx
+        dec ebx
+        jnz .bench_fill_row
+        dec word [bench_remaining]
+        jnz .bench_fill_pass
+        pop es
+        call bench_ticks
+        sub eax, [bench_start]
+        jnc .bench_write_ok
+        add eax, 0x1800B0
+.bench_write_ok:
+        mov [bench_write_ticks], eax
+        push es
+        mov es, [lfb_sel]
+        xor esi, esi
+        xor edi, edi
+.bench_final_row:
+        push edi
+        movzx ecx, word [sel_w]
+.bench_final_pixel:
+        cmp byte [sel_bpp], 32
+        jne .bench_final16
+        mov eax, [es:edi]
+        and eax, 0x00FFFFFF
+        cmp eax, 0x00010101
+        lea edi, [edi+4]
+        jmp .bench_final_cmp
+.bench_final16:
+        cmp word [es:edi], 0x0101
+        lea edi, [edi+2]
+.bench_final_cmp:
+        je .bench_final_next
+        inc dword [bench_mismatches]
+.bench_final_next:
+        dec ecx
+        jnz .bench_final_pixel
+        pop edi
+        movzx edx, word [sel_pitch]
+        add edi, edx
+        inc esi
+        cmp si, [sel_h]
+        jb .bench_final_row
+        pop es
+
+        ; Verify a position-dependent pattern across the entire visible area.
+        ; This detects row aliasing and swapped coordinates, unlike a flat fill.
+        push es
+        mov es, [lfb_sel]
+        xor esi, esi
+        xor edi, edi
+.bench_pattern_row:
+        xor ebx, ebx
+        push edi
+.bench_pattern_pixel:
+        mov eax, esi
+        shl eax, 12
+        or eax, ebx
+        xor eax, 0x005A1234
+        cmp byte [sel_bpp], 32
+        jne .bench_pattern16
+        a32 stosd
+        jmp .bench_pattern_next
+.bench_pattern16:
+        mov eax, esi
+        imul eax, eax, 257
+        xor eax, ebx
+        xor eax, 0x1234
+        a32 stosw
+.bench_pattern_next:
+        inc ebx
+        cmp bx, [sel_w]
+        jb .bench_pattern_pixel
+        pop edi
+        movzx edx, word [sel_pitch]
+        add edi, edx
+        inc esi
+        cmp si, [sel_h]
+        jb .bench_pattern_row
+        pop es
+        call bench_ticks
+        mov [bench_start], eax
+        push es
+        mov es, [lfb_sel]
+        xor esi, esi
+        xor edi, edi
+.bench_verify_row:
+        xor ebx, ebx
+        push edi
+.bench_verify_pixel:
+        mov eax, esi
+        shl eax, 12
+        or eax, ebx
+        xor eax, 0x005A1234
+        cmp byte [sel_bpp], 32
+        jne .bench_verify16
+        mov ecx, [es:edi]
+        and ecx, 0x00FFFFFF
+        cmp eax, ecx
+        lea edi, [edi+4]
+        jmp .bench_compare
+.bench_verify16:
+        mov eax, esi
+        imul eax, eax, 257
+        xor eax, ebx
+        xor eax, 0x1234
+        cmp ax, [es:edi]
+        lea edi, [edi+2]
+.bench_compare:
+        je .bench_verify_next
+        inc dword [bench_mismatches]
+.bench_verify_next:
+        inc ebx
+        cmp bx, [sel_w]
+        jb .bench_verify_pixel
+        pop edi
+        movzx edx, word [sel_pitch]
+        add edi, edx
+        inc esi
+        cmp si, [sel_h]
+        jb .bench_verify_row
+        pop es
+        call bench_ticks
+        sub eax, [bench_start]
+        jnc .bench_read_ok
+        add eax, 0x1800B0
+.bench_read_ok:
+        mov [bench_read_ticks], eax
+        jmp .restore_text
 
 .restore_text:
         ; 9. Always restore 80x25 text mode (INT 10h AX=0003h)
@@ -424,17 +680,32 @@ start:
         mov word [rm_eax], 0x0003
         mov bx, 0x0010
         call dpmi_rm_int
+        jc .restore_failed
+        jmp .cleanup_and_report
+.restore_failed:
+        mov byte [bench_error], 1
 
 .cleanup_and_report:
         ; 10. Clean up LDT selector and physical mapping
         mov bx, [lfb_sel]
         mov ax, 0x0001
         int 0x31
+        jnc .cleanup_unmap
+        mov byte [bench_error], 1
+.cleanup_unmap:
         mov cx, [lfb_lin + 0]
         mov bx, [lfb_lin + 2]
         mov ax, 0x0801
         int 0x31
-
+        jnc .cleanup_done
+        mov byte [bench_error], 1
+.cleanup_done:
+        cmp byte [bench_upload], 0
+        jne bench_upload_report
+        cmp byte [bench_gpu], 0
+        jne bench_gpu_report
+        cmp byte [bench_mode], 0
+        jne bench_report
         ; 11. Format and print PASS report via DPMI RM INT 21h AH=09h
         mov di, out_buf
         mov si, msg_pass_a
@@ -551,6 +822,81 @@ start:
         mov ax, 0x4C06
         int 0x21
 
+%include "crates/cbprobe/asm/vbebench_gpu.inc"
+%include "crates/cbprobe/asm/vbebench_upload.inc"
+
+; DPMI simulated BIOS time-of-day read. No direct BDA selector assumption.
+bench_ticks:
+        call clear_rmregs
+        mov bx, 0x001A
+        call dpmi_rm_int
+        jnc .timer_host_ok
+        mov byte [bench_error], 1
+.timer_host_ok:
+        test word [rm_flags], 1
+        jz .timer_bios_ok
+        mov byte [bench_error], 1
+.timer_bios_ok:
+        movzx eax, word [rm_ecx]
+        shl eax, 16
+        mov ax, [rm_edx]
+        ret
+
+bench_report:
+        mov di, out_buf
+        mov si, msg_bench_mode
+        call append_str
+        mov ax, [sel_w]
+        call append_dec16
+        mov al, 'x'
+        call append_ch
+        mov ax, [sel_h]
+        call append_dec16
+        mov al, 'x'
+        call append_ch
+        movzx ax, byte [sel_bpp]
+        call append_dec16
+        mov si, msg_bench
+        call append_str
+        movzx eax, word [sel_w]
+        movzx edx, word [sel_h]
+        imul eax, edx
+        movzx edx, byte [sel_bpp]
+        shr edx, 3
+        imul eax, edx
+        shl eax, 5
+        call append_hex32
+        mov si, msg_bench_write
+        call append_str
+        mov eax, [bench_write_ticks]
+        call append_hex32
+        mov si, msg_bench_read
+        call append_str
+        mov eax, [bench_read_ticks]
+        call append_hex32
+        mov si, msg_bench_mismatch
+        call append_str
+        mov eax, [bench_mismatches]
+        call append_hex32
+        mov si, msg_bench_error
+        call append_str
+        movzx ax, byte [bench_error]
+        call append_dec16
+        mov si, msg_crlf
+        call append_str
+        mov byte [di], '$'
+        mov dx, out_buf
+        call print_str_pm
+        mov ax, 0x4C00
+        cmp byte [bench_error], 0
+        jne .failed
+        cmp dword [bench_mismatches], 0
+        je .exit
+.failed:
+        inc ax
+.exit:
+        int 0x21
+
 ; --- Real-mode helper: find LFB mode matching want_w x want_h x want_bpp ---
 find_lfb_mode:
         mov word [sel_mode], 0
@@ -569,7 +915,15 @@ find_lfb_mode:
         pop cx
         mov ax, 0x4F01
         mov di, mode_info
+        push bx
+        push cx
+        push ds
+        push es
         int 0x10
+        pop es
+        pop ds
+        pop cx
+        pop bx
         cmp ax, 0x004F
         jne .fl_next
         mov ax, [mode_info + 0]
@@ -770,6 +1124,22 @@ do_vbe_jlm_2d:
         int 0x21
 
 .have_vbejlm:
+        ; Ping VBE.JLM (AX=0x0000) before any other op: expect AX=1, BX=0xFD04
+        mov ax, 0x0000
+        call far [vbejlm_off]
+        push cs
+        pop es
+        cmp ax, 1
+        jne .v2d_ping_fail
+        cmp bx, 0xFD04
+        jne .v2d_ping_fail
+        jmp .v2d_ping_ok
+.v2d_ping_fail:
+        mov si, msg_ping_fail
+        call print_str_rm
+        mov ax, 0x4C07
+        int 0x21
+.v2d_ping_ok:
         ; Switch into VBE LFB mode first (while Trident MMIO is still off)
         mov ax, 0x4F02
         mov bx, [sel_mode]
@@ -835,6 +1205,20 @@ do_vbe_jlm_2d:
         mov [rc_setlfb], ax
         jmp .v2d_restore
 .v2d_caps_ok:
+        ; Validate caps contents: ABI major must be 1, backend byte in {0,1,2}
+        mov eax, [vbe_caps_buf + 0]
+        shr eax, 16
+        cmp eax, 1
+        jne .v2d_caps_bad
+        cmp byte [vbe_caps_buf + 13], 2
+        ja .v2d_caps_bad
+        jmp .v2d_caps_valid
+.v2d_caps_bad:
+        mov si, msg_caps_bad
+        call print_str_rm
+        mov word [rc_setlfb], 6         ; VBE_ERR_UNSUPPORTED: provider ABI/backend not usable
+        jmp .v2d_restore
+.v2d_caps_valid:
         ; 1) Fill full screen dark navy
         mov word [vbe_fill_req + 0], 0
         mov word [vbe_fill_req + 2], 0
@@ -1011,6 +1395,11 @@ do_vbe_jlm_2d:
         call append_str
         cmp byte [vbe_caps_buf + 13], 2
         je .v2d_trident_lbl
+        cmp byte [vbe_caps_buf + 13], 1
+        je .v2d_sw_lbl
+        mov si, msg_2d_none
+        jmp .v2d_emit_be
+.v2d_sw_lbl:
         mov si, msg_2d_sw
         jmp .v2d_emit_be
 .v2d_trident_lbl:
@@ -1105,6 +1494,25 @@ quiet_mode:     db 0
 bank_mode:      db 0
 map_only:       db 0
 accel_2d_mode:  db 0
+bench_mode:     db 0
+bench_gpu:      db 0
+bench_upload:   db 0
+msg_upload_args: db 'VBEBENCH: /U and /G are mutually exclusive',13,10,'$'
+bench_force16:  db 0
+bench_release_failed: db 0
+msg_gpu_preflight: db 'VBEBENCH: provider unavailable, active, or failed preflight',13,10,'$'
+bench_error:    db 0
+msg_bench_error: db ' errors=$'
+bench_remaining: dw 0
+bench_start:    dd 0
+bench_write_ticks: dd 0
+bench_read_ticks: dd 0
+bench_mismatches: dd 0
+msg_bench_mode: db 'VBEBENCH mode=$'
+msg_bench: db ' write_bytes(hex)=$'
+msg_bench_write: db ' write_ticks=$'
+msg_bench_read: db ' verify_ticks=$'
+msg_bench_mismatch: db ' mismatches=$'
 stress_count:   dw 0
 stress_passed:  dw 0
 stress_start:   dd 0
@@ -1167,6 +1575,9 @@ msg_no_vbejlm:  db 'VBECTL: VBE.JLM (0xFD04) not loaded (run JLOAD VBE.JLM first
 msg_2d_hdr:     db 'VBECTL 2D: backend=$'
 msg_2d_hw:      db 'TRIDENT_8820$'
 msg_2d_sw:      db 'SW_2D$'
+msg_2d_none:    db 'NONE$'
+msg_ping_fail:  db 'VBECTL: ERROR VBE.JLM ping failed (expected AX=1, BX=0xFD04)', 13, 10, '$'
+msg_caps_bad:   db 'VBECTL: ERROR VBE.JLM caps invalid (ABI major or backend byte)', 13, 10, '$'
 msg_2d_pci:     db ' pci=$'
 msg_2d_mmio:    db ' mmio=0x$'
 msg_2d_rcs:     db ' rc(set/fill/blt/sync/rel)=$'
@@ -1193,7 +1604,7 @@ rm_cs_reg:      dw 0
 rm_sp:          dw 0
 rm_ss:          dw 0
 
-out_buf:        times 128 db 0
+out_buf:        times 256 db 0
 
         align 16
 vbe_info:       times 512 db 0

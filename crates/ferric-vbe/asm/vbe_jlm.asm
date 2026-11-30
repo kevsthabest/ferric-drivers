@@ -40,6 +40,8 @@ extern vbe_jlm_fill_rect
 extern vbe_jlm_bit_blt
 extern vbe_jlm_sync
 extern vbe_jlm_release_hw
+extern vbe_jlm_upload
+extern vbe_jlm_detach
 
 section .data align=4
 
@@ -164,7 +166,9 @@ _v86_dispatch:
     je .sync
     cmp eax, 6
     je .release_hw
-    mov word [ebp + CLIENT_EAX], 0xFFFF
+    cmp eax, 7
+    je .upload
+    mov word [ebp + CLIENT_EAX], 6          ; VBE_ERR_UNSUPPORTED
     mov dword [vbe_dispatch_busy], 0
     ret
 
@@ -242,6 +246,23 @@ _v86_dispatch:
     mov dword [vbe_dispatch_busy], 0
     ret
 
+.upload:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_upload
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
 .sync:
     mov edx, esp
     mov esp, vbe_r0_stack_top
@@ -290,13 +311,15 @@ _pm_dispatch:
     je .pm_sync
     cmp eax, 6
     je .pm_release_hw
-    mov dword [ebp + CLIENT_EAX], 0xFFFF
+    cmp eax, 7
+    je .pm_upload
+    mov dword [ebp + CLIENT_EAX], 6         ; VBE_ERR_UNSUPPORTED
     mov dword [vbe_dispatch_busy], 0
     ret
 
 .pm_ping:
-    mov word [ebp + CLIENT_EAX], 0x0001
-    mov word [ebp + CLIENT_EBX], VBE_DEVICE_ID
+    mov dword [ebp + CLIENT_EAX], 0x0001
+    mov dword [ebp + CLIENT_EBX], VBE_DEVICE_ID
     mov dword [vbe_dispatch_busy], 0
     ret
 
@@ -356,6 +379,20 @@ _pm_dispatch:
     mov dword [vbe_dispatch_busy], 0
     ret
 
+.pm_upload:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_upload
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
 .pm_sync:
     mov edx, esp
     mov esp, vbe_r0_stack_top
@@ -400,5 +437,10 @@ DllMain:
     ret 12
 
 .detach:
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    call vbe_jlm_detach
+    pop esp
     mov eax, 1
     ret 12

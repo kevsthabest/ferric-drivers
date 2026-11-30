@@ -25,6 +25,8 @@ pub const VBE_OP_FILL_RECT: u16 = 0x0003;
 pub const VBE_OP_BIT_BLT: u16 = 0x0004;
 pub const VBE_OP_SYNC: u16 = 0x0005;
 pub const VBE_OP_RELEASE_HW: u16 = 0x0006;
+/// Synchronous packed upload with inline conventional-memory payload.
+pub const VBE_OP_UPLOAD: u16 = 0x0007;
 
 /// Status codes returned in `EAX` / `AX` by `VBE.JLM` operations.
 pub const VBE_OK: u32 = 0;
@@ -45,6 +47,12 @@ pub const VBE_CAP_FILL_RECT: u32 = 1 << 2;
 pub const VBE_CAP_BIT_BLT: u32 = 1 << 3;
 pub const VBE_CAP_LFB_MAPPED: u32 = 1 << 4;
 pub const VBE_CAP_PM32_API: u32 = 1 << 5;
+/// Software backend accepts 15-bit RGB555 in two-byte packed storage.
+pub const VBE_CAP_RGB555_SW: u32 = 1 << 6;
+/// Provider accepts bounded packed uploads to the visible surface.
+pub const VBE_CAP_UPLOAD: u32 = 1 << 7;
+/// Maximum inline payload, excluding the upload header.
+pub const VBE_UPLOAD_MAX_BYTES: u32 = 4096;
 
 /// `VbeCaps.accel_backend` values.
 pub const VBE_ACCEL_NONE: u8 = 0;
@@ -68,13 +76,19 @@ pub struct VbeModeDesc {
     pub height: u16,
     /// Scanline stride in bytes (`>= width * bytes_per_pixel`).
     pub pitch: u32,
-    /// Bits per pixel (`8`, `16`, `24`, or `32`).
+    /// Bits per pixel (`8`, `15`, `16`, `24`, or `32`); 15 occupies two bytes.
     pub bpp: u8,
     /// Red channel bit shift (e.g. 11 for RGB565, 16 for XRGB8888).
+    /// Informational only: no driver path currently reads this
+    /// field, so callers must not rely on it being honoured.
     pub red_shift: u8,
     /// Green channel bit shift (e.g. 5 for RGB565, 8 for XRGB8888).
+    /// Informational only: no driver path currently reads this
+    /// field, so callers must not rely on it being honoured.
     pub green_shift: u8,
     /// Blue channel bit shift (e.g. 0 for RGB565/XRGB8888).
+    /// Informational only: no driver path currently reads this
+    /// field, so callers must not rely on it being honoured.
     pub blue_shift: u8,
     /// Physical base address of the VBE Linear Framebuffer (4 KiB aligned).
     pub lfb_phys: u32,
@@ -110,7 +124,7 @@ impl VbeModeDesc {
     pub const fn bytes_per_pixel(&self) -> Option<u32> {
         match self.bpp {
             8 => Some(1),
-            16 => Some(2),
+            15 | 16 => Some(2),
             24 => Some(3),
             32 => Some(4),
             _ => None,
@@ -286,6 +300,51 @@ impl VbeBlitReq {
     }
 }
 
+/// Fixed header followed immediately by native-format, tightly packed pixels.
+/// No nested pointer, arbitrary stride, or destination physical address.
+/// The request is synchronous; the caller may reuse its buffer on return.
+///
+/// `payload_bytes` is trusted: it is cross-checked against
+/// `w * h * bytes_per_pixel`, capped at [`VBE_UPLOAD_MAX_BYTES`], and
+/// the whole packet must lie inside conventional memory — but the
+/// driver cannot verify the caller's buffer is actually that long,
+/// so a caller that overstates it will have neighbouring memory
+/// painted to the screen. Callers must size the claim to their real
+/// transfer buffer.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeUploadReq {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+    pub payload_bytes: u32,
+    pub reserved: u32,
+}
+impl VbeUploadReq {
+    pub const SIZE: usize = 16;
+    pub const fn validate(&self, mode: &VbeModeDesc) -> Result<u32, u32> {
+        if self.reserved != 0 || self.w == 0 || self.h == 0
+            || self.x as u32 + self.w as u32 > mode.width as u32
+            || self.y as u32 + self.h as u32 > mode.height as u32 {
+            return Err(VBE_ERR_INVALID_RECT);
+        }
+        let Some(bytes) = mode.bytes_per_pixel() else {
+            return Err(VBE_ERR_INVALID_MODE);
+        };
+        let Some(row) = (self.w as u32).checked_mul(bytes) else {
+            return Err(VBE_ERR_INVALID_RECT);
+        };
+        let Some(total) = row.checked_mul(self.h as u32) else {
+            return Err(VBE_ERR_INVALID_RECT);
+        };
+        if total != self.payload_bytes || total > VBE_UPLOAD_MAX_BYTES {
+            return Err(VBE_ERR_INVALID_RECT);
+        }
+        Ok(row)
+    }
+}
+
 /// Check whether a provider's VBE ABI version satisfies `(req_major, req_minor)`.
 #[inline]
 pub const fn vbe_abi_compatible(provider_ver: u32, req_major: u16, req_minor: u16) -> bool {
@@ -302,6 +361,8 @@ const _: () = {
     assert!(core::mem::align_of::<VbeCaps>() == 4);
     assert!(core::mem::size_of::<VbeFillReq>() == VbeFillReq::SIZE);
     assert!(core::mem::align_of::<VbeFillReq>() == 4);
+    assert!(core::mem::size_of::<VbeUploadReq>() == VbeUploadReq::SIZE);
+    assert!(core::mem::align_of::<VbeUploadReq>() == 4);
     assert!(core::mem::size_of::<VbeBlitReq>() == VbeBlitReq::SIZE);
     assert!(core::mem::align_of::<VbeBlitReq>() == 4);
 };
@@ -346,8 +407,13 @@ mod tests {
         assert_eq!(good.bytes_per_pixel(), Some(4));
         assert_eq!(good.validate(), Ok(()));
 
-        let bad_bpp = VbeModeDesc { bpp: 15, ..good };
+        let bad_bpp = VbeModeDesc { bpp: 12, ..good };
         assert_eq!(bad_bpp.validate(), Err(VBE_ERR_INVALID_MODE));
+
+        let rgb555 = VbeModeDesc { bpp: 15, pitch: 1280, lfb_size: 1280 * 480, red_shift: 10, green_shift: 5, blue_shift: 0, ..good };
+        assert_eq!(rgb555.bytes_per_pixel(), Some(2));
+        assert_eq!(rgb555.validate(), Ok(()));
+        assert_eq!(VbeModeDesc { pitch: 1279, ..rgb555 }.validate(), Err(VBE_ERR_INVALID_MODE));
 
         let bad_pitch = VbeModeDesc {
             pitch: 640 * 4 - 4,
@@ -388,6 +454,23 @@ mod tests {
             ..good
         };
         assert_eq!(wrap_phys.validate(), Err(VBE_ERR_INVALID_MODE));
+    }
+
+    #[test]
+    fn upload_validation_rejects_bad_payload_and_bounds() {
+        let mode = sample_mode_640x480x32();
+        let req = VbeUploadReq { x: 624, y: 464, w: 16, h: 16, payload_bytes: 1024, reserved: 0 };
+        assert_eq!(req.validate(&mode), Ok(64));
+        for bad in [
+            VbeUploadReq { x: 625, ..req },
+            VbeUploadReq { y: 465, ..req },
+            VbeUploadReq { reserved: 1, ..req },
+            VbeUploadReq { payload_bytes: 1023, ..req },
+            VbeUploadReq { w: 0, ..req },
+            VbeUploadReq { x: 0, y: 0, w: 64, h: 32, payload_bytes: 8192, ..req },
+        ] {
+            assert_eq!(bad.validate(&mode), Err(VBE_ERR_INVALID_RECT));
+        }
     }
 
     #[test]
