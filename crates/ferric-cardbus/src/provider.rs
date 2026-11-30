@@ -13,6 +13,7 @@ pub trait Platform: Broker + ConfigIo + SocketIo {
     fn release_child(&mut self) -> bool;
     fn isolate_sibling(&mut self)->bool{true}
     fn restore_sibling(&mut self)->bool{true}
+    fn reassert_memory_after_power(&mut self)->bool{true}
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error { Busy, Resources, Config, Mapping, Power, Consumer, Cleanup }
@@ -74,6 +75,7 @@ impl Session {
         self.trace.phase=5; // socket power
         let state=power::power_on(io).map_err(|_|Error::Power)?;
         self.trace.phase=6; // child preparation
+        if !io.reassert_memory_after_power(){return Err(Error::Config);}
         self.child_attempted=true;
         if !io.prepare_child(){return Err(Error::Resources);}
         self.trace.phase=7; // ready

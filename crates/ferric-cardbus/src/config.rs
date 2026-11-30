@@ -110,6 +110,21 @@ impl Snapshot {
         Ok(())
     }
 }
+/// C4.10c: reassert the same already claimed MEM0 window after socket power-up.
+/// Never enable I/O or bus mastering. The original Snapshot owns rollback.
+pub fn reassert_memory_window(io:&mut impl ConfigIo,r:SlotResources)->Result<(),Error>{
+    if crate::slot_resources(0)!=Some(r)||io.read(0)!=0x06171179
+        ||io.read(8)!=0x06070032||io.read(4)&0xffff!=2
+        ||io.read(0x10)!=r.bar0_phys||io.read(0x18)&0xffffff!=0x020200
+        ||io.read(0x3c)==u32::MAX||io.read(0x3c)&(u32::from(crate::CB_BRIDGE_CRST)<<16)!=0
+        ||io.read(0x1c)!=r.mem0_base||io.read(0x20)!=r.mem0_limit
+    {return Err(Error::Invalid);}
+    io.write(0x1c,r.mem0_base);
+    io.write(0x20,r.mem0_limit);
+    io.write(4,2);
+    if io.read(0x1c)!=r.mem0_base||io.read(0x20)!=r.mem0_limit||io.read(4)&0xffff!=2{return Err(Error::Readback);}
+    Ok(())
+}
 /// C4.10b: only the known unassigned sibling function, never a live slot.
 /// Snapshot/claim survives failed readback until command restoration is verified.
 pub struct SiblingIsolation { held:bool, original:Option<u16> }
@@ -187,6 +202,23 @@ mod tests {
         assert!(s.begin(&mut m));m.ignore=true;assert!(!s.end(&mut m));assert!(m.held);
         m.ignore=false;m.release_fail=true;assert!(!s.end(&mut m));assert!(m.held);
         m.release_fail=false;assert!(s.end(&mut m));assert!(!m.held);
+    }
+    #[test]
+    fn post_power_reassert_is_memory_only_and_restorable(){
+        let mut m=masked_fixture();let r=crate::slot_resources(0).unwrap();
+        let s=Snapshot::capture_dynabook(&mut m,0).unwrap();
+        s.stage(&mut m,r,0x32).unwrap();m.regs[1]=0x04900002;m.regs[15]&=!(u32::from(crate::CB_BRIDGE_CRST)<<16);
+        let before=m.regs;
+        reassert_memory_window(&mut m,r).unwrap();
+        assert_eq!(m.regs[1]&0xffff,2);assert_eq!(&m.regs[2..],&before[2..]);
+        assert!(!m.bad_status_write);
+        m.regs[1]=6;let bad=m.regs;
+        assert_eq!(reassert_memory_window(&mut m,r),Err(Error::Invalid));assert_eq!(m.regs,bad);
+        m.regs[1]=2;m.regs[7]=0;
+        assert_eq!(reassert_memory_window(&mut m,r),Err(Error::Invalid));
+        m.regs[7]=r.mem0_base;m.regs[15]|=u32::from(crate::CB_BRIDGE_CRST)<<16;
+        assert_eq!(reassert_memory_window(&mut m,r),Err(Error::Invalid));
+        s.restore(&mut m).unwrap();assert_eq!(m.regs[1]&0xffff,7);assert_eq!(m.regs[4],0);
     }
     #[test]
     fn stage_and_restore() {
