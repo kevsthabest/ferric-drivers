@@ -162,10 +162,16 @@ ca9f7a3c…; all guardrails green; cbprobe clean). One blast-radius
 fix followed: the Phase 0 INT21_DOS checker rule broke
 gate1-svc's build, whose real-mode .COM stubs use INT 21h
 legitimately — the rule is now opt-in (--forbid-int21, passed by
-ferric-vbe's build only). Step 2 note: the existing smoke's /U
-runs are CPU uploads, not op 7; the op-7 client is VBEBENCH /G
-(gpu_check_upload), and the base PXE image comes from the parent
-project's image pipeline, not this repo.
+ferric-vbe's build only). Step 2 done: the existing smoke's /U
+runs are CPU uploads, not op 7, and VBEBENCH /G is Trident-gated
+in bench_preflight (it requires the 0x88201023 PCI ID in caps),
+so a dedicated client, VBEUPTST, now exercises op 7 against the
+software engine — qemu_vbeupload_smoke.py JLOADs the pinned
+VBE.JLM in the parent project's PXE image (VBE.JLM replaced with
+the artifact under test) and requires upload_verified=1 with
+zero mismatches, including the truncated-payload rejection case.
+PASS at the pinned build. The pre-existing vbebench smoke still
+passes unchanged.
 
 ## Phase 2 — Offscreen surfaces and cached blits (wire the arena)
 

@@ -12,7 +12,7 @@ OUT_DIR="${ROOT_DIR}/out"
 mkdir -p "${OUT_DIR}"
 
 echo "[cbprobe] Checking VBE client assembly purity..."
-python3 scripts/check_asm_purity.py crates/cbprobe/asm/vbectl.asm crates/cbprobe/asm/vbeprobe.asm crates/cbprobe/asm/vbediag.asm
+python3 scripts/check_asm_purity.py crates/cbprobe/asm/vbectl.asm crates/cbprobe/asm/vbeprobe.asm crates/cbprobe/asm/vbediag.asm crates/cbprobe/asm/vbeuptst.asm
 
 echo "[cbprobe] Assembling CBPROBE.COM, CBINIT.COM, WPROBE.COM, WSCAN.COM, WCONN.COM, USBPROBE.COM, USBCP.COM, EXFAT.COM, NTFS.COM, FSLOAD.COM, XREDIR.COM, USBEJECT.COM, USBDRV.SYS, AUDPROBE.COM, MIXER.COM, PWRCTL.COM, VBEPROBE.COM, VBECTL.COM, and EHCPROBE.COM..."
 nasm -f bin -o "${OUT_DIR}/CBPROBE.COM" crates/cbprobe/asm/cbprobe.asm
@@ -67,6 +67,10 @@ sha256sum "${OUT_DIR}/MCBCHECK.COM"
 
 nasm -f bin -o "${OUT_DIR}/VBEDIAG.COM" crates/cbprobe/asm/vbediag.asm
 sha256sum "${OUT_DIR}/VBEDIAG.COM"
+
+# Negotiated-upload (op 7) test client; backend-agnostic unlike VBEBENCH /G.
+nasm -f bin -o "${OUT_DIR}/VBEUPTST.COM" crates/cbprobe/asm/vbeuptst.asm
+sha256sum "${OUT_DIR}/VBEUPTST.COM"
 
 # Dedicated benchmark shares mode discovery and DPMI cleanup with VBECTL.
 nasm -DVBE_BENCH=1 -f bin -o "${OUT_DIR}/VBEBENCH.COM" crates/cbprobe/asm/vbectl.asm
