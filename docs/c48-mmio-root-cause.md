@@ -28,3 +28,6 @@
 ## Decision
 
 Prioritize localization over further speculative timing tweaks. C4.8b is bounded, not a root cause claim. C4.9 should add same-session read-only controls and status/PTE evidence on claimed hardware; no new writes beyond qualified CardBus transaction. Then choose targeted mutation. Keep no-master/no-DMA, no slot1 activation, exact hashes, baseline, restoration and shared controller interlock. No automatic retry on uncertain physical state. Full ToPIC100 datasheet and live known-good full PCI/MMIO capture still missing; sources are Linux and related bridge documentation, not direct vendor-specific proof.
+
+## C4.9a implementation checkpoint
+C4.8b physical run 46328152402 passed 36 offline tests and full restoration, artifact 15336826731; both SREV maps FFFFFFFF. C4.9a adds fixed read-only MAPLOCAL.COM (FD0A AX12, 96-byte ABI) for same-session OHCI, provider socket and independent socket maps, full and single child maps, immediate host/bridge primary/secondary/child raw PCI status before and after full SREV. Fixed resource and memory-only gates; mapping failure stops, failed free retained. No device writes or arbitrary address interface. PTE inspection deliberately deferred pending safe Jemm-specific mechanism. Source CI and controller integration pending; do not repeat C4.8b.

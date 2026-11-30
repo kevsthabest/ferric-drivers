@@ -136,3 +136,5 @@ Status: ACTIVE (2026-11-27). Owner-approved direction: develop drivers here firs
 - C4.8b build #95 (46325980698) failed host regression only: mock delay recorder was not wired, observed [] instead of [250,25,10,100,500]. Corrected mock implementation only; production candidate unchanged. No physical deployment. Await new green CI.
 
 - Root-cause investigation: [C4.8 research](docs/c48-mmio-root-cause.md); prioritize localized read-only diagnostic and integrated-derived control over additional delay experiments.
+
+- C4.8b physical run 46328152402 passed 36 offline tests and full restoration, artifact 15336826731; both SREV maps FFFFFFFF. C4.9a adds fixed read-only MAPLOCAL.COM (FD0A AX12, 96-byte ABI) for same-session OHCI, provider socket and independent socket maps, full and single child maps, immediate host/bridge primary/secondary/child raw PCI status before and after full SREV. Fixed resource and memory-only gates; mapping failure stops, failed free retained. No device writes or arbitrary address interface. PTE inspection deliberately deferred pending safe Jemm-specific mechanism. Source CI and controller integration pending; do not repeat C4.8b.

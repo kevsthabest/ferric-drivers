@@ -16,6 +16,7 @@ mod packet_api;
 mod dos;
 mod trace;
 mod positive_control;
+mod map_localize;
 #[cfg(not(test))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo)->!{loop{}}
@@ -209,6 +210,21 @@ pub unsafe extern "C" fn ath_positive_control(dst:*mut u32)->u32{
     for (i,value) in result.into_iter().enumerate(){
         unsafe{core::ptr::write_unaligned(dst.add(i),value);}
     }
+    0
+}
+/// Fixed read-only localization while CardBus owns the socket. Dispatch is
+/// serialized with interrupts disabled; no consumer or DMA may be active.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ath_localize(dst:*mut u32)->u32{
+    if dst.is_null(){return 1;}
+    let s=state();
+    if s.slot.is_some()||s.control_linear!=0||s.diag_linear!=0||s.linear!=0||!s.dma.can_unload(){return 2;}
+    let mut info=CardBusSlotInfo::ZERO;
+    if unsafe{ath_cb_query(0,&mut info)}!=1||!eligible(&info)||info.rev!=0x32||
+       info.bar0_phys!=0xf7e00000||info.card_bar0!=0xf7d00000||info.sec_bus!=2{return 5;}
+    let mut io=map_localize::Platform;
+    let r=map_localize::run(&mut io,&mut s.control_linear,info.bar0_lin);
+    for (i,v) in r.into_iter().enumerate(){unsafe{core::ptr::write_unaligned(dst.add(i),v);}}
     0
 }
 #[unsafe(no_mangle)]

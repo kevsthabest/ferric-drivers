@@ -1,5 +1,9 @@
 # Ferric Drivers — living handoff
 
+## Current checkpoint — C4.9a
+
+C4.8b physical run 46328152402 passed 36 offline tests and full restoration, artifact 15336826731; both SREV maps FFFFFFFF. C4.9a adds fixed read-only MAPLOCAL.COM (FD0A AX12, 96-byte ABI) for same-session OHCI, provider socket and independent socket maps, full and single child maps, immediate host/bridge primary/secondary/child raw PCI status before and after full SREV. Fixed resource and memory-only gates; mapping failure stops, failed free retained. No device writes or arbitrary address interface. PTE inspection deliberately deferred pending safe Jemm-specific mechanism. Source CI and controller integration pending; do not repeat C4.8b.
+
 ## Root-cause research checkpoint
 
 See [C4.8 MMIO root-cause investigation](docs/c48-mmio-root-cause.md). Correct identity ToPIC100 1179:0617 (Linux TOPIC97 path), actual C4.7c/C4.8a artifacts compared; no new status flags and identical bridge/card active values, both mappings FFFFFFFF. Historical integrated success confirmed. Prioritize same-session socket/OHCI/child mapping and immediate PCI status/PTE evidence, reviewed no-DMA integrated-derived control, then targeted aperture or sequencing experiment. C4.8b #95 mock recorder fixed by 6cd784b, #96 pending. No physical deployment from failed CI.

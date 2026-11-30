@@ -8,3 +8,5 @@ crate-type = ["staticlib"]
 [dependencies]
 ferric-ath5k = { path = "../ferric-ath5k" }
 ferric-cardbus = { path = "../ferric-cardbus" }
+
+ferric-hw = { path = "../ferric-hw" }

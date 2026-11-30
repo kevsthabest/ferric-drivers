@@ -12,6 +12,7 @@ version = "0.1.0"
 dependencies = [
  "ferric-ath5k",
  "ferric-cardbus",
+ "ferric-hw",
 ]
 
 [[package]]
