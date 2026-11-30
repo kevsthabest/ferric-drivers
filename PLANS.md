@@ -1,5 +1,9 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## ATH5K descriptor maintenance (2026-11-30)
+
+Local source 634256e passed the host, target and QEMU checks. Its ATH5K.JLM matches the pinned CI binary. The C4.11 investigation still needs a distinct slot-zero comparison. See the current handoff for run and artifact identifiers.
+
 ## C4.10d completed — C4.11 research gate
 
 Physical resume run 46343551887 green, controller 5f90f828a37e2430a54652a34471409a4c1e1fe0, evidence 15343705431 (13080 bytes, SHA256 59363770a27310fc5f7814dc324645afd6ed804d02352c6815de293c06d24c31), pinned source #111 artifact15343150547. Original run46343137231 failed controller response parsing after DOS recovery succeeded; resume did not repeat activation or /R. Actual physical MAPLOCAL after Stage5 status0, VMM00570005, OHCI10, socket30000829/control30, seven valid PTEs F7E00677 F7EBF617 F7E00617 F7E00617 F7D00617 F7D04417 F7D04617; both SREV FFFFFFFF; PCI status A2100007 04900002 04800080 02900002 unchanged; reverse cleanup/restoration verified. Offline mock output is not physical evidence. Latest source CI 46346647940 green at 88040bbd5a9acaf3b61c823e03d18f6bfb4510b2; subsequent changes since 361300e are documentation only. No new physical order: historical integrated bridge/child memory reassertion already tested; remaining mastering and both-slot differences are outside authorization. Require documented distinct slot0-only memory-safe contrast and rollback audit before C4.11; prioritize offline ToPIC100 forwarding semantics and lower aperture resource feasibility, not speculative writes or repeated delays. No reboot, DMA, or slot1 activation. MAC/EEPROM not qualified.
