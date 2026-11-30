@@ -1,8 +1,11 @@
 //! Experimental Trident 64x64 two-color cursor engine.
 //! Not enabled or advertised by VBE.JLM yet. Register semantics derived
-//! from X.Org xf86-video-trident src/trident_dac.c (Trident*Cursor).
-//! Requires independently qualified offscreen memory and MMIO access.
-use crate::trident_2d::{MmioBus, XP_MMIO_CRTC_IDX, XP_MMIO_CRTC_DATA};
+//! from X.Org xf86-video-trident src/trident_dac.c (Trident*Cursor) and
+//! qualified on DynaBook silicon (PLAN.md Phase 3): colours are three
+//! stored bytes per colour, and CRTC access goes through the legacy
+//! I/O ports because the BAR1 MMIO mirror cannot read CRTC state back
+//! on the 8820. Requires independently qualified offscreen memory.
+use crate::trident_2d::VgaPio;
 use crate::vram_arena::{SurfaceHandle, VramArena};
 use abi::vbe_abi::{VBE_ERR_BUSY, VBE_ERR_INVALID_RECT, VBE_ERR_UNSUPPORTED};
 
@@ -21,22 +24,30 @@ pub trait CursorRegs {
     fn write(&mut self, index: u8, value: u8);
 }
 
-/// Indexed CRTC through the existing Trident MMIO mirror. The caller must
-/// own enabled MMIO and keep it enabled for the entire cursor session.
-pub struct MmioCursorRegs<'a, B: MmioBus>(pub &'a mut B);
-impl<B: MmioBus> CursorRegs for MmioCursorRegs<'_, B> {
+// Legacy VGA CRTC I/O ports. These are port numbers, not MMIO offsets:
+// the BAR1 mirror spells the same values (XP_MMIO_CRTC_IDX /
+// XP_MMIO_CRTC_DATA) in a different address space, and silicon proved
+// that space unusable for CRTC reads (index reads returned FF, data
+// reads FFFFFFFF, mirrored writes landed garbled — PLAN.md Phase 3).
+const CRTC_INDEX_PORT: u16 = 0x3D4;
+const CRTC_DATA_PORT: u16 = 0x3D5;
+
+/// Indexed CRTC through the legacy VGA I/O ports. Every access selects
+/// its register first, and nothing ever reads the index port back: the
+/// session always knows which register it wants, so preserving a
+/// caller's index is unnecessary — and an index readback is exactly
+/// what the broken MMIO mirror could not provide. Keeping this type
+/// free of index reads means the mirror can never be substituted for
+/// it by accident.
+pub struct LegacyCursorRegs<'a, P: VgaPio>(pub &'a mut P);
+impl<P: VgaPio> CursorRegs for LegacyCursorRegs<'_, P> {
     fn read(&mut self, index: u8) -> u8 {
-        let old = self.0.read8(XP_MMIO_CRTC_IDX);
-        self.0.write8(XP_MMIO_CRTC_IDX, index);
-        let value = self.0.read8(XP_MMIO_CRTC_DATA);
-        self.0.write8(XP_MMIO_CRTC_IDX, old);
-        value
+        self.0.outb(CRTC_INDEX_PORT, index);
+        self.0.inb(CRTC_DATA_PORT)
     }
     fn write(&mut self, index: u8, value: u8) {
-        let old = self.0.read8(XP_MMIO_CRTC_IDX);
-        self.0.write8(XP_MMIO_CRTC_IDX, index);
-        self.0.write8(XP_MMIO_CRTC_DATA, value);
-        self.0.write8(XP_MMIO_CRTC_IDX, old);
+        self.0.outb(CRTC_INDEX_PORT, index);
+        self.0.outb(CRTC_DATA_PORT, value);
     }
 }
 
@@ -98,8 +109,14 @@ impl<'a, B: CursorRegs> CursorSession<'a, B> {
         self.arena.upload(self.handle,self.mapped,image)
     }
     pub fn set_colors(&mut self,fg:u32,bg:u32) {
-        for (i,v) in fg.to_le_bytes().iter().enumerate(){self.bus.write(0x48+i as u8,*v);}
-        for (i,v) in bg.to_le_bytes().iter().enumerate(){self.bus.write(0x4C+i as u8,*v);}
+        // Colours are 24-bit: silicon showed the 4th byte of each group
+        // (0x4B / 0x4F) stores nothing and does not alias the other
+        // slots, so writing it would only pretend a stored byte exists.
+        // X.Org writes four bytes because its colour values are 32-bit;
+        // its top byte is always zero and lands nowhere. Only the three
+        // stored bytes are written here.
+        for (i,v) in fg.to_le_bytes().iter().take(3).enumerate(){self.bus.write(0x48+i as u8,*v);}
+        for (i,v) in bg.to_le_bytes().iter().take(3).enumerate(){self.bus.write(0x4C+i as u8,*v);}
     }
     /// x/y are top-left coordinates after client-side hotspot adjustment.
     /// Completely offscreen positions hide the cursor. Partial negative
