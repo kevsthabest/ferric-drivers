@@ -1,5 +1,9 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## C4.10b recovery checkpoint
+
+C4.10b checkpoint: source #106 run46337740336 green 206af9b8706c069e4a7aea221fca678eed530d09 artifact15341051950; physical run46338202372 failed final restoration, evidence15341032700. Both SREV FFFFFFFF, seven valid PTEs, both bridges restored exactly, reverse unload exit0; southbridge 00:07.00/80 01230009->00000009 outside existing mask00100000. Read-only characterization run46338986975 green, artifact15340814952 (17258 bytes), nine samples01230009 and final01330009, all within existing tolerance; interlock explicitly retained. No proof of semantics of transient zero upper bits; do not broaden mask or infer reboot. Next review recovery and historical integrated post-power bridge window reassertion and Stage5 recovery, isolate memory-only changes with strict ownership/rollback, no slot1 activation or mastering. No activation submitted.
+
 Status: ACTIVE (2026-11-27). Owner-approved direction: develop drivers here first; preserve Ferric DOS main until independently qualified releases can replace its bundled implementations.
 
 ## Baselines
@@ -14,7 +18,7 @@ Status: ACTIVE (2026-11-27). Owner-approved direction: develop drivers here firs
 | I.0 | Roadmap, safety fixes, independent build/test entry point | Implemented; qualification ongoing |
 | I.1 | Shared no_std PCI/MMIO/IRQ/DMA/time and device ownership interfaces | Active |
 | I.2 | Independent Intel 8255x module and packet facade | QEMU qualified; physical qualification pending |
-| I.3 | CardBus provider and Atheros module | Physical qualification active; C4.7a readback failure, recovery required |
+| I.3 | CardBus provider and Atheros module | Physical qualification active; C4.10b residual recovery required |
 | I.4 | PS/2 and USB mouse service with INT 33h ownership | Planned |
 | I.5 | OHCI and EHCI providers, common USB enumeration/storage/HID | Planned |
 | I.6 | Native ALi audio and optional SB/OPL/MIDI services | Planned |
