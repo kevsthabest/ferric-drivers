@@ -19,14 +19,16 @@ pub mod trident_cursor;
 use abi::vbe_abi::{
     FERRIC_VBE_ABI_VERSION, VBE_ACCEL_SW, VBE_ACCEL_TRIDENT_8820, VBE_CAP_BIT_BLT,
     VBE_CAP_FILL_RECT, VBE_CAP_HW_TRIDENT_2D, VBE_CAP_LFB_MAPPED, VBE_CAP_PM32_API,
-    VBE_CAP_SW_2D, VBE_CAP_RGB555_SW, VBE_CAP_UPLOAD, VBE_ERR_BUSY, VBE_ERR_HW_TIMEOUT, VBE_ERR_INVALID_MODE, VBE_ERR_INVALID_PTR,
-    VBE_ERR_MAP_FAILED, VBE_ERR_NOT_CONFIGURED, VBE_ERR_UNSUPPORTED, VBE_OK, VbeBlitReq,
-    VbeCaps, VbeFillReq, VbeModeDesc, VbeUploadReq,
+    VBE_CAP_SURFACES, VBE_CAP_SW_2D, VBE_CAP_RGB555_SW, VBE_CAP_UPLOAD, VBE_ERR_BUSY, VBE_ERR_HW_TIMEOUT, VBE_ERR_INVALID_MODE, VBE_ERR_INVALID_PTR,
+    VBE_ERR_INVALID_RECT, VBE_ERR_MAP_FAILED, VBE_ERR_NOT_CONFIGURED, VBE_ERR_UNSUPPORTED, VBE_OK, VbeBlitReq,
+    VbeBlitSurfaceReq, VbeCaps, VbeConfigureArenaReq, VbeCreateSurfaceReq, VbeDestroySurfaceReq,
+    VbeFillReq, VbeModeDesc, VbeUploadReq, VbeUploadSurfaceReq,
 };
 use core::cell::UnsafeCell;
 use trident_2d::{
     Accel2d, LiveMmioBus, TRIDENT_MMIO_PAGES, Trident2dEngine, TridentPciInfo, VgaPio,
 };
+use vram_arena::{SurfaceHandle, VramArena};
 
 #[cfg(not(test))]
 #[panic_handler]
@@ -142,6 +144,7 @@ struct VbeState {
     mode: VbeModeDesc,
     trident: Trident2dEngine,
     hw_fault: bool,
+    arena: VramArena,
 }
 
 impl VbeState {
@@ -156,6 +159,7 @@ impl VbeState {
             mode: VbeModeDesc::empty(),
             trident: Trident2dEngine::new(),
             hw_fault: false,
+            arena: VramArena::new(),
         }
     }
 
@@ -192,6 +196,11 @@ impl VbeState {
         self.mode = VbeModeDesc::empty();
         self.trident = Trident2dEngine::new();
         self.hw_fault = false;
+        // Invalidate rather than replace the arena: its serial
+        // counter must survive a detach/re-attach cycle, so a
+        // handle issued before detach can never alias one issued
+        // after the module comes back.
+        self.arena.invalidate();
     }
 }
 
@@ -246,6 +255,13 @@ fn build_caps(st: &VbeState) -> VbeCaps {
     let mut flags = VBE_CAP_SW_2D | VBE_CAP_FILL_RECT | VBE_CAP_BIT_BLT | VBE_CAP_PM32_API | VBE_CAP_RGB555_SW | VBE_CAP_UPLOAD;
     if st.lfb_mapped && st.mode.width != 0 {
         flags |= VBE_CAP_LFB_MAPPED;
+    }
+    // The surface bit is configuration state, not a static property
+    // of the build: it is advertised only while an arena is
+    // configured for the active mode, so a client never has to
+    // discover the fail-closed state by failing a CreateSurface.
+    if st.arena.is_configured() {
+        flags |= VBE_CAP_SURFACES;
     }
     if let Some(info) = st.pci {
         caps.pci_vendor = info.vendor;
@@ -351,6 +367,14 @@ pub unsafe extern "C" fn vbe_jlm_set_lfb(desc_lin: u32, is_pm32: u32) -> u32 {
             // fall through and commit the mode for software use.
         }
     }
+    // A successful SetLfb retires every surface: handles were
+    // allocated against the previous mode's geometry and verified
+    // arena region, neither of which holds for the new mode, so the
+    // client re-runs ConfigureArena and creates fresh surfaces.
+    // Every failure return above leaves the arena untouched, so a
+    // failed reconfigure never destroys surfaces that are still
+    // valid for the mode that remains in force.
+    st.arena.invalidate();
     st.mode = desc;
     VBE_OK
 }
@@ -492,6 +516,269 @@ pub unsafe extern "C" fn vbe_jlm_upload(req_lin: u32, is_pm32: u32) -> u32 {
     }
 }
 
+// ---------------------------------------------------------------------
+// ABI v1.1 surface ops (8-12). Handles are global to this one driver
+// state: the ABI assumes a single client session owns the display at
+// a time — the same assumption the mode and arena state already rest
+// on — and there is deliberately no owner token. Any client that
+// learns a handle can use it; a future multi-client revision must
+// revisit that assumption explicitly rather than discover it.
+// ---------------------------------------------------------------------
+
+/// Backing logic for op 12 (ConfigureArena): verify the client's
+/// firmware fields for the active mode and configure the arena.
+///
+/// The scanout reservation the offset is checked against is the
+/// whole reserved image-page set: one page is the page-rounded
+/// scanline size, and a mode reporting multiple image pages
+/// reserves through its last flip page, because a flip can display
+/// any of them. The region must also end inside the page-rounded
+/// mapped size. Any inconsistency is a configuration failure and
+/// leaves the previous configuration — and its surfaces — intact.
+fn configure_arena_impl(st: &mut VbeState, req: &VbeConfigureArenaReq) -> u32 {
+    if req.reserved != 0 {
+        return VBE_ERR_INVALID_RECT;
+    }
+    if !st.lfb_mapped || st.mode.width == 0 {
+        return VBE_ERR_NOT_CONFIGURED;
+    }
+    if req.image_pages == 0 {
+        return VBE_ERR_INVALID_MODE;
+    }
+    let Some(page_bytes) = st.mode.pitch.checked_mul(st.mode.height as u32) else {
+        return VBE_ERR_INVALID_MODE;
+    };
+    let Some(page_rounded) = page_bytes.checked_add(4095) else {
+        return VBE_ERR_INVALID_MODE;
+    };
+    let page_rounded = page_rounded & !4095;
+    let Some(scanout_reserved) = page_rounded.checked_mul(req.image_pages as u32) else {
+        return VBE_ERR_INVALID_MODE;
+    };
+    match st.arena.configure(
+        scanout_reserved,
+        req.offscreen_offset,
+        req.offscreen_size,
+        st.lfb_mapped_size,
+    ) {
+        Ok(()) => VBE_OK,
+        Err(code) => code,
+    }
+}
+
+/// Backing logic for op 8 (CreateSurface). `req.handle` is zeroed
+/// on entry and filled on success, so the wrapper can write the
+/// request block back on every outcome.
+fn create_surface_impl(st: &mut VbeState, req: &mut VbeCreateSurfaceReq) -> u32 {
+    req.handle = 0;
+    if st.hw_fault {
+        return VBE_ERR_HW_TIMEOUT;
+    }
+    if !st.lfb_mapped || st.mode.width == 0 || !st.arena.is_configured() {
+        return VBE_ERR_NOT_CONFIGURED;
+    }
+    if req.flags != 0 {
+        return VBE_ERR_INVALID_RECT;
+    }
+    match st.arena.allocate_scanlines(&st.mode, req.width, req.height) {
+        Ok(handle) => {
+            req.handle = handle.to_abi();
+            VBE_OK
+        }
+        Err(code) => code,
+    }
+}
+
+/// Backing logic for op 9 (DestroySurface).
+fn destroy_surface_impl(st: &mut VbeState, req: &VbeDestroySurfaceReq) -> u32 {
+    if st.hw_fault {
+        return VBE_ERR_HW_TIMEOUT;
+    }
+    if !st.lfb_mapped || st.mode.width == 0 {
+        return VBE_ERR_NOT_CONFIGURED;
+    }
+    match st.arena.free(SurfaceHandle::from_abi(req.handle)) {
+        Ok(()) => VBE_OK,
+        Err(code) => code,
+    }
+}
+
+/// Backing logic for op 10 (BlitSurface).
+fn blit_surface_impl(st: &mut VbeState, req: &VbeBlitSurfaceReq) -> u32 {
+    if st.hw_fault {
+        return VBE_ERR_HW_TIMEOUT;
+    }
+    if !st.lfb_mapped || st.lfb_lin == 0 || st.mode.width == 0 {
+        return VBE_ERR_NOT_CONFIGURED;
+    }
+    let handle = SurfaceHandle::from_abi(req.handle);
+    // Resolve the handle before any geometry work: a dead handle is
+    // reported as such even when the rectangle is also wrong, and no
+    // path below may write on behalf of a surface that does not exist.
+    if let Err(code) = st.arena.get(handle) {
+        return code;
+    }
+    let blit = req.to_blit_req();
+    if st.mmio_lin != 0 && st.trident.is_hw_ready() {
+        let mut bus = LiveMmioBus::new(st.mmio_lin);
+        match st.trident.blit_cached(&mut bus, &st.mode, &st.arena, handle, &blit) {
+            Ok(()) => return VBE_OK,
+            Err(VBE_ERR_UNSUPPORTED) => {
+                // The engine's planner cannot serve this blit (its
+                // own limits, not a client error): sync it and fall
+                // through to the software path, which must produce
+                // pixel-identical output.
+                if let Err(code) = st.trident.sync(&mut bus) {
+                    st.hw_fault = true;
+                    return code;
+                }
+            }
+            Err(code) => {
+                if code == VBE_ERR_HW_TIMEOUT {
+                    st.hw_fault = true;
+                }
+                return code;
+            }
+        }
+    }
+    let lfb =
+        unsafe { core::slice::from_raw_parts_mut(st.lfb_lin as *mut u8, st.lfb_mapped_size as usize) };
+    match st.arena.blit_to_visible(handle, lfb, &st.mode, &blit) {
+        Ok(()) => VBE_OK,
+        Err(code) => code,
+    }
+}
+
+/// Validation half of op 11 (UploadSurface), split from the write
+/// half so the wrapper can bound the caller's packet before slicing
+/// it — the same ordering the visible upload uses. Resolves the
+/// handle before the rectangle: a stale handle is reported before
+/// the payload is validated or read, and nothing is written.
+fn upload_surface_validate(
+    st: &VbeState,
+    req: &VbeUploadSurfaceReq,
+) -> Result<vram_arena::Surface, u32> {
+    if st.hw_fault {
+        return Err(VBE_ERR_HW_TIMEOUT);
+    }
+    if !st.lfb_mapped || st.lfb_lin == 0 || st.mode.width == 0 {
+        return Err(VBE_ERR_NOT_CONFIGURED);
+    }
+    let surface = st.arena.get(SurfaceHandle::from_abi(req.handle))?;
+    req.validate(surface.width, surface.height, surface.pixel_bytes as u32)?;
+    Ok(surface)
+}
+
+/// Write half of op 11: the packet is validated, so synchronize the
+/// engine and copy the payload into the surface.
+fn upload_surface_write(st: &mut VbeState, req: &VbeUploadSurfaceReq, payload: &[u8]) -> u32 {
+    if payload.len() != req.payload_bytes as usize {
+        return VBE_ERR_INVALID_RECT;
+    }
+    if st.mmio_lin != 0 && st.trident.is_hw_ready() {
+        let mut bus = LiveMmioBus::new(st.mmio_lin);
+        if let Err(code) = st.trident.sync(&mut bus) {
+            st.hw_fault = true;
+            return code;
+        }
+    }
+    let lfb =
+        unsafe { core::slice::from_raw_parts_mut(st.lfb_lin as *mut u8, st.lfb_mapped_size as usize) };
+    match st.arena.upload_rect(
+        SurfaceHandle::from_abi(req.handle),
+        lfb,
+        req.x, req.y, req.w, req.h,
+        payload,
+    ) {
+        Ok(()) => VBE_OK,
+        Err(code) => code,
+    }
+}
+
+/// V86/PM32 API `AX=0x000C`: verify the firmware offscreen fields
+/// for the active mode and configure the surface arena.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vbe_jlm_configure_arena(req_lin: u32, is_pm32: u32) -> u32 {
+    if !is_valid_caller_buf(req_lin, VbeConfigureArenaReq::SIZE as u32, is_pm32 != 0) {
+        return VBE_ERR_INVALID_PTR;
+    }
+    let req = unsafe { core::ptr::read_unaligned(req_lin as *const VbeConfigureArenaReq) };
+    configure_arena_impl(state(), &req)
+}
+
+/// V86/PM32 API `AX=0x0008`: allocate an offscreen surface. The
+/// request block is the return channel for the handle (0 on
+/// failure), so it is written back on every outcome.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vbe_jlm_create_surface(req_lin: u32, is_pm32: u32) -> u32 {
+    if !is_valid_caller_buf(req_lin, VbeCreateSurfaceReq::SIZE as u32, is_pm32 != 0) {
+        return VBE_ERR_INVALID_PTR;
+    }
+    let mut req = unsafe { core::ptr::read_unaligned(req_lin as *const VbeCreateSurfaceReq) };
+    let code = create_surface_impl(state(), &mut req);
+    unsafe {
+        core::ptr::write_unaligned(req_lin as *mut VbeCreateSurfaceReq, req);
+    }
+    code
+}
+
+/// V86/PM32 API `AX=0x0009`: release a surface handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vbe_jlm_destroy_surface(req_lin: u32, is_pm32: u32) -> u32 {
+    if !is_valid_caller_buf(req_lin, VbeDestroySurfaceReq::SIZE as u32, is_pm32 != 0) {
+        return VBE_ERR_INVALID_PTR;
+    }
+    let req = unsafe { core::ptr::read_unaligned(req_lin as *const VbeDestroySurfaceReq) };
+    destroy_surface_impl(state(), &req)
+}
+
+/// V86/PM32 API `AX=0x000A`: present a surface rectangle onto the
+/// visible surface.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vbe_jlm_blit_surface(req_lin: u32, is_pm32: u32) -> u32 {
+    if !is_valid_caller_buf(req_lin, VbeBlitSurfaceReq::SIZE as u32, is_pm32 != 0) {
+        return VBE_ERR_INVALID_PTR;
+    }
+    let req = unsafe { core::ptr::read_unaligned(req_lin as *const VbeBlitSurfaceReq) };
+    blit_surface_impl(state(), &req)
+}
+
+/// V86/PM32 API `AX=0x000B`: upload packed pixels into an offscreen
+/// surface (op 7 with a surface destination).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vbe_jlm_upload_surface(req_lin: u32, is_pm32: u32) -> u32 {
+    if !is_valid_caller_buf(req_lin, VbeUploadSurfaceReq::SIZE as u32, is_pm32 != 0) {
+        return VBE_ERR_INVALID_PTR;
+    }
+    let req = unsafe { core::ptr::read_unaligned(req_lin as *const VbeUploadSurfaceReq) };
+    let st = state();
+    // Validate before bounding the packet: afterwards payload_bytes
+    // is known to be consistent and capped, so the total below
+    // cannot wrap.
+    if let Err(code) = upload_surface_validate(st, &req) {
+        return code;
+    }
+    let total = VbeUploadSurfaceReq::SIZE as u32 + req.payload_bytes;
+    if !is_valid_caller_buf(req_lin, total, is_pm32 != 0) {
+        return VBE_ERR_INVALID_PTR;
+    }
+    // The Rust source and destination slices must be disjoint, as
+    // with the visible upload.
+    let Some(lfb_end) = st.lfb_lin.checked_add(st.lfb_mapped_size) else {
+        return VBE_ERR_MAP_FAILED;
+    };
+    if st.lfb_lin < req_lin + total && req_lin < lfb_end {
+        return VBE_ERR_MAP_FAILED;
+    }
+    let src = unsafe {
+        core::slice::from_raw_parts(
+            (req_lin + VbeUploadSurfaceReq::SIZE as u32) as *const u8,
+            req.payload_bytes as usize,
+        )
+    };
+    upload_surface_write(st, &req, src)
+}
+
 /// V86/PM32 API `AX=0x0005`: wait for hardware 2D engine idle (no-op on SW path).
 #[unsafe(no_mangle)]
 pub extern "C" fn vbe_jlm_sync() -> u32 {
@@ -523,7 +810,13 @@ pub extern "C" fn vbe_jlm_release_hw() -> u32 {
             Ok(()) => {
                 st.hw_fault = false;
                 match st.clear_lfb_mapping() {
-                    Ok(()) => VBE_OK,
+                    // The mode is torn down, so its surfaces die
+                    // with it; a failed release above leaves both
+                    // the mode and its surfaces in force.
+                    Ok(()) => {
+                        st.arena.invalidate();
+                        VBE_OK
+                    }
                     Err(code) => code,
                 }
             }
@@ -534,7 +827,10 @@ pub extern "C" fn vbe_jlm_release_hw() -> u32 {
         };
     }
     match st.clear_lfb_mapping() {
-        Ok(()) => VBE_OK,
+        Ok(()) => {
+            st.arena.invalidate();
+            VBE_OK
+        }
         Err(code) => code,
     }
 }
@@ -650,5 +946,279 @@ mod tests {
         assert_eq!(st.mmio_lin, 0);
         assert!(!st.lfb_mapped);
         assert_eq!(st.mode.width, 0);
+    }
+
+    const STALE: u32 = abi::vbe_abi::VBE_ERR_STALE_HANDLE;
+    const NO_SPACE: u32 = abi::vbe_abi::VBE_ERR_NO_SURFACE_SPACE;
+
+    fn surface_mode() -> VbeModeDesc {
+        VbeModeDesc {
+            width: 64,
+            height: 48,
+            pitch: 256,
+            bpp: 32,
+            red_shift: 16,
+            green_shift: 8,
+            blue_shift: 0,
+            lfb_phys: 0xFC00_0000,
+            lfb_size: 256 * 48,
+            mode_num: 0x4112,
+            reserved: 0,
+        }
+    }
+
+    /// A software-only state with the test mode committed over a
+    /// fictitious 64 KiB mapping. `lfb_lin` deliberately points
+    /// nowhere: the surface state-machine tests only exercise paths
+    /// that resolve handles and validate geometry before any
+    /// framebuffer byte is touched. Pixel movement itself is
+    /// covered by the arena tests and the QEMU smoke.
+    fn surface_state() -> VbeState {
+        let mut st = VbeState::new();
+        st.mode = surface_mode();
+        st.lfb_mapped = true;
+        st.lfb_lin = 0x3000_0000;
+        st.lfb_mapped_phys = 0xFC00_0000;
+        st.lfb_mapped_size = 0x1_0000;
+        st
+    }
+
+    fn configure_req() -> VbeConfigureArenaReq {
+        // Scanout is 256*48 = 12288 bytes (already page-rounded);
+        // the arena takes the rest of the 64 KiB mapping.
+        VbeConfigureArenaReq {
+            offscreen_offset: 256 * 48,
+            offscreen_size: 0x1_0000 - 256 * 48,
+            image_pages: 1,
+            reserved: 0,
+        }
+    }
+
+    fn configured_surface_state() -> VbeState {
+        let mut st = surface_state();
+        assert_eq!(configure_arena_impl(&mut st, &configure_req()), VBE_OK);
+        st
+    }
+
+    fn create_req(width: u16, height: u16) -> VbeCreateSurfaceReq {
+        VbeCreateSurfaceReq { width, height, flags: 0, handle: 0 }
+    }
+
+    fn poke_global_surface_mode() {
+        let st = state();
+        st.mode = surface_mode();
+        st.lfb_mapped = true;
+        st.lfb_lin = 0x3000_0000;
+        st.lfb_mapped_phys = 0xFC00_0000;
+        st.lfb_mapped_size = 0x1_0000;
+    }
+
+    #[test]
+    fn surface_ops_follow_configuration_state() {
+        let mut st = VbeState::new();
+        let mut req = create_req(16, 16);
+        // No mode committed yet.
+        assert_eq!(create_surface_impl(&mut st, &mut req), VBE_ERR_NOT_CONFIGURED);
+        assert_eq!(req.handle, 0);
+
+        let mut st = surface_state();
+        // Mode committed but the arena is not configured: the ops
+        // refuse and caps do not advertise the bit.
+        assert_eq!(create_surface_impl(&mut st, &mut req), VBE_ERR_NOT_CONFIGURED);
+        assert_eq!(build_caps(&st).caps_flags & VBE_CAP_SURFACES, 0);
+
+        // Inconsistent firmware fields fail closed and change nothing.
+        let bad = [
+            VbeConfigureArenaReq { reserved: 1, ..configure_req() },
+            VbeConfigureArenaReq { image_pages: 0, ..configure_req() },
+            VbeConfigureArenaReq { offscreen_offset: 0, ..configure_req() },
+            VbeConfigureArenaReq { offscreen_size: 0, ..configure_req() },
+            VbeConfigureArenaReq { offscreen_size: 0x1_0000, ..configure_req() },
+        ];
+        for req_bad in bad {
+            assert_ne!(configure_arena_impl(&mut st, &req_bad), VBE_OK);
+            assert!(!st.arena.is_configured());
+        }
+
+        assert_eq!(configure_arena_impl(&mut st, &configure_req()), VBE_OK);
+        assert_ne!(build_caps(&st).caps_flags & VBE_CAP_SURFACES, 0);
+    }
+
+    #[test]
+    fn configure_arena_reserves_through_the_last_flip_page() {
+        let mut st = surface_state();
+        // Two image pages reserve 24576 bytes; an offset covering
+        // only the first page contradicts that reservation, because
+        // a flip can display either page.
+        let one_page = VbeConfigureArenaReq { image_pages: 2, ..configure_req() };
+        assert_eq!(configure_arena_impl(&mut st, &one_page), VBE_ERR_INVALID_MODE);
+        assert!(!st.arena.is_configured());
+        let two_pages = VbeConfigureArenaReq {
+            offscreen_offset: 2 * 256 * 48,
+            offscreen_size: 0x1_0000 - 2 * 256 * 48,
+            ..configure_req()
+        };
+        assert_eq!(configure_arena_impl(&mut st, &two_pages), VBE_OK);
+        assert!(st.arena.is_configured());
+    }
+
+    #[test]
+    fn create_destroy_and_stale_handle_semantics() {
+        let mut st = configured_surface_state();
+        let mut req = create_req(16, 16);
+        assert_eq!(create_surface_impl(&mut st, &mut req), VBE_OK);
+        let handle = req.handle;
+        assert_ne!(handle, 0);
+
+        // Bad requests fail without consuming a slot or a handle.
+        let mut flagged = VbeCreateSurfaceReq { flags: 1, ..create_req(16, 16) };
+        assert_eq!(create_surface_impl(&mut st, &mut flagged), VBE_ERR_INVALID_RECT);
+        assert_eq!(flagged.handle, 0);
+        let mut too_wide = create_req(65, 16);
+        assert_eq!(create_surface_impl(&mut st, &mut too_wide), VBE_ERR_INVALID_RECT);
+        let mut empty = create_req(16, 0);
+        assert_eq!(create_surface_impl(&mut st, &mut empty), VBE_ERR_INVALID_RECT);
+
+        // Blit geometry is validated against the live surface and
+        // the visible mode before anything moves.
+        let bad_blit = VbeBlitSurfaceReq {
+            handle, src_x: 0, src_y: 0, dst_x: 60, dst_y: 0, w: 16, h: 16, rop: 0xCC,
+        };
+        assert_eq!(blit_surface_impl(&mut st, &bad_blit), VBE_ERR_INVALID_RECT);
+        // So is upload geometry, against the surface's own bounds.
+        let bad_upload = VbeUploadSurfaceReq {
+            handle, x: 8, y: 0, w: 16, h: 16, payload_bytes: 16 * 16 * 4, reserved: 0,
+        };
+        assert_eq!(upload_surface_validate(&st, &bad_upload), Err(VBE_ERR_INVALID_RECT));
+
+        let destroy = VbeDestroySurfaceReq { handle };
+        assert_eq!(destroy_surface_impl(&mut st, &destroy), VBE_OK);
+        // A double-destroy is a stale handle, not a special case,
+        // and every other surface op agrees about the dead handle.
+        assert_eq!(destroy_surface_impl(&mut st, &destroy), STALE);
+        let blit = VbeBlitSurfaceReq {
+            handle, src_x: 0, src_y: 0, dst_x: 0, dst_y: 0, w: 16, h: 16, rop: 0xCC,
+        };
+        assert_eq!(blit_surface_impl(&mut st, &blit), STALE);
+        let upload = VbeUploadSurfaceReq {
+            handle, x: 0, y: 0, w: 16, h: 16, payload_bytes: 16 * 16 * 4, reserved: 0,
+        };
+        assert_eq!(upload_surface_validate(&st, &upload), Err(STALE));
+    }
+
+    #[test]
+    fn seventeenth_surface_reports_no_surface_space() {
+        let mut st = configured_surface_state();
+        let mut handles = Vec::new();
+        for _ in 0..16 {
+            let mut req = create_req(16, 4);
+            assert_eq!(create_surface_impl(&mut st, &mut req), VBE_OK);
+            handles.push(req.handle);
+        }
+        let mut extra = create_req(16, 4);
+        assert_eq!(create_surface_impl(&mut st, &mut extra), NO_SPACE);
+        assert_eq!(extra.handle, 0);
+        // Freeing one makes room again, under a fresh serial.
+        let destroy = VbeDestroySurfaceReq { handle: handles[0] };
+        assert_eq!(destroy_surface_impl(&mut st, &destroy), VBE_OK);
+        let mut again = create_req(16, 4);
+        assert_eq!(create_surface_impl(&mut st, &mut again), VBE_OK);
+        assert_ne!(again.handle, handles[0]);
+    }
+
+    #[test]
+    fn release_retires_handles_but_failed_reconfigure_preserves_them() {
+        let _guard = STATE_LOCK.lock().unwrap();
+        assert_eq!(vbe_jlm_init(), 1);
+        poke_global_surface_mode();
+        assert_eq!(configure_arena_impl(state(), &configure_req()), VBE_OK);
+        let mut req = create_req(16, 16);
+        assert_eq!(create_surface_impl(state(), &mut req), VBE_OK);
+        let handle = req.handle;
+
+        // A failed reconfigure preserves the live surface...
+        let bad = VbeConfigureArenaReq { offscreen_offset: 0, ..configure_req() };
+        assert_ne!(configure_arena_impl(state(), &bad), VBE_OK);
+        assert!(state().arena.get(SurfaceHandle::from_abi(handle)).is_ok());
+
+        // ...but ReleaseHw tears the mode down and retires it: once
+        // a new mode and arena are in place, the old handle is stale.
+        assert_eq!(vbe_jlm_release_hw(), VBE_OK);
+        poke_global_surface_mode();
+        assert_eq!(configure_arena_impl(state(), &configure_req()), VBE_OK);
+        let destroy = VbeDestroySurfaceReq { handle };
+        assert_eq!(destroy_surface_impl(state(), &destroy), STALE);
+        assert_eq!(vbe_jlm_init(), 1);
+    }
+
+    #[test]
+    fn handles_never_alias_across_detach() {
+        let _guard = STATE_LOCK.lock().unwrap();
+        assert_eq!(vbe_jlm_init(), 1);
+        poke_global_surface_mode();
+        assert_eq!(configure_arena_impl(state(), &configure_req()), VBE_OK);
+        let mut first = create_req(16, 16);
+        assert_eq!(create_surface_impl(state(), &mut first), VBE_OK);
+
+        vbe_jlm_detach();
+        assert_eq!(vbe_jlm_init(), 1);
+        poke_global_surface_mode();
+        assert_eq!(configure_arena_impl(state(), &configure_req()), VBE_OK);
+        let mut second = create_req(16, 16);
+        assert_eq!(create_surface_impl(state(), &mut second), VBE_OK);
+
+        // Same slot, but the arena serial survived detach, so the
+        // handles differ and the pre-detach one is stale.
+        assert_ne!(first.handle, second.handle);
+        let destroy = VbeDestroySurfaceReq { handle: first.handle };
+        assert_eq!(destroy_surface_impl(state(), &destroy), STALE);
+        assert_eq!(vbe_jlm_init(), 1);
+    }
+
+    #[test]
+    fn stale_handle_fuzz_never_touches_live_surfaces() {
+        let mut st = configured_surface_state();
+        let mut live = Vec::new();
+        for _ in 0..3 {
+            let mut req = create_req(16, 16);
+            assert_eq!(create_surface_impl(&mut st, &mut req), VBE_OK);
+            live.push(req.handle);
+        }
+        // xorshift64: deterministic, no external crates.
+        let mut rng = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+        for i in 0..4096 {
+            // Mix raw random handles with near-misses of live ones.
+            // A single-bit flip can change the slot or the serial,
+            // but a slot only ever holds one live serial, so every
+            // mutation is stale too.
+            let forged = if i % 2 == 0 {
+                next()
+            } else {
+                live[(next() % 3) as usize] ^ (1u64 << (next() % 40))
+            };
+            let destroy = VbeDestroySurfaceReq { handle: forged };
+            assert_eq!(destroy_surface_impl(&mut st, &destroy), STALE);
+            let blit = VbeBlitSurfaceReq {
+                handle: forged, src_x: 0, src_y: 0, dst_x: 0, dst_y: 0,
+                w: 16, h: 16, rop: 0xCC,
+            };
+            assert_eq!(blit_surface_impl(&mut st, &blit), STALE);
+            let upload = VbeUploadSurfaceReq {
+                handle: forged, x: 0, y: 0, w: 4, h: 4,
+                payload_bytes: 64, reserved: 0,
+            };
+            assert_eq!(upload_surface_validate(&st, &upload), Err(STALE));
+        }
+        // The live surfaces survived the whole stream untouched.
+        for handle in live {
+            let destroy = VbeDestroySurfaceReq { handle };
+            assert_eq!(destroy_surface_impl(&mut st, &destroy), VBE_OK);
+        }
     }
 }
