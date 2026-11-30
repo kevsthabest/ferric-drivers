@@ -12,7 +12,7 @@ OUT_DIR="${ROOT_DIR}/out"
 mkdir -p "${OUT_DIR}"
 
 echo "[cbprobe] Checking VBE client assembly purity..."
-python3 scripts/check_asm_purity.py crates/cbprobe/asm/vbectl.asm crates/cbprobe/asm/vbeprobe.asm crates/cbprobe/asm/vbediag.asm crates/cbprobe/asm/vbeuptst.asm crates/cbprobe/asm/vbescrl.asm crates/cbprobe/asm/vbescrl2.asm crates/cbprobe/asm/vbecurp.asm crates/cbprobe/asm/vbecurp2.asm crates/cbprobe/asm/vbesurf.asm
+python3 scripts/check_asm_purity.py crates/cbprobe/asm/vbectl.asm crates/cbprobe/asm/vbeprobe.asm crates/cbprobe/asm/vbediag.asm crates/cbprobe/asm/vbeuptst.asm crates/cbprobe/asm/vbescrl.asm crates/cbprobe/asm/vbescrl2.asm crates/cbprobe/asm/vbecurp.asm crates/cbprobe/asm/vbecurp2.asm crates/cbprobe/asm/vbesurf.asm crates/cbprobe/asm/vbecurq.asm
 
 echo "[cbprobe] Assembling CBPROBE.COM, CBINIT.COM, WPROBE.COM, WSCAN.COM, WCONN.COM, USBPROBE.COM, USBCP.COM, EXFAT.COM, NTFS.COM, FSLOAD.COM, XREDIR.COM, USBEJECT.COM, USBDRV.SYS, AUDPROBE.COM, MIXER.COM, PWRCTL.COM, VBEPROBE.COM, VBECTL.COM, and EHCPROBE.COM..."
 nasm -f bin -o "${OUT_DIR}/CBPROBE.COM" crates/cbprobe/asm/cbprobe.asm
@@ -94,6 +94,12 @@ sha256sum "${OUT_DIR}/VBECURP2.COM"
 # Phase 2 surface-ops (8-12) dispatched-path proof; backend-agnostic.
 nasm -f bin -o "${OUT_DIR}/VBESURF.COM" crates/cbprobe/asm/vbesurf.asm
 sha256sum "${OUT_DIR}/VBESURF.COM"
+
+# Phase 3 cursor-ops (0x0D-0x13) dispatched-path audit; the full
+# sequence needs the Trident cap bit, so under QEMU it proves the
+# designed fail-closed refusal instead.
+nasm -f bin -o "${OUT_DIR}/VBECURQ.COM" crates/cbprobe/asm/vbecurq.asm
+sha256sum "${OUT_DIR}/VBECURQ.COM"
 
 # Dedicated benchmark shares mode discovery and DPMI cleanup with VBECTL.
 nasm -DVBE_BENCH=1 -f bin -o "${OUT_DIR}/VBEBENCH.COM" crates/cbprobe/asm/vbectl.asm
