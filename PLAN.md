@@ -236,6 +236,36 @@ restored last), cursor over accelerated content, and only then
 advertise a cursor cap bit. The resident core's INT 33h graphics
 mouse (Stage G gfx-mouse) is the integration consumer.
 
+Silicon verdicts (2026-11-30, VBECURP probe on the DynaBook,
+four identical runs, failures=0; log VCURP.LOG sha256
+c9401636767eb6773edea10dd9eeca0952027f0b96ffbff2a1bbd86257091b53;
+chip rev 0x82):
+
+1. Colour layout — RESOLVED: three stored bytes per colour.
+   Written patterns read back exactly in the low three bytes of
+   each colour group through legacy ports (`colorA legacy
+   fg=11223300 bg=55667700`); the 4th byte (CRTC 0x4B / 0x4F)
+   stores nothing and reads 00, and the alias test (`alias
+   fg1=A1 fg4=00`) shows no 3-byte ring — a slot-4 write leaves
+   slot 1 untouched. The colour model is 24-bit, and a 4th-byte
+   write is a harmless no-op. Consequence: `set_colors` writes
+   three bytes per colour.
+2. MMIO mirror — RESOLVED: broken on the 8820 for CRTC access.
+   Index reads through the BAR1 mirror return FF on every index
+   probed (00/10/40/48/50), data reads return FFFFFFFF, and data
+   written through the mirror reads back garbled through legacy
+   ports (`mmio-written legacy-read fg=20000000 bg=A0000000`).
+   Only index writes land (MMIO-write → legacy-read returns the
+   index). Legacy-port access is consistent in both directions.
+   Consequence: cursor CRTC access must use legacy ports
+   0x3D4/0x3D5; `MmioCursorRegs`, which read the index back
+   through the mirror before every access, is replaced by a
+   legacy-port implementation that never reads the index back.
+
+Still outstanding before a cursor cap bit is advertised: the
+acquire/release audit above with the real session wired to the
+legacy-port regs, and cursor over accelerated content.
+
 ## Phase 4 — The layerable VBE core surface
 
 Per the VBE 3.0 spec (VESA Core Functions Standard, 1998): the
