@@ -1,12 +1,29 @@
 //! Off-screen VRAM bookkeeping, independent of physical mapping.
 //! A caller must establish an exclusive, verified aperture before constructing
 //! an arena. BIOS total-memory size alone is NOT proof of usable off-screen VRAM.
-use abi::vbe_abi::{VBE_ERR_INVALID_RECT, VBE_ERR_INVALID_MODE, VBE_ERR_MAP_FAILED, VBE_ERR_UNSUPPORTED};
+use abi::vbe_abi::{VBE_ERR_INVALID_RECT, VBE_ERR_INVALID_MODE, VBE_ERR_MAP_FAILED, VBE_ERR_NO_SURFACE_SPACE, VBE_ERR_STALE_HANDLE, VBE_ERR_UNSUPPORTED};
 
 pub const MAX_SURFACES: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SurfaceHandle { slot: u8, serial: u32 }
+
+impl SurfaceHandle {
+    /// Pack into the opaque ABI `u64`: slot in the low byte, serial
+    /// above it. Serials start at 1 and never reset, so handle 0 is
+    /// never issued and stays the CreateSurface failure sentinel.
+    pub const fn to_abi(self) -> u64 {
+        (self.slot as u64) | ((self.serial as u64) << 8)
+    }
+
+    /// Unpack an ABI handle. This performs no validation: a forged
+    /// or stale packing simply fails the arena's serial check when
+    /// it is used, which is what makes the handle safe to accept
+    /// from untrusted callers.
+    pub const fn from_abi(raw: u64) -> Self {
+        Self { slot: (raw & 0xFF) as u8, serial: ((raw >> 8) & 0xFFFF_FFFF) as u32 }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Surface { pub offset: u32, pub length: u32, pub pitch: u32, pub width: u16, pub height: u16, pub pixel_bytes: u8 }
 
@@ -48,6 +65,12 @@ impl VramArena {
         self.end = 0;
         // serial never resets, so a prior handle cannot alias a new allocation.
     }
+    /// Whether a region is currently configured for allocation.
+    /// Configuration is per-mode and fail-closed, so this is also
+    /// the driver's licence to advertise the surface capability.
+    pub fn is_configured(&self) -> bool {
+        self.start < self.end
+    }
     pub fn allocate(&mut self, width: u16, height: u16, pixel_bytes: u8, alignment: u32) -> Result<SurfaceHandle,u32> {
         if self.start >= self.end || width == 0 || height == 0 || !(1..=4).contains(&pixel_bytes)
             || alignment == 0 || !alignment.is_power_of_two() || alignment > 4096 {
@@ -68,14 +91,18 @@ impl VramArena {
         self.allocate_layout(width,height,bytes as u8,mode.pitch,mode.pitch)
     }
     fn allocate_layout(&mut self,width:u16,height:u16,pixel_bytes:u8,pitch:u32,alignment:u32)->Result<SurfaceHandle,u32>{
-        let slot = self.slots.iter().position(|s| s.surface.is_none()).ok_or(VBE_ERR_MAP_FAILED)?;
+        // A full table and a region with no fitting range are the
+        // same client-visible fact — the driver has no room for this
+        // surface — so both report NO_SURFACE_SPACE rather than a
+        // mapping fault the client cannot act on.
+        let slot = self.slots.iter().position(|s| s.surface.is_none()).ok_or(VBE_ERR_NO_SURFACE_SPACE)?;
         let length = pitch.checked_mul(u32::from(height)).ok_or(VBE_ERR_INVALID_RECT)?;
         let mut candidate = self.start;
         loop {
             let remainder=candidate%alignment;
-            if remainder!=0 {candidate=candidate.checked_add(alignment-remainder).ok_or(VBE_ERR_MAP_FAILED)?;}
-            let end = candidate.checked_add(length).ok_or(VBE_ERR_MAP_FAILED)?;
-            if end > self.end { return Err(VBE_ERR_MAP_FAILED); }
+            if remainder!=0 {candidate=candidate.checked_add(alignment-remainder).ok_or(VBE_ERR_NO_SURFACE_SPACE)?;}
+            let end = candidate.checked_add(length).ok_or(VBE_ERR_NO_SURFACE_SPACE)?;
+            if end > self.end { return Err(VBE_ERR_NO_SURFACE_SPACE); }
             let mut next = candidate;
             for entry in self.slots.iter().filter_map(|s| s.surface) {
                 let entry_end = entry.offset + entry.length;
@@ -92,9 +119,14 @@ impl VramArena {
         Ok(SurfaceHandle { slot: slot as u8, serial })
     }
     pub fn get(&self, h: SurfaceHandle) -> Result<Surface,u32> {
-        let slot = self.slots.get(h.slot as usize).ok_or(VBE_ERR_INVALID_RECT)?;
-        if slot.serial != h.serial { return Err(VBE_ERR_INVALID_RECT); }
-        slot.surface.ok_or(VBE_ERR_INVALID_RECT)
+        // Every way a handle can fail to name a live surface —
+        // slot out of range, serial mismatch, slot empty — is the
+        // one client-visible fact STALE_HANDLE, kept distinct from
+        // INVALID_RECT so a dead handle is never mistaken for a
+        // bad rectangle in a log.
+        let slot = self.slots.get(h.slot as usize).ok_or(VBE_ERR_STALE_HANDLE)?;
+        if slot.serial != h.serial { return Err(VBE_ERR_STALE_HANDLE); }
+        slot.surface.ok_or(VBE_ERR_STALE_HANDLE)
     }
     pub fn free(&mut self, h: SurfaceHandle) -> Result<(),u32> {
         self.get(h)?;
@@ -169,15 +201,34 @@ impl VramArena {
     /// CPU stores only: caller must synchronize any GPU use first.
     pub fn upload(&self, h: SurfaceHandle, mapped: &mut [u8], pixels: &[u8]) -> Result<(),u32> {
         let s = self.get(h)?;
-        let row=usize::from(s.width)*usize::from(s.pixel_bytes);
-        let rows=usize::from(s.height);
-        if pixels.len() != row*rows { return Err(VBE_ERR_INVALID_RECT); }
+        self.upload_rect(h, mapped, 0, 0, s.width, s.height, pixels)
+    }
+
+    /// Write a packed rectangle into an existing surface within a
+    /// verified mapping. The payload is tightly packed rows of
+    /// `w * pixel_bytes`; the surface's own pitch governs placement,
+    /// so pitch padding inside the surface is preserved. Validation
+    /// completes before any write, so a rejected upload changes
+    /// nothing. CPU stores only: caller must synchronize any GPU
+    /// use first.
+    pub fn upload_rect(&self, h: SurfaceHandle, mapped: &mut [u8],
+                       x: u16, y: u16, w: u16, height: u16,
+                       pixels: &[u8]) -> Result<(),u32> {
+        let s = self.get(h)?;
+        if w == 0 || height == 0
+            || u32::from(x) + u32::from(w) > u32::from(s.width)
+            || u32::from(y) + u32::from(height) > u32::from(s.height) {
+            return Err(VBE_ERR_INVALID_RECT);
+        }
+        let row = usize::from(w) * usize::from(s.pixel_bytes);
+        if pixels.len() != row * usize::from(height) { return Err(VBE_ERR_INVALID_RECT); }
         let dst = mapped.get_mut(s.offset as usize..(s.offset+s.length) as usize).ok_or(VBE_ERR_MAP_FAILED)?;
-        for y in 0..rows {
-            let start=y*s.pitch as usize;
-            for (out,input) in dst[start..start+row].iter_mut().zip(&pixels[y*row..(y+1)*row]) {
+        let bpp = usize::from(s.pixel_bytes);
+        for i in 0..usize::from(height) {
+            let start = (usize::from(y) + i) * s.pitch as usize + usize::from(x) * bpp;
+            for (out, input) in dst[start..start + row].iter_mut().zip(&pixels[i * row..(i + 1) * row]) {
                 // SAFETY: iterator produces a valid unique byte in mapped storage.
-                unsafe { core::ptr::write_volatile(out,*input); }
+                unsafe { core::ptr::write_volatile(out, *input); }
             }
         }
         Ok(())
@@ -299,5 +350,104 @@ mod tests {
             assert_eq!(a.get(h).unwrap().offset%64,0);
         }
         assert!(a.allocate(1,1,1,64).is_err());
+    }
+    #[test]
+    fn dead_handles_report_stale_handle_not_invalid_rect() {
+        let mut a = VramArena::new();
+        a.configure(1024, 1024, 3072, 4096).unwrap();
+        let h = a.allocate(16, 16, 4, 1024).unwrap();
+        a.free(h).unwrap();
+        // Destroyed, never-issued, and out-of-range handles are all
+        // the same client-visible fact, and distinct from a bad
+        // rectangle: a double-destroy is a stale handle, not a
+        // special case.
+        assert_eq!(a.get(h), Err(VBE_ERR_STALE_HANDLE));
+        assert_eq!(a.free(h), Err(VBE_ERR_STALE_HANDLE));
+        let forged = SurfaceHandle::from_abi((999u64 << 8) | 0);
+        assert_eq!(a.get(forged), Err(VBE_ERR_STALE_HANDLE));
+        let out_of_range = SurfaceHandle::from_abi((1u64 << 8) | 200);
+        assert_eq!(a.get(out_of_range), Err(VBE_ERR_STALE_HANDLE));
+        // Handle 0 is the failure sentinel and is never live.
+        assert_eq!(a.get(SurfaceHandle::from_abi(0)), Err(VBE_ERR_STALE_HANDLE));
+        // Invalidation kills handles the same way destruction does.
+        let live = a.allocate(16, 16, 4, 1024).unwrap();
+        a.invalidate();
+        assert_eq!(a.get(live), Err(VBE_ERR_STALE_HANDLE));
+        assert!(!a.is_configured());
+    }
+    #[test]
+    fn exhaustion_reports_no_surface_space() {
+        // Table exhaustion: the 17th surface fails even though the
+        // region still has room.
+        let mut a = VramArena::new();
+        a.configure(0, 0, 1 << 20, 1 << 20).unwrap();
+        for _ in 0..MAX_SURFACES {
+            a.allocate(1, 1, 1, 1).unwrap();
+        }
+        assert_eq!(a.allocate(1, 1, 1, 1), Err(VBE_ERR_NO_SURFACE_SPACE));
+        // Space exhaustion: a free slot exists but no range fits.
+        let mut b = VramArena::new();
+        b.configure(1024, 1024, 1024, 2048).unwrap();
+        b.allocate(16, 16, 4, 4).unwrap();
+        assert_eq!(b.allocate(16, 16, 4, 4), Err(VBE_ERR_NO_SURFACE_SPACE));
+    }
+    #[test]
+    fn first_fit_reuses_fragment_holes_in_order() {
+        let mut a = VramArena::new();
+        a.configure(0, 0, 8192, 8192).unwrap();
+        let ha = a.allocate(16, 16, 4, 4).unwrap();
+        let hb = a.allocate(16, 16, 4, 4).unwrap();
+        let hc = a.allocate(16, 16, 4, 4).unwrap();
+        assert_eq!(a.get(ha).unwrap().offset, 0);
+        assert_eq!(a.get(hb).unwrap().offset, 1024);
+        assert_eq!(a.get(hc).unwrap().offset, 2048);
+        a.free(hb).unwrap();
+        // A small surface fits the hole and takes its start...
+        let small = a.allocate(8, 8, 4, 4).unwrap();
+        assert_eq!(a.get(small).unwrap().offset, 1024);
+        // ...but a full-size one no longer fits what remains of the
+        // hole (768 bytes), so first-fit moves past hc instead of
+        // compacting or splitting the difference.
+        let big = a.allocate(16, 16, 4, 4).unwrap();
+        assert_eq!(a.get(big).unwrap().offset, 3072);
+        // The neighbours were never disturbed.
+        assert_eq!(a.get(ha).unwrap().offset, 0);
+        assert_eq!(a.get(hc).unwrap().offset, 2048);
+    }
+    #[test]
+    fn upload_rect_writes_only_the_rectangle() {
+        let mut a = VramArena::new();
+        a.configure(1024, 1024, 3072, 4096).unwrap();
+        // Pitch-matched layout: pitch 16 for 8px at 2bpp.
+        let h = a.allocate(8, 4, 2, 16).unwrap();
+        let s = a.get(h).unwrap();
+        let mut fb = vec![0xA5; 4096];
+        let data: Vec<u8> = (0..16).map(|i| i as u8).collect();
+        a.upload_rect(h, &mut fb, 2, 1, 4, 2, &data).unwrap();
+        let mut expected = vec![0xA5; 4096];
+        for row in 0..2 {
+            let start = s.offset as usize + (1 + row) * 16 + 2 * 2;
+            expected[start..start + 8].copy_from_slice(&data[row * 8..(row + 1) * 8]);
+        }
+        assert_eq!(fb, expected);
+        // Out-of-surface rectangles and short payloads write nothing.
+        let before = fb.clone();
+        assert_eq!(a.upload_rect(h, &mut fb, 5, 1, 4, 2, &data), Err(VBE_ERR_INVALID_RECT));
+        assert_eq!(a.upload_rect(h, &mut fb, 2, 1, 4, 2, &data[..15]), Err(VBE_ERR_INVALID_RECT));
+        assert_eq!(fb, before);
+        // A dead handle is reported before any payload is touched.
+        a.free(h).unwrap();
+        assert_eq!(a.upload_rect(h, &mut fb, 0, 0, 4, 2, &data), Err(VBE_ERR_STALE_HANDLE));
+        assert_eq!(fb, before);
+    }
+    #[test]
+    fn handle_abi_packing_roundtrips() {
+        let mut a = VramArena::new();
+        a.configure(1024, 1024, 3072, 4096).unwrap();
+        let h = a.allocate(16, 16, 4, 1024).unwrap();
+        let raw = h.to_abi();
+        assert_ne!(raw, 0);
+        assert_eq!(SurfaceHandle::from_abi(raw), h);
+        assert_eq!(a.get(SurfaceHandle::from_abi(raw)).unwrap(), a.get(h).unwrap());
     }
 }
