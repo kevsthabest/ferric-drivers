@@ -6,8 +6,11 @@ Physical resume run 46343551887 green, controller 5f90f828a37e2430a54652a3447140
 
 
 ## C4.10b recovery checkpoint
+## C4.10b recovery checkpoint (historical; resolved by C4.10d)
 
 C4.10b checkpoint: source #106 run46337740336 green 206af9b8706c069e4a7aea221fca678eed530d09 artifact15341051950; physical run46338202372 failed final restoration, evidence15341032700. Both SREV FFFFFFFF, seven valid PTEs, both bridges restored exactly, reverse unload exit0; southbridge 00:07.00/80 01230009->00000009 outside existing mask00100000. Read-only characterization run46338986975 green, artifact15340814952 (17258 bytes), nine samples01230009 and final01330009, all within existing tolerance; interlock explicitly retained. No proof of semantics of transient zero upper bits; do not broaden mask or infer reboot. Next review recovery and historical integrated post-power bridge window reassertion and Stage5 recovery, isolate memory-only changes with strict ownership/rollback, no slot1 activation or mastering. No activation submitted.
+
+Resolution: the completed C4.10d resume run 46343551887 verified normal stop, reverse unload, PCI restoration and hardware restoration. The earlier recovery interlock is no longer active; see the current checkpoint at the end of this plan.
 
 Status: ACTIVE (2026-11-27). Owner-approved direction: develop drivers here first; preserve Ferric DOS main until independently qualified releases can replace its bundled implementations.
 
@@ -23,7 +26,7 @@ Status: ACTIVE (2026-11-27). Owner-approved direction: develop drivers here firs
 | I.0 | Roadmap, safety fixes, independent build/test entry point | Implemented; qualification ongoing |
 | I.1 | Shared no_std PCI/MMIO/IRQ/DMA/time and device ownership interfaces | Active |
 | I.2 | Independent Intel 8255x module and packet facade | QEMU qualified; physical qualification pending |
-| I.3 | CardBus provider and Atheros module | C4.10d restoration verified; C4.11 offline research gate |
+| I.3 | CardBus provider and Atheros module | C4.10d restoration verified; C4.11 offline research gate; reproducibility fix validated locally, CI pending |
 | I.4 | PS/2 and USB mouse service with INT 33h ownership | Planned |
 | I.5 | OHCI and EHCI providers, common USB enumeration/storage/HID | Planned |
 | I.6 | Native ALi audio and optional SB/OPL/MIDI services | Planned |
@@ -117,7 +120,7 @@ Status: ACTIVE (2026-11-27). Owner-approved direction: develop drivers here firs
 
 ## Immediate backlog
 - Ethernet: QEMU passed; qualify physical hardware before release.
-- I.3: isolate CardBus provider discovery, bridge windows and ownership before extracting the Atheros backend; preserve existing packet facade.
+- I.3: current extraction and local gates are complete; physical CardBus/ATH5K qualification still needs a distinct evidence-backed contrast and exact CI artifact, with the DMA gate closed.
 - SD: run regression tests for BAR mapping, partial initialization and CMD16 failure; validate inserted-card reads, removal and mapping/resource release.
 - PMU: distinguish verified throttling from unverified battery/backlight; validate register access against hardware evidence.
 - Validate temporary standalone PMU/SD exclusion in both load orders; replace whole-module exclusion with per-device ownership in I.1.
@@ -172,3 +175,10 @@ C4.10a physical run 46336402923 green, job141577626464, controller f044f4d2b3150
 - C4.10c physical 46341322096 green job141593424130 evidence15341698788 (12113 bytes), source #108 artifact15341464119, 55 offline tests. CBSTART phase7/status0, timing0082A800/buses00020200/cmd04900000; MAPLOCAL2 status0, OHCI10, socket30000829/control30, all seven PTE valid unchanged, SREV both FFFFFFFF, PCI statuses unchanged, reverse cleanup/full restoration verified. C4.10d candidate adds explicit one-shot CBSTART /R -> FD09 AX0F recovery in owned ready slot0 without consumer. Reassert same bridge window and memory-only command, then owned verified child timing/BAR/command2, D0 and retry byte already zero required, 10ms settle, no PMCSR writes, no I/O/master enable, no new mapping, no reset, original snapshots preserved. Controller must run original MAPLOCAL then invoke /R only if status0 and both SREV invalid, sample MAPLOCAL again separately, compare exact active/post PCI and cleanup; any failure retains interlock. Require completed-15341464119.json. Source CI pending; not full integrated recovery with mastering, and no hardware until pinned green artifact.
 
 - C4.10d source #111 run46342705285 green 0f49677d51d6a55a26748e84e7822fe9d8fc9c18 artifact15343150547; independently verified archive 252623 bytes SHA256 5eeb2b0a67645357d26e8d3764f1156ffd7bb148bf7906854927dcd744841a74 and all eight approved binary hashes. Controller c471247403d3263c5f5e1ef5a6a68df9c10f69e2 pins exact artifact, prior C4.10c verified completion and recovery markers, baseline/Jemm, one retry only on valid translations and both invalid SREV, separate MAPAFTER capture and unchanged restoration gates. Physical outcome pending; no DMA or reboot.
+
+## Current C4.11 reconciliation — 2026-11-30
+- Latest physical evidence is C4.10d resume run 46343551887 / evidence artifact 15343705431 (SHA-256 59363770a27310fc5f7814dc324645afd6ed804d02352c6815de293c06d24c31): both SREV reads FFFFFFFF, seven valid PTEs, PCI status unchanged, normal stop/reverse unload and restoration verified. It used Ferric DOS build #111, not this branch.
+- Current working branch head is 0f96f3815f160ba9a72ba4e7c36fc733c24cb14a. PR #1 remains open, draft, unmergeable and 20 commits behind main (124 ahead); current main is 46572be17da3c3238f1ac6eee32938b937a04ab9. The latest commit since 88040bb is documentation-only. PR #5 remains a separate docs-only branch and is not the working branch.
+- GitHub Actions run 46346647940 succeeded for source head 88040bbd5a9acaf3b61c823e03d18f6bfb4510b2 and uploaded artifact 15344422423 (252621 bytes, SHA-256 85674ef28fee4036e4fb80e1e843d512fcbbf29f43ee042656d751f735048231). The source code is unchanged at 0f96f38, but the artifact predates the pending reproducibility fix. No status checks or workflow run are associated with 0f96f38 itself.
+- Local source commit b4d6f94e8e49816500465f1ed505b958bf627a25 normalizes generated PX JLM COFF timestamps to SOURCE_DATE_EPOCH and adds three normalizer regression tests. On the refreshed branch, the driver suite, target builds, purity/read-only checks and all seven QEMU scenarios passed; a final focused run passed all three normalizer tests. Two same-container post-fix builds matched byte-for-byte. The tested image ID is sha256:9d71c71d50cc0df563c14ce41b6a9c8a3e9c54f06e4925f057501e75008649ce. Validation was local; it does not qualify the source change for hardware. Stable hashes from the prior local run: ATH5K.JLM 01e93ae08869d93ff4f9d4ff93767dd67c070282783794adfb8500cfcda1ace0; CARDBUS.JLM d9d10a378bbc9edc3a03af05847ad77497c53f60ea182b465a28d4cf6dfe0821; FRES.JLM 150a08790000dcd6774771295b8e1b46c526edf8bc38721e24b2864f4fd24eb0.
+- No distinct safe C4.11 contrast is supported by current evidence: the Stage 5 memory-only reassertion was already exercised, and the wider historical initializer includes bus mastering and both-slot behavior outside the constraints. Do not repeat hardware activation. Next gate is CI for the committed fix and an exact retained build artifact, followed by offline ToPIC100 forwarding and lower-aperture resource research. No DMA, sibling activation, or automatic reboot.
