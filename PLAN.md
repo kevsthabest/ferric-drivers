@@ -392,6 +392,8 @@ isolated with the VBESCRL/VBESCRL2 diagnostic clients (sections:
 no-fill fails at 16bpp and 32bpp alike, fill-first is clean).
 Fixed on this branch (configure programs oper|0x40, bit_blt
 programs OPER before COMMAND, host regression test covers the
-configure-then-blit history). Silicon re-proof with VBESCRL2
-against the rebuilt JLM is the remaining step before this
-branch's merge call.
+configure-then-blit history) and SILICON-PROVEN 2026-11-30:
+against the gate-built fixed JLM (sha256 46e9ef82…), VBESCRL2
+reports 0 mismatches in all six cases — the no-fill 16bpp and
+32bpp sections that previously failed with 8064 / 431200
+mismatches are pixel-clean (VS3RUN.LOG sha256 0167a59b…).
