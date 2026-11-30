@@ -2,8 +2,13 @@
 
 ## Status and scope
 
-Design only; nothing in this document is implemented or advertised
-yet. Phase 4 of PLAN.md layers the VBE 3.0 core functions that a
+Design, with its decisions recorded on 2026-11-30 (see the
+Decisions section at the end); implementation lands on
+`feat/vbe-core-ops`. Nothing here is advertised until the
+qualification ladder in each section is climbed — in particular,
+no capability bit makes a silicon claim before its register
+route is proven in the live, MMIO-enabled state. Phase 4 of
+PLAN.md layers the VBE 3.0 core functions that a
 register-aware JLM can honestly provide onto the existing ABI, as
 private ops mapped to their 4Fxx analogues (API shape ruled
 2026-11-30: no INT 10h interception). Mode programming stays with
@@ -15,7 +20,7 @@ The baseline is ABI v1.2 (`feat/vbe-phase2-3`): opcodes
 0x00–0x13 allocated, status codes through
 `VBE_ERR_NO_SURFACE_SPACE = 10`, capability bits through
 `VBE_CAP_HW_CURSOR = 1 << 9`. This design adds twelve opcodes
-(0x14–0x1F), four capability bits, **no new status codes**, and
+(0x14–0x1F), five capability bits, **no new status codes**, and
 one minor ABI bump for the whole phase. One function — 4F0A —
 gets no opcode at all; the reasoning is in its section.
 
@@ -59,11 +64,14 @@ distinction no client branches on is not minted):
 - `VBE_CAP_SCANLINE = 1 << 11` — ops 0x16/0x17, same gating. Set
   implies the adoption semantics of the 4F06 section are in
   force: a successful set *is* the mode's pitch.
-- `VBE_CAP_PALETTE = 1 << 12` — ops 0x18–0x1B (DAC format and
-  palette data are one spec feature area; a client checks one
-  bit for "palette services"). Same gating, plus a mode is
-  active.
-- `VBE_CAP_POWER = 1 << 13` — ops 0x1E/0x1F. Set only while a
+- `VBE_CAP_DAC_FORMAT = 1 << 12` — ops 0x18/0x19. Same gating,
+  plus a mode is active.
+- `VBE_CAP_PALETTE = 1 << 13` — the palette-data set (op 0x1A).
+  GetPaletteData (0x1B) is allocated in v1.3 but returns
+  `VBE_ERR_UNSUPPORTED` (Decision 6); the bit promises the set,
+  and a later minor that implements the get does so under this
+  same bit. Same gating, plus a mode is active.
+- `VBE_CAP_POWER = 1 << 14` — ops 0x1E/0x1F. Set only while a
   Trident is probed and the DPMS register route is proven; power
   is a controller function and does not require an active mode.
 
@@ -105,12 +113,16 @@ where the spec has an opinion:
 - `VBE_ERR_UNSUPPORTED` (6) — the AH=02h analogue, "not
   supported by the current hardware configuration": a scanline
   request beyond the hardware maximum, a defined power state the
-  chip does not support, an unproven scheduled-flip flag, a
-  palette get whose read route silicon has not proven.
+  chip does not support, the secondary palette, and the palette
+  get (allocated in v1.3, not implemented; the spec expressly
+  permits the refusal).
 - `VBE_ERR_INVALID_RECT` (4) — geometry and encoding violations:
   misaligned or frame-overflowing display start, palette ranges
   past 256 entries, unknown flag bits (the established
-  reserved/flags precedent from ops 8 and 12).
+  reserved/flags precedent from ops 8 and 12) — and, in v1.3,
+  the not-yet-defined `VBE_DS_SCHEDULED` bit, which is
+  reserved-must-be-zero until the flip latch is proven
+  (Decision 5).
 - `VBE_ERR_HW_TIMEOUT` (7) — a retrace wait that expires; the
   operation makes no change, per the spec's rule for failed
   display-start requests. All Phase 4 ops also return it while
@@ -231,7 +243,8 @@ pub struct VbeSetDisplayStartReq {
     pub reserved: u32,
 } // SIZE = 12
 
-pub const VBE_DS_SCHEDULED: u32 = 1 << 0; // BL=02h: latch at next retrace
+pub const VBE_DS_SCHEDULED: u32 = 1 << 0; // BL=02h: latch at next retrace.
+/// RESERVED in v1.3, must be 0 (Decision 5, see Scheduling honesty).
 pub const VBE_DS_WAIT: u32 = 1 << 1;      // BL=80h/82h: return after retrace/flip
 
 /// GetDisplayStart request (op 0x15); the driver fills all fields.
@@ -279,14 +292,16 @@ Scheduling honesty: on a standard CRTC, start-address writes
 latch at the next frame boundary, which would make SCHEDULED
 the natural implementation and IMMEDIATE the approximation.
 Whether the 8820 latches or shows a mid-frame tear is a silicon
-property, not a spec one. Until a probe proves latch-at-retrace,
-SCHEDULED returns `VBE_ERR_UNSUPPORTED`; WAIT is implemented by
-polling Input Status 0 (0x3DA bit 3) with a bounded spin and
-returns `VBE_ERR_HW_TIMEOUT`, changing nothing, if retrace
-never comes. The pending status is tracked against the same
-poll: `flip_pending` clears once a retrace has been observed
-after the schedule — best-effort by construction, and the doc
-for the op says so.
+property, not a spec one. In v1.3 the SCHEDULED bit is
+reserved-must-be-zero (Decision 5): a request with it set is a
+flags violation and fails with `VBE_ERR_INVALID_RECT`, and the
+immediate form is the only form. Until a probe proves
+latch-at-retrace, no flip can be pending, so `pending_offset`
+reads 0 and `flip_pending` reads 0; when the latch is proven, a
+later minor defines the bit's semantics without renumbering.
+WAIT is implemented by polling Input Status 0 (0x3DA bit 3)
+with a bounded spin and returns `VBE_ERR_HW_TIMEOUT`, changing
+nothing, if retrace never comes.
 
 **Interactions.** A successful SetLfb resets the tracked start
 to 0 and clears any pending flip (the VBIOS mode set does the
@@ -459,8 +474,15 @@ programs full bytes regardless.
 
 **Design.** Four ops, set/get split as elsewhere. Palette data
 travels as an inline payload on the set (the op 7 transport,
-whose rules it inherits) and is written back through the
-request block on the get (the CreateSurface precedent):
+whose rules it inherits). The get half of the palette pair is
+allocated but not implemented in v1.3 (Decision 6): op 0x1B
+returns `VBE_ERR_UNSUPPORTED` in every state — the refusal VBE
+3.0 expressly permits for this function — and a later minor can
+implement it under the same opcode once the DAC readback route
+is proven on silicon. GetDacFormat *is* implemented: the width
+is provider-tracked state (reset to 6 at every mode set, per
+the spec), so the get is an exact state echo and needs no DAC
+readback.
 
 ```rust
 /// SetDacFormat request (op 0x18).
@@ -501,8 +523,10 @@ pub struct VbeSetPaletteDataReq {
 pub const VBE_PAL_SECONDARY: u32 = 1 << 0;
 pub const VBE_PAL_WAIT_RETRACE: u32 = 1 << 1;
 
-/// GetPaletteData request (op 0x1B): fixed header; the driver
-/// writes `count` 4-byte entries into the block after it.
+/// GetPaletteData request (op 0x1B): fixed header; once
+/// implemented, the driver writes `count` 4-byte entries into
+/// the block after it. In v1.3 the op returns
+/// `VBE_ERR_UNSUPPORTED` and writes nothing (Decision 6).
 #[repr(C)]
 pub struct VbeGetPaletteDataReq {
     pub first: u16,
@@ -545,10 +569,10 @@ SetLfb. QEMU: degrade path. Silicon: a VBEPAL client — set an
 8bpp mode through the normal path, load a distinctive palette,
 fill the screen with chosen indices and confirm visually; read
 the DAC back through 0x3C7/0x3C9 in the probe to prove the get
-route before GetPaletteData's silicon claim is made (if the
-read route fails on silicon, the get op ships returning
-`UNSUPPORTED`, which the spec expressly permits); a
-retrace-synced fade sequence as the final visual leg.
+route — the evidence a later minor needs before it may
+implement GetPaletteData, which returns `UNSUPPORTED`
+throughout v1.3 (Decision 6); a retrace-synced fade sequence
+as the final visual leg.
 
 ## 4F05 — Display Window Control (op 0x1C)
 
@@ -807,7 +831,7 @@ mode of the test is a dark screen.
 ## Compatibility
 
 v1.0–v1.2 clients are unaffected: opcodes 0x00–0x13, their
-layouts, and the caps structure do not change; bits 10–13
+layouts, and the caps structure do not change; bits 10–14
 appear in a flags field clients already treat as a mask, and
 the minor bump passes the existing compat check. The new
 status-code *meanings* are confined to opcodes 0x14–0x1F, which
@@ -839,57 +863,63 @@ function per PR, in the priority order of the op table —
 4F07 first, 4F10 last — behind the v1.3 bump taken by the
 first PR.
 
-## Open questions
+## Decisions (ruled 2026-11-30 — Decision: use the recommendations)
 
-Each question carries the design's recommendation, in the
-Phase 2 form: the body above is written to the recommendation,
-and a ruling against it amends the body.
+The design's open questions were ruled on 2026-11-30: all
+eight recommendations were adopted. The body above is written
+to these decisions; where a decision refines the draft
+recommendation it displaces, the refinement is recorded in
+the item.
 
-1. **One ABI bump for the phase, or one per op?**
-   Recommendation: one bump to v1.3, taken by the first Phase
-   4 PR, with cap bits as the per-feature truth for the rest
-   of the phase. Per-op bumps multiply client version checks
-   without adding information the bits do not already carry.
-2. **Capability granularity: per-family bits (10–13), or one
-   `VBE_CAP_VBE_CORE` bit for the whole phase?**
-   Recommendation: per-family. Real configurations split the
-   families — display start can be proven while the DAC read
-   route is not — and one bit would either overpromise the
+1. **One ABI bump for the phase.** v1.3 is taken once, by the
+   first Phase 4 implementation, with cap bits as the
+   per-feature truth for the rest of the phase. Per-op bumps
+   multiply client version checks without adding information
+   the bits do not already carry.
+2. **Per-family capability bits.** Display start `1 << 10`,
+   scanline `1 << 11`, DAC format `1 << 12`, palette `1 << 13`,
+   power `1 << 14`. Real configurations split the families —
+   display start can be proven while the DAC read route is
+   not — and one umbrella bit would either overpromise the
    unproven families or hold back the proven ones.
-3. **Display start input form: byte offset only, or the (x, y)
-   form as well?** Recommendation: byte offset only (the
-   spec's preferred 02/82 form). The (x, y) form is lossy in
-   24bpp by the spec's own account, and every client that
-   knows its pitch — all of ours — can compute the offset.
-4. **Scanline adoption: does SetScanlineLength adopt the new
-   pitch as `mode.pitch` (arena/cursor invalidation, GE
-   reprogram), or program the CRTC only?** Recommendation:
-   adopt, with full SetLfb-grade semantics. A CRTC-only set
-   leaves every drawing op addressing memory at a stride the
-   hardware is no longer using.
-5. **Scheduled flip: may `VBE_DS_SCHEDULED` ship on the
-   assumption of standard CRTC latch-at-retrace semantics, or
-   only after the silicon proof?** Recommendation: proof
-   first — until the VBESTART leg demonstrates the latch, the
-   flag returns `VBE_ERR_UNSUPPORTED`. This is the standing
-   evidence rule applied to a timing property instead of a
-   register.
-6. **Palette get: implement GetPaletteData in v1.3, or ship
-   set-only with the get returning `UNSUPPORTED`?**
-   Recommendation: implement both, but let the silicon DAC
-   readback decide the get's first-release behaviour — if the
-   read route does not prove, the get returns `UNSUPPORTED`
-   (which VBE 3.0 expressly permits for this function) and
-   `VBE_CAP_PALETTE` is documented as promising the set.
-7. **4F0A disposition: no analogue (this design), or a
-   GetPmInterface op returning the ports subtable only?**
-   Recommendation: no analogue. The subtable without the code
-   serves no caller the code would not also be needed by, and
-   the mapping documentation in this doc carries the portable
-   value.
-8. **WindowControl: spend an opcode on a deliberate failure,
-   or leave window requests to the dispatcher's
-   `UNSUPPORTED`?** Recommendation: spend it, per the
-   charter's "implement the correct failure now" — the spec
-   distinguishes AH=03h from a missing function, and clients
-   written against the spec branch on that distinction.
+   Refinement of the draft: DAC format and palette data are
+   separate families with separate bits (the draft grouped
+   them under one "palette services" bit), so the palette bit
+   promises the palette-data set on its own. WindowControl
+   and GetCurrentMode get no bit.
+3. **Display start input form: byte offset only** (the spec's
+   preferred 02/82 form). The (x, y) form is lossy in 24bpp
+   by the spec's own account, and every client that knows its
+   pitch — all of ours — can compute the offset.
+4. **Scanline adoption.** A successful SetScanlineLength
+   adopts the selected pitch as `mode.pitch`, with full
+   SetLfb-grade semantics (GE reprogram, arena and cursor
+   invalidation, display-start reset). A CRTC-only set is not
+   implemented: it would leave every drawing op addressing
+   memory at a stride the hardware is no longer using.
+5. **Scheduled flip: proof first — and in v1.3 the flag is
+   reserved-must-be-zero.** Only the immediate form is
+   implemented; a request with `VBE_DS_SCHEDULED` set fails
+   with `VBE_ERR_INVALID_RECT`. Refinement of the draft: the
+   draft had the unproven flag return `UNSUPPORTED`; as a
+   reserved bit it is a flags violation under the ops 8/12
+   precedent, and the reserved reading is the one
+   implemented. This is the standing evidence rule applied
+   to a timing property instead of a register.
+6. **Palette is set-only in v1.3.** SetPaletteData is
+   implemented; GetPaletteData is allocated but returns
+   `VBE_ERR_UNSUPPORTED` unconditionally. Refinement of the
+   draft: the draft would have let the silicon DAC-readback
+   leg decide the get's behaviour within v1.3; the decision
+   fixes the refusal for the whole v1.3 minor, and the
+   readback evidence gates a later minor instead.
+7. **4F0A: no analogue.** No opcode, no table, no stub. The
+   subtable without the code serves no caller the code would
+   not also be needed by, and the mapping documentation in
+   the 4F0A section carries the portable value.
+8. **WindowControl spends its opcode.** Op 0x1C returns
+   `VBE_ERR_INVALID_MODE` deliberately in an LFB mode, per
+   the charter's "implement the correct failure now" — the
+   spec distinguishes AH=03h from a missing function, and
+   clients written against the spec branch on that
+   distinction.
