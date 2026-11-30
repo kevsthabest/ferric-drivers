@@ -1,5 +1,9 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## ExCA preflight
+
+Local e73af5c adds a fail-closed baseline check for ExCA 802 and writable 816 bits, complementing the shared 81E gate. The full local driver and QEMU suites passed. Physical baseline and CI remain outstanding.
+
 ## Shared ExCA control
 
 Local a4d15fa refuses a nonzero shared ExCA global-control byte and stops writing it. Local host, target and QEMU gates passed. Its physical initial value and ExCA 802/816 restoration remain unverified. See handoff for the hardware gate.
