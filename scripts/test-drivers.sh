@@ -40,7 +40,8 @@ for crate in ferric-pmu ferric-sd ferric-res; do
 done
 test_crate ferric_ath_provider crates/ferric-ath-provider/src/lib.rs \
     -L "dependency=$tmp" --extern "ferric_ath5k=$tmp/libferric_ath5k.rlib" \
-    --extern "ferric_cardbus=$tmp/libferric_cardbus.rlib"
+    --extern "ferric_cardbus=$tmp/libferric_cardbus.rlib" \
+    --extern "ferric_hw=$tmp/libferric_hw.rlib"
 test_crate ferric_cb_provider crates/ferric-cb-provider/src/lib.rs \
     --extern "ferric_hw=$tmp/libferric_hw.rlib" \
     --extern "ferric_cardbus=$tmp/libferric_cardbus.rlib"
