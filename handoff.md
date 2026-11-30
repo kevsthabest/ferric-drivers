@@ -1,5 +1,9 @@
 # Ferric Drivers — living handoff
 
+## Integrated teardown audit
+
+Ferric DOS integrated power_down_slots does power down the socket, but does not restore captured bridge or child configuration. Its child command write echoes the upper PCI status word, which can clear W1C status bits. gate1_wifi_disconnect also unlocks DMA after bounded engine polling without proving a PCI drain. cb_reset resets software state alone. The integrated initializer touches both sockets and enables bridge and child mastering. Consequently this existing path cannot meet the no-DMA, no-sibling activation and verified rollback conditions for the proposed positive-control capture. A safe replacement requires a separately reviewed slot-zero transaction and cannot be inferred from the existing shutdown path. No adapter or physical order was submitted.
+
 ## Integrated capture investigation
 
 The current integrated Ferric DOS source already exposes live bridge and child values through WPROBE /D and read_slot_diag. The older WDIAG7 capture in docs/hardware/dynabook-ss2000m-wifi.txt predates or omits those fields, so it cannot supply the matching active PCI snapshot. The current cb_reset only resets software state. The integrated initializer configures both bridges and enables mastering, and its diagnostic reassertion can also enable mastering. It has no demonstrated full bridge snapshot restoration. A hardware adapter must establish isolation, quiescence and exact restoration before running this profile. Do not reuse the standalone teardown as proof.
