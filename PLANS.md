@@ -1,5 +1,9 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## ExCA preflight CI
+
+CI 46442488744 passed at 75234b6, artifact 15390146905. See handoff for independently checked hashes and the remaining hardware gate.
+
 ## ExCA preflight
 
 Local e73af5c adds a fail-closed baseline check for ExCA 802 and writable 816 bits, complementing the shared 81E gate. The full local driver and QEMU suites passed. Physical baseline and CI remain outstanding.

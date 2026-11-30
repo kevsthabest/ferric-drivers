@@ -1,5 +1,21 @@
 # Ferric Drivers — living handoff
 
+## ExCA preflight CI
+
+CI run 46442488744 passed for source 75234b6cd72568ea811440343d5611eda7469b71. Artifact 15390146905 is 252661 bytes. Its ZIP digest was independently checked after download, together with these member hashes. This artifact includes the ExCA preflight and EEPROM hardening. The physical ExCA baseline is unobserved and no controller order has been submitted.
+
+~~~text
+9fd21523231278548c224b57aa200cf334d3f6a39b896cb595128a8a4c5afeca  15390146905.zip
+1501064b573a86b5b74fe479ab3fe49e0a95bc762a91ae910d98dd58f6fc6e1a  out/ATH5K.JLM
+c741305f652fda1f12363cde18675801b02fee3ebfe23fd25c1a78446f656d9c  out/CARDBUS.JLM
+cb91e1811fb4668896bb3998592cf44f0d9a7fc75185f239396bc7f508510997  out/CBPROBE.COM
+4aecf9901735c4c9aaa3604f7251c7998142c09d19cc0dad06db0c38a350173c  out/CBSTART.COM
+f251c8b5d48c9fe6c447ad84c77bf4f0d01602d1f7bbe8a7f1f98485d3a087f8  out/CBSTOP.COM
+150a08790000dcd6774771295b8e1b46c526edf8bc38721e24b2864f4fd24eb0  out/FRES.JLM
+17512e519724060be8ced093dc299a31f1720d5ca056b27d56e77c44b18d8adb  out/MAPLOCAL.COM
+b3553a8dca1fc5e888e72e4305c7cd5e48ad0808bbeb6dee941bec917e0ff478  out/PCIEVID.COM
+~~~
+
 ## ExCA baseline preflight
 
 Local source e73af5c extends a4d15fa. The ToPIC97 specification describes 802 as writable power control and 816 bits 5:0 as writable control, with bits 7:6 voltage-sense inputs. Before sequencing writes zero, the provider now requires 802 and 816 writable bits to be zero, as well as 81E to be zero. A nonzero baseline refuses before socket power and retains or releases resources according to existing rollback results. Tests cover every refused control bit, all four voltage-sense combinations, and refusal cleanup. Local driver validation passed 301 Rust tests, three Python tests, target modules and all seven QEMU cases. This relies on a family register specification; actual ToPIC100 baseline and semantics need physical observation. CI for these local commits, an exact pinned artifact and reviewed controller order remain outstanding. No hardware order was submitted.
