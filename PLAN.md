@@ -171,7 +171,17 @@ VBE.JLM in the parent project's PXE image (VBE.JLM replaced with
 the artifact under test) and requires upload_verified=1 with
 zero mismatches, including the truncated-payload rejection case.
 PASS at the pinned build. The pre-existing vbebench smoke still
-passes unchanged.
+passes unchanged. Step 3 done — silicon pixel-proof: the pinned
+package was staged at C:\VBE1\ on the DynaBook via AGENTD (all
+hashes verified on-machine) and run in the Connected profile:
+VBEDIAG abi=00010000 with the Trident 8820 detected,
+VBEUPTST upload_verified=1 mismatches=0 errors=0 at 800x600x16,
+VBEBENCH GPU upload_verified=1 copy_verified=1 overlap_cases=6
+mismatches=0 at 800x600x32 (RESULT.TXT sha256 9e0af2bd…).
+Remaining: step 4, the SDK end-to-end measurement
+(DILLO_FERRIC_UPLOAD=1 vs direct, DILLO_FERRIC_STATS counters),
+which waits on the production Dillo binary from the dillo-dos
+build line (SDK pin 8bd7f48 carries the upload client).
 
 ## Phase 2 — Offscreen surfaces and cached blits (wire the arena)
 
