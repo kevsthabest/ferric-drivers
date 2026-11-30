@@ -15,6 +15,11 @@ pub trait SocketIo {
     /// C4.10a: historical reset ordering only for the audited slot-zero profile.
     fn historical_unpowered_reset_order(&mut self) -> bool { false }
 }
+/// Reject pre-existing writable ExCA state before power sequencing clears it.
+/// General-control bits 7 and 6 are voltage-sense inputs, not writable state.
+pub const fn exca_baseline_safe(power:u8,general:u8,global:u8)->bool {
+    power==0 && general&0x3f==0 && global==0
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error { Absent, Empty, Unsupported, Voltage, Timer, Reset, Timeout, Cleanup }
 fn delay(io: &mut impl SocketIo, ms: u32) -> Result<(), Error> {
@@ -123,6 +128,19 @@ mod tests {
         fn delay_ms(&mut self,ms:u32)->bool { if self.delay_count < self.delays.len() { self.delays[self.delay_count]=ms; } self.delay_count+=1; !self.fail_delay }
     }
     fn fixture()->Mock { Mock { status:CB_CBCARD|CB_3VCARD,ctrl:0,reset:false,fail_delay:false,ever_powered:false,power_status:CB_CBCARD|CB_3VCARD|CB_PWRCYCLE,after_reset:None, delays:[0;8], delay_count:0, historical:false, exca_reset:[false;4],exca_count:0 } }
+    #[test]
+    fn exca_baseline_accepts_only_zero_writable_controls() {
+        for sense in [0,0x40,0x80,0xc0] {
+            assert!(exca_baseline_safe(0,sense,0));
+        }
+        for bit in 0..8 {
+            assert!(!exca_baseline_safe(1<<bit,0,0));
+            assert!(!exca_baseline_safe(0,0,1<<bit));
+        }
+        for bit in 0..6 {
+            assert!(!exca_baseline_safe(0,1<<bit,0));
+        }
+    }
     #[test]
     fn successful_cycle() {
         let mut m=fixture(); assert!(power_on(&mut m).is_ok());

@@ -140,10 +140,13 @@ impl Platform for Hardware {
         self.linear!=0
     }
     fn validate_socket(&mut self)->bool{
-        // 81E is shared between both sockets. Accept only the known
-        // zero setting and leave it untouched throughout the transaction.
+        // 81E is shared between both sockets and must remain untouched.
+        // 802 and the writable bits of 816 are cleared during sequencing.
         if self.linear==0{return false;}
-        unsafe{core::ptr::read_volatile((self.linear as usize+0x81e) as *const u8)==0}
+        let read = |off:usize| unsafe{
+            core::ptr::read_volatile((self.linear as usize+off) as *const u8)
+        };
+        ferric_cardbus::power::exca_baseline_safe(read(0x802),read(0x816),read(0x81e))
     }
     fn close_socket(&mut self)->bool{
         let cmd=self.read(4);if cmd==u32::MAX{return false;}
