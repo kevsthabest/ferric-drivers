@@ -12,7 +12,7 @@ OUT_DIR="${ROOT_DIR}/out"
 mkdir -p "${OUT_DIR}"
 
 echo "[cbprobe] Checking VBE client assembly purity..."
-python3 scripts/check_asm_purity.py crates/cbprobe/asm/vbectl.asm crates/cbprobe/asm/vbeprobe.asm crates/cbprobe/asm/vbediag.asm crates/cbprobe/asm/vbeuptst.asm crates/cbprobe/asm/vbescrl.asm crates/cbprobe/asm/vbescrl2.asm crates/cbprobe/asm/vbecurp.asm crates/cbprobe/asm/vbecurp2.asm crates/cbprobe/asm/vbesurf.asm crates/cbprobe/asm/vbecurq.asm
+python3 scripts/check_asm_purity.py crates/cbprobe/asm/vbectl.asm crates/cbprobe/asm/vbeprobe.asm crates/cbprobe/asm/vbediag.asm crates/cbprobe/asm/vbeuptst.asm crates/cbprobe/asm/vbescrl.asm crates/cbprobe/asm/vbescrl2.asm crates/cbprobe/asm/vbecurp.asm crates/cbprobe/asm/vbecurp2.asm crates/cbprobe/asm/vbesurf.asm crates/cbprobe/asm/vbecurq.asm crates/cbprobe/asm/vbecorq.asm
 
 echo "[cbprobe] Assembling CBPROBE.COM, CBINIT.COM, WPROBE.COM, WSCAN.COM, WCONN.COM, USBPROBE.COM, USBCP.COM, EXFAT.COM, NTFS.COM, FSLOAD.COM, XREDIR.COM, USBEJECT.COM, USBDRV.SYS, AUDPROBE.COM, MIXER.COM, PWRCTL.COM, VBEPROBE.COM, VBECTL.COM, and EHCPROBE.COM..."
 nasm -f bin -o "${OUT_DIR}/CBPROBE.COM" crates/cbprobe/asm/cbprobe.asm
@@ -100,6 +100,12 @@ sha256sum "${OUT_DIR}/VBESURF.COM"
 # designed fail-closed refusal instead.
 nasm -f bin -o "${OUT_DIR}/VBECURQ.COM" crates/cbprobe/asm/vbecurq.asm
 sha256sum "${OUT_DIR}/VBECURQ.COM"
+
+# Phase 4 core-ops (0x14-0x1F) audit; on a pre-1.3 provider it takes
+# the real-mode degrade path and pins the dispatcher's UNSUPPORTED
+# refusal for the unallocated opcodes instead.
+nasm -f bin -o "${OUT_DIR}/VBECORQ.COM" crates/cbprobe/asm/vbecorq.asm
+sha256sum "${OUT_DIR}/VBECORQ.COM"
 
 # Dedicated benchmark shares mode discovery and DPMI cleanup with VBECTL.
 nasm -DVBE_BENCH=1 -f bin -o "${OUT_DIR}/VBEBENCH.COM" crates/cbprobe/asm/vbectl.asm
