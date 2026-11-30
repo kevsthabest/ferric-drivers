@@ -3,6 +3,16 @@
 use ferric_cardbus::{config::ConfigIo, lifecycle::{Broker,Claim}, power::SocketIo, provider::Platform, SlotResources, TOPIC95_PCI_DEV, CB_BRIDGE_CRST};
 use ferric_hw::pci::{read32,write32};
 use ferric_cardbus::child::{ChildLease,Child};
+use ferric_cardbus::config::SiblingIsolation;
+struct SiblingIo;
+impl ConfigIo for SiblingIo {
+    fn read(&mut self,o:u8)->u32{unsafe{read32(0,TOPIC95_PCI_DEV,1,o)}}
+    fn write(&mut self,o:u8,v:u32){unsafe{write32(0,TOPIC95_PCI_DEV,1,o,v)}}
+}
+impl Broker for SiblingIo {
+    fn claim(&mut self,c:Claim)->bool{unsafe{cb_claim(c.kind,c.a,c.b)==0}}
+    fn release(&mut self,c:Claim)->bool{unsafe{cb_unclaim(c.kind,c.a,c.b)==0}}
+}
 struct ChildIo(u8);
 impl ConfigIo for ChildIo {
     fn read(&mut self,o:u8)->u32{unsafe{read32(self.0,0,0,o)}}
@@ -29,9 +39,9 @@ unsafe fn cb_map(_:u32,_:u32)->u32{0}
 #[cfg(test)]
 unsafe fn cb_unmap(_:u32)->u32{0}
 
-pub struct Hardware { slot:u8, resources:SlotResources, linear:u32, child:ChildLease }
+pub struct Hardware { slot:u8, resources:SlotResources, linear:u32, child:ChildLease, sibling:SiblingIsolation }
 impl Hardware {
-    pub fn new(slot:u8,resources:SlotResources)->Self{Self{slot,resources,linear:0,child:ChildLease::new(resources.sec_bus)}}
+    pub fn new(slot:u8,resources:SlotResources)->Self{Self{slot,resources,linear:0,child:ChildLease::new(resources.sec_bus),sibling:SiblingIsolation::new()}}
     pub fn mapped(&self)->u32{self.linear}
     pub fn set_dma_master(&mut self,enable:bool)->bool{
         use ferric_cardbus::child::set_master;
@@ -113,6 +123,11 @@ impl SocketIo for Hardware {
     }
 }
 impl Platform for Hardware {
+    fn isolate_sibling(&mut self)->bool{
+        // Full machine fingerprint already verified by cb_start_audited.
+        self.slot==0 && self.resources.sec_bus==2 && self.sibling.begin(&mut SiblingIo)
+    }
+    fn restore_sibling(&mut self)->bool{self.sibling.end(&mut SiblingIo)}
     fn open_socket(&mut self,physical:u32)->bool{
         if self.linear!=0 || physical!=self.resources.bar0_phys{return false;}
         let cmd=self.read(4);if cmd==u32::MAX{return false;}

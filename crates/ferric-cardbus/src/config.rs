@@ -110,6 +110,39 @@ impl Snapshot {
         Ok(())
     }
 }
+/// C4.10b: only the known unassigned sibling function, never a live slot.
+/// Snapshot/claim survives failed readback until command restoration is verified.
+pub struct SiblingIsolation { held:bool, original:Option<u16> }
+impl SiblingIsolation {
+    const CLAIM:crate::lifecycle::Claim=crate::lifecycle::Claim{kind:1,a:(17<<3)|1,b:0};
+    pub const fn new()->Self{Self{held:false,original:None}}
+    pub fn begin(&mut self,io:&mut (impl ConfigIo+crate::lifecycle::Broker))->bool{
+        if self.held || io.read(0)!=0x06171179 || io.read(8)!=0x06070032
+            || io.read(4)!=0x04900007 || io.read(0x0c)!=0x00824000
+            || io.read(0x18)!=0x00040400 || io.read(0x3c)!=0x000002ff
+            || [0x10,0x1c,0x20,0x24,0x28,0x2c,0x30,0x34,0x38].iter().any(|&o|io.read(o)!=0)
+        {return false;}
+        if !io.claim(Self::CLAIM){return false;}
+        self.held=true;self.original=Some(7);
+        // No W1C status echo, no new decode, no new mastering.
+        io.write(4,0);
+        io.read(4)==0x04900000
+    }
+    pub fn end(&mut self,io:&mut (impl ConfigIo+crate::lifecycle::Broker))->bool{
+        if !self.held{return true;}
+        if let Some(old)=self.original{
+            if io.read(0)!=0x06171179||io.read(0x10)!=0||io.read(0x18)!=0x00040400
+                || [0x1c,0x20,0x24,0x28,0x2c,0x30,0x34,0x38].iter().any(|&o|io.read(o)!=0)
+            {return false;}
+            io.write(4,u32::from(old));
+            if io.read(4)!=0x04900007{return false;}
+            self.original=None;
+        }
+        if !io.release(Self::CLAIM){return false;}
+        self.held=false;true
+    }
+}
+impl Default for SiblingIsolation{fn default()->Self{Self::new()}}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,6 +158,35 @@ mod tests {
     fn fixture()->Mock {
         let mut m=Mock{regs:[0;64],ignore:None,bad_status_write:false,masked_timing:false};
         m.regs[0]=0x06171179; m.regs[1]=0xabcd0000; m
+    }
+    struct SiblingMock{regs:[u32;64],held:bool,ignore:bool,release_fail:bool}
+    impl ConfigIo for SiblingMock{
+        fn read(&mut self,o:u8)->u32{self.regs[o as usize/4]}
+        fn write(&mut self,o:u8,v:u32){assert_eq!(o,4);assert_eq!(v>>16,0);assert!(self.held);if !self.ignore{self.regs[1]=(self.regs[1]&0xffff0000)|v;}}
+    }
+    impl crate::lifecycle::Broker for SiblingMock{
+        fn claim(&mut self,c:crate::lifecycle::Claim)->bool{assert_eq!(c,SiblingIsolation::CLAIM);if self.held{return false;}self.held=true;true}
+        fn release(&mut self,c:crate::lifecycle::Claim)->bool{assert_eq!(c,SiblingIsolation::CLAIM);if self.release_fail{return false;}assert_eq!(self.regs[1],0x04900007);self.held=false;true}
+    }
+    fn sibling()->SiblingMock{let mut m=SiblingMock{regs:[0;64],held:false,ignore:false,release_fail:false};m.regs[0]=0x06171179;m.regs[1]=0x04900007;m.regs[2]=0x06070032;m.regs[3]=0x00824000;m.regs[6]=0x00040400;m.regs[15]=0x2ff;m}
+    #[test]fn sibling_command_only_and_restore(){
+        let mut m=sibling();let before=m.regs;let mut s=SiblingIsolation::new();
+        assert!(s.begin(&mut m));assert_eq!(m.regs[1],0x04900000);
+        assert_eq!(&m.regs[2..],&before[2..]);assert!(m.held);
+        assert!(s.end(&mut m));assert_eq!(m.regs,before);assert!(!m.held);
+    }
+    #[test]fn sibling_refuses_configured_or_unclaimed(){
+        let mut m=sibling();m.regs[4]=0xf7e01000;let before=m.regs;let mut s=SiblingIsolation::new();
+        assert!(!s.begin(&mut m));assert_eq!(m.regs,before);assert!(!m.held);
+        m.regs[4]=0;m.held=true;assert!(!s.begin(&mut m));assert_eq!(m.regs[1],0x04900007);
+    }
+    #[test]fn sibling_readback_failure_retains_until_restore(){
+        let mut m=sibling();let mut s=SiblingIsolation::new();
+        m.ignore=true;assert!(!s.begin(&mut m));assert!(m.held);
+        m.ignore=false;assert!(s.end(&mut m));assert!(!m.held);
+        assert!(s.begin(&mut m));m.ignore=true;assert!(!s.end(&mut m));assert!(m.held);
+        m.ignore=false;m.release_fail=true;assert!(!s.end(&mut m));assert!(m.held);
+        m.release_fail=false;assert!(s.end(&mut m));assert!(!m.held);
     }
     #[test]
     fn stage_and_restore() {
