@@ -1,5 +1,11 @@
 # Ferric Drivers — living handoff
 
+## Integrated capture investigation
+
+The current integrated Ferric DOS source already exposes live bridge and child values through WPROBE /D and read_slot_diag. The older WDIAG7 capture in docs/hardware/dynabook-ss2000m-wifi.txt predates or omits those fields, so it cannot supply the matching active PCI snapshot. The current cb_reset only resets software state. The integrated initializer configures both bridges and enables mastering, and its diagnostic reassertion can also enable mastering. It has no demonstrated full bridge snapshot restoration. A hardware adapter must establish isolation, quiescence and exact restoration before running this profile. Do not reuse the standalone teardown as proof.
+
+Ferric Drivers CI run 46437968046 succeeded for cc494faf84ca15f3880a59f1aa24b7f1713f860c. Latest controller smoke remains 46437607749. No new physical CardBus test was performed.
+
 ## Physical controller check and bridge evidence
 
 The private hardware smoke run 46437607749 passed on LAZYDOG, evidence 15388181193. DOS returned the expected echo, exit 0 and DONE. It exercised the controller connection only. Last card measurement remains C4.10d resume 46343551887 (evidence 15343705431). Its source was Ferric Drivers build #111 on this branch.
