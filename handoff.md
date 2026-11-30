@@ -1,5 +1,7 @@
 # Ferric Drivers — living handoff
 
+C4.10d build #109 run46341739604: all Rust host tests passed, DOS PE32 linker failed E2028 undefined cb_reassert_stage5. New entry was absent from ld --gc-sections root list in crates/ferric-cb-provider/build.sh. Add -u cb_reassert_stage5, preserve existing roots, executable mode and all runtime gates. No physical test performed. Await replacement green build and pinned archive.
+
 ## C4.10d candidate
 
 C4.10c physical 46341322096 green job141593424130 evidence15341698788 (12113 bytes), source #108 artifact15341464119, 55 offline tests. CBSTART phase7/status0, timing0082A800/buses00020200/cmd04900000; MAPLOCAL2 status0, OHCI10, socket30000829/control30, all seven PTE valid unchanged, SREV both FFFFFFFF, PCI statuses unchanged, reverse cleanup/full restoration verified. C4.10d candidate adds explicit one-shot CBSTART /R -> FD09 AX0F recovery in owned ready slot0 without consumer. Reassert same bridge window and memory-only command, then owned verified child timing/BAR/command2, D0 and retry byte already zero required, 10ms settle, no PMCSR writes, no I/O/master enable, no new mapping, no reset, original snapshots preserved. Controller must run original MAPLOCAL then invoke /R only if status0 and both SREV invalid, sample MAPLOCAL again separately, compare exact active/post PCI and cleanup; any failure retains interlock. Require completed-15341464119.json. Source CI pending; not full integrated recovery with mastering, and no hardware until pinned green artifact.
