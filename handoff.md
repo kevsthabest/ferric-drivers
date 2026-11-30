@@ -1,5 +1,9 @@
 # Ferric Drivers — living handoff
 
+## Bridge forwarding hypothesis
+
+The locally held ToPIC97 family register specification describes the first memory window as forwarding PCI memory transactions to CardBus and defines secondary status in terms of the controller acting as a CardBus master. These statements suggest that bridge master enable may affect host reads, but do not establish that this ToPIC100 revision requires it. The historical successful integrated code enables bridge and endpoint mastering; C4.10d uses memory-only command on both. This is a candidate explanation, not a diagnosis. The original constraints exclude DMA and sibling activation. The controller's current order also prohibits a new mastering contrast until a reviewed order and rollback audit exist. The endpoint must remain isolated and a bridge-master experiment needs documented drain and failure recovery before hardware use. No test was submitted.
+
 ## Integrated teardown audit
 
 Ferric DOS integrated power_down_slots does power down the socket, but does not restore captured bridge or child configuration. Its child command write echoes the upper PCI status word, which can clear W1C status bits. gate1_wifi_disconnect also unlocks DMA after bounded engine polling without proving a PCI drain. cb_reset resets software state alone. The integrated initializer touches both sockets and enables bridge and child mastering. Consequently this existing path cannot meet the no-DMA, no-sibling activation and verified rollback conditions for the proposed positive-control capture. A safe replacement requires a separately reviewed slot-zero transaction and cannot be inferred from the existing shutdown path. No adapter or physical order was submitted.
