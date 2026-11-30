@@ -7,8 +7,8 @@
 /// JEMM DDB device ID reserved for the standalone VBE + 2D Acceleration JLM (`VBE.JLM`).
 pub const FERRIC_VBE_DDB_ID: u16 = 0xFD04;
 
-/// Portable VBE JLM ABI version (`major << 16 | minor`): v1.1.
-pub const FERRIC_VBE_ABI_VERSION: u32 = 0x0001_0001;
+/// Portable VBE JLM ABI version (`major << 16 | minor`): v1.2.
+pub const FERRIC_VBE_ABI_VERSION: u32 = 0x0001_0002;
 
 /// V86 / PM32 API opcodes dispatched via `INT 2Fh AX=1684h BX=0xFD04` entry point.
 /// - `AX = 0x0000`: Ping -> `AX = 0x0001`, `BX = 0xFD04`
@@ -23,6 +23,13 @@ pub const FERRIC_VBE_ABI_VERSION: u32 = 0x0001_0001;
 /// - `AX = 0x000A`: BlitSurface (-> [`VbeBlitSurfaceReq`])
 /// - `AX = 0x000B`: UploadSurface (-> [`VbeUploadSurfaceReq`] + inline payload)
 /// - `AX = 0x000C`: ConfigureArena (-> [`VbeConfigureArenaReq`])
+/// - `AX = 0x000D`: CursorAcquire (-> [`VbeCursorAcquireReq`] + inline image)
+/// - `AX = 0x000E`: CursorSetImage (-> [`VbeCursorSetImageReq`] + inline image)
+/// - `AX = 0x000F`: CursorSetColors (-> [`VbeCursorColorsReq`])
+/// - `AX = 0x0010`: CursorMove (-> [`VbeCursorMoveReq`])
+/// - `AX = 0x0011`: CursorShow (no request block)
+/// - `AX = 0x0012`: CursorHide (no request block)
+/// - `AX = 0x0013`: CursorRelease (no request block)
 pub const VBE_OP_PING: u16 = 0x0000;
 pub const VBE_OP_GET_CAPS: u16 = 0x0001;
 pub const VBE_OP_SET_LFB: u16 = 0x0002;
@@ -43,6 +50,21 @@ pub const VBE_OP_UPLOAD_SURFACE: u16 = 0x000B;
 /// Supply the firmware offscreen fields for the active mode so the
 /// driver can verify and configure the surface arena (v1.1).
 pub const VBE_OP_CONFIGURE_ARENA: u16 = 0x000C;
+/// Acquire the hardware cursor session: colours plus the 1024-byte
+/// cursor image as an inline payload (v1.2).
+pub const VBE_OP_CURSOR_ACQUIRE: u16 = 0x000D;
+/// Replace the cursor image of the held session (inline payload, v1.2).
+pub const VBE_OP_CURSOR_SET_IMAGE: u16 = 0x000E;
+/// Replace the two cursor colours of the held session (v1.2).
+pub const VBE_OP_CURSOR_SET_COLORS: u16 = 0x000F;
+/// Move the cursor to a post-hotspot top-left position (v1.2).
+pub const VBE_OP_CURSOR_MOVE: u16 = 0x0010;
+/// Show the cursor at its last moved-to position (v1.2).
+pub const VBE_OP_CURSOR_SHOW: u16 = 0x0011;
+/// Hide the cursor without releasing the session (v1.2).
+pub const VBE_OP_CURSOR_HIDE: u16 = 0x0012;
+/// Release the cursor session, restoring the saved CRTC state (v1.2).
+pub const VBE_OP_CURSOR_RELEASE: u16 = 0x0013;
 
 /// Status codes returned in `EAX` / `AX` by `VBE.JLM` operations.
 pub const VBE_OK: u32 = 0;
@@ -78,8 +100,18 @@ pub const VBE_CAP_UPLOAD: u32 = 1 << 7;
 /// arena is configured for the active mode, and it promises working
 /// ops, not a hardware engine — the software path alone justifies it.
 pub const VBE_CAP_SURFACES: u32 = 1 << 8;
+/// Provider offers the v1.2 hardware cursor ops. Set only while a
+/// Trident is probed, a mode is active, and the driver-owned cursor
+/// reservation is held in the configured arena — so, like the
+/// surface bit, it is configuration state, not a static property of
+/// the build, and a client never discovers a missing reservation by
+/// failing a CursorAcquire.
+pub const VBE_CAP_HW_CURSOR: u32 = 1 << 9;
 /// Maximum inline payload, excluding the upload header.
 pub const VBE_UPLOAD_MAX_BYTES: u32 = 4096;
+/// Fixed size of the chipset-native cursor image carried inline by
+/// the cursor acquire / set-image ops (64x64, two-colour).
+pub const VBE_CURSOR_IMAGE_BYTES: u32 = 1024;
 
 /// `VbeCaps.accel_backend` values.
 pub const VBE_ACCEL_NONE: u8 = 0;
@@ -513,6 +545,85 @@ impl VbeConfigureArenaReq {
     pub const SIZE: usize = 12;
 }
 
+/// CursorAcquire request (op 0x0D): fixed header followed immediately
+/// by the [`VBE_CURSOR_IMAGE_BYTES`]-byte chipset-native cursor image
+/// (64x64 two-colour, MSB-first, swapped source/mask, interleaved
+/// every 32 bits — the layout the hardware consumes; the driver does
+/// not reinterpret its bitplanes). Acquisition starts the cursor
+/// hidden; CursorMove or CursorShow displays it.
+///
+/// Colours are `0x00RRGGBB`. Only the low three bytes of each colour
+/// are stored by the hardware: silicon qualification (PLAN.md
+/// Phase 3) showed the fourth byte slot stores nothing, so the top
+/// byte is ignored, never an alpha channel.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeCursorAcquireReq {
+    /// Foreground colour (`0x00RRGGBB`, top byte not stored).
+    pub fg: u32,
+    /// Background colour (`0x00RRGGBB`, top byte not stored).
+    pub bg: u32,
+    /// Must be 0 in v1.2.
+    pub reserved: u32,
+}
+
+impl VbeCursorAcquireReq {
+    pub const SIZE: usize = 12;
+}
+
+/// CursorSetImage request (op 0x0E): fixed header followed
+/// immediately by the replacement cursor image
+/// ([`VBE_CURSOR_IMAGE_BYTES`] bytes, same layout as acquire).
+/// Replacing the image hides the cursor; it reappears on the next
+/// CursorMove or CursorShow.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeCursorSetImageReq {
+    /// Must be 0 in v1.2.
+    pub reserved: u32,
+}
+
+impl VbeCursorSetImageReq {
+    pub const SIZE: usize = 4;
+}
+
+/// CursorSetColors request (op 0x0F): replace the held session's
+/// colours. Same colour encoding as [`VbeCursorAcquireReq`]: the
+/// top byte of each value is not stored by the hardware.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeCursorColorsReq {
+    /// Foreground colour (`0x00RRGGBB`, top byte not stored).
+    pub fg: u32,
+    /// Background colour (`0x00RRGGBB`, top byte not stored).
+    pub bg: u32,
+    /// Must be 0 in v1.2.
+    pub reserved: u32,
+}
+
+impl VbeCursorColorsReq {
+    pub const SIZE: usize = 12;
+}
+
+/// CursorMove request (op 0x10): position the cursor's top-left
+/// corner, after the client has subtracted its hotspot. Partially
+/// offscreen positions (negative, but by less than the 64-pixel
+/// cursor size) are shown clipped via the hardware offsets; a fully
+/// offscreen position hides the cursor. Moving also shows the
+/// cursor if it was hidden.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeCursorMoveReq {
+    pub x: i32,
+    pub y: i32,
+    /// Must be 0 in v1.2.
+    pub reserved: u32,
+}
+
+impl VbeCursorMoveReq {
+    pub const SIZE: usize = 12;
+}
+
 /// Check whether a provider's VBE ABI version satisfies `(req_major, req_minor)`.
 #[inline]
 pub const fn vbe_abi_compatible(provider_ver: u32, req_major: u16, req_minor: u16) -> bool {
@@ -539,6 +650,14 @@ const _: () = {
     assert!(core::mem::size_of::<VbeUploadSurfaceReq>() == VbeUploadSurfaceReq::SIZE);
     assert!(core::mem::size_of::<VbeConfigureArenaReq>() == VbeConfigureArenaReq::SIZE);
     assert!(core::mem::align_of::<VbeConfigureArenaReq>() == 4);
+    assert!(core::mem::size_of::<VbeCursorAcquireReq>() == VbeCursorAcquireReq::SIZE);
+    assert!(core::mem::align_of::<VbeCursorAcquireReq>() == 4);
+    assert!(core::mem::size_of::<VbeCursorSetImageReq>() == VbeCursorSetImageReq::SIZE);
+    assert!(core::mem::align_of::<VbeCursorSetImageReq>() == 4);
+    assert!(core::mem::size_of::<VbeCursorColorsReq>() == VbeCursorColorsReq::SIZE);
+    assert!(core::mem::align_of::<VbeCursorColorsReq>() == 4);
+    assert!(core::mem::size_of::<VbeCursorMoveReq>() == VbeCursorMoveReq::SIZE);
+    assert!(core::mem::align_of::<VbeCursorMoveReq>() == 4);
     // The handle-bearing requests contain a u64, whose alignment is
     // 4 on i386 and 8 on 64-bit hosts; their field offsets and sizes
     // (asserted above) are identical either way, and every dispatcher
@@ -574,16 +693,34 @@ mod tests {
     #[test]
     fn vbe_abi_struct_sizes_and_constants() {
         assert_eq!(FERRIC_VBE_DDB_ID, 0xFD04);
-        assert_eq!(FERRIC_VBE_ABI_VERSION, 0x0001_0001);
+        assert_eq!(FERRIC_VBE_ABI_VERSION, 0x0001_0002);
         assert_eq!(size_of::<VbeModeDesc>(), 24);
         assert_eq!(size_of::<VbeCaps>(), 40);
         assert_eq!(size_of::<VbeFillReq>(), 16);
         assert_eq!(size_of::<VbeBlitReq>(), 16);
-        // The v1.1 minor bump keeps serving v1.0 clients and now
-        // also satisfies clients that require minor 1.
+        // The minor bumps keep serving v1.0 clients and satisfy
+        // clients that require minor 1 or 2.
         assert!(vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 1, 0));
         assert!(vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 1, 1));
+        assert!(vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 1, 2));
         assert!(!vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 2, 0));
+    }
+
+    #[test]
+    fn cursor_abi_constants_and_layouts() {
+        assert_eq!(VBE_OP_CURSOR_ACQUIRE, 0x000D);
+        assert_eq!(VBE_OP_CURSOR_SET_IMAGE, 0x000E);
+        assert_eq!(VBE_OP_CURSOR_SET_COLORS, 0x000F);
+        assert_eq!(VBE_OP_CURSOR_MOVE, 0x0010);
+        assert_eq!(VBE_OP_CURSOR_SHOW, 0x0011);
+        assert_eq!(VBE_OP_CURSOR_HIDE, 0x0012);
+        assert_eq!(VBE_OP_CURSOR_RELEASE, 0x0013);
+        assert_eq!(VBE_CAP_HW_CURSOR, 1 << 9);
+        assert_eq!(VBE_CURSOR_IMAGE_BYTES, 1024);
+        assert_eq!(size_of::<VbeCursorAcquireReq>(), 12);
+        assert_eq!(size_of::<VbeCursorSetImageReq>(), 4);
+        assert_eq!(size_of::<VbeCursorColorsReq>(), 12);
+        assert_eq!(size_of::<VbeCursorMoveReq>(), 12);
     }
 
     #[test]
