@@ -65,20 +65,18 @@ pub fn nic_reset(io: &mut impl RegisterIo, val: u32) -> bool {
 
     let mask = AR5K_RESET_CTL_PCU | AR5K_RESET_CTL_BASEBAND;
     let expected = val & mask;
-    let mut ok = false;
     for _ in 0..100 {
         let status=io.read(AR5K_RESET_CTL);
         if status==u32::MAX{return false;}
         if (status & mask) == expected {
-            ok = true;
-            break;
+            if (val & AR5K_RESET_CTL_PCU) == 0 {
+                io.write(AR5K_CFG, 0);
+            }
+            return true;
         }
         if !io.delay_ms(1) { return false; }
     }
-    if (val & AR5K_RESET_CTL_PCU) == 0 {
-        io.write(AR5K_CFG, 0);
-    }
-    ok
+    false
 }
 
 
@@ -110,10 +108,18 @@ mod tests{
             if self.absent{return u32::MAX;}
             match o {AR5K_PCICFG=>if self.stuck{AR5K_PCICFG_SPWR_DN}else{0},AR5K_RESET_CTL=>self.reset,AR5K_EEPROM_STATUS=>if self.stuck{0}else{AR5K_EEPROM_STAT_RDDONE},AR5K_EEPROM_DATA=>0x5aa5,_=>0}
         }
-        fn write(&mut self,o:usize,v:u32){self.writes+=1;if o==AR5K_RESET_CTL{self.reset=v;}}
+        fn write(&mut self,o:usize,v:u32){self.writes+=1;if o==AR5K_RESET_CTL && !self.stuck {self.reset=v;}}
         fn delay_ms(&mut self,_:u32)->bool{self.timer}
     }
     fn fixture()->Mock{Mock{absent:false,stuck:false,timer:true,writes:0,reset:0}}
+    #[test]
+    fn stuck_reset_release_stops_before_configuration_write() {
+        let mut io = fixture();
+        io.reset = AR5K_RESET_CTL_PCU;
+        io.stuck = true;
+        assert!(!nic_reset(&mut io, 0));
+        assert_eq!(io.writes, 1, "only the reset release request is safe");
+    }
     #[test]fn wake_reset_eeprom(){let mut m=fixture();assert!(wake_chip(&mut m));assert!(nic_reset(&mut m,3));assert!(nic_reset(&mut m,0));assert_eq!(eeprom_read(&mut m,0),Some(0x5aa5));}
     #[test]fn absent_and_timeout(){let mut m=fixture();m.absent=true;assert!(!wake_chip(&mut m));assert!(!nic_reset(&mut m,3));assert_eq!(eeprom_read(&mut m,0),None);m.absent=false;m.stuck=true;assert!(!wake_chip(&mut m));assert_eq!(eeprom_read(&mut m,0),None);m.stuck=false;m.timer=false;assert!(!wake_chip(&mut m));}
 }
