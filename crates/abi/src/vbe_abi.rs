@@ -7,8 +7,8 @@
 /// JEMM DDB device ID reserved for the standalone VBE + 2D Acceleration JLM (`VBE.JLM`).
 pub const FERRIC_VBE_DDB_ID: u16 = 0xFD04;
 
-/// Portable VBE JLM ABI version (`major << 16 | minor`): v1.0.
-pub const FERRIC_VBE_ABI_VERSION: u32 = 0x0001_0000;
+/// Portable VBE JLM ABI version (`major << 16 | minor`): v1.1.
+pub const FERRIC_VBE_ABI_VERSION: u32 = 0x0001_0001;
 
 /// V86 / PM32 API opcodes dispatched via `INT 2Fh AX=1684h BX=0xFD04` entry point.
 /// - `AX = 0x0000`: Ping -> `AX = 0x0001`, `BX = 0xFD04`
@@ -18,6 +18,11 @@ pub const FERRIC_VBE_ABI_VERSION: u32 = 0x0001_0000;
 /// - `AX = 0x0004`: BitBlt (`ES:DI` in V86, flat `EDI` in PM32 -> [`VbeBlitReq`])
 /// - `AX = 0x0005`: Sync (wait for hardware 2D engine idle)
 /// - `AX = 0x0006`: ReleaseHw (sync GE and disable MMIO bit before `INT 10h` mode switch)
+/// - `AX = 0x0008`: CreateSurface (-> [`VbeCreateSurfaceReq`], fills `handle`)
+/// - `AX = 0x0009`: DestroySurface (-> [`VbeDestroySurfaceReq`])
+/// - `AX = 0x000A`: BlitSurface (-> [`VbeBlitSurfaceReq`])
+/// - `AX = 0x000B`: UploadSurface (-> [`VbeUploadSurfaceReq`] + inline payload)
+/// - `AX = 0x000C`: ConfigureArena (-> [`VbeConfigureArenaReq`])
 pub const VBE_OP_PING: u16 = 0x0000;
 pub const VBE_OP_GET_CAPS: u16 = 0x0001;
 pub const VBE_OP_SET_LFB: u16 = 0x0002;
@@ -27,6 +32,17 @@ pub const VBE_OP_SYNC: u16 = 0x0005;
 pub const VBE_OP_RELEASE_HW: u16 = 0x0006;
 /// Synchronous packed upload with inline conventional-memory payload.
 pub const VBE_OP_UPLOAD: u16 = 0x0007;
+/// Allocate an offscreen surface in the configured VRAM arena (v1.1).
+pub const VBE_OP_CREATE_SURFACE: u16 = 0x0008;
+/// Release a surface handle obtained from CreateSurface (v1.1).
+pub const VBE_OP_DESTROY_SURFACE: u16 = 0x0009;
+/// Present a surface rectangle onto the visible surface (v1.1).
+pub const VBE_OP_BLIT_SURFACE: u16 = 0x000A;
+/// Synchronous packed upload into an offscreen surface (v1.1).
+pub const VBE_OP_UPLOAD_SURFACE: u16 = 0x000B;
+/// Supply the firmware offscreen fields for the active mode so the
+/// driver can verify and configure the surface arena (v1.1).
+pub const VBE_OP_CONFIGURE_ARENA: u16 = 0x000C;
 
 /// Status codes returned in `EAX` / `AX` by `VBE.JLM` operations.
 pub const VBE_OK: u32 = 0;
@@ -39,6 +55,12 @@ pub const VBE_ERR_UNSUPPORTED: u32 = 6;
 pub const VBE_ERR_HW_TIMEOUT: u32 = 7;
 /// A nested API call was rejected before touching the shared driver stack.
 pub const VBE_ERR_BUSY: u32 = 8;
+/// The surface handle does not name a live surface: destroyed, never
+/// issued, wrong serial, or invalidated by a mode change (v1.1).
+pub const VBE_ERR_STALE_HANDLE: u32 = 9;
+/// The surface table is full or no free arena range fits the
+/// request (v1.1).
+pub const VBE_ERR_NO_SURFACE_SPACE: u32 = 10;
 
 /// `VbeCaps.caps_flags` bit definitions.
 pub const VBE_CAP_SW_2D: u32 = 1 << 0;
@@ -51,6 +73,11 @@ pub const VBE_CAP_PM32_API: u32 = 1 << 5;
 pub const VBE_CAP_RGB555_SW: u32 = 1 << 6;
 /// Provider accepts bounded packed uploads to the visible surface.
 pub const VBE_CAP_UPLOAD: u32 = 1 << 7;
+/// Provider accepts the v1.1 surface ops against a configured arena.
+/// One bit covers all four surface ops; it is set only while an
+/// arena is configured for the active mode, and it promises working
+/// ops, not a hardware engine — the software path alone justifies it.
+pub const VBE_CAP_SURFACES: u32 = 1 << 8;
 /// Maximum inline payload, excluding the upload header.
 pub const VBE_UPLOAD_MAX_BYTES: u32 = 4096;
 
@@ -324,25 +351,166 @@ pub struct VbeUploadReq {
 impl VbeUploadReq {
     pub const SIZE: usize = 16;
     pub const fn validate(&self, mode: &VbeModeDesc) -> Result<u32, u32> {
-        if self.reserved != 0 || self.w == 0 || self.h == 0
-            || self.x as u32 + self.w as u32 > mode.width as u32
-            || self.y as u32 + self.h as u32 > mode.height as u32 {
-            return Err(VBE_ERR_INVALID_RECT);
-        }
         let Some(bytes) = mode.bytes_per_pixel() else {
             return Err(VBE_ERR_INVALID_MODE);
         };
-        let Some(row) = (self.w as u32).checked_mul(bytes) else {
-            return Err(VBE_ERR_INVALID_RECT);
-        };
-        let Some(total) = row.checked_mul(self.h as u32) else {
-            return Err(VBE_ERR_INVALID_RECT);
-        };
-        if total != self.payload_bytes || total > VBE_UPLOAD_MAX_BYTES {
-            return Err(VBE_ERR_INVALID_RECT);
-        }
-        Ok(row)
+        validate_upload_rect(
+            self.x, self.y, self.w, self.h,
+            self.payload_bytes, self.reserved,
+            mode.width, mode.height, bytes,
+        )
     }
+}
+
+/// Shared geometry/payload validation for the two upload requests
+/// (op 7 to the visible surface, op 11 into an offscreen surface).
+/// The ops differ only in what bounds the destination rectangle and
+/// where the bytes land, so their acceptance rules live in exactly
+/// one place and cannot drift apart. Returns the packed row size.
+const fn validate_upload_rect(
+    x: u16, y: u16, w: u16, h: u16,
+    payload_bytes: u32, reserved: u32,
+    bounds_w: u16, bounds_h: u16, bytes_pp: u32,
+) -> Result<u32, u32> {
+    if reserved != 0 || w == 0 || h == 0
+        || x as u32 + w as u32 > bounds_w as u32
+        || y as u32 + h as u32 > bounds_h as u32 {
+        return Err(VBE_ERR_INVALID_RECT);
+    }
+    let Some(row) = (w as u32).checked_mul(bytes_pp) else {
+        return Err(VBE_ERR_INVALID_RECT);
+    };
+    let Some(total) = row.checked_mul(h as u32) else {
+        return Err(VBE_ERR_INVALID_RECT);
+    };
+    if total != payload_bytes || total > VBE_UPLOAD_MAX_BYTES {
+        return Err(VBE_ERR_INVALID_RECT);
+    }
+    Ok(row)
+}
+
+/// CreateSurface request (op 8); on success the driver fills `handle`.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeCreateSurfaceReq {
+    pub width: u16,
+    pub height: u16,
+    /// Must be 0 in v1.1.
+    pub flags: u32,
+    /// Out: opaque surface handle (arena slot + serial). 0 on failure.
+    pub handle: u64,
+}
+
+impl VbeCreateSurfaceReq {
+    pub const SIZE: usize = 16;
+}
+
+/// DestroySurface request (op 9).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeDestroySurfaceReq {
+    pub handle: u64,
+}
+
+impl VbeDestroySurfaceReq {
+    pub const SIZE: usize = 8;
+}
+
+/// BlitSurface request (op 10): surface rectangle to visible-surface rectangle.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeBlitSurfaceReq {
+    pub handle: u64,
+    pub src_x: u16,
+    pub src_y: u16,
+    pub dst_x: u16,
+    pub dst_y: u16,
+    pub w: u16,
+    pub h: u16,
+    /// Raster operation (0 or `VBE_ROP_SRCCOPY` in v1.1).
+    pub rop: u32,
+}
+
+impl VbeBlitSurfaceReq {
+    pub const SIZE: usize = 24;
+
+    /// The rectangle half of this request is an ordinary BitBlt; the
+    /// arena supplies the surface-side validation and translation.
+    pub const fn to_blit_req(&self) -> VbeBlitReq {
+        VbeBlitReq {
+            src_x: self.src_x,
+            src_y: self.src_y,
+            dst_x: self.dst_x,
+            dst_y: self.dst_y,
+            w: self.w,
+            h: self.h,
+            rop: self.rop,
+        }
+    }
+}
+
+/// UploadSurface request (op 11): fixed header followed immediately
+/// by native-format, tightly packed pixels, exactly like op 7.
+/// `x`/`y` address the destination rectangle inside the surface.
+/// The same trust caveat as [`VbeUploadReq`] applies: `payload_bytes`
+/// is cross-checked against the rectangle, but the driver cannot
+/// verify the caller's buffer is actually that long.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeUploadSurfaceReq {
+    pub handle: u64,
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+    pub payload_bytes: u32,
+    /// Must be 0 in v1.1.
+    pub reserved: u32,
+}
+
+impl VbeUploadSurfaceReq {
+    pub const SIZE: usize = 24;
+
+    /// Validate against the destination surface's dimensions and
+    /// pixel size, through the same rules as the visible upload.
+    pub const fn validate(&self, surface_w: u16, surface_h: u16, bytes_pp: u32) -> Result<u32, u32> {
+        validate_upload_rect(
+            self.x, self.y, self.w, self.h,
+            self.payload_bytes, self.reserved,
+            surface_w, surface_h, bytes_pp,
+        )
+    }
+}
+
+/// ConfigureArena request (op 12): the firmware mode-information
+/// fields for the active mode, supplied by the client that
+/// enumerated them.
+///
+/// This op exists because `VbeModeDesc` predates surfaces and its
+/// layout is frozen by v1.0: SetLfb never carried the firmware
+/// offscreen fields, and there is no room to add them without
+/// breaking the struct every v1.0 client passes. So the fields
+/// arrive on their own op, after SetLfb, and the driver cross-checks
+/// them against the mapped aperture and the reserved scanout page
+/// set before the arena accepts any allocation. Until a
+/// ConfigureArena succeeds for the active mode, the arena stays
+/// unconfigured and the surface ops return `VBE_ERR_NOT_CONFIGURED`.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeConfigureArenaReq {
+    /// Firmware `OffScreenMemOffset`: first byte not reserved for scanout.
+    pub offscreen_offset: u32,
+    /// Firmware `OffScreenMemSize`, converted by the caller to bytes
+    /// (the mode information block reports it in KiB units).
+    pub offscreen_size: u32,
+    /// Firmware `NumberOfImagePages` for the active mode (at least 1).
+    pub image_pages: u16,
+    /// Must be 0 in v1.1.
+    pub reserved: u16,
+}
+
+impl VbeConfigureArenaReq {
+    pub const SIZE: usize = 12;
 }
 
 /// Check whether a provider's VBE ABI version satisfies `(req_major, req_minor)`.
@@ -365,6 +533,21 @@ const _: () = {
     assert!(core::mem::align_of::<VbeUploadReq>() == 4);
     assert!(core::mem::size_of::<VbeBlitReq>() == VbeBlitReq::SIZE);
     assert!(core::mem::align_of::<VbeBlitReq>() == 4);
+    assert!(core::mem::size_of::<VbeCreateSurfaceReq>() == VbeCreateSurfaceReq::SIZE);
+    assert!(core::mem::size_of::<VbeDestroySurfaceReq>() == VbeDestroySurfaceReq::SIZE);
+    assert!(core::mem::size_of::<VbeBlitSurfaceReq>() == VbeBlitSurfaceReq::SIZE);
+    assert!(core::mem::size_of::<VbeUploadSurfaceReq>() == VbeUploadSurfaceReq::SIZE);
+    assert!(core::mem::size_of::<VbeConfigureArenaReq>() == VbeConfigureArenaReq::SIZE);
+    assert!(core::mem::align_of::<VbeConfigureArenaReq>() == 4);
+    // The handle-bearing requests contain a u64, whose alignment is
+    // 4 on i386 and 8 on 64-bit hosts; their field offsets and sizes
+    // (asserted above) are identical either way, and every dispatcher
+    // path accesses them unaligned, so no single alignment value is
+    // part of the contract.
+    assert!(core::mem::align_of::<VbeCreateSurfaceReq>() <= 8);
+    assert!(core::mem::align_of::<VbeDestroySurfaceReq>() <= 8);
+    assert!(core::mem::align_of::<VbeBlitSurfaceReq>() <= 8);
+    assert!(core::mem::align_of::<VbeUploadSurfaceReq>() <= 8);
 };
 
 #[cfg(test)]
@@ -391,14 +574,69 @@ mod tests {
     #[test]
     fn vbe_abi_struct_sizes_and_constants() {
         assert_eq!(FERRIC_VBE_DDB_ID, 0xFD04);
-        assert_eq!(FERRIC_VBE_ABI_VERSION, 0x0001_0000);
+        assert_eq!(FERRIC_VBE_ABI_VERSION, 0x0001_0001);
         assert_eq!(size_of::<VbeModeDesc>(), 24);
         assert_eq!(size_of::<VbeCaps>(), 40);
         assert_eq!(size_of::<VbeFillReq>(), 16);
         assert_eq!(size_of::<VbeBlitReq>(), 16);
+        // The v1.1 minor bump keeps serving v1.0 clients and now
+        // also satisfies clients that require minor 1.
         assert!(vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 1, 0));
-        assert!(!vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 1, 1));
+        assert!(vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 1, 1));
         assert!(!vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 2, 0));
+    }
+
+    #[test]
+    fn surface_abi_constants_and_layouts() {
+        assert_eq!(VBE_OP_CREATE_SURFACE, 0x0008);
+        assert_eq!(VBE_OP_DESTROY_SURFACE, 0x0009);
+        assert_eq!(VBE_OP_BLIT_SURFACE, 0x000A);
+        assert_eq!(VBE_OP_UPLOAD_SURFACE, 0x000B);
+        assert_eq!(VBE_OP_CONFIGURE_ARENA, 0x000C);
+        assert_eq!(VBE_ERR_STALE_HANDLE, 9);
+        assert_eq!(VBE_ERR_NO_SURFACE_SPACE, 10);
+        assert_eq!(VBE_CAP_SURFACES, 1 << 8);
+        assert_eq!(size_of::<VbeCreateSurfaceReq>(), 16);
+        assert_eq!(size_of::<VbeDestroySurfaceReq>(), 8);
+        assert_eq!(size_of::<VbeBlitSurfaceReq>(), 24);
+        assert_eq!(size_of::<VbeUploadSurfaceReq>(), 24);
+        assert_eq!(size_of::<VbeConfigureArenaReq>(), 12);
+    }
+
+    #[test]
+    fn upload_surface_validation_uses_the_upload_rules() {
+        // A 32x16 surface at 2 bytes per pixel: the same acceptance
+        // rules as op 7, bounded by the surface instead of the mode.
+        let req = VbeUploadSurfaceReq {
+            handle: 0x0101,
+            x: 16, y: 8, w: 16, h: 8,
+            payload_bytes: 256, reserved: 0,
+        };
+        assert_eq!(req.validate(32, 16, 2), Ok(32));
+        for bad in [
+            VbeUploadSurfaceReq { x: 17, ..req },        // past surface width
+            VbeUploadSurfaceReq { y: 9, ..req },         // past surface height
+            VbeUploadSurfaceReq { reserved: 1, ..req },  // reserved must be zero
+            VbeUploadSurfaceReq { payload_bytes: 255, ..req },
+            VbeUploadSurfaceReq { w: 0, ..req },
+        ] {
+            assert_eq!(bad.validate(32, 16, 2), Err(VBE_ERR_INVALID_RECT));
+        }
+        // In-bounds but over the shared payload cap: 128x128x4.
+        let big = VbeUploadSurfaceReq {
+            handle: 1, x: 0, y: 0, w: 128, h: 128,
+            payload_bytes: 128 * 128 * 4, reserved: 0,
+        };
+        assert_eq!(big.validate(128, 128, 4), Err(VBE_ERR_INVALID_RECT));
+        // The blit half converts losslessly to an ordinary BitBlt.
+        let blit = VbeBlitSurfaceReq {
+            handle: 7, src_x: 1, src_y: 2, dst_x: 3, dst_y: 4,
+            w: 5, h: 6, rop: VBE_ROP_SRCCOPY,
+        };
+        assert_eq!(
+            blit.to_blit_req(),
+            VbeBlitReq { src_x: 1, src_y: 2, dst_x: 3, dst_y: 4, w: 5, h: 6, rop: VBE_ROP_SRCCOPY }
+        );
     }
 
     #[test]

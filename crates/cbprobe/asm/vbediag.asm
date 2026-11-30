@@ -33,7 +33,12 @@ start:
     jne damaged
     cmp dword [guard_after], 0C33C5678h
     jne damaged
-    cmp dword [caps], 00010000h
+    ; ABI compat rule: same major, provider minor >= requested minor.
+    ; This diagnostic only reads v1.0 caps fields, so any 1.x provider
+    ; satisfies it; an exact 1.0 compare would false-alarm on v1.1.
+    mov eax, [caps]
+    shr eax, 16
+    cmp ax, 1
     jne badabi
     mov si, msg_abi
     call puts
@@ -139,4 +144,4 @@ msg_ok db 13,10,'VBEDIAG: capability buffer guards OK',13,10,0
 msg_missing db 'VBEDIAG: provider unavailable',13,10,0
 msg_failed db 'VBEDIAG: provider call failed',13,10,0
 msg_damaged db 'VBEDIAG: capability buffer guard corrupted',13,10,0
-msg_badabi db 'VBEDIAG: unsupported ABI version (expected 00010000)',13,10,0
+msg_badabi db 'VBEDIAG: unsupported ABI version (expected major 0001)',13,10,0
