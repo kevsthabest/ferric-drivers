@@ -51,8 +51,8 @@ open(sys.argv[2], "wb").write(data)
 PY
 
 echo "[ferric-vbe] 5/5 Verifying read-only guardrail and publishing out/VBE.JLM..."
-python3 scripts/check_readonly.py crates/ferric-vbe
-python3 scripts/check_readonly.py --disasm "${JLM_DLL}"
+python3 scripts/check_readonly.py --forbid-int21 crates/ferric-vbe
+python3 scripts/check_readonly.py --forbid-int21 --disasm "${JLM_DLL}"
 mv "${JLM_PX}" "${JLM_FINAL}"
 
 JLM_SIZE="$(wc -c < "${JLM_FINAL}")"

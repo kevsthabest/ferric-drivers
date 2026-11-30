@@ -156,6 +156,17 @@ Gate: silicon pixel-proof + SDK end-to-end run; then the
 integration branch is a merge candidate for main (Phase 6 decides
 the landing order with Phases 2–3).
 
+Progress 2026-11-30: step 1 done — the full link build ran in
+the LAZYDOG Docker gate at 7c74f0e (VBE.JLM 18,432 B, sha256
+ca9f7a3c…; all guardrails green; cbprobe clean). One blast-radius
+fix followed: the Phase 0 INT21_DOS checker rule broke
+gate1-svc's build, whose real-mode .COM stubs use INT 21h
+legitimately — the rule is now opt-in (--forbid-int21, passed by
+ferric-vbe's build only). Step 2 note: the existing smoke's /U
+runs are CPU uploads, not op 7; the op-7 client is VBEBENCH /G
+(gpu_check_upload), and the base PXE image comes from the parent
+project's image pipeline, not this repo.
+
 ## Phase 2 — Offscreen surfaces and cached blits (wire the arena)
 
 The arena and `blit_cached` exist but no opcode reaches them.

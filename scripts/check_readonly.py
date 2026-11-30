@@ -8,7 +8,10 @@ objects/binaries for prohibited Gates 0-2 storage write paths:
   2. ATA/IDE write command codes: 0x30..0x3F (incl. 0x35, 0x39), 0xCA, 0xCB,
      0xE7, 0xEA in ATA/IDE context or sent to ATA command ports
   3. MBR/FAT modification routines
-  4. DOS INT 21h calls (the JLM stubs are zero-INT-21h by contract)
+  4. DOS INT 21h calls — opt-in via --forbid-int21, for crates whose
+     JLM stubs are zero-INT-21h by contract. Off by default because
+     crates that also ship real-mode DOS programs (gate1-svc's .COM
+     stubs) call INT 21h legitimately in that code.
 
 Exit codes:
   0 - Clean (zero violations)
@@ -189,7 +192,7 @@ def strip_comments_for_source(line: str, ext: str) -> str:
 
 
 def scan_instruction_stream(
-    lines: Iterable[Tuple[int, str]], path_label: str
+    lines: Iterable[Tuple[int, str]], path_label: str, forbid_int21: bool = False
 ) -> List[Violation]:
     """Scan a sequence of (line_or_addr, text) assembly/disassembly lines."""
     violations: List[Violation] = []
@@ -262,7 +265,7 @@ def scan_instruction_stream(
         m_int = INT_INSTR_RE.search(text)
         if m_int:
             vec = parse_int_literal(m_int.group(1))
-            if vec == 0x21:
+            if vec == 0x21 and forbid_int21:
                 violations.append(
                     Violation(
                         path=path_label,
@@ -289,7 +292,7 @@ def scan_instruction_stream(
             recent_ah = None
             recent_al = None
 
-        if C_INT21_CALL_RE.search(text):
+        if forbid_int21 and C_INT21_CALL_RE.search(text):
             violations.append(
                 Violation(
                     path=path_label,
@@ -372,7 +375,7 @@ def scan_instruction_stream(
     return violations
 
 
-def scan_source_file(path: Path) -> List[Violation]:
+def scan_source_file(path: Path, forbid_int21: bool = False) -> List[Violation]:
     """Scan a single source file (.rs, .asm, .c, .h, etc.)."""
     violations: List[Violation] = []
     ext = path.suffix
@@ -473,7 +476,9 @@ def scan_source_file(path: Path) -> List[Violation]:
             )
 
     # Rule 1 + asm Rule 2: instruction-level INT 13h and OUT tracking.
-    violations.extend(scan_instruction_stream(stripped_lines, str(path)))
+    violations.extend(
+        scan_instruction_stream(stripped_lines, str(path), forbid_int21=forbid_int21)
+    )
     return violations
 
 
@@ -500,7 +505,10 @@ def disassemble_binary(
 
 
 def scan_binary_file(
-    path: Path, raw_mode: Optional[str] = None, objdump: str = "objdump"
+    path: Path,
+    raw_mode: Optional[str] = None,
+    objdump: str = "objdump",
+    forbid_int21: bool = False,
 ) -> List[Violation]:
     """Disassemble a target object/binary and scan instructions & symbols."""
     disasm = disassemble_binary(path, raw_mode=raw_mode, objdump=objdump)
@@ -531,7 +539,9 @@ def scan_binary_file(
                 insn = insn.split("#", 1)[0].strip()
             insn_lines.append((line_idx, insn))
 
-    violations.extend(scan_instruction_stream(insn_lines, str(path)))
+    violations.extend(
+        scan_instruction_stream(insn_lines, str(path), forbid_int21=forbid_int21)
+    )
     return violations
 
 
@@ -578,6 +588,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         action="append",
         default=[],
         help="Explicit target object/binary file to disassemble and scan (repeatable).",
+    )
+    parser.add_argument(
+        "--forbid-int21",
+        action="store_true",
+        help="Also flag DOS INT 21h calls (rule INT21_DOS). Opt-in: only "
+        "for crates whose JLM stubs are zero-INT-21h by contract.",
     )
     parser.add_argument(
         "--raw-16",
@@ -638,12 +654,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         for sf in source_files:
             if args.verbose:
                 print(f"[scan-src] {sf}")
-            all_violations.extend(scan_source_file(sf))
+            all_violations.extend(scan_source_file(sf, forbid_int21=args.forbid_int21))
         for bf in binary_files:
             if args.verbose:
                 print(f"[scan-bin] {bf}")
             all_violations.extend(
-                scan_binary_file(bf, raw_mode=raw_mode, objdump=args.objdump)
+                scan_binary_file(
+                    bf,
+                    raw_mode=raw_mode,
+                    objdump=args.objdump,
+                    forbid_int21=args.forbid_int21,
+                )
             )
     except RuntimeError as exc:
         print(f"error: {exc}", file=sys.stderr)
