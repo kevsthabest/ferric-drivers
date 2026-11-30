@@ -33,7 +33,7 @@ start:
  mov ah,9
  int 21h
  mov si,record
- mov cx,96
+ mov cx,128
 .next:
  lodsb
  mov bl,al
@@ -48,8 +48,13 @@ start:
  int 21h
  mov al,[record+4]
  mov ah,0x4c
- ; Exit 0 for completed observation/refusal, 7 for retained cleanup.
- ; Any incomplete observation exits nonzero; stop physical sequence.
+ ; Status 8/9/10: bounded observation refused, no retained mapping.
+ ; Coordinator still verifies restoration, preserving the raw record.
+ cmp al,8
+ jb .exit
+ cmp al,10
+ ja .exit
+ xor al,al
 .exit:
  int 21h
 .bad:
@@ -74,6 +79,6 @@ nibble:
  pop ax
  ret
 entry: dd 0
-record: times 96 db 0
+record: times 128 db 0
 msg: db 'MAPLOCAL: record=$'
 crlf: db 13,10,'$'

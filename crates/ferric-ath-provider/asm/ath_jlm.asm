@@ -118,6 +118,36 @@ ath_map:
     pop ebx
     ret
 
+global ath_vmm_version
+ath_vmm_version:
+    VMMCall 0
+    ret
+
+global ath_owned_pte
+ath_owned_pte:
+    ; Only callable by fixed, owned mapping diagnostic, not by DOS client.
+    ; Verified upstream JLoad v5.87: FF800000 + (linear >> 10).
+    ; Refuse any non-system, unaligned address or disabled paging.
+    VMMCall 0
+    cmp eax,0x00570005
+    jne .bad
+    mov eax,[esp+4]
+    test eax,0xfff
+    jnz .bad
+    cmp eax,0xf8400000
+    jb .bad
+    cmp eax,0xff800000
+    jae .bad
+    mov edx,cr0
+    test edx,0x80000000
+    jz .bad
+    shr eax,10
+    mov eax,[eax+0xff800000]
+    ret
+.bad:
+    mov eax,0xffffffff
+    ret
+
 global ath_unmap
 ath_unmap:
     ; cdecl: PageFree takes the original linear base, flags=0.
@@ -339,12 +369,12 @@ dispatch:
  movzx eax,word [ebp+60]
  shl eax,4
  movzx edx,word [ebp]
- cmp edx,0xffa0
+ cmp edx,0xff80
  ja .bad
  add eax,edx
  cmp eax,0x500
  jb .bad
- cmp eax,0x9ffa0
+ cmp eax,0x9ff80
  ja .bad
  push eax
  call ath_localize
