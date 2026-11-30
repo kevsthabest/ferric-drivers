@@ -1,5 +1,25 @@
 # Ferric Drivers — living handoff
 
+## Physical controller check and bridge evidence
+
+The private hardware smoke run 46437607749 passed on LAZYDOG, evidence 15388181193. DOS returned the expected echo, exit 0 and DONE. It exercised the controller connection only. Last card measurement remains C4.10d resume 46343551887 (evidence 15343705431). Its source was Ferric Drivers build #111 on this branch.
+
+Source a99b6d68de65b492d8e25335f02bcc46d8b77945 passed CI run 46364344985. Artifact 15351583076 was independently downloaded and hashed. The ZIP and member digests are below. These are build identifiers only.
+
+~~~text
+9988ef4a6a0db2b92b37c0f19ba9f0eb70f9c135f59647c7414e47ca72ab2b44 15351583076.zip
+66f7c03116187259e2b7b5539ab8602d8c2a0d46a5ae1742dd33e70049310315 out/ATH5K.JLM
+d9d10a378bbc9edc3a03af05847ad77497c53f60ea182b465a28d4cf6dfe0821 out/CARDBUS.JLM
+cb91e1811fb4668896bb3998592cf44f0d9a7fc75185f239396bc7f508510997 out/CBPROBE.COM
+4aecf9901735c4c9aaa3604f7251c7998142c09d19cc0dad06db0c38a350173c out/CBSTART.COM
+f251c8b5d48c9fe6c447ad84c77bf4f0d01602d1f7bbe8a7f1f98485d3a087f8 out/CBSTOP.COM
+150a08790000dcd6774771295b8e1b46c526edf8bc38721e24b2864f4fd24eb0 out/FRES.JLM
+17512e519724060be8ced093dc299a31f1720d5ca056b27d56e77c44b18d8adb out/MAPLOCAL.COM
+b3553a8dca1fc5e888e72e4305c7cd5e48ad0808bbeb6dee941bec917e0ff478 out/PCIEVID.COM
+~~~
+
+The integrated 30094b0 source saves socket_state during voltage sensing, before applying 3.3 V. Its printed 30000820 cannot be compared as a post-reset sample to C4.10d's live 30000829. The successful capture lacks full active bridge configuration. The no-card dump has reset asserted. The ToPIC97 family register document describes PCI Command bit 2 as allowing master operation on both buses. Applicability to ToPIC100 downstream host reads remains unverified. Keep bridge and endpoint mastering disabled. The historical 816/81E ordering difference has no demonstrated forwarding role or original ExCA byte restoration in the existing adapter. No physical write order was submitted.
+
 ## ATH5K reset release and address evidence
 
 Local source `f2d71d3` stops before writing AR5K_CFG if PCU/baseband reset readback times out. The stuck-release regression observed two writes before the fix and one after. Local driver validation passed 298 Rust tests, three Python tests, target builds and seven QEMU scenarios. Published CI and controller evidence predate this change. The C4.10d SREV failure precedes reset. No new physical order was submitted.

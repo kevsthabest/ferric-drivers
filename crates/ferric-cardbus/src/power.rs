@@ -90,9 +90,9 @@ fn start(io: &mut impl SocketIo) -> Result<u32, Error> {
     let s = io.state();
     if s == u32::MAX { return Err(Error::Absent); }
     if !decode_socket_state(s).card_present { return Err(Error::Empty); }
-    // PWRCYCLE was observed before reset release; the captured DynaBook
-    // successful state 0x30000820 no longer has it set. Require voltage
-    // selection readback and a still-present 3.3 V CardBus card instead.
+    // Power-good was checked before releasing reset. Here we verify the
+    // selected voltage and card presence. The historical CBINIT dump
+    // saved socket_state during voltage sensing, before applying power.
     let d=decode_socket_state(s);
     if s & CB_BADVCCREQ != 0 || !d.is_cardbus || !d.supports_3v3 || io.control()!=CB_SC_VCC_3V { return Err(Error::Voltage); }
     Ok(s)

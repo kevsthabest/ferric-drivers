@@ -1,5 +1,9 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## Physical controller available
+
+Read-only DOS smoke 46437607749 passed. Published reset fix CI 46364344985 passed. See handoff for digests. Obtain revision-specific downstream forwarding semantics or a matched active integrated capture before another activation.
+
 ## ATH5K reset release
 
 Local f2d71d3 passed the driver suite and seven emulator scenarios. The high DOS window fits the documented firmware PCI range. Continue comparing bridge forwarding against the integrated profile before selecting a new C4.11 hardware experiment.
