@@ -6,6 +6,10 @@ AgentD run 46447590154 stopped at PCIPRE before resident loads or CardBus activa
 
 Read-only characterization run 46448553760 passed, evidence 15393371231 SHA-256 d424b247bac2786993329db3c5fa3e59ceb117f9637177b9ab19779ca49de195. Six physical PCI samples all read 00003000 at host 58, while other established dynamic fields varied. CardBus configuration remained unchanged. The ALi M1644 register semantics are unverified. Do not expand the mask or repeat activation based on those observations alone. C4.10d remains the latest CardBus activation result.
 
+## C4.11 physical preactivation refusal — 2026-11-30
+
+Driver CI 46446559266 green at 251d87535faca7f5a2013aeaee8d4c029bfe5369, artifact 15392156858 (252696 bytes, SHA256 c1d716a2fccb5b9d19deb076effd1185f72f3b7ac5bbd835a5fbae3b767bfd03); exact eight binary hashes are pinned in controller hardware/orders/c411.json. Controller run 46447590154, job 141949052428, head beeb8414bb6668dc55e719285b8b5458d642a1eb: offline tests and artifact verification passed. Physical profile, staging and CBPRE completed; PCIPRE refused with `Unexpected residual PCI changes: 00:00.00/58`. Evidence artifact 15393275319, 3310 bytes, SHA256 b4b21c6227e4c1eb362d4072e2394f49fa40d72d3161f034d05194772e68955b. The baseline comparison precedes persistent interlock creation and first resident load in the reviewed adapter; no activation occurred. Earlier phase-7 and clean-refusal lines are offline mock output, not physical results. At that checkpoint staging cleanup and actual register values were not yet independently verified; see the newer characterization above. Do not rerun activation or change masks without resolving the observed host bridge difference. C4.10d remains last completed physical activation. No DMA, slot1 or reboot.
+
 ## ExCA preflight CI
 
 CI run 46442488744 passed for source 75234b6cd72568ea811440343d5611eda7469b71. Artifact 15390146905 is 252661 bytes. Its ZIP digest was independently checked after download, together with these member hashes. This artifact includes the ExCA preflight and EEPROM hardening. The physical ExCA baseline is unobserved and no controller order has been submitted.
