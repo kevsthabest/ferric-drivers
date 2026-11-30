@@ -1,5 +1,9 @@
 # Ferric Drivers — living handoff
 
+## Forwarding comparison
+
+The Intel 21153 PCI-to-PCI bridge documentation specifies memory enable for downstream memory forwarding and master enable for upstream memory forwarding (https://downloads.bl4ckb0x.de/download.intel.com/design/archives/pci_bridges/21153/27807001.pdf). This is an independent bridge implementation and does not establish ToPIC100 behavior. It weakens the inference that a secondary-bus transaction necessarily requires setting the primary command master bit. The ToPIC97 family document does not independently resolve that dependency. Do not treat bridge mastering as a proven fix.
+
 ## EEPROM data read failure
 
 Local source commit 109e4e2 rejects an all-ones 32-bit EEPROM data register read after completion, while preserving a valid 16-bit FFFF word. The regression and full local build passed, including 299 Rust tests, three Python tests, target modules and seven QEMU scenarios. The first SREV read still fails earlier in C4.10d. This change has no physical qualification or associated published CI.
