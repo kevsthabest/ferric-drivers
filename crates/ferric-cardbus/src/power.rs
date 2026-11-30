@@ -103,7 +103,7 @@ mod tests {
         fn clear_events(&mut self) {}
         fn disable_exca_power(&mut self) {}
         fn force(&mut self,_:u32) {}
-        fn delay_ms(&mut self,_:u32)->bool { !self.fail_delay }
+        fn delay_ms(&mut self,ms:u32)->bool { if self.delay_count < self.delays.len() { self.delays[self.delay_count]=ms; } self.delay_count+=1; !self.fail_delay }
     }
     fn fixture()->Mock { Mock { status:CB_CBCARD|CB_3VCARD,ctrl:0,reset:false,fail_delay:false,ever_powered:false,power_status:CB_CBCARD|CB_3VCARD|CB_PWRCYCLE,after_reset:None, delays:[0;8], delay_count:0 } }
     #[test]

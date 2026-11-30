@@ -1,5 +1,7 @@
 # Ferric Drivers — living handoff
 
+C4.8b build #95 (46325980698) failed host regression only: mock delay recorder was not wired, observed [] instead of [250,25,10,100,500]. Corrected mock implementation only; production candidate unchanged. No physical deployment. Await new green CI.
+
 ## Current checkpoint — C4.8a complete; C4.8b candidate
 
 C4.8a real hardware run 46322357776 (controller 940ff2691c07cefe25fc13cdf363e09ebf7e5a29), source build #94 46317920397 at 5f77a35fb7c0dc666415b823d2cd64408c89034b, archive 15333170563, evidence 15334970510. 34 offline tests, verified artifact, CBSTART phase 7 status 0 (0082A800/00020200/04900000 staging sample), ATHDIAG probe 8 stage 2 both mappings FFFFFFFF, no MMIO writes. CBSTOP and reverse unload succeeded; final restoration verified; interlock cleared. No reboot needed. Earlier C4.8a failures were coordinator preactivation errors, not hardware.
