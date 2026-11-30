@@ -93,7 +93,9 @@ pub fn eeprom_read(io: &mut impl RegisterIo, offset: u32) -> Option<u16> {
             if (status & AR5K_EEPROM_STAT_RDERR) != 0 {
                 return None;
             }
-            return Some((io.read(AR5K_EEPROM_DATA) & 0xFFFF) as u16);
+            let data = io.read(AR5K_EEPROM_DATA);
+            if data == u32::MAX { return None; }
+            return Some((data & 0xFFFF) as u16);
         }
     }
     None
@@ -102,16 +104,24 @@ pub fn eeprom_read(io: &mut impl RegisterIo, offset: u32) -> Option<u16> {
 #[cfg(test)]
 mod tests{
     use super::*;
-    struct Mock{absent:bool,stuck:bool,timer:bool,writes:usize,reset:u32}
+    struct Mock{absent:bool,stuck:bool,timer:bool,writes:usize,reset:u32,eeprom_data:u32}
     impl RegisterIo for Mock{
         fn read(&mut self,o:usize)->u32{
             if self.absent{return u32::MAX;}
-            match o {AR5K_PCICFG=>if self.stuck{AR5K_PCICFG_SPWR_DN}else{0},AR5K_RESET_CTL=>self.reset,AR5K_EEPROM_STATUS=>if self.stuck{0}else{AR5K_EEPROM_STAT_RDDONE},AR5K_EEPROM_DATA=>0x5aa5,_=>0}
+            match o {AR5K_PCICFG=>if self.stuck{AR5K_PCICFG_SPWR_DN}else{0},AR5K_RESET_CTL=>self.reset,AR5K_EEPROM_STATUS=>if self.stuck{0}else{AR5K_EEPROM_STAT_RDDONE},AR5K_EEPROM_DATA=>self.eeprom_data,_=>0}
         }
         fn write(&mut self,o:usize,v:u32){self.writes+=1;if o==AR5K_RESET_CTL && !self.stuck {self.reset=v;}}
         fn delay_ms(&mut self,_:u32)->bool{self.timer}
     }
-    fn fixture()->Mock{Mock{absent:false,stuck:false,timer:true,writes:0,reset:0}}
+    fn fixture()->Mock{Mock{absent:false,stuck:false,timer:true,writes:0,reset:0,eeprom_data:0x5aa5}}
+    #[test]
+    fn eeprom_data_read_failure_is_not_a_valid_word() {
+        let mut io = fixture();
+        io.eeprom_data = u32::MAX;
+        assert_eq!(eeprom_read(&mut io, 0), None);
+        io.eeprom_data = 0x0000_ffff;
+        assert_eq!(eeprom_read(&mut io, 0), Some(0xffff));
+    }
     #[test]
     fn stuck_reset_release_stops_before_configuration_write() {
         let mut io = fixture();
