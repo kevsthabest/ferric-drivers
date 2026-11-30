@@ -4,6 +4,8 @@ use crate::{SlotResources, config::{ConfigIo, Snapshot}, lifecycle::{Broker, Lea
 pub trait Platform: Broker + ConfigIo + SocketIo {
     /// Map socket and enable bridge memory decode, never child bus mastering.
     fn open_socket(&mut self, physical: u32) -> bool;
+    /// Validate the mapped socket before any power or ExCA writes.
+    fn validate_socket(&mut self) -> bool;
     /// Disable decoding and unmap, retryable. Must handle partial open.
     fn close_socket(&mut self) -> bool;
     /// Validate child is quiescent before power removal.
@@ -71,6 +73,7 @@ impl Session {
         self.trace.phase=4; // socket mapping
         self.socket_attempted=true;
         if !io.open_socket(r.bar0_phys){return Err(Error::Mapping);}
+        if !io.validate_socket(){return Err(Error::Mapping);}
         self.socket_open=true;
         self.trace.phase=5; // socket power
         let state=power::power_on(io).map_err(|_|Error::Power)?;
@@ -124,7 +127,7 @@ impl Session {
 mod tests{
  use super::*;
  use crate::{lifecycle::Claim, CB_CBCARD,CB_3VCARD,CB_PWRCYCLE};
- struct Mock{cfg:[u32;64],claims:u8,ctrl:u32,reset:bool,mapped:bool,child:bool,fail_open:bool,fail_child:bool,fail_close:bool}
+ struct Mock{cfg:[u32;64],claims:u8,ctrl:u32,reset:bool,mapped:bool,child:bool,fail_open:bool,fail_child:bool,fail_close:bool,valid_socket:bool}
  impl Broker for Mock{
   fn claim(&mut self,_:Claim)->bool{self.claims+=1;true}
   fn release(&mut self,_:Claim)->bool{assert!(!self.mapped&&!self.child);self.claims-=1;true}
@@ -146,13 +149,14 @@ mod tests{
  }
  impl Platform for Mock{
   fn open_socket(&mut self,_:u32)->bool{assert_eq!(self.claims,4);self.mapped=true;!self.fail_open}
+  fn validate_socket(&mut self)->bool{self.valid_socket}
   fn close_socket(&mut self)->bool{if self.fail_close{return false;}self.mapped=false;true}
   fn child_idle(&mut self)->bool{true}
   fn prepare_child(&mut self)->bool{self.child=true;!self.fail_child}
   fn release_child(&mut self)->bool{self.child=false;true}
  }
  fn fixture()->Mock{
-  let mut m=Mock{cfg:[0;64],claims:0,ctrl:0,reset:false,mapped:false,child:false,fail_open:false,fail_child:false,fail_close:false};
+  let mut m=Mock{cfg:[0;64],claims:0,ctrl:0,reset:false,mapped:false,child:false,fail_open:false,fail_child:false,fail_close:false,valid_socket:true};
   m.cfg[0]=0x06171179;m.cfg[1]=7;m.cfg[2]=0x06070032;m.cfg[6]=0x00030300;m.cfg[15]=0x1ff;m
  }
  fn session()->Session{Session::new(0,crate::slot_resources(0).unwrap(),&[],&[]).unwrap()}
@@ -171,6 +175,12 @@ mod tests{
    assert_eq!(s.start_trace().phase,if child{6}else{4});assert_eq!(s.start_trace().buses,0xb0020200);
    assert_eq!(m.claims,0);assert!(!m.mapped&&!m.child&&!s.is_held());
   }
+ }
+ #[test]fn invalid_socket_refuses_power_and_releases_mapping(){
+  let mut m=fixture();m.valid_socket=false;let initial=m.cfg;let mut s=session();
+  assert_eq!(s.start(&mut m,0x32),Err(Error::Mapping));
+  assert_eq!(m.ctrl,0);assert!(!m.mapped);assert_eq!(m.cfg,initial);
+  assert_eq!(m.claims,0);assert!(!s.is_held());
  }
  #[test]fn failed_rollback_retains_claims_until_retry(){
   let mut m=fixture();let initial=m.cfg;m.fail_open=true;m.fail_close=true;let mut s=session();

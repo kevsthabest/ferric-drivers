@@ -110,7 +110,7 @@ impl SocketIo for Hardware {
     }
     fn mask_events(&mut self){self.w32(4,0)}
     fn clear_events(&mut self){self.w32(0,u32::MAX)}
-    fn disable_exca_power(&mut self){for o in [0x802,0x816,0x81e]{self.w8(o,0)}}
+    fn disable_exca_power(&mut self){for o in [0x802,0x816]{self.w8(o,0)}}
     fn force(&mut self,v:u32){self.w32(0xc,v)}
     fn delay_ms(&mut self,ms:u32)->bool{delay(ms)}
     fn historical_unpowered_reset_order(&mut self)->bool{
@@ -138,6 +138,12 @@ impl Platform for Hardware {
         if self.read(4)&7!=2{return false;}
         self.linear=unsafe{cb_map(physical,1)};
         self.linear!=0
+    }
+    fn validate_socket(&mut self)->bool{
+        // 81E is shared between both sockets. Accept only the known
+        // zero setting and leave it untouched throughout the transaction.
+        if self.linear==0{return false;}
+        unsafe{core::ptr::read_volatile((self.linear as usize+0x81e) as *const u8)==0}
     }
     fn close_socket(&mut self)->bool{
         let cmd=self.read(4);if cmd==u32::MAX{return false;}
