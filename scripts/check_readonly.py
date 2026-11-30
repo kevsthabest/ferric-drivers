@@ -8,6 +8,7 @@ objects/binaries for prohibited Gates 0-2 storage write paths:
   2. ATA/IDE write command codes: 0x30..0x3F (incl. 0x35, 0x39), 0xCA, 0xCB,
      0xE7, 0xEA in ATA/IDE context or sent to ATA command ports
   3. MBR/FAT modification routines
+  4. DOS INT 21h calls (the JLM stubs are zero-INT-21h by contract)
 
 Exit codes:
   0 - Clean (zero violations)
@@ -94,6 +95,9 @@ C_REGS_AX_RE = re.compile(
 )
 C_INT13_CALL_RE = re.compile(
     r"(?i)\b(?:int86|int86x|int386|bios_int|biosdisk)\s*\(\s*(?:0x13|19)\b"
+)
+C_INT21_CALL_RE = re.compile(
+    r"(?i)\b(?:int86|int86x|int386)\s*\(\s*(?:0x21|33)\b"
 )
 
 # ATA/IDE write command names and contextual hex definitions.
@@ -258,6 +262,15 @@ def scan_instruction_stream(
         m_int = INT_INSTR_RE.search(text)
         if m_int:
             vec = parse_int_literal(m_int.group(1))
+            if vec == 0x21:
+                violations.append(
+                    Violation(
+                        path=path_label,
+                        line=line_no,
+                        rule="INT21_DOS",
+                        detail=f"DOS INT 21h call in target code: {text}",
+                    )
+                )
             if vec == 0x13 and recent_ah is not None:
                 ah_val, ah_line, _ = recent_ah
                 if ah_val in FORBIDDEN_INT13_AH:
@@ -275,6 +288,16 @@ def scan_instruction_stream(
             # Any INT resets tracked AH/AL for subsequent instructions.
             recent_ah = None
             recent_al = None
+
+        if C_INT21_CALL_RE.search(text):
+            violations.append(
+                Violation(
+                    path=path_label,
+                    line=line_no,
+                    rule="INT21_DOS",
+                    detail=f"DOS INT 21h call in target code: {text}",
+                )
+            )
 
         if C_INT13_CALL_RE.search(text) and recent_ah is not None:
             ah_val, ah_line, _ = recent_ah

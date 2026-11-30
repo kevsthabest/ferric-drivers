@@ -11,6 +11,9 @@ cd "${ROOT_DIR}"
 OUT_DIR="${ROOT_DIR}/out"
 mkdir -p "${OUT_DIR}"
 
+echo "[cbprobe] Checking VBE client assembly purity..."
+python3 scripts/check_asm_purity.py crates/cbprobe/asm/vbectl.asm crates/cbprobe/asm/vbeprobe.asm crates/cbprobe/asm/vbediag.asm
+
 echo "[cbprobe] Assembling CBPROBE.COM, CBINIT.COM, WPROBE.COM, WSCAN.COM, WCONN.COM, USBPROBE.COM, USBCP.COM, EXFAT.COM, NTFS.COM, FSLOAD.COM, XREDIR.COM, USBEJECT.COM, USBDRV.SYS, AUDPROBE.COM, MIXER.COM, PWRCTL.COM, VBEPROBE.COM, VBECTL.COM, and EHCPROBE.COM..."
 nasm -f bin -o "${OUT_DIR}/CBPROBE.COM" crates/cbprobe/asm/cbprobe.asm
 nasm -f bin -o "${OUT_DIR}/CBINIT.COM" crates/cbprobe/asm/cbinit.asm

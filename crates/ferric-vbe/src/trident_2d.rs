@@ -212,7 +212,16 @@ impl Trident2dEngine {
             _ => 0x00,
         };
         let oper = depth | stride_hint;
-        let v1 = pitch_px.wrapping_shl(shift);
+        // The offset registers hold pitch_px shifted into the top of a
+        // 32-bit field, so a pitch_px with bits at or above the shift
+        // would wrap and silently program a wrong (often zero) stride
+        // while the engine reports ready. Reject those modes instead:
+        // the caller degrades them to the software engine, which has
+        // no such encoding limit.
+        if pitch_px >= (1u32 << (32 - shift)) {
+            return None;
+        }
+        let v1 = pitch_px << shift;
         Some((depth, shift, oper, v1))
     }
 
@@ -242,12 +251,19 @@ impl Trident2dEngine {
     }
 
     /// Wait for BladeXP GE idle (`(read8(0x2120) & 0x80) == 0`); reset GE on timeout.
-    pub fn wait_idle<B: MmioBus>(&self, bus: &mut B) -> Result<(), u32> {
+    ///
+    /// Takes `&mut self` because a timeout changes the engine's truth:
+    /// the timeout path resets the GE, so the configured mode can no
+    /// longer be trusted and `hw_ready` is cleared. Callers must
+    /// reconfigure rather than keep issuing operations against an
+    /// engine whose state was just reset under them.
+    pub fn wait_idle<B: MmioBus>(&mut self, bus: &mut B) -> Result<(), u32> {
         let mut spins = 0u32;
         while (bus.read8(XP_REG_STATUS) & XP_STATUS_BUSY) != 0 {
             spins += 1;
             if spins >= XP_IDLE_TIMEOUT_ITERS {
                 bus.write8(XP_REG_STATUS, 0x00);
+                self.hw_ready = false;
                 return Err(VBE_ERR_HW_TIMEOUT);
             }
         }
@@ -390,6 +406,13 @@ impl Accel2d for Trident2dEngine {
 }
 
 /// Scan PCI buses 0 and 1 (AGP) using a caller-supplied config-read closure.
+///
+/// Any `1023:8820` revision is accepted deliberately: the verified
+/// reference unit is rev `0x82`, but the reference drivers key their
+/// BladeXP sequences off the device ID alone and nothing in the
+/// register programming is revision-sensitive, so gating on one
+/// revision would refuse working hardware for no proven reason.
+/// The found revision is still reported in caps for diagnostics.
 pub fn probe_trident_pci_with<F>(mut read32: F) -> Option<TridentPciInfo>
 where
     F: FnMut(u8, u8, u8, u8) -> u32,
@@ -543,6 +566,102 @@ mod tests {
         bus.writes.clear();
         assert!(engine.blit_cached(&mut bus,&mode,&arena,h,&req).is_err());
         assert!(bus.writes.is_empty());
+    }
+
+    fn mode_4096x1024x32() -> VbeModeDesc {
+        VbeModeDesc {
+            width: 4096,
+            height: 1024,
+            pitch: 4096 * 4,
+            bpp: 32,
+            red_shift: 16,
+            green_shift: 8,
+            blue_shift: 0,
+            lfb_phys: 0xFC00_0000,
+            lfb_size: 4096 * 1024 * 4,
+            mode_num: 0,
+            reserved: 0,
+        }
+    }
+
+    #[test]
+    fn oversized_pitch_modes_are_rejected_instead_of_wrapping_stride() {
+        let mut engine = Trident2dEngine::new();
+        let mut bus = MockBus::default();
+        let mut pio = MockPio::default();
+
+        // 4096 wide at 32bpp: pitch_px = 4096 and the depth shift is
+        // 20, so the encoded offset would wrap to 0. The mode is
+        // valid per the ABI, so the GE must refuse it (the caller
+        // then falls back to the software engine), never arm with a
+        // wrapped stride.
+        let wide = mode_4096x1024x32();
+        assert_eq!(wide.validate(), Ok(()));
+        assert_eq!(
+            engine.configure_mode(&mut bus, &mut pio, &wide),
+            Err(VBE_ERR_INVALID_MODE)
+        );
+        assert!(!engine.is_hw_ready());
+
+        // Same wrap at 16bpp via an oversized pitch rather than an
+        // oversized width: pitch_px = 8192, shift 19.
+        let fat_pitch = VbeModeDesc {
+            pitch: 16384,
+            lfb_size: 16384 * 768,
+            ..mode_1024x768x16()
+        };
+        assert_eq!(
+            engine.configure_mode(&mut bus, &mut pio, &fat_pitch),
+            Err(VBE_ERR_INVALID_MODE)
+        );
+        assert!(!engine.is_hw_ready());
+
+        // Control: the ordinary qualified mode still configures.
+        let mode = mode_1024x768x16();
+        assert_eq!(engine.configure_mode(&mut bus, &mut pio, &mode), Ok(()));
+        assert!(engine.is_hw_ready());
+    }
+
+    #[test]
+    fn wait_idle_timeout_clears_hw_ready() {
+        let mut engine = Trident2dEngine::new();
+        engine.hw_ready = true;
+        let mut bus = MockBus {
+            status: XP_STATUS_BUSY,
+            ..Default::default()
+        };
+        assert_eq!(engine.wait_idle(&mut bus), Err(VBE_ERR_HW_TIMEOUT));
+        assert!(!engine.is_hw_ready());
+    }
+
+    #[test]
+    fn configure_timeout_keeps_previous_mode_parameters() {
+        let mode = mode_1024x768x16();
+        let mut engine = Trident2dEngine::new();
+        let mut bus = MockBus::default();
+        let mut pio = MockPio::default();
+        assert_eq!(engine.configure_mode(&mut bus, &mut pio, &mode), Ok(()));
+        assert!(engine.is_hw_ready());
+
+        // The GE wedges before the next configure completes: the
+        // engine must report not-ready, and the parameters of the
+        // mode that was actually in force must survive, because
+        // nothing new was ever successfully programmed.
+        bus.status = XP_STATUS_BUSY;
+        let other = VbeModeDesc {
+            width: 800,
+            height: 600,
+            pitch: 1600,
+            lfb_size: 1600 * 600,
+            ..mode_1024x768x16()
+        };
+        assert_eq!(
+            engine.configure_mode(&mut bus, &mut pio, &other),
+            Err(VBE_ERR_HW_TIMEOUT)
+        );
+        assert!(!engine.is_hw_ready());
+        assert_eq!(engine.active_pitch, mode.pitch);
+        assert_eq!(engine.active_bpp, mode.bpp);
     }
 
     #[test]

@@ -28,11 +28,16 @@ impl VramArena {
     /// Region must be outside all scanout pages and fit inside a separately
     /// established mapped/exclusive aperture. Zero size disables allocation.
     pub fn configure(&mut self, scanout_end: u32, offscreen_start: u32, offscreen_bytes: u32, verified_end: u32) -> Result<(),u32> {
-        self.invalidate();
+        // Validate everything before touching the live arena: a
+        // rejected reconfigure must leave existing surfaces and
+        // handles intact, because callers probe configurations and
+        // an error here is not a request to drop surfaces they are
+        // already using.
         let end = offscreen_start.checked_add(offscreen_bytes).ok_or(VBE_ERR_INVALID_MODE)?;
         if offscreen_bytes == 0 || offscreen_start < scanout_end || end > verified_end {
             return Err(VBE_ERR_INVALID_MODE);
         }
+        self.invalidate();
         self.start = offscreen_start;
         self.end = end;
         Ok(())
@@ -204,6 +209,20 @@ mod tests {
         let fourth=a.allocate(16,16,4,1024).unwrap();
         assert!(a.get(third).is_err());
         assert_ne!(third,fourth);
+    }
+    #[test]
+    fn rejected_reconfigure_preserves_existing_surfaces() {
+        let mut a = VramArena::new();
+        a.configure(1024, 1024, 3072, 4096).unwrap();
+        let h = a.allocate(16, 16, 4, 1024).unwrap();
+        let before = a.get(h).unwrap();
+        // Each of these is invalid for a different reason (start
+        // inside scanout, zero size, end past the verified aperture)
+        // and none of them may disturb the live arena.
+        assert!(a.configure(1024, 512, 1024, 4096).is_err());
+        assert!(a.configure(1024, 1024, 0, 4096).is_err());
+        assert!(a.configure(1024, 1024, 4096, 4096).is_err());
+        assert_eq!(a.get(h).unwrap(), before);
     }
     #[test]
     fn allocation_upload_preserves_neighbors() {

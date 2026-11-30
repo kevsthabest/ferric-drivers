@@ -46,8 +46,15 @@ unsafe fn vbe_map_mmio(_phys: u32, _npages: u32) -> u32 {
     0
 }
 
+/// Test-only count of unmap calls, so lifecycle tests can prove the
+/// detach and re-init paths actually release their reservations
+/// instead of just zeroing the fields that remember them.
+#[cfg(test)]
+static UNMAP_CALLS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 #[cfg(test)]
 unsafe fn vbe_unmap_mmio(_linear: u32) -> u32 {
+    UNMAP_CALLS.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
     1
 }
 
@@ -165,6 +172,17 @@ impl VbeState {
     }
 
     fn reset(&mut self) {
+        // Unmap before zeroing: init calls reset on re-attach, and
+        // simply dropping the linear addresses would leak the Jemm
+        // reservations for the rest of the boot, because once the
+        // fields are zeroed nothing remembers them well enough to
+        // free them later.
+        if self.lfb_mapped {
+            let _ = unsafe { vbe_unmap_mmio(self.lfb_lin) };
+        }
+        if self.mmio_lin != 0 {
+            let _ = unsafe { vbe_unmap_mmio(self.mmio_lin) };
+        }
         self.pci = None;
         self.mmio_lin = 0;
         self.lfb_mapped = false;
@@ -235,7 +253,12 @@ fn build_caps(st: &VbeState) -> VbeCaps {
         caps.pci_rev = info.rev;
         caps.mmio_phys = info.mmio_bar1_phys;
     }
-    if st.mmio_lin != 0 && st.trident.is_hw_ready() {
+    // A latched hardware fault blocks every operation with
+    // HW_TIMEOUT until ReleaseHw clears it, so caps must not keep
+    // advertising the hardware backend: a client reading caps to
+    // diagnose the fault would otherwise be told the engine is
+    // ready when it is unusable.
+    if st.mmio_lin != 0 && st.trident.is_hw_ready() && !st.hw_fault {
         flags |= VBE_CAP_HW_TRIDENT_2D;
         caps.accel_backend = VBE_ACCEL_TRIDENT_8820;
     } else {
@@ -308,19 +331,27 @@ pub unsafe extern "C" fn vbe_jlm_set_lfb(desc_lin: u32, is_pm32: u32) -> u32 {
         st.lfb_mapped = true;
     }
 
-    st.mode = desc;
     // RGB555 has the same storage width as RGB565 but its hardware
     // engine format is not yet qualified. Keep both representations software-only.
     if st.mmio_lin != 0 && desc.bpp != 15 && !(desc.bpp == 16 && desc.red_shift == 10) {
         let mut bus = LiveMmioBus::new(st.mmio_lin);
         let mut pio = LiveVgaPio;
-        if let Err(code) = st.trident.configure_mode(&mut bus, &mut pio, &st.mode) {
+        if let Err(code) = st.trident.configure_mode(&mut bus, &mut pio, &desc) {
             if code != VBE_ERR_INVALID_MODE || st.trident.mmio_enabled {
+                // The hardware faulted while taking the mode, so the
+                // mode is not in force: keep the previously committed
+                // mode, because caps and the software path must keep
+                // describing the mode that is actually live instead
+                // of one the hardware never accepted.
                 st.hw_fault = true;
                 return code;
             }
+            // INVALID_MODE before MMIO was enabled means the GE
+            // cannot encode this mode but the software engine can:
+            // fall through and commit the mode for software use.
         }
     }
+    st.mode = desc;
     VBE_OK
 }
 
@@ -508,9 +539,40 @@ pub extern "C" fn vbe_jlm_release_hw() -> u32 {
     }
 }
 
+/// Called from `DllMain` (`DLL_PROCESS_DETACH`): hand the hardware
+/// back and free every Jemm reservation this module holds.
+///
+/// Detach is the module's last chance to do this — after unload
+/// nothing can call ReleaseHw or unmap — so the release is best
+/// effort: a GE timeout must not strand the mappings, because the
+/// alternative is leaking them until reboot, which is strictly
+/// worse than freeing them with the engine possibly still busy
+/// (its reset-on-timeout has already run at that point).
+#[unsafe(no_mangle)]
+pub extern "C" fn vbe_jlm_detach() {
+    let st = state();
+    if st.mmio_lin != 0 {
+        let mut bus = LiveMmioBus::new(st.mmio_lin);
+        let _ = st.trident.release_hw(&mut bus);
+    }
+    let _ = st.clear_lfb_mapping();
+    if st.mmio_lin != 0 {
+        let lin = st.mmio_lin;
+        st.mmio_lin = 0;
+        let _ = unsafe { vbe_unmap_mmio(lin) };
+    }
+    st.reset();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The JLM keeps one global state, so tests that touch it must
+    /// not run concurrently: parallel tests would observe each
+    /// other's half-configured state and flake. Every state-touching
+    /// test below takes this lock for its whole run.
+    static STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn caller_pointer_validation_v86_and_pm32() {
@@ -531,6 +593,7 @@ mod tests {
 
     #[test]
     fn init_and_caps_work_without_trident_hardware() {
+        let _guard = STATE_LOCK.lock().unwrap();
         assert_eq!(vbe_jlm_init(), 1);
         let caps = build_caps(state());
         assert_eq!(caps.abi_version, FERRIC_VBE_ABI_VERSION);
@@ -542,5 +605,50 @@ mod tests {
         assert_ne!(caps.caps_flags & VBE_CAP_UPLOAD, 0);
         assert_eq!(vbe_jlm_sync(), VBE_OK);
         assert_eq!(vbe_jlm_release_hw(), VBE_OK);
+    }
+
+    #[test]
+    fn caps_hide_hardware_backend_after_latched_fault() {
+        let _guard = STATE_LOCK.lock().unwrap();
+        assert_eq!(vbe_jlm_init(), 1);
+        let st = state();
+        // Simulate a configured, healthy Trident.
+        st.mmio_lin = 0x2000_0000;
+        st.trident.hw_ready = true;
+        let healthy = build_caps(st);
+        assert_eq!(healthy.accel_backend, VBE_ACCEL_TRIDENT_8820);
+        assert_ne!(healthy.caps_flags & VBE_CAP_HW_TRIDENT_2D, 0);
+        // A latched fault blocks every op with HW_TIMEOUT, so caps
+        // must stop advertising the hardware backend even though the
+        // engine state still says ready.
+        st.hw_fault = true;
+        let faulted = build_caps(st);
+        assert_eq!(faulted.accel_backend, VBE_ACCEL_SW);
+        assert_eq!(faulted.caps_flags & VBE_CAP_HW_TRIDENT_2D, 0);
+        assert_eq!(vbe_jlm_init(), 1);
+    }
+
+    #[test]
+    fn detach_unmaps_lfb_and_mmio_reservations() {
+        let _guard = STATE_LOCK.lock().unwrap();
+        assert_eq!(vbe_jlm_init(), 1);
+        let st = state();
+        st.mmio_lin = 0x2000_0000;
+        st.lfb_mapped = true;
+        st.lfb_lin = 0x3000_0000;
+        st.lfb_mapped_phys = 0xFC00_0000;
+        st.lfb_mapped_size = 0x0010_0000;
+        let before = UNMAP_CALLS.load(core::sync::atomic::Ordering::SeqCst);
+        vbe_jlm_detach();
+        // Exactly two reservations existed — the LFB mapping and the
+        // BAR1 MMIO mapping — and detach must free both.
+        assert_eq!(
+            UNMAP_CALLS.load(core::sync::atomic::Ordering::SeqCst),
+            before + 2
+        );
+        let st = state();
+        assert_eq!(st.mmio_lin, 0);
+        assert!(!st.lfb_mapped);
+        assert_eq!(st.mode.width, 0);
     }
 }

@@ -29,6 +29,23 @@ Three crates have no build script of their own — `abi`, `wifi-core`,
 and `ferric-ehci` are libraries, and they compile in as dependencies
 of the builds above.
 
+## Host tests
+
+Run the `abi` and `ferric-vbe` host test suites with:
+
+```sh
+sh scripts/run-host-tests.sh
+```
+
+A plain `cargo test` in this tree does not work: `.cargo/config.toml`
+pins every Cargo invocation to the custom i386 target and its
+build-std `core`, leaving no host `std`/`test` crates. The script
+copies the two crates into a temporary workspace outside the tree,
+generates a minimal workspace manifest there, and runs
+`cargo test -p abi -p ferric-vbe` with the toolchain channel pinned
+in `rust-toolchain.toml`. The temporary workspace is removed on
+exit. This runs host unit tests only; it does not produce a JLM.
+
 ## Loading and using the built modules on DOS
 
 1. Boot FreeDOS with `DEVICE=JEMMEX.EXE NOEMS D=64` (and `DEVICE=USBDRV.SYS` if using USB mass-storage drive letters).

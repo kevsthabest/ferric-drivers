@@ -41,6 +41,7 @@ extern vbe_jlm_bit_blt
 extern vbe_jlm_sync
 extern vbe_jlm_release_hw
 extern vbe_jlm_upload
+extern vbe_jlm_detach
 
 section .data align=4
 
@@ -167,7 +168,7 @@ _v86_dispatch:
     je .release_hw
     cmp eax, 7
     je .upload
-    mov word [ebp + CLIENT_EAX], 0xFFFF
+    mov word [ebp + CLIENT_EAX], 6          ; VBE_ERR_UNSUPPORTED
     mov dword [vbe_dispatch_busy], 0
     ret
 
@@ -312,13 +313,13 @@ _pm_dispatch:
     je .pm_release_hw
     cmp eax, 7
     je .pm_upload
-    mov dword [ebp + CLIENT_EAX], 0xFFFF
+    mov dword [ebp + CLIENT_EAX], 6         ; VBE_ERR_UNSUPPORTED
     mov dword [vbe_dispatch_busy], 0
     ret
 
 .pm_ping:
-    mov word [ebp + CLIENT_EAX], 0x0001
-    mov word [ebp + CLIENT_EBX], VBE_DEVICE_ID
+    mov dword [ebp + CLIENT_EAX], 0x0001
+    mov dword [ebp + CLIENT_EBX], VBE_DEVICE_ID
     mov dword [vbe_dispatch_busy], 0
     ret
 
@@ -436,5 +437,10 @@ DllMain:
     ret 12
 
 .detach:
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    call vbe_jlm_detach
+    pop esp
     mov eax, 1
     ret 12

@@ -79,10 +79,16 @@ pub struct VbeModeDesc {
     /// Bits per pixel (`8`, `15`, `16`, `24`, or `32`); 15 occupies two bytes.
     pub bpp: u8,
     /// Red channel bit shift (e.g. 11 for RGB565, 16 for XRGB8888).
+    /// Informational only: no driver path currently reads this
+    /// field, so callers must not rely on it being honoured.
     pub red_shift: u8,
     /// Green channel bit shift (e.g. 5 for RGB565, 8 for XRGB8888).
+    /// Informational only: no driver path currently reads this
+    /// field, so callers must not rely on it being honoured.
     pub green_shift: u8,
     /// Blue channel bit shift (e.g. 0 for RGB565/XRGB8888).
+    /// Informational only: no driver path currently reads this
+    /// field, so callers must not rely on it being honoured.
     pub blue_shift: u8,
     /// Physical base address of the VBE Linear Framebuffer (4 KiB aligned).
     pub lfb_phys: u32,
@@ -297,6 +303,14 @@ impl VbeBlitReq {
 /// Fixed header followed immediately by native-format, tightly packed pixels.
 /// No nested pointer, arbitrary stride, or destination physical address.
 /// The request is synchronous; the caller may reuse its buffer on return.
+///
+/// `payload_bytes` is trusted: it is cross-checked against
+/// `w * h * bytes_per_pixel`, capped at [`VBE_UPLOAD_MAX_BYTES`], and
+/// the whole packet must lie inside conventional memory — but the
+/// driver cannot verify the caller's buffer is actually that long,
+/// so a caller that overstates it will have neighbouring memory
+/// painted to the screen. Callers must size the claim to their real
+/// transfer buffer.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub struct VbeUploadReq {

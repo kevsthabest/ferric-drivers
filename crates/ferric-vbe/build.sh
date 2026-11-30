@@ -8,6 +8,8 @@ cd "${ROOT_DIR}"
 
 OUT_DIR="${ROOT_DIR}/out"
 mkdir -p "${OUT_DIR}"
+# A failed build must never leave a stale or partially checked JLM behind.
+rm -f "${OUT_DIR}/VBE.JLM" "${OUT_DIR}/VBE.JLM.tmp"
 
 echo "[ferric-vbe] 1/5 Building freestanding 32-bit Rust VBE module (i386-unknown-none)..."
 cargo build --release -p ferric-vbe --target targets/i386-unknown-none.json
@@ -17,21 +19,23 @@ JLM_RUST_OBJ="${OUT_DIR}/ferric_vbe_jlm.o"
 JLM_RUST_COFF="${OUT_DIR}/ferric_vbe_jlm_coff.obj"
 JLM_STUB_OBJ="${OUT_DIR}/vbe_jlm_stub.obj"
 JLM_DLL="${OUT_DIR}/VBE.DLL"
-JLM_PX="${OUT_DIR}/VBE.JLM"
+JLM_FINAL="${OUT_DIR}/VBE.JLM"
+JLM_PX="${OUT_DIR}/VBE.JLM.tmp"
 
 echo "[ferric-vbe] 2/5 Partial-linking Rust object and verifying 386 purity..."
 ld -m elf_i386 -r --gc-sections -T crates/gate1-svc/jlm_merge.ld \
     -u vbe_jlm_init -u vbe_jlm_get_caps -u vbe_jlm_set_lfb \
-    -u vbe_jlm_fill_rect -u vbe_jlm_bit_blt -u vbe_jlm_sync -u vbe_jlm_release_hw -u vbe_jlm_upload \
+    -u vbe_jlm_fill_rect -u vbe_jlm_bit_blt -u vbe_jlm_sync -u vbe_jlm_release_hw -u vbe_jlm_upload -u vbe_jlm_detach \
     "${LIB_A}" -o "${JLM_RUST_OBJ}"
 python3 scripts/check_386_purity.py --require-code "${JLM_RUST_OBJ}"
 
-echo "[ferric-vbe] 3/5 Converting ELF32->COFF and assembling vbe_jlm.asm..."
+echo "[ferric-vbe] 3/5 Converting ELF32->COFF, verifying converted Rust object, and assembling vbe_jlm.asm..."
 python3 crates/gate1-svc/elf32_to_coff.py "${JLM_RUST_OBJ}" "${JLM_RUST_COFF}"
+python3 scripts/check_386_purity.py --require-code "${JLM_RUST_COFF}"
 nasm -f win32 -o "${JLM_STUB_OBJ}" crates/ferric-vbe/asm/vbe_jlm.asm
 python3 scripts/check_asm_purity.py crates/ferric-vbe/asm/vbe_jlm.asm
 
-echo "[ferric-vbe] 4/5 Linking relocatable PE32 JLM out/VBE.DLL and PX-patching..."
+echo "[ferric-vbe] 4/5 Linking relocatable PE32 JLM out/VBE.DLL and PX-patching to a temporary output..."
 wlink format windows nt dll runtime native \
     file "${JLM_STUB_OBJ},${JLM_RUST_COFF}" \
     name "${JLM_DLL}" \
@@ -46,10 +50,11 @@ data[pe_off : pe_off + 4] = b"PX\x00\x00"
 open(sys.argv[2], "wb").write(data)
 PY
 
-echo "[ferric-vbe] 5/5 Verifying read-only guardrail..."
+echo "[ferric-vbe] 5/5 Verifying read-only guardrail and publishing out/VBE.JLM..."
 python3 scripts/check_readonly.py crates/ferric-vbe
 python3 scripts/check_readonly.py --disasm "${JLM_DLL}"
+mv "${JLM_PX}" "${JLM_FINAL}"
 
-JLM_SIZE="$(wc -c < "${JLM_PX}")"
-echo "[ferric-vbe] Built ${JLM_PX} (${JLM_SIZE} B, PX-patched)"
-sha256sum "${JLM_DLL}" "${JLM_PX}"
+JLM_SIZE="$(wc -c < "${JLM_FINAL}")"
+echo "[ferric-vbe] Built ${JLM_FINAL} (${JLM_SIZE} B, PX-patched)"
+sha256sum "${JLM_DLL}" "${JLM_FINAL}"

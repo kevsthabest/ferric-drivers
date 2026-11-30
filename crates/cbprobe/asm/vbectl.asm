@@ -1124,6 +1124,22 @@ do_vbe_jlm_2d:
         int 0x21
 
 .have_vbejlm:
+        ; Ping VBE.JLM (AX=0x0000) before any other op: expect AX=1, BX=0xFD04
+        mov ax, 0x0000
+        call far [vbejlm_off]
+        push cs
+        pop es
+        cmp ax, 1
+        jne .v2d_ping_fail
+        cmp bx, 0xFD04
+        jne .v2d_ping_fail
+        jmp .v2d_ping_ok
+.v2d_ping_fail:
+        mov si, msg_ping_fail
+        call print_str_rm
+        mov ax, 0x4C07
+        int 0x21
+.v2d_ping_ok:
         ; Switch into VBE LFB mode first (while Trident MMIO is still off)
         mov ax, 0x4F02
         mov bx, [sel_mode]
@@ -1189,6 +1205,20 @@ do_vbe_jlm_2d:
         mov [rc_setlfb], ax
         jmp .v2d_restore
 .v2d_caps_ok:
+        ; Validate caps contents: ABI major must be 1, backend byte in {0,1,2}
+        mov eax, [vbe_caps_buf + 0]
+        shr eax, 16
+        cmp eax, 1
+        jne .v2d_caps_bad
+        cmp byte [vbe_caps_buf + 13], 2
+        ja .v2d_caps_bad
+        jmp .v2d_caps_valid
+.v2d_caps_bad:
+        mov si, msg_caps_bad
+        call print_str_rm
+        mov word [rc_setlfb], 6         ; VBE_ERR_UNSUPPORTED: provider ABI/backend not usable
+        jmp .v2d_restore
+.v2d_caps_valid:
         ; 1) Fill full screen dark navy
         mov word [vbe_fill_req + 0], 0
         mov word [vbe_fill_req + 2], 0
@@ -1365,6 +1395,11 @@ do_vbe_jlm_2d:
         call append_str
         cmp byte [vbe_caps_buf + 13], 2
         je .v2d_trident_lbl
+        cmp byte [vbe_caps_buf + 13], 1
+        je .v2d_sw_lbl
+        mov si, msg_2d_none
+        jmp .v2d_emit_be
+.v2d_sw_lbl:
         mov si, msg_2d_sw
         jmp .v2d_emit_be
 .v2d_trident_lbl:
@@ -1540,6 +1575,9 @@ msg_no_vbejlm:  db 'VBECTL: VBE.JLM (0xFD04) not loaded (run JLOAD VBE.JLM first
 msg_2d_hdr:     db 'VBECTL 2D: backend=$'
 msg_2d_hw:      db 'TRIDENT_8820$'
 msg_2d_sw:      db 'SW_2D$'
+msg_2d_none:    db 'NONE$'
+msg_ping_fail:  db 'VBECTL: ERROR VBE.JLM ping failed (expected AX=1, BX=0xFD04)', 13, 10, '$'
+msg_caps_bad:   db 'VBECTL: ERROR VBE.JLM caps invalid (ABI major or backend byte)', 13, 10, '$'
 msg_2d_pci:     db ' pci=$'
 msg_2d_mmio:    db ' mmio=0x$'
 msg_2d_rcs:     db ' rc(set/fill/blt/sync/rel)=$'
