@@ -265,6 +265,18 @@ start:
         call print_str
         mov eax, [mode_info + 40]               ; PhysBasePtr
         call print_hex32
+        mov si, msg_offscreen
+        call print_str
+        mov eax, [mode_info + 44]               ; VBE 2.0 OffScreenMemOffset
+        call print_hex32
+        mov si, msg_offscreen_kb
+        call print_str
+        mov ax, [mode_info + 48]                ; OffScreenMemSize (KiB)
+        call print_dec16
+        mov si, msg_pages
+        call print_str
+        movzx ax, byte [mode_info + 29]         ; NumberOfImagePages (additional)
+        call print_dec16
         call print_crlf
 
 .next_mode:
@@ -430,6 +442,9 @@ msg_flags:      db ' $'
 msg_lfb:        db 'LFB $'
 msg_bank:       db 'BANK$'
 msg_phys:       db ' phys=0x$'
+msg_offscreen:  db ' offscreen=0x$'
+msg_offscreen_kb: db ' offscreen_kb=$'
+msg_pages:      db ' extra_pages=$'
 msg_sum_a:      db 'VBEPROBE: summary gfx_modes=$'
 msg_sum_b:      db ' lfb_modes=$'
 msg_crlf:       db 13, 10, '$'

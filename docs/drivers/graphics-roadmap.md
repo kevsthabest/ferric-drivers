@@ -42,3 +42,9 @@ Hardware cursor, page flipping, VRAM caches, optional accelerated primitive exte
 
 ## Release discipline
 Draft PRs until host/build/smoke checks pass. Maintain baseline artifacts and rollback boot profiles. Hardware tests must be performed before enabling experimental features by default. Keep the support matrix evidence-based.
+
+## Phase 3–6 development checkpoint (unmerged)
+- Packed software fills, RGB555 and CPU/GPU/upload benchmark source implemented in PR #4; driver build and real benchmarks pending.
+- Visible image-upload opcode and opt-in SDK consumer implemented; portable SDK upload planner passed 320 sanitizer-checked cases. Full target/runtime qualification pending.
+- Offscreen allocator, packed/pitched cache surfaces, translated hardware blit backend and Trident cursor session implemented as experimental host-testable modules. No live offscreen mapping, cursor capability, or default enablement. Firmware offscreen/page report now captured by VBEPROBE; review actual target evidence before wiring production ownership.
+- See [extension qualification plan](vbe-surfaces-upload-cursor.md) for the precise boundaries and gates. Do not mark offscreen/cursor production support complete until target mapping and silicon qualification pass.

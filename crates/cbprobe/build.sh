@@ -64,3 +64,7 @@ sha256sum "${OUT_DIR}/MCBCHECK.COM"
 
 nasm -f bin -o "${OUT_DIR}/VBEDIAG.COM" crates/cbprobe/asm/vbediag.asm
 sha256sum "${OUT_DIR}/VBEDIAG.COM"
+
+# Dedicated benchmark shares mode discovery and DPMI cleanup with VBECTL.
+nasm -DVBE_BENCH=1 -f bin -o "${OUT_DIR}/VBEBENCH.COM" crates/cbprobe/asm/vbectl.asm
+sha256sum "${OUT_DIR}/VBEBENCH.COM"
