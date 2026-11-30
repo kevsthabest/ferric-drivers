@@ -266,6 +266,64 @@ Still outstanding before a cursor cap bit is advertised: the
 acquire/release audit above with the real session wired to the
 legacy-port regs, and cursor over accelerated content.
 
+Implementation (2026-11-30, host-side on feat/vbe-phase2-3; the
+cap bit is implemented and host-tested but NOT silicon-qualified
+— the outstanding items above still gate any hardware claim):
+
+ABI v1.2 (0x0001_0002) adds the cursor ops. SHOW and HIDE are
+separate ops rather than flags on MOVE, so a client never has to
+track visibility state the driver already owns (Decision,
+2026-11-30):
+
+| Op | Name | Request |
+|----|------|---------|
+| 0x0D | CURSOR_ACQUIRE | VbeCursorAcquireReq (fg, bg) + 1024-byte image inline |
+| 0x0E | CURSOR_SET_IMAGE | VbeCursorSetImageReq + 1024-byte image inline |
+| 0x0F | CURSOR_SET_COLORS | VbeCursorColorsReq (fg, bg) |
+| 0x10 | CURSOR_MOVE | VbeCursorMoveReq (i32 x, i32 y) |
+| 0x11 | CURSOR_SHOW | — |
+| 0x12 | CURSOR_HIDE | — |
+| 0x13 | CURSOR_RELEASE | — |
+
+- Colours are 0x00RRGGBB; the top byte is documented as not
+  stored, per verdict 1 above. MOVE takes the post-hotspot
+  top-left and honours the session contract (fully offscreen
+  hides; partially negative uses the hardware offset registers).
+  ACQUIRE starts hidden and answers BUSY when a firmware cursor
+  is visible or a session is already held. No new error codes:
+  NOT_CONFIGURED / BUSY / INVALID_RECT / UNSUPPORTED carry the
+  whole surface, and RELEASE stays available while a hardware
+  fault is latched because it is the recovery path.
+- Cap rule: `VBE_CAP_HW_CURSOR` (1<<9) is set only when a Trident
+  is probed AND a mode is active AND the cursor reservation is
+  held in the configured arena AND no fault is latched — the same
+  configuration-state style as the Phase 2 surfaces bit.
+- Reservation model: the cursor image lives in a driver-owned
+  region of the Phase 2 arena — 1024 bytes, 1024-aligned, ending
+  below CURSOR_LIMIT (4 MiB − 4096), reserved by ConfigureArena
+  before any client surface exists, freed only at arena teardown.
+  Client surfaces can therefore never starve ACQUIRE (host test:
+  all 16 slots filled and the arena fragmented, acquire still
+  succeeds). Protection is by non-disclosure (Decision,
+  2026-11-30): the region's offset never crosses the ABI and
+  there is no arena owner flag in this version, consistent with
+  the Phase 2 no-owner-token ruling.
+- Lifecycle: SetLfb, ReleaseHw and detach tear the session down
+  exactly as they invalidate surfaces — registers restored,
+  control register last, BEFORE the arena invalidation returns
+  the region to the allocation pool.
+- Wiring: the session runs over `LegacyCursorRegs` on the legacy
+  CRTC ports; the MMIO path stays deleted. Host coverage is
+  dispatch-level against the silicon-model register file (full
+  lifecycle, cap gating, BUSY cases, starvation, teardown
+  ordering); suite at this commit: abi 14, ferric-vbe 52.
+- Side observation for a future probe: `release_hw`'s
+  read-modify-write of CRTC 0x39 goes through the same MMIO
+  mirror verdict 2 found broken for neighbouring indices; 0x39
+  itself was not probed. VBECURP2 (crates/cbprobe) extends the
+  probe to 0x38–0x3A with a report-only read-modify-write
+  simulation and rides the future cursor silicon package.
+
 ## Phase 4 — The layerable VBE core surface
 
 Per the VBE 3.0 spec (VESA Core Functions Standard, 1998): the
