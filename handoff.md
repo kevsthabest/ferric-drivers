@@ -1,5 +1,9 @@
 # Ferric Drivers — living handoff
 
+## Current checkpoint — C4.9a completed
+
+C4.9a physical run 46329620455 passed, controller d53d34519d3f5af265e5709763ed17a38cb615bf, source build #99 46329074427 cdf33c309765ebbba5d05105b199d28c0b37e3e6, artifact 15337067574, evidence 15337890843 (12024 bytes). 39 offline tests. Actual MAPLOCAL status0, OHCI F7EBF000 rev00000010, socket F7E00000 provider and independent state 30000829/control00000030, child F7D00000 full and single SREV FFFFFFFF. PCI status before/full/single identical A2100007 04900002 04800080 02900002. CBSTART phase7/status0, reverse unload and baseline restoration passed, interlock removed. Same-session root/socket mapping positive controls pass; child-specific translation/forwarding/endpoint remains unresolved; no new PCI error flags observed, not proof no abort. C4.9b next: safe version-specific Jemm page translation evidence and compare known-working integrated-derived no-DMA control, no timing sweep, no DMA or slot1, do not repeat artifact. No reboot needed.
+
 ## Current checkpoint — C4.9a
 
 C4.9a build #98 (46328757742) failed host test compilation E0433: scripts/test-drivers.sh invokes rustc directly, so adding ferric-hw to Cargo.toml/lock was insufficient. Added the missing --extern ferric_hw argument to the Atheros provider host test command; no production diagnostic change. Target build and QEMU had not run; await green replacement CI. Do not deploy #98.
