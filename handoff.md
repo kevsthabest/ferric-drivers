@@ -1,5 +1,7 @@
 # Ferric Drivers — living handoff
 
+C4.10d build #110 run46342074749 host tests/target builds passed, QEMU wireless gate failed: CBSTART > COM1 returned status1 instead of preflight5; new exact PSP tail parser incorrectly rejects whitespace retained by DOS redirection. Accept empty/whitespace-only or exactly case-insensitive /R with optional leading/trailing spaces/tabs, bounded PSP length, reject all other nonblank tails. Add QEMU smoke coverage for normal, /R, /r with trailing whitespace, /RX malformed, retaining original preflight checks. No physical activation. Await replacement source qualification.
+
 C4.10d build #109 run46341739604: all Rust host tests passed, DOS PE32 linker failed E2028 undefined cb_reassert_stage5. New entry was absent from ld --gc-sections root list in crates/ferric-cb-provider/build.sh. Add -u cb_reassert_stage5, preserve existing roots, executable mode and all runtime gates. No physical test performed. Await replacement green build and pinned archive.
 
 ## C4.10d candidate

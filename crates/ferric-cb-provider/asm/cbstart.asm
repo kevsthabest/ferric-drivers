@@ -18,21 +18,52 @@ org 0x100
  mov ax,9
  jmp .report
 .found:
- ; Exact DOS tail " /R" (case insensitive); reject every other argument.
- xor bx,bx
- mov ax,0x0b
- cmp byte [0x80],0
- je .invoke
- cmp byte [0x80],3
+ ; DOS shells may preserve whitespace before redirection. Accept a blank
+ ; tail or exactly /R, ignoring leading/trailing spaces and tabs only.
+ movzx cx,byte [0x80]
+ cmp cx,127
+ ja .badarg
+ mov si,0x81
+.leading:
+ jcxz .normal
+ mov al,[si]
+ cmp al,' '
+ je .skip_leading
+ cmp al,9
+ jne .option
+.skip_leading:
+ inc si
+ dec cx
+ jmp .leading
+.option:
+ cmp cx,2
+ jb .badarg
+ cmp byte [si],'/'
  jne .badarg
- cmp word [0x81],0x2f20
- jne .badarg
- mov al,[0x83]
+ mov al,[si+1]
  and al,0xdf
  cmp al,'R'
  jne .badarg
+ add si,2
+ sub cx,2
+.trailing:
+ jcxz .retry
+ mov al,[si]
+ cmp al,' '
+ je .skip_trailing
+ cmp al,9
+ jne .badarg
+.skip_trailing:
+ inc si
+ dec cx
+ jmp .trailing
+.normal:
+ mov ax,0x0b
+ jmp .invoke
+.retry:
  mov ax,0x0f
 .invoke:
+ xor bx,bx
  call far [entry]
  jnc .report
  mov ax,8
