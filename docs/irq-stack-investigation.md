@@ -46,7 +46,10 @@ Every claim below is labelled:
    is refuted. HDPMI reflection stands as one route onto the pool
    stack among others; NETINIT remains accelerant only.**
 4. The DOS chat's stack-exhaustion reading is **consistent with the
-   dose-response but not proven**. One evidence-pack result (N2A:
+   dose-response but not proven** (**the dose-response leg is
+   superseded — Reconciliation point 6: the completed series shows
+   no dose-response, and exhaustion stands as one candidate among
+   others**). One evidence-pack result (N2A:
    fault with IRQ 11 masked at the PIC) was originally read here as
    contradicting its strong form; **that reading is down-weighted —
    see Reconciliation point 3: HDPMI32I manages the physical PIC at
@@ -63,7 +66,8 @@ Every claim below is labelled:
    on the established in-repo pattern, but it **cannot by itself cure
    the observed fault**, whose handler is E100PKT's. The cure
    candidates are: a private-stack patch to E100PKT's `hw_int`, DOS
-   STACKS sizing as margin, and a VDMAD identity check in
+   STACKS sizing as margin (**weakened — point 6: the completed
+   dose series shows no dose-response**), and a VDMAD identity check in
    `gate1_net_init` — the last retained as hygiene after N2D/N2E
    weakened the DMA theories (Reconciliation points 1–2), not as a
    cure branch.
@@ -268,7 +272,10 @@ stack. That substitution is exactly what DPMI reflection does:
   DPMI service calls bouncing through real mode, hook installation),
   which is consistent with faults clustering on launch 1 (and, at
   larger pool sizes, merely shifting later — launches 1–2 clean, 3
-  fatal in the rig at 16,512; observed).
+  fatal in the rig at 16,512; observed). **(The "shifting later"
+  reading is superseded — Reconciliation point 6: at 64,512 the
+  fault returned to launch 1; the 16,512 launch-3 deaths were
+  variance, not dose.)**
 
 NETINIT's role as accelerant also reads naturally off the source:
 before NETINIT, IRQ 11 is masked at the PIC and the 82550's receive
@@ -409,7 +416,9 @@ where E100PKT serves AGENTD. Therefore:
   code is not on the faulting stack at all.
 - The borrowed-stack exposure is E100PKT's design, so the direct
   cure is E100PKT-side (Q4-B) or DOS-config-side (STACKS margin,
-  which the dose-response shows buys probability, not immunity:
+  which the dose-response shows buys probability, not immunity
+  (**superseded — Reconciliation point 6: the completed series
+  shows no dose-response; sizing bought nothing measurable**):
   deterministic launch-1 deaths at 9,256/default; launches 1–2
   clean, 3 fatal in the rig at 16,512; a launch-1 death in the
   native boot at the same 16,512 — margin/luck, not a threshold;
@@ -497,7 +506,10 @@ inside `hw_int`:
 STACKS sizing stays as probabilistic margin — the dose-response
 (9,256 → 16,512 → pending 64,512) is real but buys launch count, not
 immunity (observed, including the native-boot launch-1 death at
-16,512). The machine-side mitigation already landed (NETINIT
+16,512). **(Superseded — Reconciliation point 6: the 64,512 point
+has landed, the fault recurred on launch 1, and the dose-response
+is not real; sizing is retained only as margin with no measured
+benefit, not as a mechanism-linked mitigation.)** The machine-side mitigation already landed (NETINIT
 removed from option 1's START.BAT, backup START.BK7) removes the
 accelerant from the daily profile and is consistent with everything
 above; it costs option 1 its Ferric wired Ethernet and leaves Wi-Fi
@@ -617,6 +629,10 @@ clients already consume.
    setting, vs deterministic launch-1 deaths at 9,256) sharpens
    rather than contradicts the handover — recorded here because it
    rules out "16,512 fixed it" as a stopping point.
+   **The series is now complete and the framing is superseded —
+   Reconciliation point 6: at 64,512 the fault died on launch 1,
+   so there is no dose-response; the launch-3 deaths at 16,512
+   were variance.**
 
 ## Queued repros for the DOS rig
 
@@ -630,11 +646,14 @@ clients already consume.
   unverified), and bus-mastering was disabled only after bring-up,
   so DMA during `gate1_net_init` itself remains untouched by this
   rung. See Reconciliation point 1.
-- **STACKS=64,512 dose point (green-lit; running as of the evening
-  reconciliation):** B5A at six launches in profile 5 (CONFIG.BK9
-  holds the 16,512 config). Extends the dose curve; a launch-1
-  death even at 64,512 would badly wound the pure-exhaustion
-  reading. Result is a pending data point (Reconciliation point 5).
+- **STACKS=64,512 dose point — RAN 2026-11-30 (evening):** B5A
+  at 64,512 in profile 5 → **faulted on launch 1** (B5A6.LOG stops
+  at L1 START; first CSV 0 bytes; the P4 prefix passed clean
+  first). The run was end-to-end self-driven via AGENTD
+  (MENUDEFAULT parked at 5, CONFIG.BK10; restored to 1,3
+  afterwards, CONFIG.SYS byte-identical to the backup). This is
+  the launch-1 death this entry said would badly wound the
+  pure-exhaustion reading. See Reconciliation point 6.
 - **High-rate no-DPMI soak:** real-mode packet client + NETINIT +
   AGENTD-style PUT/GET churn at the highest frame rate the rig can
   drive, ≥ 10 minutes. The low-rate 190 s version was clean; the
@@ -735,8 +754,56 @@ same with every Ferric and DPMI element removed.
 
 ### 5. Dose-response agreement; the 64,512 point is pending
 
+> **Status after the second reconciliation (2026-11-30, evening):**
+> the shared position recorded in this point — "16,512 buys
+> launches, not immunity" — is **superseded** by point 6 below,
+> and the 64,512 point is no longer pending. The original text is
+> retained as the record of what was agreed before the 64,512
+> rung ran.
+
 Agreed on both sides, for the record: **STACKS=16,512 buys
 launches, not immunity** (N4B died on launch 1 in the native boot;
 rig B5A died on launch 3 at the same setting). The STACKS=64,512
 dose test is running; its result is a pending data point, recorded
 here so neither side treats the question as closed.
+
+### 6. STACKS=64,512 landed — no dose-response; the STACKS thread is closed
+
+The 64,512 dose test has run. B5A at STACKS=64,512 **died on
+launch 1**: B5A6.LOG stops at L1 START and the first CSV is
+0 bytes; the P4 prefix passed clean first. The run was
+end-to-end self-driven via AGENTD — MENUDEFAULT parked at 5,
+CONFIG.BK10 — and the machine was restored afterwards
+(MENUDEFAULT back to 1,3; CONFIG.SYS byte-identical to the
+backup). Primary evidence: the freeze investigation's notes
+(`~/memory/2026-11-30.md`), as with the rest of this section.
+
+The completed series:
+
+- **Pre-fix pool (9,256/default):** B5A dead on launch 1, twice —
+  deterministic.
+- **16,512:** rig death at launch 3; native-boot death at that
+  boot's third launch.
+- **64,512:** dead on launch 1.
+
+**Conclusion: there is no dose-response.** Quadrupling the pool
+past 16,512 bought nothing, and run-to-run variance dominates
+the series. Point 5's shared reading — "16,512 buys launches,
+not immunity" — is **superseded**: the launch-3 deaths at 16,512
+were variance, not dose. Pool depth is not the controlling
+variable; the STACKS theory is spent. The pending-data-point
+note in point 5 (and in Queued repros) is closed.
+
+One consequence for how the older evidence is read: the repeated
+observation of SS:ESP at the pool bottom at handler entry can no
+longer be read as straightforward pool exhaustion — a pool four
+times deeper faults identically and immediately. That entry
+state is at least as consistent with the handler being entered
+in an already-degenerate stack state produced by something
+upstream. No replacement mechanism is asserted here: the
+exhaustion hypothesis is weakened to one candidate among
+others, and the decisive path is now the instrumentation
+design in Q5 — the hook ESP watermark and entry counters, the
+DMA diag fields, the DMA tail canary, and the E100PKT-side
+entry SS:SP ring logger (Q5 item 4) — as the freeze
+investigation also concluded.
