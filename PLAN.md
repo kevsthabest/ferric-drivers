@@ -871,6 +871,67 @@ branch's implementation, recorded for the silicon runs:
    cannot prove an 8-bit DAC switch on this provider.
    Its log fields (dac8a=, dgsw=) keep that unambiguous.
 
+### Phase 4 merge + cursor-obligation refusal (2026-12-01)
+
+`feat/vbe-phase2-3` (head `1d6f971`) is merged into this
+line (merge `86ba919`), closing disagreements 1 and 2
+above:
+
+- In: the cursor flip-pool-tail amendment (`d954129` —
+  the arena now places the reservation via
+  `reserve_scanout_tail`; the first-fit `reserve_region`
+  is gone), the release_hw CRTC 0x39 legacy-port RMW fix
+  (`ffdeaa4`), VBECURQ2 (`fce49c6`), and the phase2-3
+  gate record. The Phase 4 ops, `qual-*` features, and
+  leg clients are unchanged.
+- Conflicts: one textual conflict (cbprobe/build.sh —
+  resolved as the union of both branches' client lists);
+  PLAN.md, lib.rs, and trident_2d.rs auto-merged and
+  were verified semantically (configure_arena_impl
+  places the tail reservation; both release_hw call
+  sites pass the legacy-port bus). Host suite at the
+  merge: 83 green (abi 15 + ferric-vbe 68) in both the
+  default and --all-features configurations; i386
+  check clean.
+
+Disagreement 1 is closed by implementation, not just by
+the merge (`c2eec8a`): `set_display_start_impl` now
+refuses, with VBE_ERR_INVALID_RECT, any start whose
+visible frame reaches the page containing the held
+cursor reservation. The page is the page-rounded frame
+(pitch × height rounded up to 4096); the refused span
+covers the reservation's whole extent,
+[floor(region_start/page)·page,
+floor((region_end−1)/page)·page + page), and exposure
+is interval intersection with the visible frame
+[offset, offset+frame). The check sits in validation,
+after the full-page fit check and before any GE sync or
+register write, so a refusal changes nothing — tracked
+start included. With no reservation held (arena
+unconfigured or invalidated, e.g. by pitch adoption),
+behaviour is exactly as before. The provider test
+`display_start_refuses_starts_exposing_the_cursor_reservation_page`
+proves the matrix on a three-page fixture (reservation
+[35840, 36864) inside page 2): pages 0/1 and the
+boundary start ending four bytes short of page 2 are
+accepted; the straddling start and page 2 itself are
+refused with no register writes and the tracked start
+untouched; the no-reservation control accepts the same
+offsets. Host suite: 84 green (abi 15 + ferric-vbe 69),
+both configurations.
+
+The four leg smokes were re-run against a locally built
+JLM from this tree at `c2eec8a` (31,232 B, sha256
+`3f48c77b…` — a local toolchain build, not a gate pin):
+VBESTART, VBESCAN, VBEPAL, and VBEPM each PASS 7/7 with
+the flags-off refusal profile unchanged. Pinned
+artifacts in out/ were not touched (VBE-V13.JLM
+`ea3d73d8…` and the four leg clients re-verified by
+hash afterwards). VBESTART's obligation check itself
+still awaits its silicon run: under QEMU there is no
+Trident, so the check stays at its not-run sentinel
+here by design.
+
 ## Phase 5 — Complete the proven BladeXP acceleration set
 
 From tridentfb and X.Org xf86-video-trident (the sources the
