@@ -154,6 +154,12 @@ cfg_drive:      db 0
 cfg_mode:       db 0
 rec_busy:       db 0        ; reentrancy guard (see header)
 cur_fault:      db 0
+; Milestone of the most recent record_fault execution (see the
+; milestone stores in record_fault/write_record). A crash recorder's
+; own failure mode is silence, so the status verb reports how far
+; the last fault got: a leg that arms and hooks but never writes is
+; otherwise indistinguishable from one that never hooked at all.
+last_stage:     db 0
 next_seq:       dd 0
 written_count:  dd 0
 failed_count:   dd 0
@@ -237,6 +243,7 @@ record_fault:
     ; After pushad + pushfd, the saved EBP (the frame pointer) sits at
     ; [esp+12]: flags(4) + pushad EDI(4) + ESI(4) precede it.
     mov ebx, [esp + 12]
+    mov byte [last_stage], 1            ; milestone: entered
 
     mov edi, [dosbuf_linear]
     test edi, edi
@@ -278,6 +285,7 @@ record_fault:
     inc ecx
     cmp ecx, 8
     jb .rtc_loop
+    mov byte [last_stage], 2            ; milestone: header + RTC done
 
     ; --- register block: frame dwords, then CR0/CR2/CR4 ------------------
     xor ecx, ecx
@@ -336,13 +344,16 @@ record_fault:
     mov ecx, 16
     rep movsb
     pop edi
+    mov byte [last_stage], 3            ; milestone: copies + tag done
 
     ; --- CRC-16 + tail magic ----------------------------------------------
     call store_crc
 
     ; --- the one bounded disk write ---------------------------------------
+    mov byte [last_stage], 4            ; milestone: record assembled
     mov [fault_frame], ebx
     call write_record
+    mov byte [last_stage], 9            ; milestone: write_record returned
     test eax, eax
     jz .write_ok
     ; One retry, with the record marked as retried (CRC redone, since
@@ -350,11 +361,14 @@ record_fault:
     or byte [edi + REC_FLAGS], FLAG_RETRIED
     call store_crc
     call write_record
+    mov byte [last_stage], 9            ; milestone: write_record returned
     test eax, eax
     jz .write_ok
+    mov byte [last_stage], 10           ; milestone: failure booked
     inc dword [failed_count]
     jmp .done
 .write_ok:
+    mov byte [last_stage], 10           ; milestone: success booked
     inc dword [next_seq]
     inc dword [written_count]
 .done:
@@ -438,6 +452,7 @@ store_crc:
 write_record:
     pushad
     mov ebx, [fault_frame]
+    mov byte [last_stage], 5            ; milestone: write_record entered
     ; Save the faulting frame before borrowing it.
     lea edi, [frame_save]
     VMMCall VMM_SAVE_CLIENT_STATE
@@ -503,10 +518,12 @@ write_record:
     add eax, DAP_OFF
     mov [ebx + CLIENT_ESI], eax
 .exec:
+    mov byte [last_stage], 6            ; milestone: nested exec entered
     VMMCall VMM_BEGIN_NEST_EXEC
     mov eax, 0x13
     VMMCall VMM_EXEC_INT
     VMMCall VMM_END_NEST_EXEC
+    mov byte [last_stage], 7            ; milestone: nested exec returned
     ; Result: CF and AH in the (borrowed) frame.
     mov eax, [ebx + CLIENT_EAX]
     mov [last_bios_status], ah
@@ -516,6 +533,7 @@ write_record:
     ; Restore the faulting frame exactly.
     lea esi, [frame_save]
     VMMCall VMM_RESTORE_CLIENT_STATE
+    mov byte [last_stage], 8            ; milestone: frame restored
     popad
     mov eax, [write_result]
     ret
@@ -651,7 +669,11 @@ _v86_dispatch:
     mov al, [cfg_mode]
     mov [edi + 5], al
     mov eax, [hooked_mask]
-    mov [edi + 8], eax                      ; (offset 6..7 stay zero)
+    mov [edi + 8], eax                      ; (offsets 6..7 below)
+    mov al, [last_stage]
+    mov [edi + 6], al
+    mov al, [rec_busy]
+    mov [edi + 7], al
     mov eax, [next_seq]
     mov [edi + 12], eax
     mov eax, [written_count]

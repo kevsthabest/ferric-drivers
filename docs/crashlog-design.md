@@ -335,3 +335,38 @@ transiently on roughly half the runs and succeeding on an
 immediate retry. read_bios_sector's EDD path now makes up to
 three attempts with a drive reset between them, so one
 transient failure cannot fail the arm.
+
+## Silicon leg 2: arm fixed, record missing inside the fault path
+
+The stage-4 fix (gate `f6c99d1`, CRASHSET `e79db5cb…`) ran on
+2026-12-01: CRASHSET printed `volume base LBA 63` and
+`recorder armed, mode=EDD` — every arm stage now passes on the
+FAT32 volume. The ring file's slot LBAs were independently verified
+on the machine (spliced probe running find + expand verbatim:
+first_cluster 48105, 64 LBAs, LBA0 = 1558453 = the hand-computed
+absolute sector). The fault fired as designed. No record landed.
+
+Interrogating the still-resident recorder through its status verb
+afterwards: `HOOKED=FFFFFFFF`, `CURFAULT=06` (the fault-6 hook
+stub ran and entered the record path), `WRITTEN=0`, `FAILED=0`,
+`BIOS_AH=00`. The write was neither completed nor counted as
+failed — execution left the record path without booking an
+outcome. A divide-by-zero discriminator was inconclusive: #DE is
+reflected to the DOS handler and never reaches the unhandled-fault
+chain, so it cannot exercise a hook.
+
+Ruled out by direct comparison: the DynaBook's JEMMEX.EXE is
+byte-identical to the QEMU smoke image's (`b9b9f7a5…`), loaded
+with the same `NOEMS D=64` switches, and the smoke's connected
+profile (resident HDPMI32i + Ferric core) records correctly. The
+remaining deltas are the real BIOS INT 13h path, real hardware
+state at fault time, and the nested-exec BIOS call the write
+depends on.
+
+The recorder now carries fault-path milestones (`last_stage`,
+plus the busy flag) in the status block's previously reserved
+bytes 6–7: 1 entered, 2 header+RTC, 3 copies+tag, 4 assembled,
+5 write entered, 6 nested exec entered, 7 nested exec returned,
+8 frame restored, 9 write returned, 10 outcome booked. One
+silicon fault against the instrumented build names the death
+point exactly. QEMU smoke remains 30/30 with the markers in.
