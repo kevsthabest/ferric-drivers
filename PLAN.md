@@ -1340,6 +1340,25 @@ configurations. Remaining: one gate build (flips +
 pattern fix + pf2 client), `C:\VP5` re-stage, one
 console re-run.
 
+**Pattern close-out gate build (2026-12-01).**
+`feat/vbe-phase5` at `96af013` (flips `a33f291` + pf2
+client `36c55f2`) gate-built on LAZYDOG: **VBE-V14C.JLM,
+33,792 B, sha256 `23aec66c…`**; the gate-built pf2
+client is byte-identical to the local build
+(`f0492fa6…`). QEMU smokes against the gate pin all
+PASS after the four leg/accq smokes' cap expectations
+followed the flips (`7a3ddbf`: the flipped families'
+caps now read 1 under QEMU too — the advertisement is
+a build property; the families still refuse 6 on the
+software engine). `C:\VP5` re-staged with the new JLM
+and client (adapter stage(), on-machine HASH-verified)
+and the machine rebooted once, so the re-run loads the
+new build in a fresh boot. The re-run's pf/pf2 counts
+are the pattern family's last open verdict; a clean
+landing flips `qual-pattern-fill` into `default`.
+Receipts: `out/vbe-phase5-pf2-gate-output.log` /
+`-result.txt`.
+
 Package note: `P5.LOG` shows JLOAD reporting the v1.4
 JLM already loaded — RUNP4's load was still resident and
 both packages carry the identical gate build; benign.
