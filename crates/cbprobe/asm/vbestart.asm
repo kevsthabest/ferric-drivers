@@ -46,9 +46,10 @@
 ;
 ; When the cursor cap bit is clear (no reservation held for this
 ; mode), the obligation check cannot run: the leg probes one
-; acquire, expects the fail-closed NOT_CONFIGURED refusal
-; VBECURQ established, and leaves ob= at the FFFFh not-run
-; sentinel.
+; acquire, expects the fail-closed refusal VBECURQ established
+; (NOT_CONFIGURED on a probed controller with no reservation,
+; UNSUPPORTED with no controller at all), and leaves ob= at the
+; FFFFh not-run sentinel.
 ;
 ; Transport mirrors VBESURF: Ping/GetCaps in real mode, mode
 ; enumeration in real mode, then DPMI - the client maps the LFB
@@ -566,8 +567,8 @@ start:
         mov di, acquire_packet
         call provider_call
         mov [pacq_rc], ax
-        mov bx, 2                               ; NOT_CONFIGURED
-        mov cx, 2
+        mov bx, 2                               ; NOT_CONFIGURED (Trident, no reservation)
+        mov cx, 6                               ; UNSUPPORTED (no controller)
         call expect2
         jmp .release
 .ob_acquire:

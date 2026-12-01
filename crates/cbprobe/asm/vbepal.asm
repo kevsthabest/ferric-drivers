@@ -366,13 +366,14 @@ start:
         mov di, dac_get_req
         call provider_call
         mov [dg0_rc], ax
+        mov bx, 0
+        mov cx, 6
+        call expect2
         mov eax, [dac_get_req + 0]
         mov [dg0_bits], eax
         mov eax, [dac_get_req + 4]
         mov [dg0_sw], eax
-        mov bx, 0
-        mov cx, 6
-        call expect2
+        mov ax, [dg0_rc]
         cmp byte [trident], 1
         jne .paint
         test ax, ax
@@ -422,11 +423,12 @@ start:
         mov di, dac_set_req
         call provider_call
         mov [dac8_rc], ax
-        mov eax, [dac_set_req + 4]
-        mov [dac8_act], eax
         mov bx, 0
         mov cx, 6
         call expect2
+        mov eax, [dac_set_req + 4]
+        mov [dac8_act], eax
+        mov ax, [dac8_rc]
         cmp byte [trident], 1
         jne .dg1
         test ax, ax
@@ -441,13 +443,14 @@ start:
         mov di, dac_get_req
         call provider_call
         mov [dg1_rc], ax
+        mov bx, 0
+        mov cx, 6
+        call expect2
         mov eax, [dac_get_req + 0]
         mov [dg1_bits], eax
         mov eax, [dac_get_req + 4]
         mov [dg1_sw], eax
-        mov bx, 0
-        mov cx, 6
-        call expect2
+        mov ax, [dg1_rc]
         cmp byte [trident], 1
         jne .wait2
         test ax, ax
@@ -470,11 +473,12 @@ start:
         mov di, dac_set_req
         call provider_call
         mov [dac4_rc], ax
-        mov eax, [dac_set_req + 4]
-        mov [dac4_act], eax
         mov bx, 0
         mov cx, 6
         call expect2
+        mov eax, [dac_set_req + 4]
+        mov [dac4_act], eax
+        mov ax, [dac4_rc]
         cmp byte [trident], 1
         jne .negatives
         test ax, ax

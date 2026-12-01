@@ -422,13 +422,13 @@ start:
         mov di, sl_set_req
         call provider_call
         mov [sset_rc], ax
+        mov bx, 0
+        mov cx, 6
+        call expect2
         mov eax, [sl_set_req + 8]
         mov [act_bytes], eax
         mov eax, [sl_set_req + 12]
         mov [act_pixels], eax
-        mov bx, 0
-        mov cx, 6
-        call expect2
         cmp word [sset_rc], 0
         jne .release_a
         ; Adoption landed (hardware only): the write-backs must
