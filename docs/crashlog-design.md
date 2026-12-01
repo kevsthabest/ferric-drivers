@@ -1,0 +1,176 @@
+# CRASHLOG design note — V86-chain exception recorder
+
+Implementation basis for `crates/crashlog/`. The functional spec lives in
+the freeze-investigation evidence pack (`CRASHLOG-SPEC.md`); this note
+records the design as revised by source verification, and the decisions
+the build itself had to make where the spec left room. Where the two
+disagree, this note and the verification report govern.
+
+## Basis (Decision, 2026-11-30)
+
+The recorder is built on the revised basis ruled after verification:
+
+- **Hook: JLOAD's V86 unhandled-fault chain** (`pV86Faults`, Jemm v5.87
+  `src/JEMM32.ASM:1321`; per-fault-number chains via the `Hook_V86_Fault`
+  VMM service, service 21). The spec's original hook — the service-table
+  control proc — was refuted by the Jemm source: its only call sites are
+  device-reboot notifications, and the exception path contains no
+  call-out. The INT 68h debugger interface was likewise refuted as a
+  frame source. Full evidence: `docs/crashlog-verification.md`
+  (branch `docs/crashlog-verification`, commit `0d609fa`).
+- **Coverage: V86-mode faults only**, including the exception-0C
+  packet-handler class (the borrowed-stack crashes fault in V86
+  context, so they arrive at this chain).
+- **Documented gap: DPMI-client faults and ring-0 faults are not
+  recorded.** Jemm v5.87 has no protected-mode application fault
+  support (`Hook_PM_Fault` is an empty stub) and ring-0 faults dispatch
+  straight to the display with no hook call. The exception-06 class
+  observed in a DPMI client is therefore invisible to this recorder.
+  This is a structural property of the pinned Jemm build, stated here
+  and in the reader's output header so no future evidence session
+  mistakes a missing record for a missing crash.
+
+## Chain discipline (load-bearing)
+
+In the V86 chain a hook has exactly two exits: chain to the previous
+handler with all registers preserved, or RET — and RET means "handled",
+which resumes execution at the faulting instruction. A recorder that
+RETs swallows every fault it records. Therefore:
+
+- The recorder **records, then chains to the previous handler,
+  unconditionally** — on the success path, on every internal failure
+  path (disk error, unconfigured, disarmed), and when a nested fault
+  finds the reentrancy guard set. There is no code path from a hook
+  entry to a RET.
+- All registers and flags are restored before the chain jump, so the
+  next handler and the monitor's default handler see the exact state
+  the monitor presented.
+- The reentrancy guard is set before recording starts and cleared only
+  after it ends. If the recorder itself faults mid-record, the nested
+  fault's hook sees the guard, chains immediately, and the monitor's
+  stock behaviour proceeds; the recorder stays inert for the rest of
+  the session rather than risking a second fault. A crash handler that
+  can crash the crash path is worse than none (spec §2.3).
+
+## Frame and record
+
+At chain time `EBP` points at the live `Client_Reg_Struc` — the same
+structure the JemmEx display formats (verification Q2, proven). The
+record's register block is that frame minus its reserved dword, plus
+CR0/CR2/CR4 read live at hook time (they are not in the frame). CR2 and
+CR4 are stored under their true names; the screen's "CR2" field prints
+CR4 for non-0Eh exceptions, and the record deliberately does not
+inherit that quirk.
+
+V86 segment arithmetic applies throughout: `[CS:IP]` bytes are read
+from `CS*16+EIP`, the 192-byte stack capture from `SS*16+ESP`, both
+clamped at the 1 MiB boundary with the remainder padded with 0xA5 and
+flagged in the record (V86 addresses wrap there; the capture records
+what the V86 machine could actually address).
+
+Record layout (512 B, little-endian) is defined once, in
+`crates/crashlog/tools/crashlog_parse.py`, and mirrored by the JLM, the
+reader and the tests. The reserved region (offset 0x150, 172 bytes)
+carries the Ferric core instrumentation fields — ESP watermark, DMA
+physical/linear pair, tail-canary state — at its head. In this version
+nothing populates them; they are written as zeros, the reader and
+parser label them "reserved, not populated", and their arrival later
+must not change the format version: consumers that ignore the reserved
+region parse a v1 record unchanged.
+
+## Disk path
+
+- `C:\CRASHLOG.BIN`, 64 records × 512 B, no header sector. Order is
+  reconstructed from sequence numbers, so a torn write costs at most
+  one record.
+- All filesystem work happens in DOS, in the setup utility
+  (`CRASHSET.COM`), never in the JLM and never at fault time: it
+  creates/zeroes the file, walks the FAT itself (INT 25h reads against
+  the drive's BPB, partition base from the BPB hidden-sectors field),
+  expands the cluster chain to one absolute LBA per record slot,
+  captures the CHS geometry (INT 13h AH=08h), probes EDD
+  (AH=41h/BX=55AAh), scans the existing ring for the highest sequence
+  number, and hands the finished table to the JLM in one CONFIG call
+  through the JLM's V86 API (INT 2Fh AX=1684h, device 0xFD07).
+- The JLM validates the table (magic, 64 slots, no zero LBA) and arms.
+  A fragmented file is fine — the table is per-slot — as long as it has
+  exactly 64 sectors. A file whose slots fall outside CHS reach refuses
+  to arm in CHS mode, exactly as the verification report prescribes;
+  EDD mode has no such limit.
+- At fault time the JLM assembles the record in JLOAD's 4 kB DOS
+  buffer (linear address captured at load via the `GetDOSBuffer`
+  service, which is only valid during the init phase — one more reason
+  nothing about the disk is discovered late), then performs **one**
+  BIOS write of one sector to the next slot: AH=43h with a prebuilt
+  disk-address packet if EDD was armed, AH=03h with the precomputed CHS
+  triple otherwise. One retry, then it gives up and chains. The write
+  runs through Jemm's nested execution (`Begin_Nest_Exec` /
+  `Exec_Int` / `End_Nest_Exec`) with the faulting client's frame saved
+  first and restored after, so the frame the display later prints is
+  byte-identical to the one the recorder read.
+- Sequence state: the JLM keeps `next_seq` in its own memory, seeded
+  by the setup utility's ring scan at CONFIG time; the slot is
+  `next_seq mod 64`. The counter only advances after a successful
+  write, so a failed write is retried into the same slot by the next
+  fault rather than leaving a phantom gap.
+
+## Arm / disarm / tag
+
+- Verbs on the V86 API: 0 = ping/version, 1 = CONFIG (arm), 2 = DISARM,
+  3 = STATUS, 4 = SETTAG. The context tag is a 16-byte cell in the JLM;
+  `CLTAG.COM` stamps it from a test BAT (e.g. a run ID) so records
+  self-label. The tag is also carried in the CONFIG block so a fresh
+  arm can preset it.
+- Disarmed or unconfigured, the hooks still chain and do nothing else:
+  stock behaviour exactly. Renaming the buffer file mid-session cannot
+  be detected without fault-time filesystem access, which the design
+  forbids; the observable behaviour in that case stays stock (display
+  proceeds, no hang) and the write goes to the already-resolved
+  sectors. Disarm through the verb, not the filesystem.
+
+## Why pure assembly, and the guardrail exception
+
+The JLM is a single NASM unit (plus the usual DDB stub shape), not a
+Rust core behind a stub like the larger JLMs: everything it does —
+frame copies, a bitwise CRC-16, CMOS port reads, one nested-exec BIOS
+call — is assembly-shaped, and the fault path stays auditable in one
+file. The DOS utilities follow the cbprobe pure-`.COM` pattern; the
+reader is a hand-headed MZ `.EXE` because it needs a 32 kB buffer
+segment of its own.
+
+`scripts/check_readonly.py` mechanically forbids INT 13h write
+functions (AH=03h/43h) in target sources — a Gates 0–2 guardrail for
+the read-only storage programme. CRASHLOG is write-by-design under its
+own spec and the 2026-11-30 ruling, so its `build.sh` does not run that
+scan over the recorder sources; it runs the 386 asm-purity check on
+every new source and the `--forbid-int21` scan over the JLM (the JLM
+contains no INT 21h by construction — DOS is the setup utility's job).
+The exception is deliberate and confined to this crate.
+
+## Test plan (re-scoped to the V86 basis)
+
+Per the amended spec §5:
+
+1. **QEMU, V86 class.** A deliberate V86 fault generator (`FLTGEN.COM`:
+   magic register state, known stack, UD2) faults under the armed
+   recorder. The record must land in the image's `CRASHLOG.BIN`, CRC
+   valid, and the host parser must agree with the generator's known
+   state field-for-field (registers, [CS:IP] bytes, stack head,
+   exception number). The reader, run in the same boot, must print the
+   same fields.
+2. **QEMU, chain proof.** A test-only JLM (`CLTEST.JLM`) hooked into
+   the same fault chain *before* the recorder must still receive the
+   fault after the recorder chains; it marks a cell in the
+   inter-application communication area, and a DOS checker confirms
+   the mark. This is the regression test for the chain discipline.
+3. **QEMU, negative coverage (the gap, tested as a gap).** A
+   DPMI-client fault (`DPMFLT.COM` under HDPMI32i) under the armed
+   recorder must produce **no** record and proceed exactly as stock.
+4. **QEMU, negative storage.** Recorder armed, buffer file deleted
+   mid-session: the next V86 fault displays exactly as stock and the
+   machine does not hang.
+5. **Silicon (later legs, not this build).** The EDD probe
+   (`CLDPROBE.COM`, ~20 lines around AH=41h/AH=48h) settles INT 13h
+   extensions on the DynaBook BIOS before the recorder's disk path is
+   trusted there; then a V86 fault generator end-to-end on the real
+   BIOS/disk path, then an armed soak during freeze-test rungs.
