@@ -40,18 +40,33 @@ Every claim below is labelled:
    onto a DOS-pool stack at all; with no DPMI client the same IRQ is
    delivered on the interrupted program's own stack and no pool buffer
    is consumed. (inferred — mechanism hypothesis, falsifier in Q2)
+   **Superseded — see Reconciliation (2026-11-30, evening), point
+   4: the crash class has since fired under pure AGENTD service
+   with no DPMI client and no NETINIT, so "DPMI client necessary"
+   is refuted. HDPMI reflection stands as one route onto the pool
+   stack among others; NETINIT remains accelerant only.**
 4. The DOS chat's stack-exhaustion reading is **consistent with the
-   dose-response but not proven**, and one evidence-pack result (N2A:
-   fault with IRQ 11 masked at the PIC) contradicts its strong form.
-   A second candidate mechanism — bus-master DMA writing where it
-   should not, producing wild execution that merely *ends* in a #SS —
-   is still open; the already-queued N2D rung discriminates them.
+   dose-response but not proven**. One evidence-pack result (N2A:
+   fault with IRQ 11 masked at the PIC) was originally read here as
+   contradicting its strong form; **that reading is down-weighted —
+   see Reconciliation point 3: HDPMI32I manages the physical PIC at
+   client init, so the DOS-set mask likely did not survive into the
+   benchmark run, and N2A is weak evidence, not a clean
+   discriminator.** A second candidate mechanism — bus-master DMA
+   writing where it should not, producing wild execution that merely
+   *ends* in a #SS — was discriminated by N2D, which **has now run**
+   (it was still queued when this report was drafted): the fault
+   recurred with bus-mastering disabled post-bring-up, acquitting
+   steady-state bus-master DMA as the trigger, with the caveats
+   recorded in Reconciliation point 1.
 5. A Ferric-side private stack for the net hook branch is worth doing
    on the established in-repo pattern, but it **cannot by itself cure
    the observed fault**, whose handler is E100PKT's. The cure
    candidates are: a private-stack patch to E100PKT's `hw_int`, DOS
-   STACKS sizing as margin, and — if N2D convicts DMA — a VDMAD
-   identity check in `gate1_net_init`.
+   STACKS sizing as margin, and a VDMAD identity check in
+   `gate1_net_init` — the last retained as hygiene after N2D/N2E
+   weakened the DMA theories (Reconciliation points 1–2), not as a
+   cure branch.
 
 ---
 
@@ -212,6 +227,15 @@ is self-consistent.
 
 ## Q2 — Why a DPMI client is a necessary ingredient
 
+> **Status after the evening reconciliation (2026-11-30):** the
+> "necessary ingredient" claim in this section's title is
+> **refuted** — see Reconciliation point 4. The section is retained
+> as the record of the hypothesis and its reasoning; the restated
+> mechanism is in the Reconciliation section. Read the falsifiers
+> below with that outcome in mind: falsifier 1's condition has
+> effectively been met in a stronger form (no DPMI client, no
+> NETINIT, pure AGENTD service).
+
 ### What has to happen for the fault to occur
 
 The dumps show the faulting context as a **real-mode packet-driver
@@ -265,7 +289,9 @@ The hypothesis dies if any of these is observed:
    e.g. a real-mode packet client under NETINIT + E100PKT with heavy
    LAN traffic. (The 190 s clean run already leans the other way but
    was low-rate; a high-rate AGENTD-style churn soak is the sharp
-   version — see queued repros.)
+   version — see queued repros.) **Met in substance 2026-11-30
+   20:20, in a stronger form than specified — no NETINIT either;
+   see Reconciliation point 4.**
 2. Instrumentation (Q5) showing the faulting handler was entered
    with a **healthy** entry SP — i.e. the stack was fine at entry and
    the failure develops inside the handler or arrives by wild
@@ -283,9 +309,14 @@ The hypothesis dies if any of these is observed:
 The evidence pack's own later rungs keep a second mechanism alive:
 **wild execution ending in a #SS**, most plausibly from bus-master
 DMA writing outside its block. Three pack observations point at it:
-N2A faulted with IRQ 11 **masked at the PIC** — the IRQ-11 handlers
-cannot be entered at all in that rung, yet the fault recurred at the
-same handler offset; the fault EIP **varies** (0254/025A) while the
+N2A faulted with IRQ 11 **masked at the PIC** — on its face, the
+IRQ-11 handlers cannot be entered at all in that rung, yet the fault
+recurred at the same handler offset (**down-weighted in the evening
+reconciliation, point 3: MASK11.COM sets the mask from DOS, but
+HDPMI32I manages the physical PIC at client init, so the mask likely
+did not survive into the benchmark run — N2A is weak evidence, not a
+clean discriminator; the varying-EIP observation below stands on its
+own**); the fault EIP **varies** (0254/025A) while the
 executed bytes are constant, which the N2 README itself reads as "a
 repeating data pattern is being executed"; and the same byte sequence
 appears at two unrelated CS values (0408, just past the STACKS pool;
@@ -308,8 +339,12 @@ VDMAD ever returns phys ≠ lin for the 82550 block (Jemm paging
 making the DOS block non-identity), the NIC would DMA frames to a
 physical page the CPU does not see as the block — functional RX
 failure at minimum, and corruption of whatever owns that page at
-worst. Whether phys == lin on the DynaBook is **unknown** today; it
-is one diag read to settle (Q5, item 2). Note this precondition
+worst. Whether phys == lin on the DynaBook was **unknown** when
+this was drafted; the freeze investigation's N2E rung has since
+settled it for the NETINIT bring-up on this machine — identity
+mapping, faithfully used (Reconciliation point 2). The code
+asymmetry stands as hygiene, not as this fault's mechanism. Note
+this precondition
 would also have to explain why wired Ethernet demonstrably works in
 option 5 — working RX suggests phys == lin in the common case, so
 if DMA is the culprit it is more likely an overrun/edge case than a
@@ -468,9 +503,19 @@ accelerant from the daily profile and is consistent with everything
 above; it costs option 1 its Ferric wired Ethernet and leaves Wi-Fi
 unaffected (observed).
 
-### D. If N2D convicts DMA
+### D. VDMAD identity check (hygiene; no longer a live cure branch)
 
-Then neither stack fix is the cure, and the Ferric-side fix is in
+> **Status after the evening reconciliation:** this item was
+> drafted as "If N2D convicts DMA". N2D ran and faulted with
+> bus-mastering disabled post-bring-up (point 1), and N2E/N2F
+> showed identity phys/lin mapping on this machine (point 2). The
+> conviction branch is therefore **not** the cure path for the
+> observed fault. The check below is retained as hygiene — the code
+> asymmetry it closes is real — and the diagnostics export remains
+> useful. The original design text follows.
+
+If DMA were convicted, neither stack fix would be the cure, and the
+Ferric-side fix would be in
 `gate1_net_init`: refuse bring-up (or re-pin and retry) when
 `vdmad_lock_dma_region` returns a physical base different from the
 block's linear address for the 82550 — importing the strictness the
@@ -507,6 +552,10 @@ clients already consume.
    with `st.dma_phys` and `st.dma_lin` (both already in `NetState`;
    zero new state). One read per boot settles whether VDMAD aliased
    the 82550 block — the precondition of the DMA mechanism in Q2.
+   (For the NETINIT bring-up on this machine the question has since
+   been settled by other means — identity mapping, per N2E;
+   Reconciliation point 2. The readout remains the cheap way to
+   re-check other boots and paths.)
 3. **DMA tail canary (Ferric).** At the end of `gate1_net_init`'s
    zeroing pass, write a 32-bit signature at DMA offset 16380 (past
    STATS_OFF's counters, outside every descriptor — layout at
@@ -534,7 +583,10 @@ clients already consume.
 1. **"The handler is entered with the pool exhausted" is stated as
    established; the pack's later rungs do not support the strong
    form.** N2A faulted with IRQ 11 masked at the PIC, where no
-   IRQ-11 handler entry can occur at all; fault EIP varies while
+   IRQ-11 handler entry can occur at all (**this leg is
+   down-weighted in the evening reconciliation, point 3 — the
+   DOS-set mask likely did not survive HDPMI32I's client init**);
+   fault EIP varies while
    bytes stay constant; the same bytes appear at two unrelated CS
    values. Exhaustion remains viable for the unmasked dumps, but
    the pack's own N2 README has already moved to "a repeating data
@@ -568,15 +620,21 @@ clients already consume.
 
 ## Queued repros for the DOS rig
 
-- **N2D (already queued by the DOS side):** NETINIT + NICSTOP
-  (PCI Bus Master Enable cleared on the 82550) + benchmark. Clean →
-  bus-master DMA is the writer; fault → bring-up side effects.
-  This is the single sharpest discriminator between the two Q2
-  mechanisms.
-- **STACKS=64,512 dose point (already green-lit, pending):** B5A at
-  six launches in profile 5 (CONFIG.BK9 holds the 16,512 config).
-  Extends the dose curve; a launch-1 death even at 64,512 would
-  badly wound the pure-exhaustion reading.
+- **N2D — RAN 2026-11-30 ~19:04 (before this report was drafted;
+  the first version described it as queued — corrected here):**
+  NETINIT + NICSTOP (PCI Bus Master Enable cleared on the 82550) +
+  benchmark → **faulted on launch 1**, identical signature.
+  Steady-state bus-master DMA is acquitted as the trigger. Caveats:
+  NICSTOP's before/after PCI command word scrolled off uncaptured
+  (only its DONE marker is proven — the bit flip itself is
+  unverified), and bus-mastering was disabled only after bring-up,
+  so DMA during `gate1_net_init` itself remains untouched by this
+  rung. See Reconciliation point 1.
+- **STACKS=64,512 dose point (green-lit; running as of the evening
+  reconciliation):** B5A at six launches in profile 5 (CONFIG.BK9
+  holds the 16,512 config). Extends the dose curve; a launch-1
+  death even at 64,512 would badly wound the pure-exhaustion
+  reading. Result is a pending data point (Reconciliation point 5).
 - **High-rate no-DPMI soak:** real-mode packet client + NETINIT +
   AGENTD-style PUT/GET churn at the highest frame rate the rig can
   drive, ≥ 10 minutes. The low-rate 190 s version was clean; the
@@ -593,7 +651,9 @@ clients already consume.
   mechanism assigns them roles that only Q5 item 4 can verify
   directly.
 - Whether VDMAD returns phys == lin for the 82550 block on the
-  DynaBook (Q5 item 2 settles it in one read).
+  DynaBook — **settled since drafting for the NETINIT bring-up:
+  identity mapping on this machine (N2E; Reconciliation point 2).**
+  The Q5 item 2 readout remains the way to re-check other boots.
 - The AGENTD/mTCP receiver's worst-case stack depth under
   E100PKT's upcalls — relevant to Q4-B sizing; the 2 KiB proposal
   carries margin for it but it has not been measured.
@@ -601,3 +661,82 @@ clients already consume.
   (frame payload is the candidate; the pack's memory snapshots in
   the N2 kit may already answer this and were outside this audit's
   source scope).
+
+---
+
+## Reconciliation (2026-11-30, evening)
+
+Addendum reconciling this report with the freeze investigation's
+later rungs, and with one occurrence that postdates the report.
+The rung-by-rung primary evidence lives in the freeze
+investigation's notes (`~/memory/2026-11-30.md`); this section
+records only what changes here, and the affected conclusions above
+are marked in place rather than silently rewritten.
+
+### 1. N2D already ran — steady-state bus-master DMA acquitted
+
+N2D ran at ~19:04 AST, **before this report was written**; the
+report described it as queued, which is corrected above (Verdict
+4, Q4-D, Queued repros). Composition: R4 prefix + NETINIT +
+NICSTOP.COM (clears PCI Bus Master Enable on the 82550
+post-bring-up) + benchmark → **faulted on launch 1**, identical
+signature (exception 0C, the handler bytes, SS:ESP=03A9:0000000A).
+Steady-state bus-master DMA is acquitted as the trigger. Caveats on
+record: NICSTOP's before/after PCI command word scrolled off
+uncaptured — only its DONE marker is proven, so the bit flip itself
+is unverified — and bus-mastering was disabled only after bring-up,
+so DMA during `gate1_net_init` itself remains untouched by this
+rung.
+
+### 2. N2E/N2F weaken the VDMAD phys-base theory on this machine
+
+The freeze investigation's MEMDMP pair around NETINIT (N2E) shows
+the RFD ring self-consistent — 8 RFDs at 0x610 stride from 0x3A1A0 —
+and **every programmed physical address equals the linear address**:
+VDMAD reported identity mapping and the JLM used it faithfully.
+The code-level asymmetry this report flagged (`gate1_net_init`
+accepts any phys base, lib.rs:4054-4057, vs the resident-service
+path refusing phys ≠ lin, lib.rs:1505-1511) stands as hygiene only;
+wrong-base DMA is not what fired here. The N2F low-memory diff was
+nearly clean — 296 bytes: the designed INT 60h swing plus tick/DOS
+churn — so bring-up writes nothing outside its own blocks in the
+first 320 KB. Fix-design item D is adjusted accordingly above.
+
+### 3. N2A down-weighted
+
+MASK11.COM sets the PIC mask from DOS before the launches, but
+HDPMI32I manages the physical PIC at client init, so the mask
+likely did not survive into the benchmark run. N2A is therefore
+**weak evidence, not a clean discriminator**, and the "N2A
+undercuts the strong exhaustion claim" argument is re-weighted
+wherever it appears above (Verdict 4, Q2, contradictions item 1).
+The varying-EIP/same-bytes observation itself stays on record — it
+no longer leans on N2A's mask premise.
+
+### 4. New occurrence (2026-11-30 20:20 AST) — "DPMI client necessary" refuted
+
+A crash during **pure AGENTD service** — a staging PUT of N3D.BAT,
+minutes after a clean N3D run. No benchmark, no NETINIT, no DPMI
+client; nothing executing but the daemon. Exception 0C at
+CS:EIP=04D8:0000025A (E100PKT's own segment), SS:ESP=03A9:0000000A,
+same handler bytes. This is the third no-NETINIT occurrence, after
+the 18:52 post-N2B fetch crash and the 20:09 N3C DT1 crash.
+
+Consequence: the "DPMI client is a necessary ingredient" element
+of the Q2 mechanism hypothesis is **refuted** — the crash class
+fires under sustained INT 21h / IRQ-11 service alone, at low rate.
+The mechanism is restated accordingly: E100PKT's borrowed-stack
+handler is at the centre; NETINIT is accelerant only; HDPMI
+reflection is one route onto the pool stack among others — plain
+DOS interrupt service also draws on it. This occurrence
+**strengthens** the report's E100PKT conclusion (Q3, Q4-B): the
+faulting handler, the borrowed stack, and the pool segment are the
+same with every Ferric and DPMI element removed.
+
+### 5. Dose-response agreement; the 64,512 point is pending
+
+Agreed on both sides, for the record: **STACKS=16,512 buys
+launches, not immunity** (N4B died on launch 1 in the native boot;
+rig B5A died on launch 3 at the same setting). The STACKS=64,512
+dose test is running; its result is a pending data point, recorded
+here so neither side treats the question as closed.
