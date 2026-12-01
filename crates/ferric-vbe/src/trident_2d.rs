@@ -33,7 +33,14 @@ pub const XP_REG_SRC_OFFSET: u32 = 0x2150; // 32-bit: pitch_px << shift
 pub const XP_REG_DST_OFFSET: u32 = 0x2154; // 32-bit: pitch_px << shift
 pub const XP_REG_FG_COLOR: u32 = 0x2158; // 32-bit: replicated foreground color
 
-// MMIO-mirrored VGA CRTC index/data registers for disabling PCIReg MMIO bit 0:
+// BAR1 MMIO-mirrored VGA CRTC index/data register offsets. The
+// mirror exists at these offsets but must not be used for CRTC
+// access: silicon proved its reads broken (index reads return FF,
+// data reads do not return the stored register — PLAN.md
+// Phase 3), so every CRTC access in this driver goes through the
+// legacy I/O ports at the same numbers instead (see `release_hw`
+// and the cursor register layer). The constants stay as the
+// record of where the mirror sits and why it is not used.
 pub const XP_MMIO_CRTC_IDX: u32 = 0x03D4;
 pub const XP_MMIO_CRTC_DATA: u32 = 0x03D5;
 
@@ -137,7 +144,7 @@ pub trait Accel2d {
         req: &VbeBlitReq,
     ) -> Result<(), u32>;
     fn sync<B: MmioBus>(&mut self, bus: &mut B) -> Result<(), u32>;
-    fn release_hw<B: MmioBus>(&mut self, bus: &mut B) -> Result<(), u32>;
+    fn release_hw<B: MmioBus, P: VgaPio>(&mut self, bus: &mut B, pio: &mut P) -> Result<(), u32>;
 }
 
 /// Trident CyberBlade XP-Ai1 (`1023:8820`) BladeXP 2D GE driver state.
@@ -432,18 +439,29 @@ impl Accel2d for Trident2dEngine {
         self.wait_idle(bus)
     }
 
-    /// Sync GE and clear `PCIReg` bit 0 (`0x3D4:0x39 &= ~0x01`) via MMIO so subsequent
+    /// Sync GE and clear `PCIReg` bit 0 (`0x3D4:0x39 &= ~0x01`) so subsequent
     /// VGA PIO / BIOS `INT 10h` calls work cleanly.
-    fn release_hw<B: MmioBus>(&mut self, bus: &mut B) -> Result<(), u32> {
+    ///
+    /// The read-modify-write goes through the legacy CRTC ports,
+    /// not the BAR1 MMIO mirror: silicon proved the mirror cannot
+    /// read these registers back (VCURP2.LOG — 0x39 holds 0x04
+    /// through the ports while the mirror reads FF), so a mirrored
+    /// RMW would compute its write-back from FF and destroy every
+    /// other bit in the register (0xFE where 0x04 belongs). The
+    /// ports return the stored value, so the clear preserves the
+    /// rest of the register — the same reason the cursor register
+    /// layer uses them. The index port is written, never read: the
+    /// register wanted is always known.
+    fn release_hw<B: MmioBus, P: VgaPio>(&mut self, bus: &mut B, pio: &mut P) -> Result<(), u32> {
         if !self.mmio_enabled {
             self.hw_ready = false;
             return Ok(());
         }
         // Keep MMIO ownership on timeout so release can be retried safely.
         self.wait_idle(bus)?;
-        bus.write8(XP_MMIO_CRTC_IDX, 0x39);
-        let pci_reg = bus.read8(XP_MMIO_CRTC_DATA);
-        bus.write8(XP_MMIO_CRTC_DATA, pci_reg & !0x01);
+        pio.outb(0x3D4, 0x39);
+        let pci_reg = pio.inb(0x3D5);
+        pio.outb(0x3D5, pci_reg & !0x01);
         self.mmio_enabled = false;
         self.hw_ready = false;
         Ok(())
@@ -503,26 +521,22 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::trident_cursor::test_support::SiliconPio;
 
     #[derive(Default)]
     struct MockBus {
         writes: Vec<(u32, u32, u8)>, // (offset, value, width_bytes)
         status: u8,
-        crtc39: u8,
     }
 
     impl MmioBus for MockBus {
         fn read8(&self, offset: u32) -> u8 {
             match offset {
                 XP_REG_STATUS => self.status,
-                XP_MMIO_CRTC_DATA => self.crtc39,
                 _ => 0,
             }
         }
         fn write8(&mut self, offset: u32, val: u8) {
-            if offset == XP_MMIO_CRTC_DATA {
-                self.crtc39 = val;
-            }
             self.writes.push((offset, val as u32, 1));
         }
         fn read32(&self, _offset: u32) -> u32 {
@@ -752,26 +766,55 @@ mod tests {
         engine.hw_ready = true;
         let mut bus = MockBus {
             status: XP_STATUS_BUSY,
-            crtc39: 1,
             ..Default::default()
         };
-        assert_eq!(engine.release_hw(&mut bus), Err(VBE_ERR_HW_TIMEOUT));
+        let mut pio = SiliconPio::new();
+        pio.regs[0x39] = 0x01;
+        assert_eq!(engine.release_hw(&mut bus, &mut pio), Err(VBE_ERR_HW_TIMEOUT));
         assert!(engine.mmio_enabled);
-        assert_eq!(bus.crtc39, 1);
+        // The timed-out release never reached the register: no port
+        // writes at all, and the MMIO-enable bit is still set, so
+        // the retry below starts from the true register state.
+        assert!(pio.data_writes().is_empty());
+        assert_eq!(pio.regs[0x39], 0x01);
         bus.status = 0;
-        assert_eq!(engine.release_hw(&mut bus), Ok(()));
+        assert_eq!(engine.release_hw(&mut bus, &mut pio), Ok(()));
         assert!(!engine.mmio_enabled);
-        assert_eq!(bus.crtc39, 0);
+        assert_eq!(pio.regs[0x39], 0x00);
+    }
+
+    #[test]
+    fn release_hw_preserves_crtc39_other_bits_via_legacy_ports() {
+        // Silicon verdict (VCURP2.LOG): CRTC 0x39 holds 0x04
+        // through the legacy ports while the BAR1 MMIO mirror
+        // reads FF, so the old mirrored read-modify-write would
+        // have written back 0xFE. Model the register file the way
+        // silicon behaves — the ports return the stored value —
+        // seed 0x39 with another bit set beside the MMIO-enable
+        // bit, and prove release clears only bit 0.
+        let mut engine = Trident2dEngine::new();
+        engine.mmio_enabled = true;
+        engine.hw_ready = true;
+        let mut bus = MockBus::default();
+        let mut pio = SiliconPio::new();
+        pio.regs[0x39] = 0x04 | 0x01;
+        assert_eq!(engine.release_hw(&mut bus, &mut pio), Ok(()));
+        assert_eq!(pio.regs[0x39], 0x04);
+        assert!(!engine.mmio_enabled);
+        assert!(!engine.hw_ready);
+        // The clear went through the ports as a single data write
+        // of the preserved value, the index port was never read,
+        // and the MMIO bus saw no CRTC traffic at all.
+        assert_eq!(pio.data_writes(), vec![(0x39, 0x04)]);
+        assert_eq!(pio.index_reads.get(), 0);
+        assert!(bus.writes.is_empty());
     }
 
     #[test]
     fn xp_configure_fill_and_blit_emit_verified_register_sequences() {
         let mode = mode_1024x768x16();
         let mut engine = Trident2dEngine::new();
-        let mut bus = MockBus {
-            crtc39: 0x01,
-            ..Default::default()
-        };
+        let mut bus = MockBus::default();
         let mut pio = MockPio::default();
 
         assert_eq!(engine.configure_mode(&mut bus, &mut pio, &mode), Ok(()));
@@ -840,11 +883,14 @@ mod tests {
             ]
         );
 
-        // Release HW clears PCIReg bit 0 via MMIO CRTC 0x3D4/0x3D5
+        // Release HW clears PCIReg bit 0 through the legacy CRTC
+        // ports (the MMIO mirror's reads are broken on silicon).
         bus.writes.clear();
-        assert_eq!(engine.release_hw(&mut bus), Ok(()));
+        let mut rel_pio = SiliconPio::new();
+        rel_pio.regs[0x39] = 0x01;
+        assert_eq!(engine.release_hw(&mut bus, &mut rel_pio), Ok(()));
         assert!(!engine.is_hw_ready());
-        assert_eq!(bus.crtc39 & 0x01, 0);
+        assert_eq!(rel_pio.regs[0x39] & 0x01, 0);
     }
 
     #[test]
@@ -860,10 +906,7 @@ mod tests {
         // before its COMMAND.
         let mode = mode_1024x768x16();
         let mut engine = Trident2dEngine::new();
-        let mut bus = MockBus {
-            crtc39: 0x01,
-            ..Default::default()
-        };
+        let mut bus = MockBus::default();
         let mut pio = MockPio::default();
 
         assert_eq!(engine.configure_mode(&mut bus, &mut pio, &mode), Ok(()));

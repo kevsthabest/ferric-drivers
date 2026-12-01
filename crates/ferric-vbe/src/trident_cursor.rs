@@ -4,9 +4,9 @@
 //! silicon (PLAN.md Phase 3): colours are three stored bytes per
 //! colour, and CRTC access goes through the legacy I/O ports because
 //! the BAR1 MMIO mirror cannot read CRTC state back on the 8820.
-//! The image backing is the arena's driver-owned reserved region,
-//! carved at ConfigureArena time, so acquisition never competes
-//! with client surfaces for space.
+//! The image backing is the driver-owned reserved region at the
+//! tail of the flip-page pool, held from ConfigureArena time, so
+//! acquisition never competes with client surfaces for space.
 use crate::trident_2d::VgaPio;
 use crate::vram_arena::{Surface, VramArena};
 use abi::vbe_abi::{VBE_ERR_BUSY, VBE_ERR_INVALID_RECT, VBE_ERR_NOT_CONFIGURED, VBE_ERR_UNSUPPORTED};
@@ -92,9 +92,11 @@ impl CursorSession {
         for (i,v) in saved.iter_mut().enumerate() { *v=bus.read(FIRST_REG+i as u8); }
         // Never take over a firmware/previous application's visible cursor.
         if saved[REG_COUNT-1]&CURSOR_ENABLE!=0 { return Err(VBE_ERR_BUSY); }
-        // The backing is the arena's driver-owned reservation, carved
-        // at configure time under CURSOR_LIMIT: acquisition cannot
-        // fail for space, and no client surface can sit in the region.
+        // The backing is the driver-owned reservation, held from
+        // configure time at the flip-page pool's tail under
+        // CURSOR_LIMIT: acquisition cannot fail for space, and no
+        // client surface can sit in the region — the arena begins
+        // at or after the pool's end.
         let surface=arena.reserved_region().ok_or(VBE_ERR_NOT_CONFIGURED)?;
         if surface.offset >= CURSOR_LIMIT || surface.offset+surface.length > CURSOR_LIMIT {
             return Err(VBE_ERR_UNSUPPORTED);
@@ -167,9 +169,9 @@ impl CursorSession {
     /// End the session: hide, then restore every saved register in
     /// ascending order, so the control register (0x50, saved last in
     /// the range) is also restored last. The reserved region is NOT
-    /// freed here — it belongs to the arena and returns to the pool
-    /// only when the arena itself is invalidated, which the owner
-    /// must do after this restore, never before.
+    /// freed here — it is the arena's held reservation, and the
+    /// claim on it ends only when the arena itself is invalidated,
+    /// which the owner must do after this restore, never before.
     pub fn teardown<B: CursorRegs>(&mut self,bus:&mut B) {
         self.hide(bus);
         for (i,v) in self.saved.iter().enumerate() { bus.write(FIRST_REG+i as u8,*v); }
@@ -235,10 +237,12 @@ mod tests {
     }
     /// Provider-shaped arena: configured, then the cursor region is
     /// reserved exactly as ConfigureArena does on the combined branch.
+    /// Scanout is one 4096-byte page, so the reserved region is the
+    /// pool tail [3072, 4096), just below the arena's start.
     fn arena()->VramArena {
         let mut a=VramArena::new();
         a.configure(4096,4096,4096,8192).unwrap();
-        a.reserve_region(CURSOR_BYTES as u32,CURSOR_ALIGNMENT,CURSOR_LIMIT).unwrap();
+        a.reserve_scanout_tail(4096,CURSOR_BYTES as u32,CURSOR_ALIGNMENT,CURSOR_LIMIT).unwrap();
         a
     }
     #[test]
@@ -249,7 +253,7 @@ mod tests {
         let a=arena();
         let mut fb=vec![0xA5;8192];
         let mut c=CursorSession::acquire(&mut bus,&a,&mut fb,800,600,16,&[0x42;1024]).unwrap();
-        assert_eq!(c.image_offset(),4096);
+        assert_eq!(c.image_offset(),3072);
         assert!(!c.is_visible());
         c.position(&mut bus,-3,258);
         assert_eq!(bus.read(0x46),3);
@@ -274,15 +278,17 @@ mod tests {
         assert!(c.set_image(&mut bus,&a,&mut fb,&[0;1023]).is_err());
         c.teardown(&mut bus);
         assert_eq!(bus.regs,original);
-        // Teardown does NOT free the reserved region: a client
-        // allocation still steps over the cursor's block at 4096,
-        // which returns to the pool only with the arena itself.
+        // Teardown does NOT free the reserved region, and a client
+        // allocation is unaffected either way: it starts at the
+        // arena start (4096), because the cursor's block is pool
+        // space below the arena — never the arena's to hand out,
+        // held or not. The claim on it ends only with the arena.
         let mut a=a;
         let next=a.allocate(1024,1,1,1024).unwrap();
-        assert_eq!(a.get(next).unwrap().offset,5120);
-        assert!(fb[..4096].iter().all(|v|*v==0xA5));
-        assert!(fb[4096..5120].iter().all(|v|*v==0x42));
-        assert!(fb[5120..].iter().all(|v|*v==0xA5));
+        assert_eq!(a.get(next).unwrap().offset,4096);
+        assert!(fb[..3072].iter().all(|v|*v==0xA5));
+        assert!(fb[3072..4096].iter().all(|v|*v==0x42));
+        assert!(fb[4096..].iter().all(|v|*v==0xA5));
     }
     #[test]
     fn rejects_active_cursor_or_missing_mapping_without_register_writes() {
@@ -293,11 +299,14 @@ mod tests {
         assert!(CursorSession::acquire(&mut bus,&a,&mut fb,800,600,16,&[0;1024]).is_err());
         assert!(bus.writes.is_empty());
         bus.regs[0x50]=0;
-        bus.regs[0x44]=4;
+        // A hidden previous cursor whose backing is the reserved
+        // region itself (address registers hold 1024-byte units,
+        // so 3 names offset 3072) is refused rather than overwritten.
+        bus.regs[0x44]=3;
         assert!(CursorSession::acquire(&mut bus,&a,&mut fb,800,600,16,&[0;1024]).is_err());
         assert!(bus.writes.is_empty());
         bus.regs[0x44]=0;
-        assert!(CursorSession::acquire(&mut bus,&a,&mut fb[..4096],800,600,16,&[0;1024]).is_err());
+        assert!(CursorSession::acquire(&mut bus,&a,&mut fb[..3072],800,600,16,&[0;1024]).is_err());
         assert!(bus.writes.is_empty());
         assert!(CursorSession::acquire(&mut bus,&a,&mut fb,800,600,8,&[0;1024]).is_err());
         assert!(bus.writes.is_empty());

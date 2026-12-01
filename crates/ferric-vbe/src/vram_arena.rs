@@ -36,12 +36,13 @@ pub struct VramArena {
     end: u32,
     serial: u32,
     slots: [Slot; MAX_SURFACES],
-    /// Driver-owned region carved out of the configured range for
-    /// the hardware cursor image. It is deliberately not a slot:
-    /// client surfaces can neither allocate over it nor exhaust it,
-    /// so a client that fills the whole table still cannot starve
-    /// the cursor. Its offset never crosses the ABI — protection is
-    /// by non-disclosure, matching the no-owner-token model the
+    /// Driver-owned region held for the hardware cursor image, at
+    /// the tail of the flip-page pool just below the configured
+    /// range. It is deliberately not a slot: client surfaces can
+    /// neither allocate over it nor exhaust it, so a client that
+    /// fills the whole table still cannot starve the cursor. Its
+    /// offset never crosses the ABI — protection is by
+    /// non-disclosure, matching the no-owner-token model the
     /// surface ops already use.
     reserved: Option<Surface>,
 }
@@ -86,52 +87,61 @@ impl VramArena {
         // serial never resets, so a prior handle cannot alias a new allocation.
     }
 
-    /// Carve the driver-owned reserved region out of the configured
-    /// range: the first aligned block of `length` bytes that ends at
-    /// or below `limit` and overlaps no live surface. Called once,
-    /// right after a successful configure, before any client surface
-    /// exists — first-fit then places the reservation ahead of every
-    /// client allocation, and the allocator treats the region as
-    /// occupied from then on. Returns the region, or `None` when the
-    /// configured range cannot hold it under the limit (the arena
-    /// still serves surfaces; only the reservation's consumer is
-    /// unavailable). Re-calling replaces nothing: an existing
-    /// reservation is returned as-is.
-    pub fn reserve_region(&mut self, length: u32, alignment: u32, limit: u32) -> Option<Surface> {
+    /// Hold the driver-owned reserved region at the tail of the
+    /// flip-page pool: the last `length` bytes below the lower of
+    /// the pool's end (`scanout_end`) and `limit`. Called once,
+    /// right after a successful configure, before any client
+    /// surface exists.
+    ///
+    /// The pool tail is the source because the configured range
+    /// cannot be: configure validates the arena start against the
+    /// whole reserved image-page set (a flip can display any
+    /// page), so for a mode whose pages fill the aperture the
+    /// arena begins above the cursor limit and holds no space
+    /// under it — proven on silicon, where every arena offset
+    /// that could have held an arena-sourced reservation under
+    /// the limit was refused and the accepted top-anchored arena
+    /// left the cursor cap bit clear (VCURQ2.LOG, PLAN.md
+    /// Phase 3). The pool's last bytes are safe to hold instead:
+    /// nothing can display them unless a display-start operation
+    /// targets the page containing them, and this driver offers
+    /// none — Phase 4 inherits the obligation to refuse such a
+    /// target while the reservation is held (PLAN.md Phase 4).
+    ///
+    /// Fail-closed: a pool too small to hold the whole region
+    /// under the limit yields `None` (the arena still serves
+    /// surfaces; only the reservation's consumer is unavailable),
+    /// as does a `scanout_end` that contradicts the configured
+    /// arena. The region never overlaps the arena: configure
+    /// proved the arena starts at or after `scanout_end`, and the
+    /// region ends at or before it. Re-calling replaces nothing:
+    /// an existing reservation is returned as-is.
+    pub fn reserve_scanout_tail(&mut self, scanout_end: u32, length: u32, alignment: u32, limit: u32) -> Option<Surface> {
         if let Some(region) = self.reserved {
             return Some(region);
         }
-        if self.start >= self.end || length == 0 || alignment == 0 || !alignment.is_power_of_two() {
+        if !self.is_configured() || length == 0 || alignment == 0 || !alignment.is_power_of_two() {
             return None;
         }
-        let ceiling = self.end.min(limit);
-        let mut candidate = self.start;
-        loop {
-            let remainder = candidate % alignment;
-            if remainder != 0 {
-                candidate = candidate.checked_add(alignment - remainder)?;
-            }
-            let end = candidate.checked_add(length)?;
-            if end > ceiling {
-                return None;
-            }
-            let mut next = candidate;
-            for entry in self.slots.iter().filter_map(|s| s.surface) {
-                let entry_end = entry.offset + entry.length;
-                if candidate < entry_end && entry.offset < end {
-                    next = next.max(entry_end);
-                }
-            }
-            if next == candidate {
-                break;
-            }
-            candidate = next;
+        let end = scanout_end.min(limit);
+        // With the scanout_end configure validated against, the
+        // region ends at or before the arena start by construction;
+        // a caller passing a different value must fail closed
+        // rather than carve into client space.
+        if end > self.start {
+            return None;
+        }
+        let start = end.checked_sub(length)?;
+        // The consumer addresses the region in alignment units, so
+        // an unaligned tail is a degenerate pool, not a placement.
+        if start % alignment != 0 {
+            return None;
         }
         // The reserved block is a raw byte range, not a client
         // surface: its width/pitch describe a linear 1-byte layout
         // purely so the generic upload path can address it.
         let region = Surface {
-            offset: candidate,
+            offset: start,
             length,
             pitch: length,
             width: length.min(u32::from(u16::MAX)) as u16,
@@ -565,64 +575,98 @@ mod tests {
     }
 
     #[test]
-    fn reserved_region_is_first_fit_and_clients_step_over_it() {
+    fn reserved_region_sits_at_the_flip_pool_tail_above_the_limit() {
+        // Mode 0x0114 geometry as the silicon ladder measured it:
+        // 17 image pages of 962,560 bytes reserve scanout through
+        // 16,363,520, and the arena takes the rest of the 16 MiB
+        // aperture. The reservation ends at the cursor limit
+        // (4 MiB - 4096), not in the arena — the arena holds no
+        // space below the limit at all.
+        let limit = 4 * 1024 * 1024 - 4096;
         let mut a = VramArena::new();
-        a.configure(1024, 1024, 7168, 8192).unwrap();
-        let region = a.reserve_region(1024, 1024, u32::MAX).unwrap();
-        assert_eq!(region.offset, 1024);
+        a.configure(16_363_520, 16_363_520, 413_696, 16_777_216).unwrap();
+        let region = a.reserve_scanout_tail(16_363_520, 1024, 1024, limit).unwrap();
+        assert_eq!(region.offset, limit - 1024);
         assert_eq!(region.length, 1024);
+        assert_eq!(region.offset + region.length, limit);
         assert_eq!(a.reserved_region(), Some(region));
         // Re-calling is a no-op: the same region comes back.
-        assert_eq!(a.reserve_region(1024, 1024, u32::MAX), Some(region));
-        // Client allocations begin after the reservation, not on it.
+        assert_eq!(a.reserve_scanout_tail(16_363_520, 1024, 1024, limit), Some(region));
+        // The reservation never overlaps the client arena...
+        assert!(region.offset + region.length <= 16_363_520);
+        // ...and client allocations are unaffected by it: first-fit
+        // still starts at the arena start.
         let h = a.allocate(16, 16, 4, 1024).unwrap();
-        assert_eq!(a.get(h).unwrap().offset, 2048);
-        // Filling the rest of the arena never disturbs the region,
-        // and invalidating releases it back to the pool.
+        let s = a.get(h).unwrap();
+        assert_eq!(s.offset, 16_363_520);
+        assert!(s.offset >= region.offset + region.length);
+        // Invalidating releases the claim on the pool tail.
         a.invalidate();
         assert_eq!(a.reserved_region(), None);
-        a.configure(1024, 1024, 7168, 8192).unwrap();
-        let h = a.allocate(16, 16, 4, 1024).unwrap();
-        assert_eq!(a.get(h).unwrap().offset, 1024);
     }
 
     #[test]
-    fn reserved_region_respects_its_limit() {
-        // A range that starts above the limit holds surfaces fine
-        // but cannot hold the reservation.
+    fn reserved_region_sits_at_the_flip_pool_tail_below_the_limit() {
+        // A mode whose whole flip pool sits below the cursor
+        // limit: the reservation ends at the pool's end — which is
+        // the arena start — instead of at the limit.
+        let limit = 4 * 1024 * 1024 - 4096;
         let mut a = VramArena::new();
-        a.configure(4096, 4096, 4096, 8192).unwrap();
-        assert_eq!(a.reserve_region(1024, 1024, 4096), None);
+        a.configure(1_925_120, 1_925_120, 1_000_000, 4_194_304).unwrap();
+        let region = a.reserve_scanout_tail(1_925_120, 1024, 1024, limit).unwrap();
+        assert_eq!(region.offset, 1_925_120 - 1024);
+        assert_eq!(region.offset + region.length, 1_925_120);
+        // Still no overlap: the region ends exactly where the
+        // arena begins, and a client surface lands after it.
+        let h = a.allocate(16, 16, 4, 1024).unwrap();
+        let s = a.get(h).unwrap();
+        assert_eq!(s.offset, 1_925_120);
+        assert!(s.offset >= region.offset + region.length);
+    }
+
+    #[test]
+    fn reserved_region_fails_closed_on_degenerate_pools() {
+        let limit = 4 * 1024 * 1024 - 4096;
+        // A pool smaller than the region holds nothing...
+        let mut a = VramArena::new();
+        a.configure(512, 512, 3584, 4096).unwrap();
+        assert_eq!(a.reserve_scanout_tail(512, 1024, 1024, limit), None);
         assert_eq!(a.reserved_region(), None);
-        // A block that would straddle the limit is refused too...
+        // ...and neither does an empty pool.
         let mut b = VramArena::new();
-        b.configure(3584, 3584, 4096, 8192).unwrap();
-        assert_eq!(b.reserve_region(1024, 1024, 4096), None);
-        // ...while one ending exactly at the limit is accepted.
+        b.configure(0, 0, 4096, 4096).unwrap();
+        assert_eq!(b.reserve_scanout_tail(0, 1024, 1024, limit), None);
+        // A pool of exactly the region's size places it at offset 0.
         let mut c = VramArena::new();
-        c.configure(3072, 3072, 4096, 8192).unwrap();
-        let region = c.reserve_region(1024, 1024, 4096).unwrap();
-        assert_eq!(region.offset + region.length, 4096);
-        // Unconfigured arenas reserve nothing.
+        c.configure(1024, 1024, 3072, 4096).unwrap();
+        let region = c.reserve_scanout_tail(1024, 1024, 1024, limit).unwrap();
+        assert_eq!(region.offset, 0);
+        assert_eq!(region.offset + region.length, 1024);
+        // A scanout_end that contradicts the configured arena (the
+        // region would end inside client space) is refused.
         let mut d = VramArena::new();
-        assert_eq!(d.reserve_region(1024, 1024, u32::MAX), None);
+        d.configure(1024, 1024, 3072, 4096).unwrap();
+        assert_eq!(d.reserve_scanout_tail(2048, 1024, 1024, u32::MAX), None);
+        // Unconfigured arenas reserve nothing.
+        let mut e = VramArena::new();
+        assert_eq!(e.reserve_scanout_tail(4096, 1024, 1024, limit), None);
     }
 
     #[test]
     fn upload_to_writes_exactly_the_region() {
         let mut a = VramArena::new();
         a.configure(1024, 1024, 3072, 4096).unwrap();
-        let region = a.reserve_region(1024, 1024, u32::MAX).unwrap();
+        let region = a.reserve_scanout_tail(1024, 1024, 1024, u32::MAX).unwrap();
+        assert_eq!(region.offset, 0);
         let mut fb = vec![0xA5; 4096];
         let data = vec![0x42; 1024];
         a.upload_to(&region, &mut fb, &data).unwrap();
-        assert!(fb[..1024].iter().all(|v| *v == 0xA5));
-        assert!(fb[1024..2048].iter().all(|v| *v == 0x42));
-        assert!(fb[2048..].iter().all(|v| *v == 0xA5));
+        assert!(fb[..1024].iter().all(|v| *v == 0x42));
+        assert!(fb[1024..].iter().all(|v| *v == 0xA5));
         // Wrong-sized payloads and short mappings write nothing.
         let before = fb.clone();
         assert_eq!(a.upload_to(&region, &mut fb, &data[..1023]), Err(VBE_ERR_INVALID_RECT));
-        assert_eq!(a.upload_to(&region, &mut fb[..2047], &data), Err(VBE_ERR_MAP_FAILED));
+        assert_eq!(a.upload_to(&region, &mut fb[..1023], &data), Err(VBE_ERR_MAP_FAILED));
         assert_eq!(fb, before);
     }
 
