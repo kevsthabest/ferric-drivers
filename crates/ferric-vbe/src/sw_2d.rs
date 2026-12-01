@@ -28,6 +28,42 @@ pub const fn rop3_effective(field: u32, default: u8) -> Option<u8> {
     }
 }
 
+/// Reduce a ROP3 byte under the fill convention S := P: the
+/// ABI defines a fill's source operand as the pattern, so the
+/// function a fill must compute is the original table with
+/// the source bit replaced by the pattern bit throughout.
+/// The reduced byte's table never varies with S, and for
+/// every (P, D) it yields exactly what the original yields
+/// at S = P — the software engine evaluates the original
+/// byte with S tied to P, so both engines compute the same
+/// function when the GE is handed the reduced byte.
+///
+/// The reduction is a hardware necessity, not just algebra:
+/// on the 8820 a solid fill whose byte depends on S never
+/// retires (VBEACCQ silicon leg, 2026-12-01 — the 0xCC case
+/// wedged the GE, and the provider's latched fault turned
+/// every later op in the session into HW_TIMEOUT). In
+/// SOLIDFILL the engine has no framebuffer source to feed
+/// an S-dependent table; the pattern is the only source a
+/// fill has, which is what the ABI's convention already
+/// says. Blits keep the verbatim byte: their S is a real
+/// framebuffer source, read in SCR2SCR mode.
+pub const fn rop3_fill_reduced(rop: u8) -> u8 {
+    let mut out = 0u8;
+    let mut idx = 0u8;
+    while idx < 8 {
+        // Output index (P, S, D): the bit is the input's bit
+        // at (P, P, D) — S's slot takes P's value, so both S
+        // halves of the output table come out identical.
+        let src = (idx & 4) | ((idx & 4) >> 1) | (idx & 1);
+        if (rop >> src) & 1 != 0 {
+            out |= 1 << idx;
+        }
+        idx += 1;
+    }
+    out
+}
+
 /// Evaluate a ROP3 byte for one pixel — the scalar reference
 /// every engine and test in this crate is measured against.
 ///
@@ -469,6 +505,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn rop3_fill_reduced_never_varies_with_s_and_matches_s_tied_to_p() {
+        // The fill convention evaluated two ways for every
+        // byte: the reduced byte at any S must equal the
+        // original byte at S = P, bit for bit — which also
+        // proves the reduced table is S-constant.
+        for rop in 0..=0xFFu8 {
+            let reduced = rop3_fill_reduced(rop);
+            for p in 0..=1u32 {
+                for d in 0..=1u32 {
+                    let want = rop3_apply(rop, p, p, d, 1);
+                    for s in 0..=1u32 {
+                        assert_eq!(
+                            rop3_apply(reduced, p, s, d, 1),
+                            want,
+                            "rop={rop:#04x} reduced={reduced:#04x} p={p} s={s} d={d}"
+                        );
+                    }
+                }
+            }
+        }
+        // Spot pins, worked from the truth tables by hand:
+        // SRCCOPY with S := P is PATCOPY, SRCINVERT is
+        // PATINVERT, NOTSRCCOPY is NOTPAT, SRCAND is PATAND,
+        // SRCPAINT is PATOR; the S-free bytes are unchanged.
+        assert_eq!(rop3_fill_reduced(0xCC), 0xF0);
+        assert_eq!(rop3_fill_reduced(0x66), 0x5A);
+        assert_eq!(rop3_fill_reduced(0x33), 0x0F);
+        assert_eq!(rop3_fill_reduced(0x88), 0xA0);
+        assert_eq!(rop3_fill_reduced(0xEE), 0xFA);
+        assert_eq!(rop3_fill_reduced(0xF0), 0xF0);
+        assert_eq!(rop3_fill_reduced(0x00), 0x00);
+        assert_eq!(rop3_fill_reduced(0xFF), 0xFF);
     }
 
     #[test]

@@ -10,7 +10,7 @@ use abi::vbe_abi::{
     VBE_PF_TRANSPARENT_BG, VbeBlitReq, VbeFillReq, VbeModeDesc, VbePatternFillReq,
 };
 
-use crate::sw_2d::rop3_effective;
+use crate::sw_2d::{rop3_effective, rop3_fill_reduced};
 
 /// Trident Microsystems PCI Vendor ID.
 pub const TRIDENT_PCI_VENDOR: u16 = 0x1023;
@@ -376,15 +376,21 @@ impl Accel2d for Trident2dEngine {
         if !self.hw_ready {
             return Err(VBE_ERR_UNSUPPORTED);
         }
-        // The GE takes the full ROP3 byte in 0x2127, as both
-        // reference drivers program it; the only refusal left is
-        // a field that is not a byte at all (the software engine
-        // resolves the field through the same helper, so the two
-        // engines can never disagree about which fields are
-        // legal).
+        // The GE is programmed with the byte reduced under
+        // the ABI's fill convention (S := P, see
+        // `rop3_fill_reduced`): a solid fill whose byte
+        // depends on S never retires on this chip, because
+        // SOLIDFILL has no framebuffer source to feed it.
+        // The reduced byte computes the identical function
+        // and never varies with S. A field that is not a byte
+        // at all is still refused (the software engine
+        // resolves the field through the same helper, so the
+        // two engines can never disagree about which fields
+        // are legal).
         let Some(rop) = rop3_effective(req.rop, XP_ROP_PATCOPY) else {
             return Err(VBE_ERR_UNSUPPORTED);
         };
+        let rop = rop3_fill_reduced(rop);
         req.validate_bounds(mode)?;
         if req.w == 0 || req.h == 0 {
             return Ok(());
@@ -1034,22 +1040,35 @@ mod tests {
     }
 
     #[test]
-    fn ge_fill_and_blit_pass_the_full_rop3_byte_through() {
-        // The reference drivers program the caller's ROP3 byte
-        // into 0x2127 verbatim; the GE path must do the same for
-        // every byte, and still refuse a field that is not a
-        // byte at all.
+    fn ge_blit_passes_the_full_rop3_byte_through_and_ge_fill_programs_the_reduced_byte() {
+        // Blits program the caller's ROP3 byte into 0x2127
+        // verbatim — their S is a real framebuffer source.
+        // Fills program the byte reduced under S := P (see
+        // `rop3_fill_reduced`): silicon proved an S-dependent
+        // byte wedges the GE in SOLIDFILL (VBEACCQ leg,
+        // 2026-12-01), and the reduced byte computes the
+        // identical function under the ABI's fill convention.
+        // Both ops still refuse a field that is not a byte.
         let mode = mode_1024x768x16();
         let mut engine = Trident2dEngine::new();
         let mut bus = MockBus::default();
         let mut pio = MockPio::default();
         assert_eq!(engine.configure_mode(&mut bus, &mut pio, &mode), Ok(()));
 
-        for rop in [0x01u32, 0x66, 0x88, 0xBB, 0xF0, 0xFF] {
+        // (field, byte the fill must program) — the fill
+        // expectations are the hand-worked reductions.
+        for (rop, fill_byte) in [
+            (0x01u32, 0x05u32),
+            (0x66, 0x5A),
+            (0x88, 0xA0),
+            (0xBB, 0xAF),
+            (0xF0, 0xF0),
+            (0xFF, 0xFF),
+        ] {
             bus.writes.clear();
             let fill = VbeFillReq { x: 1, y: 2, w: 8, h: 8, color: 0x1234, rop };
             assert_eq!(engine.fill_rect(&mut bus, &mode, &fill), Ok(()), "fill rop={rop:#x}");
-            assert_eq!(bus.writes[0], (XP_REG_ROP, rop, 1), "fill rop={rop:#x}");
+            assert_eq!(bus.writes[0], (XP_REG_ROP, fill_byte, 1), "fill rop={rop:#x}");
             bus.writes.clear();
             let blit = VbeBlitReq {
                 src_x: 1, src_y: 2, dst_x: 40, dst_y: 2, w: 8, h: 8, rop,
