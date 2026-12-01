@@ -7,8 +7,8 @@
 /// JEMM DDB device ID reserved for the standalone VBE + 2D Acceleration JLM (`VBE.JLM`).
 pub const FERRIC_VBE_DDB_ID: u16 = 0xFD04;
 
-/// Portable VBE JLM ABI version (`major << 16 | minor`): v1.3.
-pub const FERRIC_VBE_ABI_VERSION: u32 = 0x0001_0003;
+/// Portable VBE JLM ABI version (`major << 16 | minor`): v1.4.
+pub const FERRIC_VBE_ABI_VERSION: u32 = 0x0001_0004;
 
 /// V86 / PM32 API opcodes dispatched via `INT 2Fh AX=1684h BX=0xFD04` entry point.
 /// - `AX = 0x0000`: Ping -> `AX = 0x0001`, `BX = 0xFD04`
@@ -42,6 +42,8 @@ pub const FERRIC_VBE_ABI_VERSION: u32 = 0x0001_0003;
 /// - `AX = 0x001D`: GetCurrentMode (-> [`VbeGetCurrentModeReq`], driver-filled)
 /// - `AX = 0x001E`: SetPowerState (-> [`VbeSetPowerStateReq`])
 /// - `AX = 0x001F`: GetPowerState (-> [`VbeGetPowerStateReq`], driver-filled)
+/// - `AX = 0x0020`: PatternFill (-> [`VbePatternFillReq`])
+/// - `AX = 0x0021`: DrawLine (-> [`VbeDrawLineReq`])
 pub const VBE_OP_PING: u16 = 0x0000;
 pub const VBE_OP_GET_CAPS: u16 = 0x0001;
 pub const VBE_OP_SET_LFB: u16 = 0x0002;
@@ -108,6 +110,10 @@ pub const VBE_OP_GET_CURRENT_MODE: u16 = 0x001D;
 pub const VBE_OP_SET_POWER_STATE: u16 = 0x001E;
 /// Report the supported power-state mask and current state (v1.3).
 pub const VBE_OP_GET_POWER_STATE: u16 = 0x001F;
+/// Monochrome 8x8 pattern fill (v1.4).
+pub const VBE_OP_PATTERN_FILL: u16 = 0x0020;
+/// Axis-aligned line, drawn as a 1-pixel solid fill (v1.4).
+pub const VBE_OP_DRAW_LINE: u16 = 0x0021;
 
 /// Status codes returned in `EAX` / `AX` by `VBE.JLM` operations.
 pub const VBE_OK: u32 = 0;
@@ -176,6 +182,24 @@ pub const VBE_CAP_PALETTE: u32 = 1 << 13;
 /// silicon-proven; power is a controller function and does not
 /// require an active mode.
 pub const VBE_CAP_POWER: u32 = 1 << 14;
+/// FillRect, BitBlt and BlitSurface accept the full ROP3 byte in
+/// their `rop` field (v1.4), not just the v1.0 copy codes.
+/// Proof-gated like the Phase 4 bits: set only while a mode is
+/// active, no fault is latched, and the ROP route — the GE's
+/// operand feeding in particular — is silicon-proven. The
+/// software engine implements the full truth table regardless;
+/// the bit promises the hardware path agrees with it pixel for
+/// pixel, which only a silicon leg can establish.
+pub const VBE_CAP_ROP3: u32 = 1 << 15;
+/// Provider offers the v1.4 PatternFill op (0x20). Proof-gated
+/// like [`VBE_CAP_ROP3`]: the mono pattern route (pattern
+/// registers, PATMONO draw mode, transparent-background flag)
+/// must be silicon-proven before the bit is set.
+pub const VBE_CAP_PATTERN_FILL: u32 = 1 << 16;
+/// Provider offers the v1.4 DrawLine op (0x21). Proof-gated like
+/// [`VBE_CAP_ROP3`], even though the op is served by the fill
+/// path: the bit promises the op as dispatched, not its parts.
+pub const VBE_CAP_DRAW_LINE: u32 = 1 << 17;
 /// Maximum inline payload, excluding the upload header.
 pub const VBE_UPLOAD_MAX_BYTES: u32 = 4096;
 /// Fixed size of the chipset-native cursor image carried inline by
@@ -235,6 +259,40 @@ pub const VBE_ACCEL_TRIDENT_8820: u8 = 2;
 /// Standard raster operation codes (Windows ROP3 subset).
 pub const VBE_ROP_SRCCOPY: u32 = 0xCC;
 pub const VBE_ROP_PATCOPY: u32 = 0xF0;
+
+/// The `rop` field convention shared by FillRect, BitBlt,
+/// BlitSurface and DrawLine. The field carries a Windows ROP3
+/// byte, applied bitwise over the stored pixel representation:
+/// for each bit position, the result bit is bit `idx` of the
+/// ROP3 byte, where `idx = (P << 2) | (S << 1) | D` selects from
+/// that position's Pattern, Source and Destination bits.
+///
+/// The operands are fixed per op, because the ABI carries no
+/// brush or pattern state beyond the request itself:
+///
+/// - FillRect and DrawLine: `P` is the fill colour and `S` is
+///   tied to `P` (a solid fill has no source rectangle; tying S
+///   to P is also what makes the v1.0-accepted `VBE_ROP_SRCCOPY`
+///   on a fill identical to `VBE_ROP_PATCOPY`, as both engines
+///   have always treated it).
+/// - BitBlt and BlitSurface: `S` is the source pixel, `D` the
+///   destination pixel, and `P` is all-ones (a white pattern).
+///   Every ROP2-class code — the sixteen binary ops, SRCCOPY
+///   among them — is independent of `P`, so the convention is
+///   observable only for deliberately ternary codes.
+///
+/// A `rop` of 0 is the v1.0 default shorthand, retained so v1.0
+/// clients are unaffected: it selects `VBE_ROP_PATCOPY` for
+/// FillRect/DrawLine and `VBE_ROP_SRCCOPY` for BitBlt/
+/// BlitSurface. It is *not* the ROP3 byte 0x00 (BLACKNESS): 0
+/// was already spoken for in v1.0, before the full byte was
+/// admitted, so BLACKNESS is spelled as a PATCOPY fill with
+/// colour 0 — the same pixels by the truth table.
+/// Any other value up to 0xFF is the literal ROP3 byte; a value
+/// with bits above bit 7 is refused (`VBE_ERR_UNSUPPORTED` from
+/// the drawing engines, `VBE_ERR_INVALID_RECT` from the surface
+/// arena's own validation, matching each path's established
+/// error for a bad request field).
 
 /// Maximum LFB size accepted by `SetLfb` (32 MiB ceiling).
 pub const VBE_MAX_LFB_SIZE: u32 = 32 * 1024 * 1024;
@@ -409,7 +467,10 @@ pub struct VbeFillReq {
     pub h: u16,
     /// Packed pixel color in the active mode's native format (low 8/16/24/32 bits used).
     pub color: u32,
-    /// Raster operation (0 or `VBE_ROP_PATCOPY` / `VBE_ROP_SRCCOPY` for solid fill).
+    /// Raster operation: a ROP3 byte under the shared convention
+    /// documented at [`VBE_ROP_SRCCOPY`]; 0 is the v1.0 default
+    /// shorthand for `VBE_ROP_PATCOPY`. Before v1.4 only 0,
+    /// `VBE_ROP_PATCOPY` and `VBE_ROP_SRCCOPY` were accepted.
     pub rop: u32,
 }
 
@@ -441,7 +502,10 @@ pub struct VbeBlitReq {
     pub dst_y: u16,
     pub w: u16,
     pub h: u16,
-    /// Raster operation (0 or `VBE_ROP_SRCCOPY` for straight copy).
+    /// Raster operation: a ROP3 byte under the shared convention
+    /// documented at [`VBE_ROP_SRCCOPY`]; 0 is the v1.0 default
+    /// shorthand for `VBE_ROP_SRCCOPY`. Before v1.4 only 0 and
+    /// `VBE_ROP_SRCCOPY` were accepted.
     pub rop: u32,
 }
 
@@ -573,7 +637,10 @@ pub struct VbeBlitSurfaceReq {
     pub dst_y: u16,
     pub w: u16,
     pub h: u16,
-    /// Raster operation (0 or `VBE_ROP_SRCCOPY` in v1.1).
+    /// Raster operation: a ROP3 byte under the shared convention
+    /// documented at [`VBE_ROP_SRCCOPY`]; 0 is the v1.1 default
+    /// shorthand for `VBE_ROP_SRCCOPY`. Before v1.4 only 0 and
+    /// `VBE_ROP_SRCCOPY` were accepted.
     pub rop: u32,
 }
 
@@ -987,6 +1054,149 @@ impl VbeGetPowerStateReq {
     pub const SIZE: usize = 12;
 }
 
+/// `VbePatternFillReq.flags` bit definitions.
+/// Where the pattern bit is 0, leave the destination pixel
+/// untouched instead of painting the background colour.
+pub const VBE_PF_TRANSPARENT_BG: u32 = 1 << 0;
+
+/// PatternFill request (op 0x20): fill a rectangle with a
+/// monochrome 8x8 pattern, expanded to two colours.
+///
+/// The pattern is 64 bits: eight rows of eight pixels. `pattern_lo`
+/// carries rows 0..=3 and `pattern_hi` rows 4..=7, row 0 at the
+/// top; each row occupies one byte of its dword, lowest byte
+/// first, and within a row byte bit 7 is the leftmost pixel —
+/// the MSB-first convention the cursor image already uses. The
+/// two dwords are also exactly what the BladeXP pattern
+/// registers (0x2180/0x2184) consume, so the hardware path is a
+/// verbatim transcription of the request.
+///
+/// The pattern is anchored to the framebuffer origin, never to
+/// the rectangle: destination pixel `(x, y)` samples pattern row
+/// `y % 8`, column `x % 8`. Adjacent pattern-filled rectangles
+/// therefore tile seamlessly, and a rectangle's appearance does
+/// not depend on where it was placed — the anchoring every
+/// pattern-fill consumer (XAA/EXA included) assumes.
+///
+/// The op has no `rop` field by design: the expansion is the
+/// whole operation (pattern bit set -> `fg`, clear -> `bg` or
+/// untouched), and a client that wants the pattern combined
+/// with the destination by a raster op already has FillRect's
+/// full ROP3 byte for the colour half of that conversation.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbePatternFillReq {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+    /// Packed pixel colour painted where the pattern bit is 1,
+    /// in the active mode's native format.
+    pub fg: u32,
+    /// Packed pixel colour painted where the pattern bit is 0;
+    /// ignored when `VBE_PF_TRANSPARENT_BG` is set.
+    pub bg: u32,
+    /// Pattern rows 0..=3 (see the struct documentation).
+    pub pattern_lo: u32,
+    /// Pattern rows 4..=7 (see the struct documentation).
+    pub pattern_hi: u32,
+    /// Flags (`VBE_PF_*`); all other bits must be 0 in v1.4.
+    pub flags: u32,
+}
+
+impl VbePatternFillReq {
+    pub const SIZE: usize = 28;
+
+    /// Validates that the rectangle lies completely within `mode`'s dimensions.
+    pub const fn validate_bounds(&self, mode: &VbeModeDesc) -> Result<(), u32> {
+        let Some(x_end) = (self.x as u32).checked_add(self.w as u32) else {
+            return Err(VBE_ERR_INVALID_RECT);
+        };
+        let Some(y_end) = (self.y as u32).checked_add(self.h as u32) else {
+            return Err(VBE_ERR_INVALID_RECT);
+        };
+        if x_end > mode.width as u32 || y_end > mode.height as u32 {
+            return Err(VBE_ERR_INVALID_RECT);
+        }
+        Ok(())
+    }
+
+    /// The pattern bit for destination pixel `(x, y)`, under the
+    /// anchoring and layout rules in the struct documentation.
+    /// One definition, shared by every engine, so the software
+    /// and hardware paths cannot disagree about the layout.
+    #[inline]
+    pub const fn pattern_bit(&self, x: u32, y: u32) -> bool {
+        // (y & 7) selects the row: rows 0..=3 live in pattern_lo,
+        // rows 4..=7 in pattern_hi, each row one byte of its
+        // dword, lowest byte first; bit 7 of the byte is the
+        // leftmost pixel of the row.
+        let byte = if (y & 4) == 0 {
+            (self.pattern_lo >> ((y & 3) * 8)) as u8
+        } else {
+            (self.pattern_hi >> ((y & 3) * 8)) as u8
+        };
+        (byte >> (7 - (x & 7))) & 1 != 0
+    }
+}
+
+/// DrawLine request (op 0x21): an axis-aligned line between two
+/// inclusive endpoints, drawn as a 1-pixel solid fill — which is
+/// exactly how the reference drivers accelerate horizontal and
+/// vertical lines on this chip. There is deliberately no
+/// diagonal form: a request with both `x0 != x1` and `y0 != y1`
+/// is refused with `VBE_ERR_INVALID_RECT`, not approximated, and
+/// nothing in this op's name or documentation claims a general
+/// line algorithm. A zero-length line (both endpoints equal) is
+/// a single pixel. Lines are not clipped: an endpoint outside
+/// the mode refuses the whole line, the same full-rectangle
+/// validation every drawing op in this ABI applies.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct VbeDrawLineReq {
+    pub x0: u16,
+    pub y0: u16,
+    pub x1: u16,
+    pub y1: u16,
+    /// Packed pixel colour in the active mode's native format.
+    pub color: u32,
+    /// Raster operation, with FillRect's convention: a ROP3 byte
+    /// as documented at [`VBE_ROP_SRCCOPY`], 0 = `VBE_ROP_PATCOPY`.
+    pub rop: u32,
+}
+
+impl VbeDrawLineReq {
+    pub const SIZE: usize = 16;
+
+    /// Normalize the line to the 1-pixel fill that draws it.
+    /// Endpoint order is irrelevant (the fill covers the same
+    /// pixels either way); a diagonal request is the documented
+    /// refusal, `VBE_ERR_INVALID_RECT`.
+    pub const fn to_fill_req(&self) -> Result<VbeFillReq, u32> {
+        if self.x0 != self.x1 && self.y0 != self.y1 {
+            return Err(VBE_ERR_INVALID_RECT);
+        }
+        let (x, w) = if self.x0 <= self.x1 {
+            (self.x0, (self.x1 - self.x0) as u32 + 1)
+        } else {
+            (self.x1, (self.x0 - self.x1) as u32 + 1)
+        };
+        let (y, h) = if self.y0 <= self.y1 {
+            (self.y0, (self.y1 - self.y0) as u32 + 1)
+        } else {
+            (self.y1, (self.y0 - self.y1) as u32 + 1)
+        };
+        Ok(VbeFillReq {
+            x,
+            y,
+            w: w as u16,
+            h: h as u16,
+            color: self.color,
+            rop: self.rop,
+        })
+    }
+}
+
 /// Check whether a provider's VBE ABI version satisfies `(req_major, req_minor)`.
 #[inline]
 pub const fn vbe_abi_compatible(provider_ver: u32, req_major: u16, req_minor: u16) -> bool {
@@ -1045,6 +1255,10 @@ const _: () = {
     assert!(core::mem::align_of::<VbeSetPowerStateReq>() == 4);
     assert!(core::mem::size_of::<VbeGetPowerStateReq>() == VbeGetPowerStateReq::SIZE);
     assert!(core::mem::align_of::<VbeGetPowerStateReq>() == 4);
+    assert!(core::mem::size_of::<VbePatternFillReq>() == VbePatternFillReq::SIZE);
+    assert!(core::mem::align_of::<VbePatternFillReq>() == 4);
+    assert!(core::mem::size_of::<VbeDrawLineReq>() == VbeDrawLineReq::SIZE);
+    assert!(core::mem::align_of::<VbeDrawLineReq>() == 4);
     // The handle-bearing requests contain a u64, whose alignment is
     // 4 on i386 and 8 on 64-bit hosts; their field offsets and sizes
     // (asserted above) are identical either way, and every dispatcher
@@ -1080,7 +1294,7 @@ mod tests {
     #[test]
     fn vbe_abi_struct_sizes_and_constants() {
         assert_eq!(FERRIC_VBE_DDB_ID, 0xFD04);
-        assert_eq!(FERRIC_VBE_ABI_VERSION, 0x0001_0003);
+        assert_eq!(FERRIC_VBE_ABI_VERSION, 0x0001_0004);
         assert_eq!(size_of::<VbeModeDesc>(), 24);
         assert_eq!(size_of::<VbeCaps>(), 40);
         assert_eq!(size_of::<VbeFillReq>(), 16);
@@ -1091,6 +1305,7 @@ mod tests {
         assert!(vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 1, 1));
         assert!(vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 1, 2));
         assert!(vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 1, 3));
+        assert!(vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 1, 4));
         assert!(!vbe_abi_compatible(FERRIC_VBE_ABI_VERSION, 2, 0));
     }
 
@@ -1137,6 +1352,72 @@ mod tests {
         assert_eq!(size_of::<VbeGetCurrentModeReq>(), 8);
         assert_eq!(size_of::<VbeSetPowerStateReq>(), 8);
         assert_eq!(size_of::<VbeGetPowerStateReq>(), 12);
+    }
+
+    #[test]
+    fn phase5_abi_constants_and_layouts() {
+        assert_eq!(VBE_OP_PATTERN_FILL, 0x0020);
+        assert_eq!(VBE_OP_DRAW_LINE, 0x0021);
+        assert_eq!(VBE_CAP_ROP3, 1 << 15);
+        assert_eq!(VBE_CAP_PATTERN_FILL, 1 << 16);
+        assert_eq!(VBE_CAP_DRAW_LINE, 1 << 17);
+        assert_eq!(VBE_PF_TRANSPARENT_BG, 1 << 0);
+        assert_eq!(size_of::<VbePatternFillReq>(), 28);
+        assert_eq!(size_of::<VbeDrawLineReq>(), 16);
+    }
+
+    #[test]
+    fn pattern_bit_layout_is_msb_first_rows_low_byte_first() {
+        // One set bit per row, walking left to right and top to
+        // bottom: row r has its single bit at column r. With
+        // MSB-first rows the row bytes are [0x80, 0x40, 0x20,
+        // 0x10] and [0x08, 0x04, 0x02, 0x01]; packed lowest-byte
+        // first, those are the two dwords below.
+        let req = VbePatternFillReq {
+            x: 0, y: 0, w: 8, h: 8,
+            fg: 0, bg: 0,
+            pattern_lo: 0x1020_4080,
+            pattern_hi: 0x0102_0408,
+            flags: 0,
+        };
+        for r in 0..8u32 {
+            for c in 0..8u32 {
+                assert_eq!(req.pattern_bit(c, r), c == r, "bit at ({c},{r})");
+                // Anchoring: the same cell repeats every 8 pixels
+                // in both axes, from the framebuffer origin.
+                assert_eq!(req.pattern_bit(c + 8, r + 16), c == r);
+                assert_eq!(req.pattern_bit(c + 800, r + 600), c == r);
+            }
+        }
+    }
+
+    #[test]
+    fn draw_line_normalizes_to_inclusive_fill_and_refuses_diagonals() {
+        let h = VbeDrawLineReq { x0: 10, y0: 5, x1: 30, y1: 5, color: 0xAA, rop: 0 };
+        assert_eq!(
+            h.to_fill_req(),
+            Ok(VbeFillReq { x: 10, y: 5, w: 21, h: 1, color: 0xAA, rop: 0 })
+        );
+        // Reversed endpoints cover the same pixels.
+        let hr = VbeDrawLineReq { x0: 30, x1: 10, ..h };
+        assert_eq!(hr.to_fill_req(), h.to_fill_req());
+        let v = VbeDrawLineReq { x0: 7, y0: 9, x1: 7, y1: 2, color: 1, rop: 0xF0 };
+        assert_eq!(
+            v.to_fill_req(),
+            Ok(VbeFillReq { x: 7, y: 2, w: 1, h: 8, color: 1, rop: 0xF0 })
+        );
+        // A zero-length line is a single pixel.
+        let p = VbeDrawLineReq { x0: 3, y0: 4, x1: 3, y1: 4, color: 2, rop: 0 };
+        assert_eq!(
+            p.to_fill_req(),
+            Ok(VbeFillReq { x: 3, y: 4, w: 1, h: 1, color: 2, rop: 0 })
+        );
+        // Diagonals are the documented refusal, never an
+        // approximation.
+        let d = VbeDrawLineReq { x0: 0, y0: 0, x1: 5, y1: 5, color: 0, rop: 0 };
+        assert_eq!(d.to_fill_req(), Err(VBE_ERR_INVALID_RECT));
+        let d2 = VbeDrawLineReq { x0: 0, y0: 5, x1: 5, y1: 0, color: 0, rop: 0 };
+        assert_eq!(d2.to_fill_req(), Err(VBE_ERR_INVALID_RECT));
     }
 
     #[test]
