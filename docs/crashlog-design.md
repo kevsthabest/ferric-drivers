@@ -370,3 +370,20 @@ bytes 6–7: 1 entered, 2 header+RTC, 3 copies+tag, 4 assembled,
 8 frame restored, 9 write returned, 10 outcome booked. One
 silicon fault against the instrumented build names the death
 point exactly. QEMU smoke remains 30/30 with the markers in.
+
+## Silicon leg 3: the milestone readout
+
+The instrumented build (gate `d0e0bf8`, JLM `6d0ae860…`; the
+gate binary itself re-verified 30/30 in the QEMU smoke after a
+sandbox-local link proved stale) ran on 2026-12-01. Status
+afterwards: `CURFAULT=06 STAGE=01 BUSY=01 WRITTEN=0 FAILED=0`,
+tag correctly `SILICON-1`. record_fault is entered, stores its
+first milestone, and never returns — the busy flag is still set.
+The death window is the first block: the 512-byte zero + header
+stores at dosbuf_linear (the monitor's GetDOSBuffer address),
+the first frame read ([EBP+36] Client_Error), and the RTC loop.
+The JLM's own data segment is provably writable at fault time
+(the milestone and cur_fault stores land), so suspicion centres
+on the DOS buffer address and the frame pointer. Milestones
+11/12 split the window and the status block now reports
+dosbuf_linear for the next leg.
