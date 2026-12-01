@@ -52,6 +52,19 @@ RETs swallows every fault it records. Therefore:
   the session rather than risking a second fault. A crash handler that
   can crash the crash path is worse than none (spec §2.3).
 
+One mechanics correction the build itself produced: the dword before
+each hook proc is a **pointer cell** — it holds the address of a
+previous-handler variable, and `Hook_V86_Fault` writes the displaced
+handler into that variable (VMM.ASM; gate1-svc's chain hooks document
+the same contract). The verification report's phrasing, that the cell
+at [ESI-4] "receives the previous handler", reads naturally as the
+cell being the storage, and the first build implemented exactly that:
+the service wrote the displaced handler to linear address 0 and the
+chain jump landed at address 0, so the monitor displayed a fault
+inside the chain dispatch instead of the client's. A QEMU run caught
+it before hardware did; the cells now hold variable addresses, as the
+monitor's own Int2fHook does.
+
 ## Frame and record
 
 At chain time `EBP` points at the live `Client_Reg_Struc` — the same
@@ -91,7 +104,12 @@ region parse a v1 record unchanged.
   captures the CHS geometry (INT 13h AH=08h), probes EDD
   (AH=41h/BX=55AAh), scans the existing ring for the highest sequence
   number, and hands the finished table to the JLM in one CONFIG call
-  through the JLM's V86 API (INT 2Fh AX=1684h, device 0xFD07).
+  through the JLM's V86 API (INT 2Fh AX=1684h, device 0xFD07). The
+  link exports the DDB at ordinal 1 (`export _ddb.1`, as gate1-svc
+  and ferric-pmu both do): JLOAD's SetDDB registers the module's
+  first export as the DDB for the 1684h scan, and without the export
+  the module loads and DllMain runs but no client can find the
+  device — the second defect the first QEMU run caught.
 - The JLM validates the table (magic, 64 slots, no zero LBA) and arms.
   A fragmented file is fine — the table is per-slot — as long as it has
   exactly 64 sectors. A file whose slots fall outside CHS reach refuses
