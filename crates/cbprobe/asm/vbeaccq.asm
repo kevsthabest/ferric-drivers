@@ -1,7 +1,9 @@
 ; =============================================================================
 ; VBEACCQ.COM - VBE.JLM v1.4 Phase 5 drawing families silicon leg
 ;               (ops 0x03/0x04 with the full ROP3 byte, op 0x20
-;               PatternFill, op 0x21 DrawLine)
+;               PatternFill, op 0x21 DrawLine; section PD prints
+;               two rendered pattern tiles as text bitmaps —
+;               evidence for the pattern family, not a verdict)
 ; =============================================================================
 ; Usage:
 ;   VBEACCQ    Discover VBE.JLM (DDB 0xFD04), switch to 800x600x16
@@ -615,8 +617,59 @@ start:
         call check_pattern
         mov [pf2_mm], ax
         cmp word [pf2_mm], 0
-        je .section_l
+        je .section_pd
         inc word [fail_count]
+
+.section_pd:
+        ; ============ Section PD: pattern bitmap dumps ========
+        ; Evidence, not verdicts (nothing here touches
+        ; fail_count): two opaque pattern fills whose rendered
+        ; tiles are printed as text bitmaps ('#' fg, '.' bg,
+        ; '?' other), so the GE's pattern rendering can be read
+        ; directly instead of inferred from mismatch counts.
+        ; PD1 is the row-tag pattern — every row a distinct,
+        ; asymmetric bit pattern (rows 01 23 45 67 / 89 AB CD
+        ; EF), so any row/column permutation, reversal,
+        ; transpose, or phase error is visible at a glance.
+        ; PD2 is the pf2 corner glyph (FE 02 02 02 / 00...).
+        mov word [pf_req + 0], 16
+        mov word [pf_req + 2], 64
+        mov word [pf_req + 4], 24
+        mov word [pf_req + 6], 16
+        mov dword [pf_req + 8], 0xF800          ; fg
+        mov dword [pf_req + 12], 0x001F         ; bg
+        mov dword [pf_req + 16], 0x67452301     ; rows 0..3: 01 23 45 67
+        mov dword [pf_req + 20], 0xEFCDAB89     ; rows 4..7: 89 AB CD EF
+        mov word [st_x], 16
+        mov word [st_y], 64
+        mov word [st_w], 24
+        mov word [st_h], 16
+        mov word [st_val], 0xFFFF
+        call stage_rect
+        mov dword [pf_req + 24], 0
+        mov ax, 32
+        mov di, pf_req
+        call provider_call
+        call sync_op
+        mov si, msg_pd1
+        mov [dmp_tag], si
+        mov word [dmp_x], 16
+        mov word [dmp_y], 64
+        call dump_rect
+        ; PD2: the pf2 glyph at (16,96).
+        mov word [pf_req + 2], 96
+        mov dword [pf_req + 16], 0x020202FE     ; rows 0..3: FE 02 02 02
+        mov dword [pf_req + 20], 0x00000000     ; rows 4..7: 00 00 00 00
+        mov word [st_y], 96
+        call stage_rect
+        mov ax, 32
+        mov di, pf_req
+        call provider_call
+        call sync_op
+        mov si, msg_pd2
+        mov [dmp_tag], si
+        mov word [dmp_y], 96
+        call dump_rect
 
 .section_l:
         ; ================= Section L: lines =================
@@ -1364,6 +1417,63 @@ check_pattern:
         mov ax, [mm_count]
         ret
 
+; --- Print the dmp_w x dmp_h tile at (dmp_x, dmp_y) as text --
+; '#' = [dmp_fg], '.' = [dmp_bg], '?' = anything else. The line
+; prefix is the $-string whose offset is in [dmp_tag], followed
+; by the decimal row index. Evidence for the pattern sections;
+; reads the framebuffer only, changes no verdict state.
+dump_rect:
+        mov word [lp_y], 0
+.row:
+        mov ax, [lp_y]
+        cmp ax, [dmp_h]
+        jae .done
+        mov di, out_buf
+        mov si, [dmp_tag]
+        call append_str
+        mov ax, [lp_y]
+        call append_dec16
+        mov si, msg_pd_colon
+        call append_str
+        mov word [lp_x], 0
+.col:
+        mov ax, [lp_x]
+        cmp ax, [dmp_w]
+        jae .eol
+        mov ax, [dmp_x]
+        add ax, [lp_x]
+        mov [fb_x], ax
+        mov ax, [dmp_y]
+        add ax, [lp_y]
+        mov [fb_y], ax
+        call fb_rd16
+        mov ax, [fb_val]
+        cmp ax, [dmp_fg]
+        je .fgc
+        cmp ax, [dmp_bg]
+        je .bgc
+        mov al, '?'
+        jmp .put
+.fgc:
+        mov al, '#'
+        jmp .put
+.bgc:
+        mov al, '.'
+.put:
+        call append_ch
+        inc word [lp_x]
+        jmp .col
+.eol:
+        mov si, msg_crlf
+        call append_str
+        mov byte [di], '$'
+        mov dx, out_buf
+        call print_str_pm
+        inc word [lp_y]
+        jmp .row
+.done:
+        ret
+
 ; --- Line-section pixel expectation: fb_x/fb_y must hold fb_val ---
 ; Counts into l_mm (the section reports one failure for any
 ; nonzero count, and the count itself is in the log).
@@ -1742,6 +1852,13 @@ pf_mm:          dw 0
 pt_mm:          dw 0
 pf2_rc:         dw 0xFFFF
 pf2_mm:         dw 0
+dmp_tag:        dw 0
+dmp_x:          dw 0
+dmp_y:          dw 0
+dmp_w:          dw 24
+dmp_h:          dw 16
+dmp_fg:         dw 0xF800
+dmp_bg:         dw 0x001F
 l_mm:           dw 0
 fail_count:     dw 0
 prov_op:        dw 0
@@ -1827,6 +1944,9 @@ msg_l3_ptrc:    db ' pt_rc=$'
 msg_l3_ptmm:    db ' pt_mm=$'
 msg_l3_pfbad:   db ' pfbad=$'
 msg_line5:      db 'VBEACCQ pf2_rc=$'
+msg_pd1:        db 'PD1 r$'
+msg_pd2:        db 'PD2 r$'
+msg_pd_colon:   db ': $'
 msg_l5_pf2mm:   db ' pf2_mm=$'
 msg_line4:      db 'VBEACCQ lh=$'
 msg_l4_lv:      db ' lv=$'
