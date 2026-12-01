@@ -24,18 +24,20 @@ license.workspace = true
 # live route's set_dac_width is a no-op), so there is no
 # 8-bit switch to advertise. qual-power stays dark: VBEPM
 # measured mask=0 on silicon — no states exist to advertise.
-# Phase 5 legs (VBEACCQ re-run against gate-built
-# VBE-V14B.JLM, 2026-12-01): the full-ROP3 fills and blits
-# and DrawLine all landed pixel-exact (failures confined to
-# the pattern cases), so qual-rop3 and qual-line advertise.
-# qual-pattern-fill stays dark: the leg's pattern cases
-# mismatched (53 of 273) — the GE consumes the pattern rows
-# bottom-up, compensated in the upload order in
-# trident_2d.rs, but the compensation is silicon-unproven
-# until the re-run's pf2 case (an asymmetric glyph that
-# separates row reversal from its diagonal look-alikes)
-# lands clean.
-default = ["qual-display-start", "qual-scanline", "qual-palette", "qual-rop3", "qual-line"]
+# Phase 5 legs (VBEACCQ re-runs against gate-built
+# VBE-V14B/C/D.JLM, 2026-12-01): the full-ROP3 fills and
+# blits and DrawLine all landed pixel-exact, so qual-rop3
+# and qual-line advertise. The pattern family landed
+# pixel-exact on the V14D run (pf/pt/pf2 all zero, the
+# client's PD bitmap dumps identical to the model) once
+# the GE pattern path took the X.Org BladeXP DRAW_MODE
+# form (PATMONO | 7<<18, no SOLIDFILL) — the earlier
+# distortion was the draw mode, not the pattern upload —
+# so qual-pattern-fill advertises too. Every Phase 5
+# family is now silicon-proven; the only dark Phase 4/5
+# switches left are qual-dac and qual-power, dark by
+# measurement (no 8-bit DAC switch, power mask 0).
+default = ["qual-display-start", "qual-scanline", "qual-palette", "qual-rop3", "qual-pattern-fill", "qual-line"]
 qual-display-start = []
 qual-scanline = []
 qual-dac = []
