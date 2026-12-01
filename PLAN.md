@@ -1199,6 +1199,69 @@ alongside the CRASHLOG package already at `C:\CL`. On a
 family's silicon pass its `qual-*` feature moves into
 `default`, as with Phase 4.
 
+### Silicon console window (2026-12-01): Phase 4 legs pass, Phase 5 leg times out, CLDPROBE answers EDD
+
+One console window ran all three staged packages against
+the gate-built VBE-V14.JLM. Logs in `out/`, collected
+byte-identical via AGENTD.
+
+**CLDPROBE** (`CLDPROBE.TXT`, sha256 `82f56277…`):
+`EDD_PRESENT=1`, `EDD_VERSION=21`, `EDD_SECTORS=39062520`,
+CHS 1024/255/63. The DynaBook BIOS has INT 13h extensions
+(EDD 2.1) — CRASHLOG's open Q3 is answered, and CRASHSET
+arms through the EDD path. The CRASHSET + FLTGEN sequence
+is the remaining CRASHLOG leg.
+
+**Phase 4 legs — all pass, failures=0 everywhere:**
+
+- `VSTART.LOG` (`84318cee…`): display-start PASS.
+  Set/Get work on the CRTC path; SCHEDULED, unknown-flag,
+  and misaligned starts all refused INVALID_RECT(4); the
+  cursor-obligation check fired exactly as derived — the
+  exposing start refused INVALID_RECT with
+  `obpage=3850240`, cursor released cleanly afterwards.
+- `VSCAN.LOG` (`5ed2ad64…`): scanline PASS. Adoption to
+  2048 bytes / 1024 px with truthful write-backs, arena
+  invalidation on adoption (CreateSurface →
+  NOT_CONFIGURED), pixel-exact fill + upload at the
+  adopted pitch (`geomis=0`), clean restore, and the
+  page-fit refusal (UNSUPPORTED) with the pitch never
+  moving.
+- `VPAL.LOG` (`fbdb549e…`): palette PASS —
+  SetPaletteData lands on hardware; SECONDARY →
+  UNSUPPORTED, range violation → INVALID_RECT,
+  GetPaletteData → UNSUPPORTED (set-only, as ruled).
+  DAC: SetDacFormat(8) accepted with a truthful write-back
+  of 6; the route is honest but no 8-bit switch exists on
+  this provider (DAC width 6 by construction).
+- `VPM.LOG` (`331ae7b1…`): power verdict **mask=0**
+  (`pmver=16` as designed, every attempt at the not-run
+  sentinel). No states exist to advertise.
+
+Feature flips (`c2aade7`): `qual-display-start`,
+`qual-scanline`, and `qual-palette` moved into `default`.
+`qual-dac` stays dark (nothing to advertise) and
+`qual-power` stays dark (mask 0). Unshipped until the
+next gate build.
+
+**Phase 5 leg — FAILED on silicon.** `VACC.LOG`
+(`6a1d6bd9…`): every Phase 5 op returned **HW_TIMEOUT
+(7)** with pixel mismatches (`rf_mm=960`, `rb_mm=768`,
+`rp_mm=128`, `pf_mm=273`, `pt_mm=38`, `l_mm=184`;
+`failures=26`). The same client passed 8/8 against the
+software engine in QEMU, and GE fills served VBESCAN in
+the same console window, so the engine and the JLM are
+broadly healthy; the timeout is specific to the Phase 5
+op set's first silicon contact. First diagnosis fork:
+whether one op wedges the engine and the rest cascade,
+or each times out independently — the client's call
+order against the GE command sequences decides it. No
+Phase 5 feature lit; cap bits 15/16/17 stay dark.
+
+Package note: `P5.LOG` shows JLOAD reporting the v1.4
+JLM already loaded — RUNP4's load was still resident and
+both packages carry the identical gate build; benign.
+
 ## Phase 6 — Landing order, docs, and the definition of "full service"
 
 Landing order to main, each as its own PR behind its gate:
