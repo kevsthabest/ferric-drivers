@@ -1,0 +1,62 @@
+Open Watcom Linker Version 2.0 beta Nov 27 2026 09:07:09 (64-bit)
+Copyright (c) 2002-2026 The Open Watcom Contributors. All Rights Reserved.
+Portions Copyright (c) 1985-2002 Sybase, Inc. All Rights Reserved.
+Created on:       26/12/01 03:26:50
+Executable Image: out/CRASHLOG.JLM
+creating a PE dynamic link library
+
+
+                        +------------+
+                        |   Groups   |
+                        +------------+
+
+Group                           Address              Size
+=====                           =======              ====
+
+DGROUP                          00402000             0000036d
+
+
+
+                        +--------------+
+                        |   Segments   |
+                        +--------------+
+
+Segment                Class          Group          Address         Size
+=======                =====          =====          =======         ====
+
+.text                  CODE           AUTO           00401000        00000cd1
+.data                  DATA           DGROUP         00402000        0000036d
+
+
+                        +----------------+
+                        |   Memory Map   |
+                        +----------------+
+
+* = unreferenced symbol
++ = symbol only referenced locally
+
+Address        Symbol
+=======        ======
+
+Module: out/crashlog_jlm.obj(out/crashlog_jlm.obj)
+00402000*      _ddb
+00401c03       DllMain
+
+
+                        +----------------------+
+                        |   Imported Symbols   |
+                        +----------------------+
+
+Symbol                              Module
+======                              ======
+
+
+
+                        +-----------------------+
+                        |   Linker Statistics   |
+                        +-----------------------+
+
+Stack size:  0000 (0.)
+Memory size:  103e (4158.)
+Entry point address: 00401c03
+Link time: 00:00.88

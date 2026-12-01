@@ -1,0 +1,62 @@
+Open Watcom Linker Version 2.0 beta Nov 27 2026 09:07:09 (64-bit)
+Copyright (c) 2002-2026 The Open Watcom Contributors. All Rights Reserved.
+Portions Copyright (c) 1985-2002 Sybase, Inc. All Rights Reserved.
+Created on:       26/12/01 03:26:50
+Executable Image: out/CLTEST.JLM
+creating a PE dynamic link library
+
+
+                        +------------+
+                        |   Groups   |
+                        +------------+
+
+Group                           Address              Size
+=====                           =======              ====
+
+DGROUP                          00402000             00000050
+
+
+
+                        +--------------+
+                        |   Segments   |
+                        +--------------+
+
+Segment                Class          Group          Address         Size
+=======                =====          =====          =======         ====
+
+.text                  CODE           AUTO           00401000        0000006d
+.data                  DATA           DGROUP         00402000        00000050
+
+
+                        +----------------+
+                        |   Memory Map   |
+                        +----------------+
+
+* = unreferenced symbol
++ = symbol only referenced locally
+
+Address        Symbol
+=======        ======
+
+Module: out/cltest_jlm.obj(out/cltest_jlm.obj)
+0040101e       DllMain
+00402000*      __ddb
+
+
+                        +----------------------+
+                        |   Imported Symbols   |
+                        +----------------------+
+
+Symbol                              Module
+======                              ======
+
+
+
+                        +-----------------------+
+                        |   Linker Statistics   |
+                        +-----------------------+
+
+Stack size:  0000 (0.)
+Memory size:  00bd (189.)
+Entry point address: 0040101e
+Link time: 00:00.73
