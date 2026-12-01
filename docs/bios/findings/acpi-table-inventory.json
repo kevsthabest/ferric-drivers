@@ -1,0 +1,80 @@
+{
+  "capture_size": 65536,
+  "capture_sha256": "8644868ce2c27c76c754e9744146a92010b8843b009d295f4ac0a24a3d44042d",
+  "physical_base_assumption": 251592704,
+  "root_pointer_found": false,
+  "tables": [
+    {
+      "signature": "RSDT",
+      "offset": 0,
+      "physical_address": 251592704,
+      "length": 44,
+      "revision": 1,
+      "checksum": 86,
+      "checksum_valid": true,
+      "oem_id": "TOSHIB",
+      "oem_table_id": "750     ",
+      "sha256": "5a83275a51c4bfc1483a8154776f266b4ef18d08093d0e83501849a652983255",
+      "entries": [
+        251592792,
+        251592924
+      ],
+      "entry_signatures": [
+        "FACP",
+        "DBGP"
+      ]
+    },
+    {
+      "signature": "BOOT",
+      "offset": 48,
+      "physical_address": 251592752,
+      "length": 40,
+      "revision": 1,
+      "checksum": 53,
+      "checksum_valid": true,
+      "oem_id": "TOSHIB",
+      "oem_table_id": "750     ",
+      "sha256": "39961d1e8083f51b1753532207ee6bc67d4c0170cd6cf6cd8c0a6e6280a426a2"
+    },
+    {
+      "signature": "FACP",
+      "offset": 88,
+      "physical_address": 251592792,
+      "length": 132,
+      "revision": 2,
+      "checksum": 200,
+      "checksum_valid": true,
+      "oem_id": "TOSHIB",
+      "oem_table_id": "750     ",
+      "sha256": "1c2d99810feb5ee7736ad224546f7186a18337feac51d74310764aa9f6ec294d",
+      "facs_address": 978432,
+      "dsdt_address": 251592976,
+      "facs_signature": null,
+      "dsdt_signature": "DSDT"
+    },
+    {
+      "signature": "DBGP",
+      "offset": 220,
+      "physical_address": 251592924,
+      "length": 52,
+      "revision": 1,
+      "checksum": 210,
+      "checksum_valid": true,
+      "oem_id": "TOSHIB",
+      "oem_table_id": "750     ",
+      "sha256": "d46518d67c20463c4f32c62aa97079ca2abd2aa444aec818accef1ebb948a82d"
+    },
+    {
+      "signature": "DSDT",
+      "offset": 272,
+      "physical_address": 251592976,
+      "length": 20765,
+      "revision": 1,
+      "checksum": 41,
+      "checksum_valid": true,
+      "oem_id": "TOSHIB",
+      "oem_table_id": "2000M   ",
+      "sha256": "f1ff0461d9bcee3ba58ca7cdec09e98e05f4cb5ae88c99052ec4929d1375890a"
+    }
+  ]
+}
