@@ -3,3 +3,4 @@ name out/CRASHLOG.JLM
 file out/crashlog_jlm.obj
 option start=DllMain
 option map=out/crashlog_jlm.map
+export _ddb.1

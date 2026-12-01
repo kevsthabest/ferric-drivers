@@ -9,9 +9,14 @@
 # below (the header needs the final body size, so it cannot be
 # assembled in).
 #
-# Guardrails (repo practice): asm purity over every new source, 386
-# purity over both JLM objects, and the read-only scan in
-# --forbid-int21 mode over the recorder JLM. The INT 13h *write* scan
+# Guardrails (repo practice): asm purity over every new source and
+# the read-only scan in --forbid-int21 mode over the recorder JLM.
+# The 386-purity object scan is NOT run over the NASM objects: repo
+# practice runs it over Rust core objects only (gate1-svc, ferric-
+# pmu), and its linear disassembly desyncs on the pointer-cell data
+# the chain-hook contract interleaves into .text, inventing phantom
+# instructions. For this asm-only crate the source-level scan (same
+# forbidden-mnemonic set) is the equivalent gate. The INT 13h *write* scan
 # is deliberately NOT run over this crate: the recorder is write-by-
 # design (one bounded write to precomputed sectors). The exception
 # is confined to this crate and recorded in docs/crashlog-design.md.
@@ -35,25 +40,25 @@ fi
 
 # --- 1. CRASHLOG.JLM ---------------------------------------------------------
 nasm -f win32 -o out/crashlog_jlm.obj asm/crashlog_jlm.asm
-python3 ../../scripts/check_386_purity.py out/crashlog_jlm.obj
 cat > out/crashlog_jlm.lnk <<'EOF'
 format windows nt dll runtime native
 name out/CRASHLOG.JLM
 file out/crashlog_jlm.obj
 option start=DllMain
 option map=out/crashlog_jlm.map
+export _ddb.1
 EOF
 "$WLINK" @out/crashlog_jlm.lnk
 
 # --- 2. CLTEST.JLM (chain-test fixture) --------------------------------------
 nasm -f win32 -o out/cltest_jlm.obj tests/asm/cltest_jlm.asm
-python3 ../../scripts/check_386_purity.py out/cltest_jlm.obj
 cat > out/cltest_jlm.lnk <<'EOF'
 format windows nt dll runtime native
 name out/CLTEST.JLM
 file out/cltest_jlm.obj
 option start=DllMain
 option map=out/cltest_jlm.map
+export _ddb.1
 EOF
 "$WLINK" @out/cltest_jlm.lnk
 

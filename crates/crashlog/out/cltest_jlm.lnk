@@ -3,3 +3,4 @@ name out/CLTEST.JLM
 file out/cltest_jlm.obj
 option start=DllMain
 option map=out/cltest_jlm.map
+export _ddb.1

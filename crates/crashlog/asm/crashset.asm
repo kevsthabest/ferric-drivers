@@ -164,6 +164,7 @@ do_arm:
     ; --- BIOS addressing facts first -------------------------------------
     call probe_edd
     call probe_chs
+    mov byte [err_stage], '1'
 
     ; --- BPB from the volume boot sector (logical sector 0 of C:) --------
     xor eax, eax
@@ -236,10 +237,13 @@ do_arm:
 .type_done:
 
     ; --- locate or create the ring file -----------------------------------
+    mov byte [err_stage], '2'
     call find_ring_file
     jnc .found
+    mov byte [err_stage], '3'
     call create_ring_file
     jc .ioerr
+    mov byte [err_stage], '4'
     call find_ring_file
     jc .ioerr
 .found:
@@ -247,6 +251,7 @@ do_arm:
     jne .badsize
 
     ; --- expand the cluster chain to per-sector absolute LBAs -------------
+    mov byte [err_stage], '5'
     call expand_chain
     jc .ioerr
 
@@ -291,6 +296,10 @@ do_arm:
 
 .ioerr:
     mov dx, msg_ioerr
+    call print
+    mov al, [err_stage]
+    call print_hex8_digit
+    mov dx, msg_crlf
     call print
     mov ax, 0x4C01
     int 0x21
@@ -663,7 +672,10 @@ fat_read_byte:
     call read_logical
     jc .zero
 .cached:
-    mov eax, ebx
+    ; The byte index comes from fat_last_off, not EBX: read_logical
+    ; clobbers BX (it loads the packet pointer there), so the saved
+    ; offset in EBX does not survive the read.
+    mov eax, [fat_last_off]
     and eax, 0x1FF
     mov al, [fat_buf + eax]
     jmp .out
@@ -898,6 +910,14 @@ print:
     int 0x21
     ret
 
+print_hex8_digit:
+    push dx
+    mov dl, al
+    mov ah, 0x02
+    int 0x21
+    pop dx
+    ret
+
 print_hex8:
     push ax
     push dx
@@ -957,6 +977,7 @@ print_dec32:
 ; Data.
 ; =============================================================================
 action:         db 0
+err_stage:      db '0'
 jlm_entry:      dd 0
 edd_present:    db 0
 max_cyl:        dw 0
@@ -1006,7 +1027,7 @@ msg_armed:      db "CRASHSET: recorder armed, mode=$"
 msg_edd:        db "EDD", 13, 10, "$"
 msg_chs:        db "CHS", 13, 10, "$"
 msg_nextseq:    db "CRASHSET: next_seq=$"
-msg_ioerr:      db "CRASHSET: disk I/O error", 13, 10, "$"
+msg_ioerr:      db "CRASHSET: disk I/O error at stage $"
 msg_badbpb:     db "CRASHSET: unexpected BPB (bytes/sector != 512)", 13, 10, "$"
 msg_badsize:    db "CRASHSET: CRASHLOG.BIN has wrong size (want 32768)", 13, 10, "$"
 msg_unreach:    db "CRASHSET: ring beyond CHS reach; refusing to arm in CHS mode", 13, 10, "$"

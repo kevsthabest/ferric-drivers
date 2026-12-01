@@ -164,6 +164,9 @@ slot_chs:       times 64 dd 0   ; per slot: cyl word, head byte, sec byte
 frame_save:     times 76 db 0   ; Client_Reg_Struc copy for nested exec
 fault_frame:    dd 0            ; frame pointer, record_fault -> write_record
 write_result:   dd 0            ; write_record's result across its popad
+hook_prev:      times 32 dd 0   ; previous-handler variables, one per
+                                ; fault; the pointer cells before the
+                                ; hook stubs hold these addresses
 
 ; CMOS register numbers for the record's RTC snapshot, in record order:
 ; seconds, minutes, hours, day-of-week, day, month, year, century.
@@ -188,14 +191,22 @@ _jlm_control_proc:
     ret
 
 ; =============================================================================
-; Fault hooks. One stub per fault number; the dword cell immediately
-; before each stub is where JLOAD's Hook_V86_Fault writes the previous
-; handler, and the stub's only exit jumps through it.
+; Fault hooks. One stub per fault number. The dword immediately
+; before each stub holds the ADDRESS of that fault's previous-handler
+; variable (hook_prev + 4*n in .data): Hook_V86_Fault reads the
+; address from [stub-4] and writes the displaced handler into the
+; variable, and Unhook threads the chain through the same variables
+; (VMM.ASM Hook_V86_Fault/Unhook_V86_Fault; gate1-svc's chain hooks
+; document the same contract). The stub's only exit jumps through
+; its variable. An early QEMU run proved the cost of getting this
+; wrong: treating the cell itself as the storage made the service
+; write the previous handler to linear address 0 and the chain jump
+; land there too.
 ; =============================================================================
 %assign n 0
 %rep 32
     align 4
-hook_cell_%+n: dd 0
+    dd hook_prev + (n * 4)          ; pointer cell (see above)
 hook_%+n:
     pushfd
     cmp byte [rec_busy], 0
@@ -208,7 +219,7 @@ hook_%+n:
     mov byte [rec_busy], 0
 .chain_%+n:
     popfd
-    jmp dword [hook_cell_%+n]
+    jmp dword [hook_prev + (n * 4)]
 %assign n n+1
 %endrep
 
