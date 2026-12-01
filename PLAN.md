@@ -972,6 +972,178 @@ blit-after-fill pixel proof; then make blit write OPER
 explicitly, matching whichever behaviour the proof supports,
 and add the sequence to the register tests.
 
+### Phase 5 implementation record (2026-12-01, branch `feat/vbe-phase5`)
+
+Host-side implementation complete; the silicon leg is the
+remaining gate. Commits: `babaa24` (ABI v1.4 contract),
+`77d758b` (software engine), `7c4568e` (BladeXP GE), `33822c2`
+(provider, dispatchers, arena), `f4c6488` (VBEACCQ + smoke),
+plus this record. The standing OPER question above was already
+closed by events before this phase started: it was the
+down-scroll silicon bug, fixed in v1.0 (blit and configure both
+program OPER with the 0x40 bit) and silicon-proven; nothing in
+this phase reopens it.
+
+Design decisions, and why:
+
+- **One ABI minor bump, v1.4 (`0x0001_0004`).** ROP3 needed no
+  layout change: the `rop` fields on FillRect/BitBlt/
+  BlitSurface already exist and are u32. Two new ops:
+  PatternFill `0x20` (new 28-byte request — no frozen layout
+  could honestly carry two colours, two pattern dwords and
+  flags) and DrawLine `0x21` (16-byte request). v1.3 clients
+  are unaffected: every layout they use is byte-identical.
+- **rop field semantics.** 0 keeps its v1.0 meaning — the op's
+  default shorthand (PATCOPY for fill/line, SRCCOPY for blit) —
+  because 0 was already spoken for in v1.0; literal BLACKNESS
+  (ROP3 0x00) is spelled as a PATCOPY fill of colour 0, the
+  same pixels by the truth table. Every other value up to 0xFF
+  is the literal ROP3 byte; bits above bit 7 are refused
+  (`VBE_ERR_UNSUPPORTED` from the drawing engines,
+  `VBE_ERR_INVALID_RECT` from the arena's own validation — each
+  path keeps its established error flavour).
+- **Operand convention, fixed in the ABI docs.** Result bit =
+  bit `(P<<2)|(S<<1)|D` of the byte, applied bitwise over the
+  stored pixel representation. Fill/line: P = colour and S is
+  tied to P (there is no source rectangle; S:=P is also what
+  makes the v1.0-accepted SRCCOPY-on-fill identical to
+  PATCOPY, as both engines always treated it). Blit: S =
+  source, D = destination, P = all-ones — the ABI has no brush
+  state, and every ROP2-class code is P-independent, so the
+  convention is observable only for deliberately ternary
+  codes. The GE blit additionally programs FG = 0xFFFF_FFFF
+  beside the ROP write, so if the hardware takes a pattern
+  input in screen-to-screen mode it sees the defined operand;
+  VBEACCQ's PATCOPY probe (patval=) arbitrates what the GE
+  actually feeds.
+- **Software engine.** `rop3_apply` evaluates the byte by its
+  minterm expansion, confined to the stored pixel width; it is
+  the crate's scalar reference. PATCOPY/SRCCOPY keep their fast
+  paths; other bytes take per-pixel paths, and the blit's
+  iteration preserves the snapshot semantics the memmove paths
+  guarantee (rows bottom-up / columns right-to-left). A
+  self-copy is a no-op only under SRCCOPY — the one byte whose
+  truth table says so — in both engines and in the provider's
+  BitBlt wrapper, whose unconditional self-copy short-circuit
+  had to be narrowed to match. Overlapping ROP blits on the GE
+  inherit the direction-flag discipline SRCCOPY was proven
+  with; the software engine remains the definition.
+- **Pattern fill.** The two pattern dwords are the GE pattern
+  registers verbatim (rows 0..=3 in `pattern_lo`, 4..=7 in
+  `pattern_hi`, one byte per row lowest-first, bit 7 =
+  leftmost pixel — the cursor image's existing convention).
+  Anchoring is to the framebuffer origin, never the rectangle,
+  so adjacent fills tile seamlessly; the layout lives in one
+  place (`VbePatternFillReq::pattern_bit`) shared by the
+  software engine and the tests. Flag bit 0 =
+  transparent background; all other flag bits must be zero in
+  v1.4. No rop field by design — the expansion is the whole
+  operation. GE sequence mirrors fill_rect (PATTERN_LO/HI, FG,
+  BG, ROP = PATCOPY, DRAW_MODE = SOLIDFILL | PATMONO 0x0020 |
+  transparent 0x1000, DIM, DST, COMMAND, OPER).
+- **DrawLine.** Normalization lives in the ABI
+  (`to_fill_req`): horizontal/vertical/point become the
+  inclusive 1-pixel fill; a diagonal is `VBE_ERR_INVALID_RECT`,
+  documented in the op's own docs. No clipping — an
+  out-of-mode endpoint refuses whole through the fill's bounds
+  validation, per this plan's standing rule. The provider
+  reuses the fill dispatch body (`fill_rect_run`).
+- **BlitSurface inherits ROP3.** The arena's two rop gates
+  (which restricted surface blits to SRCCOPY) now refuse only
+  non-byte fields; the GE plan passes the byte through and
+  `blit_to_visible` evaluates non-copy ROPs per pixel with the
+  reference over its disjoint slices.
+- **Cap bits + features, Phase 4 pattern exactly.**
+  `VBE_CAP_ROP3 = 1<<15`, `VBE_CAP_PATTERN_FILL = 1<<16`,
+  `VBE_CAP_DRAW_LINE = 1<<17`; features `qual-rop3`,
+  `qual-pattern-fill`, `qual-line` (in `qual-all`) gate
+  `*_ROUTE_PROVEN` constants that gate only the bits. All three
+  stay dark in the shipped build until VBEACCQ passes on
+  silicon.
+
+Experiments — bring-up design (no implementation in this
+pass, per the phase ruling):
+
+- **Bresenham + dashed lines (GE_BRESLINE 0x04, GER_STYLE
+  0x2144).** One attended DynaBook session, time-boxed at two
+  hours of machine time including at most one client rebuild.
+  A throwaway probe client (not a shipped op) programs the
+  `#if 0` sequences for a battery of slopes (shallow, steep,
+  negative, axis) and compares VRAM readback pixel-for-pixel
+  against the CPU Bresenham set for the same endpoints; the
+  dashed variant must additionally show style continuity
+  across a multi-segment polyline. Pass = every slope's pixel
+  set exact and the style register demonstrably advancing.
+  Park criteria: the command does not execute, the pixel set
+  differs from the reference set on any slope, or GER_STYLE
+  writes have no observable effect — park with the probe log
+  recorded here, no second session without new evidence.
+- **SRCMONO colour expansion (data port 0x2160).** One
+  attended session, same two-hour box. The probe streams a
+  known mono bitmap (asymmetric, byte- and word-aligned
+  variants) through the port per the `#if 0` code and reads
+  back the expanded rectangle: set bits must be FG, clear
+  bits BG (or untouched in the transparent form), pixel-exact
+  against the software expansion of the same bitmap. Pass =
+  exact expansion for both alignments. Park criteria: the
+  port does not accept or stream data as the disabled code
+  implies, or the expansion is not pixel-identical — park
+  with evidence; glyph upload stays on the negotiated-upload
+  path, which already works.
+
+Verification:
+
+- Host suite **97 green in both configurations** (default and
+  `--all-features`): abi 18, ferric-vbe 79 — up from the
+  84-test baseline (abi +3, ferric-vbe +10). i386
+  `cargo check` clean; asm purity and read-only/INT21
+  guardrails PASS. The ROP3 proofs run against an independent
+  bit-by-bit truth-table reference written in the tests: every
+  literal ROP3 byte for fill and blit at 8/16/24/32bpp, the
+  sixteen ROP2-class codes as their named boolean functions,
+  overlapping ROP blits in all shift directions, pattern
+  opaque/transparent/tiling, and the GE register sequences.
+- **VBEACCQ.COM: 10,528 B, sha256
+  `0b28d23425c93e62727d81358dc1c1c59bd1e7dc6243bc473fe977f5c1181511`.**
+  Combined client by design: the three families share one mode
+  session and one readback discipline, and the log keeps a
+  named field set per family (rf_/rb_/rp_ for ROP3, pf_/pt_
+  for pattern, l* for lines), so per-family verdicts stay
+  unambiguous. QEMU smoke `qemu_vbeaccq_smoke.py` **PASS 8/8**
+  against the locally built JLM from this branch — **VBE.JLM
+  33,792 B, sha256
+  `f6e83b95cb5b8cf7cf95e1a5a97a3d5f0762fdd45db458be7599c288880d2b1a`
+  (local build, not a gate pin)**; the smoke's pin moves to
+  the gate artifact when the gate build runs. Under QEMU:
+  abi=00010004, backend=1, caps 0/0/0, all mismatch counts 0,
+  patval=65535, rbad=6, pfbad=4, ld=4, failures=0. (Smoke run
+  against the system QEMU 8.2.2 Ubuntu build: the extract-only
+  local-prefix QEMU now aborts on the system install's foreign
+  modules; same upstream version.)
+- Remaining: the gate build of this branch (new pin), then
+  the VBEACCQ silicon leg in an attended window. The leg's
+  open questions are the ones host proofs cannot reach: the
+  GE's ROP3 pass-through on real registers, its pattern
+  anchoring (the ABI's origin rule vs whatever the hardware
+  does), and its pattern-operand source for ternary blits
+  (patval=). On a pass, each family's feature moves into
+  `default` in a follow-up change, as with Phase 4.
+
+Where the reference evidence and this codebase disagreed:
+
+- The reference drivers pass the ROP3 byte through and never
+  state an operand convention — on Windows the brush is real
+  state, here there is none, so the ABI had to fix one (above)
+  rather than inherit one.
+- Nothing in either reference source states the GE's pattern
+  anchoring or its screen-to-screen pattern-operand source.
+  Both are recorded as silicon questions for the leg instead
+  of being assumed from the register map.
+- The codebase's own arena gates and BitBlt wrapper
+  contradicted the v1.4 field semantics (SRCCOPY-only surface
+  blits; unconditional self-copy no-op); both were narrowed to
+  the documented semantics in this phase, with tests.
+
 ## Phase 6 — Landing order, docs, and the definition of "full service"
 
 Landing order to main, each as its own PR behind its gate:
