@@ -324,6 +324,30 @@ impl Trident2dEngine {
             }
         }
     }
+
+    /// The pattern dwords as the GE must receive them. The
+    /// hardware displays uploaded row j at the framebuffer y
+    /// where (-y) mod 8 == j (see `pattern_fill`), so uploaded
+    /// row j carries ABI row (-j) mod 8: row 0 stays, rows
+    /// 1..=7 reverse. Pure reordering — no bit or byte within
+    /// a row changes.
+    fn pattern_upload_dwords(req: &VbePatternFillReq) -> (u32, u32) {
+        let row = |i: u32| -> u32 {
+            if i < 4 {
+                (req.pattern_lo >> (8 * i)) & 0xFF
+            } else {
+                (req.pattern_hi >> (8 * (i - 4))) & 0xFF
+            }
+        };
+        let order = [0u32, 7, 6, 5, 4, 3, 2, 1];
+        let mut out = [0u32; 8];
+        for (slot, &r) in order.iter().enumerate() {
+            out[slot] = row(r);
+        }
+        let lo = out[0] | (out[1] << 8) | (out[2] << 16) | (out[3] << 24);
+        let hi = out[4] | (out[5] << 8) | (out[6] << 16) | (out[7] << 24);
+        (lo, hi)
+    }
 }
 
 impl Accel2d for Trident2dEngine {
@@ -476,18 +500,27 @@ impl Accel2d for Trident2dEngine {
     }
 
     /// Monochrome 8x8 pattern fill, the X.Org-proven BladeXP
-    /// form: the pattern dwords go to 0x2180/0x2184 verbatim,
-    /// FG/BG carry the replicated expansion colours, and
-    /// DRAW_MODE adds PATMONO to the solid-fill shape — plus the
+    /// form: the pattern dwords go to 0x2180/0x2184, FG/BG
+    /// carry the replicated expansion colours, and DRAW_MODE
+    /// adds PATMONO to the solid-fill shape — plus the
     /// transparency bit when the request asks for a transparent
     /// background. The ROP is PATCOPY: the expansion is the whole
     /// operation, there is no destination term to combine. The
     /// sequence mirrors `fill_rect` (same state family, OPER
     /// after COMMAND) so the two ops can never drift in their
-    /// engine discipline. Whether the GE anchors the pattern to
-    /// the framebuffer origin like the ABI defines is a silicon
-    /// question — the software engine is the definition and the
-    /// leg client's odd-offset readback is the proof.
+    /// engine discipline.
+    ///
+    /// The dwords are NOT the ABI dwords verbatim. The silicon
+    /// leg (VBEACCQ, 2026-12-01) answered the anchoring
+    /// question: columns, bit order, and the framebuffer-origin
+    /// anchor are exactly as the ABI defines, but the GE
+    /// consumes the pattern rows bottom-up — with the ABI
+    /// dwords uploaded verbatim, the tile row rendered at
+    /// framebuffer y was ABI row (-y) mod 8 (53 of 273 pixels
+    /// wrong on the leg's diagonal, in both the opaque and
+    /// transparent cases). `pattern_upload_dwords` permutes
+    /// the rows to cancel the reversal exactly; the leg's
+    /// second, asymmetric pattern case is the re-run proof.
     fn pattern_fill<B: MmioBus>(
         &mut self,
         bus: &mut B,
@@ -515,8 +548,9 @@ impl Accel2d for Trident2dEngine {
         let dim = ((req.w as u32) << 16) | (req.h as u32);
         let dst = ((req.x as u32) << 16) | (req.y as u32);
 
-        bus.write32(XP_REG_PATTERN_LO, req.pattern_lo);
-        bus.write32(XP_REG_PATTERN_HI, req.pattern_hi);
+        let (pat_lo, pat_hi) = Self::pattern_upload_dwords(req);
+        bus.write32(XP_REG_PATTERN_LO, pat_lo);
+        bus.write32(XP_REG_PATTERN_HI, pat_hi);
         bus.write32(XP_REG_FG_COLOR, fg);
         bus.write32(XP_REG_BG_COLOR, bg);
         bus.write8(XP_REG_ROP, XP_ROP_PATCOPY);
@@ -1123,8 +1157,8 @@ mod tests {
         assert_eq!(
             bus.writes,
             vec![
-                (XP_REG_PATTERN_LO, 0x1020_4080, 4),
-                (XP_REG_PATTERN_HI, 0x0102_0408, 4),
+                (XP_REG_PATTERN_LO, 0x0402_0180, 4),
+                (XP_REG_PATTERN_HI, 0x4020_1008, 4),
                 (XP_REG_FG_COLOR, 0xF800_F800, 4),
                 (XP_REG_BG_COLOR, 0x001F_001F, 4),
                 (XP_REG_ROP, 0xF0, 1),
@@ -1159,5 +1193,24 @@ mod tests {
             Err(VBE_ERR_INVALID_RECT)
         );
         assert!(bus.writes.is_empty());
+    }
+
+    #[test]
+    fn pattern_upload_dwords_reverses_rows_above_zero() {
+        // The silicon leg's diagonal (rows C0 40 20 10 /
+        // 08 04 02 01): the upload order that cancels the
+        // GE's bottom-up consumption is [0, 7, 6, 5, 4, 3,
+        // 2, 1], which packs to these two dwords.
+        let req = VbePatternFillReq {
+            x: 0, y: 0, w: 1, h: 1,
+            fg: 0, bg: 0,
+            pattern_lo: 0x1020_40C0,
+            pattern_hi: 0x0102_0408,
+            flags: 0,
+        };
+        assert_eq!(
+            Trident2dEngine::pattern_upload_dwords(&req),
+            (0x0402_01C0, 0x4020_1008)
+        );
     }
 }
