@@ -65,6 +65,7 @@ pub const XP_DIR_YNEG: u32 = 0x0000_0100;
 pub const XP_DIR_XNEG: u32 = 0x0000_0200;
 pub const XP_MODE_PATMONO: u32 = 0x0000_0020; // DRAW_MODE: source is a monochrome pattern (PATMONO in both reference drivers' DRAWFLAG tables)
 pub const XP_DRAW_TRANSPARENT: u32 = 0x0000_1000; // DRAW_MODE: mono transparency — pattern 0 bits leave the destination untouched (the DRAWFLAG transparency bit; X.Org sets it when a mono fill has no background colour)
+pub const XP_DRAW_PATTERN_XAA_BITS: u32 = 0x001C_0000; // DRAW_MODE bits 18-20: set verbatim by the X.Org BladeXP mono pattern setup (drawflag |= 7<<18) and by no other op in that driver; the register header names no function for them. Carried exactly as the proven driver writes them — the first silicon pattern leg ran without them (and without dropping SOLIDFILL) and rendered a systematically distorted pattern that no pattern-upload permutation could explain.
 
 /// Bounded idle poll iterations before resetting GE and returning timeout.
 pub const XP_IDLE_TIMEOUT_ITERS: u32 = 1_000_000;
@@ -325,28 +326,18 @@ impl Trident2dEngine {
         }
     }
 
-    /// The pattern dwords as the GE must receive them. The
-    /// hardware displays uploaded row j at the framebuffer y
-    /// where (-y) mod 8 == j (see `pattern_fill`), so uploaded
-    /// row j carries ABI row (-j) mod 8: row 0 stays, rows
-    /// 1..=7 reverse. Pure reordering — no bit or byte within
-    /// a row changes.
+    /// The pattern dwords as the GE receives them: verbatim,
+    /// the ABI's two dwords exactly as the request carries
+    /// them — the same values the X.Org BladeXP setup writes
+    /// to 0x2180/0x2184 from XAA's packed pattern. An earlier
+    /// build uploaded the rows permuted ([0,7,6,5,4,3,2,1],
+    /// cancelling a bottom-up row consumption derived from
+    /// one leg's mismatch count); the re-run produced the
+    /// identical count (53) plus 60 on an asymmetric second
+    /// pattern, refuting the row-order theory — the defect
+    /// was in DRAW_MODE, not the upload (see `pattern_fill`).
     fn pattern_upload_dwords(req: &VbePatternFillReq) -> (u32, u32) {
-        let row = |i: u32| -> u32 {
-            if i < 4 {
-                (req.pattern_lo >> (8 * i)) & 0xFF
-            } else {
-                (req.pattern_hi >> (8 * (i - 4))) & 0xFF
-            }
-        };
-        let order = [0u32, 7, 6, 5, 4, 3, 2, 1];
-        let mut out = [0u32; 8];
-        for (slot, &r) in order.iter().enumerate() {
-            out[slot] = row(r);
-        }
-        let lo = out[0] | (out[1] << 8) | (out[2] << 16) | (out[3] << 24);
-        let hi = out[4] | (out[5] << 8) | (out[6] << 16) | (out[7] << 24);
-        (lo, hi)
+        (req.pattern_lo, req.pattern_hi)
     }
 }
 
@@ -502,25 +493,26 @@ impl Accel2d for Trident2dEngine {
     /// Monochrome 8x8 pattern fill, the X.Org-proven BladeXP
     /// form: the pattern dwords go to 0x2180/0x2184, FG/BG
     /// carry the replicated expansion colours, and DRAW_MODE
-    /// adds PATMONO to the solid-fill shape — plus the
-    /// transparency bit when the request asks for a transparent
-    /// background. The ROP is PATCOPY: the expansion is the whole
-    /// operation, there is no destination term to combine. The
-    /// sequence mirrors `fill_rect` (same state family, OPER
-    /// after COMMAND) so the two ops can never drift in their
-    /// engine discipline.
+    /// is PATMONO plus the bits the X.Org BladeXP setup sets
+    /// for this op and no other (18-20, `XP_DRAW_PATTERN_XAA_
+    /// BITS`) — notably WITHOUT SOLIDFILL, which that setup
+    /// also omits — plus the transparency bit when the request
+    /// asks for a transparent background. The ROP is PATCOPY:
+    /// the expansion is the whole operation, there is no
+    /// destination term to combine. The sequence mirrors
+    /// `fill_rect` (same state family, OPER after COMMAND) so
+    /// the two ops can never drift in their engine discipline.
     ///
-    /// The dwords are NOT the ABI dwords verbatim. The silicon
-    /// leg (VBEACCQ, 2026-12-01) answered the anchoring
-    /// question: columns, bit order, and the framebuffer-origin
-    /// anchor are exactly as the ABI defines, but the GE
-    /// consumes the pattern rows bottom-up — with the ABI
-    /// dwords uploaded verbatim, the tile row rendered at
-    /// framebuffer y was ABI row (-y) mod 8 (53 of 273 pixels
-    /// wrong on the leg's diagonal, in both the opaque and
-    /// transparent cases). `pattern_upload_dwords` permutes
-    /// the rows to cancel the reversal exactly; the leg's
-    /// second, asymmetric pattern case is the re-run proof.
+    /// The dwords are the ABI dwords verbatim. The first
+    /// silicon leg (VBEACCQ, 2026-12-01) rendered a distorted
+    /// pattern (53 of 273 pixels wrong on the leg's diagonal,
+    /// same count opaque and transparent) under a DRAW_MODE
+    /// of SOLIDFILL|PATMONO; a row-permutation theory fit
+    /// that count but its cancelling upload changed nothing
+    /// on the re-run (53 again, 60 on an asymmetric second
+    /// pattern), so the permutation was reverted and the
+    /// DRAW_MODE brought to the proven driver's exact form.
+    /// The leg's bitmap-dump cases are the proof either way.
     fn pattern_fill<B: MmioBus>(
         &mut self,
         bus: &mut B,
@@ -541,7 +533,7 @@ impl Accel2d for Trident2dEngine {
         self.wait_idle(bus)?;
         let fg = Self::replicate_color(req.fg, mode.bpp);
         let bg = Self::replicate_color(req.bg, mode.bpp);
-        let mut draw = XP_MODE_SOLIDFILL | XP_MODE_PATMONO;
+        let mut draw = XP_MODE_PATMONO | XP_DRAW_PATTERN_XAA_BITS;
         if req.flags & VBE_PF_TRANSPARENT_BG != 0 {
             draw |= XP_DRAW_TRANSPARENT;
         }
@@ -1157,12 +1149,12 @@ mod tests {
         assert_eq!(
             bus.writes,
             vec![
-                (XP_REG_PATTERN_LO, 0x0402_0180, 4),
-                (XP_REG_PATTERN_HI, 0x4020_1008, 4),
+                (XP_REG_PATTERN_LO, 0x1020_4080, 4),
+                (XP_REG_PATTERN_HI, 0x0102_0408, 4),
                 (XP_REG_FG_COLOR, 0xF800_F800, 4),
                 (XP_REG_BG_COLOR, 0x001F_001F, 4),
                 (XP_REG_ROP, 0xF0, 1),
-                (XP_REG_DRAW_MODE, XP_MODE_SOLIDFILL | XP_MODE_PATMONO, 4),
+                (XP_REG_DRAW_MODE, XP_MODE_PATMONO | XP_DRAW_PATTERN_XAA_BITS, 4),
                 (XP_REG_DIM_WH, (17 << 16) | 11, 4),
                 (XP_REG_DST_XY, (3 << 16) | 5, 4),
                 (XP_REG_COMMAND, XP_CMD_GE_BLT as u32, 1),
@@ -1179,7 +1171,7 @@ mod tests {
             bus.writes[5],
             (
                 XP_REG_DRAW_MODE,
-                XP_MODE_SOLIDFILL | XP_MODE_PATMONO | XP_DRAW_TRANSPARENT,
+                XP_MODE_PATMONO | XP_DRAW_PATTERN_XAA_BITS | XP_DRAW_TRANSPARENT,
                 4
             )
         );
@@ -1196,11 +1188,11 @@ mod tests {
     }
 
     #[test]
-    fn pattern_upload_dwords_reverses_rows_above_zero() {
-        // The silicon leg's diagonal (rows C0 40 20 10 /
-        // 08 04 02 01): the upload order that cancels the
-        // GE's bottom-up consumption is [0, 7, 6, 5, 4, 3,
-        // 2, 1], which packs to these two dwords.
+    fn pattern_upload_dwords_are_the_abi_dwords_verbatim() {
+        // The upload permutation an earlier build derived
+        // from one leg's mismatch count was refuted by its
+        // own re-run (identical counts); the upload is the
+        // request's dwords unchanged.
         let req = VbePatternFillReq {
             x: 0, y: 0, w: 1, h: 1,
             fg: 0, bg: 0,
@@ -1210,7 +1202,7 @@ mod tests {
         };
         assert_eq!(
             Trident2dEngine::pattern_upload_dwords(&req),
-            (0x0402_01C0, 0x4020_1008)
+            (0x1020_40C0, 0x0102_0408)
         );
     }
 }
