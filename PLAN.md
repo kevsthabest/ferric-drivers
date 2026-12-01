@@ -483,6 +483,35 @@ configuration should light cap bit 9, because the
 reservation no longer depends on where the client placed
 the arena — the pool tail is below CURSOR_LIMIT regardless.
 
+Gate build (2026-11-30): feat/vbe-phase2-3 at ffdeaa4 —
+the cursor reservation amendment above plus the CRTC 0x39
+legacy-port fix — built on LAZYDOG in
+C:\Users\kevst\luna-gates\vbe-p23-amend (image
+ferric-dos-build:gate1, sha256 3cf83690…). Both legs exit
+0; guardrails green (386 purity, 3803 instructions; asm
+purity across the ferric-vbe and cbprobe sources; the
+read-only guardrail on sources and the built JLM). The
+amended v1.2 JLM is pinned as out/VBE-V12B.JLM (26,624 B,
+sha256
+acdd612f0a29b08b794b1620d7f3bf33296f028253aff1792631e1316d1d23f4);
+the previous build's pin (out/VBE-V12.JLM, 0418491c…) is
+kept untouched as its own evidence. Gate-built VBECURQ,
+VBESURF and VBECURQ2 are byte-identical to the sandbox pins
+(e6492dbd…, 4b9e00b1…, 6840f95a…), so either copy can ride
+the silicon package. Host suite at this commit: 68 green
+(abi 14, ferric-vbe 54). QEMU smokes against VBE-V12B.JLM:
+VBESURF 12/12; VBECURQ 11/11 and VBECURQ2 15/15 on their
+degrade paths (QEMU has no Trident, so the cursor bit
+stays clear and the sequences stay skipped, exactly as
+designed); the relaxed-gate VBEUPTST and VBESCRL2
+regressions both pass, so ops 7 and the OPER-ordering fix
+are unregressed under the amended driver. LAZYDOG C: free
+30,421,495,808 B before the stage, 30,324,903,936 B after.
+The silicon cursor re-run — VBECURQ's original package
+against VBE-V12B.JLM, where cap bit 9 should now light —
+is still outstanding and still gates any hardware claim
+for the cursor.
+
 ## Phase 4 — The layerable VBE core surface
 
 Per the VBE 3.0 spec (VESA Core Functions Standard, 1998): the
