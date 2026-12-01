@@ -224,6 +224,21 @@ net_old_vec60_saved:
     dd 0
 net_in_upcall:
     dd 0
+; IRQ-hook instrumentation for the freeze investigation, read from
+; Rust via net_diag_instr: how deep the hook's inherited stack ever
+; got, how many times the hook was entered, and how many of those
+; entries found the upcall drain already busy. The watermark starts
+; at 0xFFFFFFFF so the min-update in the hook needs no empty case;
+; the Rust reader translates the untouched value to 0 ("absent").
+global net_irq_esp_min
+global net_irq_entries
+global net_irq_reentries
+net_irq_esp_min:
+    dd 0xFFFFFFFF
+net_irq_entries:
+    dd 0
+net_irq_reentries:
+    dd 0
 net_installed:
     dd 0
 wifi_saved_esp:
@@ -1704,6 +1719,22 @@ _pm_dispatch:
     dd _irq11_oldvec            ; hook procs are preceded by the address of their old-vector storage (JLM.INC HookProc)
 _irq11_hookproc:
     pushad
+    ; Freeze-investigation instrumentation: count the entry, count it
+    ; again as a re-entry if the upcall drain is busy (net_in_upcall
+    ; is the busy witness until the net branch gets a busy flag of its
+    ; own), and fold this entry's ESP into the watermark. ESP here is
+    ; the inherited monitor stack just below the pushad frame — the
+    ; shallowest point of the hook, paired with the deeper sample
+    ; taken just before the drain runs.
+    inc dword [net_irq_entries]
+    cmp dword [net_in_upcall], 0
+    je .irq11_not_reentry
+    inc dword [net_irq_reentries]
+.irq11_not_reentry:
+    cmp esp, dword [net_irq_esp_min]
+    jae .irq11_esp1_ok
+    mov dword [net_irq_esp_min], esp
+.irq11_esp1_ok:
     ; Gate 4a: ALi M5451 AC'97 half-buffer audio interrupt (86.1 Hz / 11.61 ms).
     ; Checked first on shared level-triggered PCI IRQ 11.
     mov edx, esp
@@ -1736,6 +1767,14 @@ _irq11_hookproc:
     ; must never see them.
     call gate1_net_service
     push eax                            ; save claimed flag (1 = 82550 owned IRQ 11, 0 = chain)
+    ; Second watermark sample: ESP with service done and the claimed
+    ; flag pushed, at the threshold of the drain — the deeper of the
+    ; design's two sample points, bracketing the service call and the
+    ; drain's entry on this same inherited stack.
+    cmp esp, dword [net_irq_esp_min]
+    jae .irq11_esp2_ok
+    mov dword [net_irq_esp_min], esp
+.irq11_esp2_ok:
     call _net_drain_upcalls
     pop eax                             ; claimed flag from gate1_net_service
     or eax, eax

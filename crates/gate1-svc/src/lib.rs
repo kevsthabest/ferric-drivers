@@ -1737,6 +1737,7 @@ mod tests {
 
     #[test]
     fn wifi_packet_driver_activation_preserves_regs_and_rcv_mode() {
+        let _guard = NET_TEST_LOCK.lock().unwrap();
         net_reset();
         let wifi_mac = [0x00, 0x13, 0x46, 0xD7, 0x84, 0x8A];
         net_activate_wifi(wifi_mac);
@@ -1777,6 +1778,40 @@ mod tests {
         assert_eq!(net_state().mac, wifi_mac);
         assert!(net_state().regs[0].active);
         assert_eq!(net_state().rcv_mode, 2);
+        net_reset();
+    }
+
+    static NET_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn dma_tail_canary_layout_and_diag_plumbing() {
+        // Pin the designed offset: the canary is the DMA block's last
+        // dword, past every structure the layout assigns (the TX
+        // buffer ends at TXBUF_OFF + FRAME_BUF; the statistics dump
+        // target sits below it too).
+        assert_eq!(DMA_CANARY_OFF, 16380);
+        assert_eq!(DMA_CANARY_OFF + 4, NET_DMA_SIZE);
+        assert!(DMA_CANARY_OFF >= TXBUF_OFF + FRAME_BUF);
+        assert!(DMA_CANARY_OFF > STATS_OFF);
+
+        // The diag tuple carries the DMA identity pair and the canary
+        // count from NetState, with the hook triple absent off-target.
+        // (The canary compare itself dereferences the block through
+        // its 32-bit linear base, which a 64-bit host pointer cannot
+        // survive; that path is exercised on target, not here.)
+        let _guard = NET_TEST_LOCK.lock().unwrap();
+        net_reset();
+        {
+            let st = net_state();
+            st.dma_phys = 0x0003_A000;
+            st.dma_lin = 0x0003_A000;
+            st.dma_canary_misses = 2;
+        }
+        let t = net_diag_instr();
+        assert_eq!((t.0, t.1, t.2), (0, 0, 0));
+        assert_eq!(t.3, 0x0003_A000);
+        assert_eq!(t.4, 0x0003_A000);
+        assert_eq!(t.5, 2);
         net_reset();
     }
 
@@ -3406,6 +3441,19 @@ const STATS_OFF: usize = 14000;
 pub const NET_DMA_SIZE: usize = 16384;
 pub const NET_DMA_PARAS: u32 = (NET_DMA_SIZE / 16) as u32;
 
+/// Offset of the DMA tail canary: the block's last dword. It sits past
+/// every structure the layout above assigns — the RFD ring, the TX
+/// command block and buffer, and the statistics dump target — so no
+/// legitimate descriptor or device write ever lands there. A changed
+/// value therefore means a write overran the ring into the block tail,
+/// which is the evidence this canary exists to catch. It cannot see
+/// wrong-base writes (they never touch the block); the phys/lin pair
+/// in `net_diag_instr` covers that question instead.
+const DMA_CANARY_OFF: usize = NET_DMA_SIZE - 4;
+/// Canary signature. A mixed-nibble constant, chosen so the repeated
+/// byte patterns frame payload is padded with cannot alias it.
+const DMA_CANARY: u32 = 0xC0DE_5EED;
+
 // RFD field offsets (simplified mode).
 const RFD_STATUS: usize = 0;
 const RFD_CMD: usize = 2;
@@ -3501,6 +3549,7 @@ pub struct NetState {
     tx_packets: u32,
     tx_bytes: u32,
     tx_errors: u32,
+    dma_canary_misses: u32,
     irq_count: u32,
     last_ack: u8,
     eth_ready: bool,
@@ -3552,6 +3601,7 @@ impl NetState {
             tx_packets: 0,
             tx_bytes: 0,
             tx_errors: 0,
+            dma_canary_misses: 0,
             irq_count: 0,
             last_ack: 0,
             eth_ready: false,
@@ -3627,6 +3677,57 @@ pub(crate) fn net_diag_counts() -> (u32, u32, u32, u32) {
     (st.rx_packets, st.rx_dropped, st.tx_packets, st.tx_errors)
 }
 
+/// Instrumentation readout for the IRQ-11 freeze investigation, in
+/// the same tuple style as `net_diag_counts`: (hook ESP watermark,
+/// hook entries, hook re-entries, DMA physical base, DMA linear base,
+/// tail-canary misses). The first three live in the stub's data area
+/// (see `jlm_stub.asm`); the rest are NetState fields. Zero means
+/// "absent" for every field — no hook entry sampled yet, no DMA block
+/// programmed yet, no canary trip observed — matching the zeroed
+/// reserved fields of the crash-record format these numbers are
+/// destined for, so a reader never has to distinguish a sentinel from
+/// a measurement.
+pub(crate) fn net_diag_instr() -> (u32, u32, u32, u32, u32, u32) {
+    let st = net_state();
+    let (esp_min, entries, reentries) = net_irq_hook_stats();
+    (
+        esp_min,
+        entries,
+        reentries,
+        st.dma_phys,
+        st.dma_lin,
+        st.dma_canary_misses,
+    )
+}
+
+#[cfg(target_arch = "x86")]
+unsafe extern "C" {
+    #[link_name = "net_irq_esp_min"]
+    static NET_IRQ_ESP_MIN: u32;
+    #[link_name = "net_irq_entries"]
+    static NET_IRQ_ENTRIES: u32;
+    #[link_name = "net_irq_reentries"]
+    static NET_IRQ_REENTRIES: u32;
+}
+
+/// Read the stub's IRQ-hook instrumentation cells. The watermark cell
+/// starts at 0xFFFF_FFFF so the hook's min-update needs no empty
+/// case; translate that here to 0, this surface's "absent" value.
+#[cfg(target_arch = "x86")]
+fn net_irq_hook_stats() -> (u32, u32, u32) {
+    let esp_min = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(NET_IRQ_ESP_MIN)) };
+    let entries = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(NET_IRQ_ENTRIES)) };
+    let reentries = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(NET_IRQ_REENTRIES)) };
+    (if esp_min == u32::MAX { 0 } else { esp_min }, entries, reentries)
+}
+
+/// Off-target (host tests) there is no stub, so the hook triple reads
+/// as absent.
+#[cfg(not(target_arch = "x86"))]
+fn net_irq_hook_stats() -> (u32, u32, u32) {
+    (0, 0, 0)
+}
+
 /// FFI entry for JLM V86 API `AX=0x000E` (`WPROBE /E` / `WPROBE /W`):
 /// switch `INT 60h` between Ethernet (`use_wifi == 0`) and Wi-Fi (`use_wifi != 0`).
 /// Returns `1` on success, `0` if the requested adapter is not ready.
@@ -3696,6 +3797,10 @@ fn dma_r8(lin: u32, off: usize) -> u8 {
 
 fn dma_r16(lin: u32, off: usize) -> u16 {
     unsafe { core::ptr::read_volatile((lin as usize + off) as *const u16) }
+}
+
+fn dma_r32(lin: u32, off: usize) -> u32 {
+    unsafe { core::ptr::read_volatile((lin as usize + off) as *const u32) }
 }
 
 fn dma_w8(lin: u32, off: usize, v: u8) {
@@ -4060,6 +4165,14 @@ pub unsafe extern "C" fn gate1_net_init(dma_seg: u32) -> u32 {
     for i in 0..NET_DMA_SIZE {
         dma_w8(st.dma_lin, i, 0);
     }
+    // Plant the tail canary in the block's last dword (see
+    // DMA_CANARY_OFF). Bring-up is the last moment the whole block is
+    // known-quiescent, and no later stage writes that dword, so a
+    // mismatch observed by gate1_net_service means a device write
+    // overran the ring. The miss counter restarts with the block it
+    // describes.
+    dma_w32(st.dma_lin, DMA_CANARY_OFF, DMA_CANARY);
+    st.dma_canary_misses = 0;
     unsafe {
         // Software reset, then let the SCB settle.
         outl(io + SCB_PORT, 0);
@@ -4142,6 +4255,17 @@ pub extern "C" fn gate1_net_poll_wifi() -> u32 {
     1
 }
 
+/// Compare the DMA tail canary once and count a mismatch. Evidence
+/// only: a trip never changes service behaviour — no refusal, no
+/// reset — because the canary's job is to convict or clear ring
+/// overrun for the freeze investigation, and a service routine that
+/// reacted to it would destroy the very behaviour under observation.
+fn net_check_dma_canary(st: &mut NetState) {
+    if dma_r32(st.dma_lin, DMA_CANARY_OFF) != DMA_CANARY {
+        st.dma_canary_misses += 1;
+    }
+}
+
 /// Front half of IRQ service, called from the INT 73h chain hook
 /// before the upcall loop. Implements the SDM shared-IRQ discipline:
 /// a silent or absent device means the interrupt belongs to someone
@@ -4164,6 +4288,7 @@ pub unsafe extern "C" fn gate1_net_service() -> u32 {
         }
         return 0;
     }
+    net_check_dma_canary(st);
     let io = st.io_base;
     let ack = unsafe { inb(io + SCB_ACK) };
     st.last_ack = ack;
