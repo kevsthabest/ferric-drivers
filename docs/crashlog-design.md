@@ -401,3 +401,33 @@ the chain does not guarantee — on this machine the hook is
 reached via the monitor's interactive exception display,
 unlike the QEMU roll-on path. Fix: record_fault saves ES and
 sets ES := DS on entry, restoring it at the single exit.
+
+## Silicon leg 5: RECORDED — CRASHLOG is silicon-proven
+
+The ES-normalised build (gate `dde4089`, JLM `73755fd7…`,
+CRASHSET unchanged `e79db5cb…`; QEMU smoke 30/30 against the
+gate binary) ran on 2026-12-01. Status afterwards:
+`NEXT=1 WRITTEN=1 FAILED=0 STAGE=0A BUSY=00` — record_fault
+ran to completion and booked the write. The collected ring
+(`2dd0c480…`) parses to exactly one valid record, matching
+FLTGEN's known state field-for-field: exception 06,
+EAX=11223344 EBX=55667788 ECX=99AABBCC EDX=DDEEFF00
+ESI=0FF0E0D0 EDI=0C0B0A09 EBP=12345678, CS:EIP=0C03:00000189
+and SS:ESP=0C03:0000022C (the console log's own values),
+[CS:IP] bytes 0F 0B (the UD2) followed by FLTGEN's code, the
+planted stack marker "STKMARK!" at the head of the stack
+capture, tag SILICON-1, RTC 2026-12-01 18:15:02. The DOS
+reader (CRASHLOG.EXE) dumps the same record newest-first.
+
+The full chain is now proven on the real machine: CRASHSET
+arms on the FAT32 volume using BIOS reads only, the recorder
+hooks the V86 unhandled-fault chain, assembles the record,
+and lands one raw INT 13h EDD sector write at fault time.
+
+The milestones stay: they are what made the silicon failure
+diagnosable, and a crash recorder whose own failure mode is
+silence needs them permanently.
+
+Known cosmetic defect, not gating: the DOS reader prints the
+record's RTC year as "2612" (its century-byte formatting);
+the host parser renders the same bytes correctly as 2026.
