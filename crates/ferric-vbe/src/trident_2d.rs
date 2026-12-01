@@ -7,8 +7,11 @@
 
 use abi::vbe_abi::{
     VBE_ERR_HW_TIMEOUT, VBE_ERR_INVALID_MODE, VBE_ERR_INVALID_RECT, VBE_ERR_UNSUPPORTED,
-    VBE_ROP_PATCOPY, VBE_ROP_SRCCOPY, VbeBlitReq, VbeFillReq, VbeModeDesc,
+    VBE_PF_TRANSPARENT_BG, VBE_ROP_PATCOPY, VBE_ROP_SRCCOPY, VbeBlitReq, VbeFillReq, VbeModeDesc,
+    VbePatternFillReq,
 };
+
+use crate::sw_2d::rop3_effective;
 
 /// Trident Microsystems PCI Vendor ID.
 pub const TRIDENT_PCI_VENDOR: u16 = 0x1023;
@@ -32,6 +35,14 @@ pub const XP_REG_DIM_WH: u32 = 0x2140; // 32-bit: OLDDIM = (w << 16) | h (exact 
 pub const XP_REG_SRC_OFFSET: u32 = 0x2150; // 32-bit: pitch_px << shift
 pub const XP_REG_DST_OFFSET: u32 = 0x2154; // 32-bit: pitch_px << shift
 pub const XP_REG_FG_COLOR: u32 = 0x2158; // 32-bit: replicated foreground color
+pub const XP_REG_BG_COLOR: u32 = 0x215C; // 32-bit: replicated background color (mono pattern expansion)
+// Mono pattern registers (xf86-video-trident's pattern writes in
+// its mono pattern fill path): the two dwords carry the 8x8
+// pattern exactly as the ABI lays it out — rows 0..=3 in the low
+// register, rows 4..=7 in the high one, one byte per row, lowest
+// byte first — so the request fields transcribe verbatim.
+pub const XP_REG_PATTERN_LO: u32 = 0x2180; // 32-bit: pattern rows 0..=3
+pub const XP_REG_PATTERN_HI: u32 = 0x2184; // 32-bit: pattern rows 4..=7
 
 // BAR1 MMIO-mirrored VGA CRTC index/data register offsets. The
 // mirror exists at these offsets but must not be used for CRTC
@@ -53,6 +64,8 @@ pub const XP_MODE_SOLIDFILL: u32 = 0x0000_4000;
 pub const XP_MODE_SCR2SCR: u32 = 0x0000_0004;
 pub const XP_DIR_YNEG: u32 = 0x0000_0100;
 pub const XP_DIR_XNEG: u32 = 0x0000_0200;
+pub const XP_MODE_PATMONO: u32 = 0x0000_0020; // DRAW_MODE: source is a monochrome pattern (PATMONO in both reference drivers' DRAWFLAG tables)
+pub const XP_DRAW_TRANSPARENT: u32 = 0x0000_1000; // DRAW_MODE: mono transparency — pattern 0 bits leave the destination untouched (the DRAWFLAG transparency bit; X.Org sets it when a mono fill has no background colour)
 
 /// Bounded idle poll iterations before resetting GE and returning timeout.
 pub const XP_IDLE_TIMEOUT_ITERS: u32 = 1_000_000;
@@ -142,6 +155,12 @@ pub trait Accel2d {
         bus: &mut B,
         mode: &VbeModeDesc,
         req: &VbeBlitReq,
+    ) -> Result<(), u32>;
+    fn pattern_fill<B: MmioBus>(
+        &mut self,
+        bus: &mut B,
+        mode: &VbeModeDesc,
+        req: &VbePatternFillReq,
     ) -> Result<(), u32>;
     fn sync<B: MmioBus>(&mut self, bus: &mut B) -> Result<(), u32>;
     fn release_hw<B: MmioBus, P: VgaPio>(&mut self, bus: &mut B, pio: &mut P) -> Result<(), u32>;
@@ -358,9 +377,15 @@ impl Accel2d for Trident2dEngine {
         if !self.hw_ready {
             return Err(VBE_ERR_UNSUPPORTED);
         }
-        if req.rop != 0 && req.rop != VBE_ROP_PATCOPY && req.rop != VBE_ROP_SRCCOPY {
+        // The GE takes the full ROP3 byte in 0x2127, as both
+        // reference drivers program it; the only refusal left is
+        // a field that is not a byte at all (the software engine
+        // resolves the field through the same helper, so the two
+        // engines can never disagree about which fields are
+        // legal).
+        let Some(rop) = rop3_effective(req.rop, XP_ROP_PATCOPY) else {
             return Err(VBE_ERR_UNSUPPORTED);
-        }
+        };
         req.validate_bounds(mode)?;
         if req.w == 0 || req.h == 0 {
             return Ok(());
@@ -371,7 +396,7 @@ impl Accel2d for Trident2dEngine {
         let dim = ((req.w as u32) << 16) | (req.h as u32);
         let dst = ((req.x as u32) << 16) | (req.y as u32);
 
-        bus.write8(XP_REG_ROP, XP_ROP_PATCOPY);
+        bus.write8(XP_REG_ROP, rop);
         bus.write32(XP_REG_FG_COLOR, color);
         bus.write32(XP_REG_DRAW_MODE, XP_MODE_SOLIDFILL);
         bus.write32(XP_REG_DIM_WH, dim);
@@ -390,11 +415,17 @@ impl Accel2d for Trident2dEngine {
         if !self.hw_ready {
             return Err(VBE_ERR_UNSUPPORTED);
         }
-        if req.rop != 0 && req.rop != VBE_ROP_SRCCOPY {
+        let Some(rop) = rop3_effective(req.rop, XP_ROP_SRCCOPY) else {
             return Err(VBE_ERR_UNSUPPORTED);
-        }
+        };
         req.validate_bounds(mode)?;
-        if req.w == 0 || req.h == 0 || (req.src_x == req.dst_x && req.src_y == req.dst_y) {
+        if req.w == 0 || req.h == 0 {
+            return Ok(());
+        }
+        // A self-copy is a no-op only under SRCCOPY, the one byte
+        // whose truth table says so; under any other byte the
+        // operation executes, as the software engine's does.
+        if rop == XP_ROP_SRCCOPY && req.src_x == req.dst_x && req.src_y == req.dst_y {
             return Ok(());
         }
 
@@ -417,7 +448,14 @@ impl Accel2d for Trident2dEngine {
 
         self.wait_idle(bus)?;
         bus.write32(XP_REG_DRAW_MODE, dir);
-        bus.write8(XP_REG_ROP, XP_ROP_SRCCOPY);
+        bus.write8(XP_REG_ROP, rop);
+        // The ABI defines the blit's pattern operand as all-ones
+        // (the ABI has no brush state). If the GE takes a pattern
+        // input for a ternary ROP in screen-to-screen mode, the
+        // foreground register is where a pattern would live, so
+        // it is programmed to all-ones: the hardware then sees
+        // exactly the operand the software engine computes with.
+        bus.write32(XP_REG_FG_COLOR, 0xFFFF_FFFF);
         bus.write32(XP_REG_SRC_XY, (sx << 16) | sy);
         bus.write32(XP_REG_DST_XY, (dx << 16) | dy);
         bus.write32(XP_REG_DIM_WH, ((req.w as u32) << 16) | (req.h as u32));
@@ -429,6 +467,59 @@ impl Accel2d for Trident2dEngine {
         // never depend on session history for it.
         bus.write8(XP_REG_OPER, self.eng_oper);
         bus.write8(XP_REG_COMMAND, XP_CMD_GE_BLT);
+        Ok(())
+    }
+
+    /// Monochrome 8x8 pattern fill, the X.Org-proven BladeXP
+    /// form: the pattern dwords go to 0x2180/0x2184 verbatim,
+    /// FG/BG carry the replicated expansion colours, and
+    /// DRAW_MODE adds PATMONO to the solid-fill shape — plus the
+    /// transparency bit when the request asks for a transparent
+    /// background. The ROP is PATCOPY: the expansion is the whole
+    /// operation, there is no destination term to combine. The
+    /// sequence mirrors `fill_rect` (same state family, OPER
+    /// after COMMAND) so the two ops can never drift in their
+    /// engine discipline. Whether the GE anchors the pattern to
+    /// the framebuffer origin like the ABI defines is a silicon
+    /// question — the software engine is the definition and the
+    /// leg client's odd-offset readback is the proof.
+    fn pattern_fill<B: MmioBus>(
+        &mut self,
+        bus: &mut B,
+        mode: &VbeModeDesc,
+        req: &VbePatternFillReq,
+    ) -> Result<(), u32> {
+        if !self.hw_ready {
+            return Err(VBE_ERR_UNSUPPORTED);
+        }
+        if req.flags & !VBE_PF_TRANSPARENT_BG != 0 {
+            return Err(VBE_ERR_INVALID_RECT);
+        }
+        req.validate_bounds(mode)?;
+        if req.w == 0 || req.h == 0 {
+            return Ok(());
+        }
+
+        self.wait_idle(bus)?;
+        let fg = Self::replicate_color(req.fg, mode.bpp);
+        let bg = Self::replicate_color(req.bg, mode.bpp);
+        let mut draw = XP_MODE_SOLIDFILL | XP_MODE_PATMONO;
+        if req.flags & VBE_PF_TRANSPARENT_BG != 0 {
+            draw |= XP_DRAW_TRANSPARENT;
+        }
+        let dim = ((req.w as u32) << 16) | (req.h as u32);
+        let dst = ((req.x as u32) << 16) | (req.y as u32);
+
+        bus.write32(XP_REG_PATTERN_LO, req.pattern_lo);
+        bus.write32(XP_REG_PATTERN_HI, req.pattern_hi);
+        bus.write32(XP_REG_FG_COLOR, fg);
+        bus.write32(XP_REG_BG_COLOR, bg);
+        bus.write8(XP_REG_ROP, XP_ROP_PATCOPY);
+        bus.write32(XP_REG_DRAW_MODE, draw);
+        bus.write32(XP_REG_DIM_WH, dim);
+        bus.write32(XP_REG_DST_XY, dst);
+        bus.write8(XP_REG_COMMAND, XP_CMD_GE_BLT);
+        bus.write8(XP_REG_OPER, self.eng_oper);
         Ok(())
     }
 
@@ -875,6 +966,7 @@ mod tests {
             vec![
                 (XP_REG_DRAW_MODE, XP_MODE_SCR2SCR | XP_DIR_YNEG, 4),
                 (XP_REG_ROP, 0xCC, 1),
+                (XP_REG_FG_COLOR, 0xFFFF_FFFF, 4),
                 (XP_REG_SRC_XY, (10 << 16) | 25, 4), // sy + h - 1 = 25
                 (XP_REG_DST_XY, (10 << 16) | 35, 4), // dy + h - 1 = 35
                 (XP_REG_DIM_WH, (32 << 16) | 16, 4),
@@ -931,6 +1023,7 @@ mod tests {
             vec![
                 (XP_REG_DRAW_MODE, XP_MODE_SCR2SCR | XP_DIR_YNEG, 4),
                 (XP_REG_ROP, 0xCC, 1),
+                (XP_REG_FG_COLOR, 0xFFFF_FFFF, 4),
                 (XP_REG_SRC_XY, (10 << 16) | 25, 4),
                 (XP_REG_DST_XY, (10 << 16) | 35, 4),
                 (XP_REG_DIM_WH, (32 << 16) | 16, 4),
@@ -938,5 +1031,114 @@ mod tests {
                 (XP_REG_COMMAND, XP_CMD_GE_BLT as u32, 1),
             ]
         );
+    }
+
+    #[test]
+    fn ge_fill_and_blit_pass_the_full_rop3_byte_through() {
+        // The reference drivers program the caller's ROP3 byte
+        // into 0x2127 verbatim; the GE path must do the same for
+        // every byte, and still refuse a field that is not a
+        // byte at all.
+        let mode = mode_1024x768x16();
+        let mut engine = Trident2dEngine::new();
+        let mut bus = MockBus::default();
+        let mut pio = MockPio::default();
+        assert_eq!(engine.configure_mode(&mut bus, &mut pio, &mode), Ok(()));
+
+        for rop in [0x01u32, 0x66, 0x88, 0xBB, 0xF0, 0xFF] {
+            bus.writes.clear();
+            let fill = VbeFillReq { x: 1, y: 2, w: 8, h: 8, color: 0x1234, rop };
+            assert_eq!(engine.fill_rect(&mut bus, &mode, &fill), Ok(()), "fill rop={rop:#x}");
+            assert_eq!(bus.writes[0], (XP_REG_ROP, rop, 1), "fill rop={rop:#x}");
+            bus.writes.clear();
+            let blit = VbeBlitReq {
+                src_x: 1, src_y: 2, dst_x: 40, dst_y: 2, w: 8, h: 8, rop,
+            };
+            assert_eq!(engine.bit_blt(&mut bus, &mode, &blit), Ok(()), "blit rop={rop:#x}");
+            assert_eq!(
+                bus.writes[1],
+                (XP_REG_ROP, rop, 1),
+                "blit rop={rop:#x} (after DRAW_MODE)"
+            );
+        }
+        // The v1.0 shorthand still lands as the op's default.
+        bus.writes.clear();
+        let fill0 = VbeFillReq { x: 1, y: 2, w: 8, h: 8, color: 0, rop: 0 };
+        assert_eq!(engine.fill_rect(&mut bus, &mode, &fill0), Ok(()));
+        assert_eq!(bus.writes[0], (XP_REG_ROP, 0xF0, 1));
+        // A field with bits above bit 7 is refused by both ops,
+        // with no register traffic.
+        bus.writes.clear();
+        let bad_fill = VbeFillReq { rop: 0x1F0, ..fill0 };
+        assert_eq!(
+            engine.fill_rect(&mut bus, &mode, &bad_fill),
+            Err(VBE_ERR_UNSUPPORTED)
+        );
+        let bad_blit = VbeBlitReq {
+            src_x: 1, src_y: 2, dst_x: 40, dst_y: 2, w: 8, h: 8, rop: 0x1CC,
+        };
+        assert_eq!(
+            engine.bit_blt(&mut bus, &mode, &bad_blit),
+            Err(VBE_ERR_UNSUPPORTED)
+        );
+        assert!(bus.writes.is_empty());
+    }
+
+    #[test]
+    fn ge_pattern_fill_emits_the_mono_pattern_sequence() {
+        let mode = mode_1024x768x16();
+        let mut engine = Trident2dEngine::new();
+        let mut bus = MockBus::default();
+        let mut pio = MockPio::default();
+        assert_eq!(engine.configure_mode(&mut bus, &mut pio, &mode), Ok(()));
+        bus.writes.clear();
+
+        let req = VbePatternFillReq {
+            x: 3, y: 5, w: 17, h: 11,
+            fg: 0xF800, bg: 0x001F,
+            pattern_lo: 0x1020_4080,
+            pattern_hi: 0x0102_0408,
+            flags: 0,
+        };
+        assert_eq!(engine.pattern_fill(&mut bus, &mode, &req), Ok(()));
+        assert_eq!(
+            bus.writes,
+            vec![
+                (XP_REG_PATTERN_LO, 0x1020_4080, 4),
+                (XP_REG_PATTERN_HI, 0x0102_0408, 4),
+                (XP_REG_FG_COLOR, 0xF800_F800, 4),
+                (XP_REG_BG_COLOR, 0x001F_001F, 4),
+                (XP_REG_ROP, 0xF0, 1),
+                (XP_REG_DRAW_MODE, XP_MODE_SOLIDFILL | XP_MODE_PATMONO, 4),
+                (XP_REG_DIM_WH, (17 << 16) | 11, 4),
+                (XP_REG_DST_XY, (3 << 16) | 5, 4),
+                (XP_REG_COMMAND, XP_CMD_GE_BLT as u32, 1),
+                (XP_REG_OPER, 0x49, 1),
+            ]
+        );
+
+        // Transparent background: the same sequence plus the
+        // transparency bit in DRAW_MODE, nothing else changes.
+        bus.writes.clear();
+        let treq = VbePatternFillReq { flags: VBE_PF_TRANSPARENT_BG, ..req };
+        assert_eq!(engine.pattern_fill(&mut bus, &mode, &treq), Ok(()));
+        assert_eq!(
+            bus.writes[5],
+            (
+                XP_REG_DRAW_MODE,
+                XP_MODE_SOLIDFILL | XP_MODE_PATMONO | XP_DRAW_TRANSPARENT,
+                4
+            )
+        );
+        assert_eq!(bus.writes.len(), 10);
+
+        // Unknown flag bits refuse before any register traffic.
+        bus.writes.clear();
+        let bad = VbePatternFillReq { flags: 0x8000_0000, ..req };
+        assert_eq!(
+            engine.pattern_fill(&mut bus, &mode, &bad),
+            Err(VBE_ERR_INVALID_RECT)
+        );
+        assert!(bus.writes.is_empty());
     }
 }
