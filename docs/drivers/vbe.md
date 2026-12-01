@@ -5,30 +5,138 @@ gives DOS programs a VBE linear framebuffer with 2D acceleration.
 It is the most self-contained module in this repository: its only
 dependency is `crates/abi` — zero dependency on the core — and it
 needs nothing at runtime beyond Jemm itself. The versioned client
-contract is `crates/abi/src/vbe_abi.rs`.
+contract is `crates/abi/src/vbe_abi.rs`; the current ABI version
+is **v1.4** (`0x0001_0004`). v1.0 clients keep working: every
+phase since v1.0 has been a minor bump that only adds ops.
 
 ## Two engines, one interface
 
 - **Software engine** (`src/sw_2d.rs`) — an original, generic
-  linear-framebuffer implementation of `FillRect`, `BitBlt`,
-  `GetCaps`, `SetLfb`, and `Sync`. It works against any VBE 2.0+
-  mode with a linear framebuffer.
+  linear-framebuffer implementation of the full op set. It works
+  against any VBE mode with a linear framebuffer inside the
+  envelope below.
 - **Trident hardware engine** (`src/trident_2d.rs`) — register-level
-  acceleration for the **Trident CyberBlade XP-Ai1** (`1023:8820`)
+  acceleration for the **Trident CyberBlade XP** (`1023:8820`)
   Graphics Engine, dispatched behind the same interface with
   automatic fallback to the software engine. This part is
   chip-specific by nature; the register definitions were verified
   from the Linux tridentfb driver and the X.Org xf86-video-trident
   driver (see `NOTICES.md`).
 
+## The honest envelope
+
+What this driver actually serves, as implemented — not "any
+VBE 2.0+ mode":
+
+- LFB modes only. Banked window control exists as an op solely
+  to return the spec-mandated failure in LFB modes.
+- Mode width up to **4096** pixels; LFB size up to **32 MiB**.
+- Depths **8, 15, 16, 24 and 32 bpp**, as implemented per op
+  (the hardware engine's ROP3/pattern paths are depth-complete;
+  the software engine covers the same set).
+- Hardware acceleration is CyberBlade XP-specific. On any other
+  VBE adapter the software engine serves the same ABI.
+
+## Op table (ABI v1.4)
+
+| Op | Name | Since | Notes |
+|---:|---|---|---|
+| 0x00 | Ping | v1.0 | |
+| 0x01 | GetCaps | v1.0 | Capability bits below |
+| 0x02 | SetLfb | v1.0 | Registers the mode and LFB |
+| 0x03 | FillRect | v1.0 | Full ROP3 truth table since v1.4 |
+| 0x04 | BitBlt | v1.0 | Full ROP3 truth table since v1.4 |
+| 0x05 | Sync | v1.0 | |
+| 0x06 | ReleaseHw | v1.0 | |
+| 0x07 | Upload | v1.0 | Negotiated packed upload (Phase 1) |
+| 0x08 | CreateSurface | v1.1 | Offscreen surface in the VRAM arena |
+| 0x09 | DestroySurface | v1.1 | Stale handles refuse with `STALE_HANDLE` |
+| 0x0A | BlitSurface | v1.1 | |
+| 0x0B | UploadSurface | v1.1 | |
+| 0x0C | ConfigureArena | v1.1 | Verifies firmware offscreen fields |
+| 0x0D | CursorAcquire | v1.2 | Hardware cursor session |
+| 0x0E | CursorSetImage | v1.2 | |
+| 0x0F | CursorSetColors | v1.2 | |
+| 0x10 | CursorMove | v1.2 | |
+| 0x11 | CursorShow | v1.2 | |
+| 0x12 | CursorHide | v1.2 | |
+| 0x13 | CursorRelease | v1.2 | Restores saved CRTC state |
+| 0x14 | SetDisplayStart | v1.3 | Refused while a cursor session pins the flip pool |
+| 0x15 | GetDisplayStart | v1.3 | |
+| 0x16 | SetScanline | v1.3 | Adopts the pitch; truthful write-back |
+| 0x17 | GetScanline | v1.3 | |
+| 0x18 | SetDacFormat | v1.3 | See DAC note below |
+| 0x19 | GetDacFormat | v1.3 | |
+| 0x1A | SetPaletteData | v1.3 | |
+| 0x1B | GetPaletteData | v1.3 | Returns `UNSUPPORTED` by design — the refusal VBE 3.0 expressly permits, until a proven DAC readback route exists |
+| 0x1C | WindowControl | v1.3 | Deliberate `INVALID_MODE` in LFB modes (spec-mandated) |
+| 0x1D | GetCurrentMode | v1.3 | |
+| 0x1E | SetPowerState | v1.3 | See power note below |
+| 0x1F | GetPowerState | v1.3 | |
+| 0x20 | PatternFill | v1.4 | Monochrome 8×8 pattern, opaque or transparent |
+| 0x21 | DrawLine | v1.4 | Axis-aligned, drawn as a 1-pixel solid fill |
+
+Fill convention for ROP3 fills: the pattern operand is the
+foreground colour and S is defined as P, so any ROP3 byte is
+rewritten to the S-independent byte computing the same function
+before it reaches the Graphics Engine, which has no framebuffer
+source in a solid fill.
+
+## Capability bits
+
+Advertised by GetCaps. "Default" is what the qualified
+CyberBlade XP build advertises today; a family moves into
+default only after its silicon leg passes.
+
+| Bit | Name | Default | Note |
+|---:|---|---|---|
+| 0 | SW_2D | yes | |
+| 1 | HW_TRIDENT_2D | yes | |
+| 2 | FILL_RECT | yes | |
+| 3 | BIT_BLT | yes | |
+| 4 | LFB_MAPPED | yes | |
+| 5 | PM32_API | yes | |
+| 6 | RGB555_SW | yes | |
+| 7 | UPLOAD | yes | |
+| 8 | SURFACES | yes | |
+| 9 | HW_CURSOR | yes | |
+| 10 | DISPLAY_START | yes | Silicon leg 2026-12-01 |
+| 11 | SCANLINE | yes | Silicon leg 2026-12-01 |
+| 12 | DAC_FORMAT | **no** | SetDacFormat(8) answers with a truthful write-back of 6: this hardware has no 8-bit DAC switch. Implemented and host-tested; the cap stays dark rather than claim a switch that does not happen |
+| 13 | PALETTE | yes | Silicon leg 2026-12-01 |
+| 14 | POWER | **no** | GetPowerState reports mask=0 on this hardware (pmver=16, no settable states). Implemented and host-tested; cap dark |
+| 15 | ROP3 | yes | Silicon-qualified 2026-12-01 |
+| 16 | PATTERN_FILL | yes | Silicon-qualified 2026-12-01 |
+| 17 | DRAW_LINE | yes | Silicon-qualified 2026-12-01 |
+
 ## Clients
 
 In `crates/cbprobe`: **VBEPROBE.COM** (mode enumeration and
-diagnostics) and **VBECTL.COM** (mode setting / control).
+diagnostics), **VBECTL.COM** (mode setting / control),
+**VBEDIAG.COM** (diagnostics), **VBEBENCH.COM** (the upload
+benchmark — the Phase 1 qualification instrument), and the
+per-phase qualification clients **VBESURF**, **VBECURQ**,
+**VBESTART**, **VBESCAN**, **VBEPAL**, **VBEPM** and
+**VBEACCQ**, each of which doubles as the executable record of
+its family's silicon leg.
 
-## Evidence
+## Support matrix
 
-Stage G Phase 1 passed on the DynaBook: VBE 2.0+ mode enumeration
-and 800×600 / 1024×768 LFB mode switches on the CyberBlade XP.
-See the
-[support-matrix excerpt](../hardware/SUPPORT-MATRIX-EXCERPT.md).
+| Feature | Status |
+|---|---|
+| Mode enumeration, LFB mode set | Hardware-qualified (Stage G, DynaBook) |
+| FillRect / BitBlt (SRCCOPY class) | Hardware-qualified |
+| Negotiated Upload (op 7) | Hardware-qualified (Phase 1) |
+| Arena surfaces (ops 8–12) | Hardware-qualified (VQ run: pixel-exact, stale-handle refusals) |
+| Hardware cursor (ops 0x0D–0x13) | Hardware-qualified (VCURQ run) |
+| Display start, scanline, palette (Phase 4) | Hardware-qualified 2026-12-01 |
+| ROP3 fills/blits, pattern fill, DrawLine (Phase 5) | Hardware-qualified 2026-12-01, gate pin VBE-V14D.JLM |
+| DAC format | Host-tested only — no switchable hardware path on the qualified machine; cap dark |
+| Power states | Host-tested only — mask=0 on the qualified machine; cap dark |
+| GetPaletteData | Deliberate `UNSUPPORTED` (see op table) |
+| SRCMONO colour expansion; dashed/general lines | Design only (Phase 5 bring-up designs, no code) |
+| FLTK14 consumer harness for surfaces | Not built — SDK-side work, tracked with the gui-sdk |
+
+The landing record, per-phase design notes and gate pins live
+in `PLAN.md` and `docs/phase2-arena-surfaces.md` /
+`docs/phase4-vbe-core-ops.md` in this repository.
