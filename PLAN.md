@@ -1359,6 +1359,22 @@ landing flips `qual-pattern-fill` into `default`.
 Receipts: `out/vbe-phase5-pf2-gate-output.log` /
 `-result.txt`.
 
+**Pattern DRAW_MODE gate build (2026-12-01).**
+`feat/vbe-phase5` at `116d93c` (DRAW_MODE fix
+`32b68c0` + PD dump client `116d93c`) gate-built on
+LAZYDOG: **VBE-V14D.JLM, 33,792 B, sha256
+`191d4a9c…`**; the gate-built client is byte-identical
+to the local build (`7879afc1…`). Full QEMU smoke set
+PASS against the gate pin. `C:\VP5` re-staged with
+both (adapter stage(), on-machine HASH-verified) and
+the machine rebooted once for a fresh-boot run. The
+re-run's log carries the PD1/PD2 bitmap lines: if the
+pattern counts land at zero the X.Org DRAW_MODE form
+was the defect and `qual-pattern-fill` flips; if not,
+the bitmaps show the GE's actual rendering directly.
+Receipts: `out/vbe-phase5-xaa-gate-output.log` /
+`-result.txt`.
+
 Package note: `P5.LOG` shows JLOAD reporting the v1.4
 JLM already loaded — RUNP4's load was still resident and
 both packages carry the identical gate build; benign.
