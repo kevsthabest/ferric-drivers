@@ -566,6 +566,158 @@ VBESCAN, VBEPAL, VBEPM) remain the only route to lighting
 the five cap bits, exactly as the silicon-gates list above
 states.
 
+### Phase 4 leg clients (2026-12-01): built, QEMU refusal profile green
+
+The four leg clients are written in the VBECORQ idiom
+(`crates/cbprobe/asm/vbe{start,scan,pal,pm}.asm`), each
+requiring ABI >= 0x00010003 (VBECORQ owns the pre-1.3
+degrade audit), each logging per-op result codes and ending
+failures=0, each restoring every state it changes. Sandbox
+builds (the gate build re-pins them before any silicon run):
+
+- `VBESTART.COM` — 9,984 B, sha256
+  `40a185303ca2489dec63245d9d468de80be262f3d1307af9d7be131997ecaf7b`.
+  Ops 0x14/0x15: paints two full-screen page patterns
+  (red/white vertical stripes on page 0, blue/yellow
+  horizontal on page 1), flips to page 1 with a ~3 s pause,
+  GetDisplayStart must read the set offset back with no flip
+  pending, back to 0. Negatives: SCHEDULED and unknown flag
+  bits -> INVALID_RECT (flag validation precedes the
+  controller check, so both hold in both worlds); misaligned
+  offset -> INVALID_RECT on hardware, UNSUPPORTED without a
+  controller. Cursor obligation: with cap bit 9 set it
+  acquires a cursor session and requires the smallest
+  exposing display start to be refused INVALID_RECT; the
+  exposing start is derived client-side from mode geometry
+  (page-rounded frame 962,560 B; reservation end
+  min(scanout_end, 4 MiB - 4096) - 1024 = 4,189,184;
+  reservation page 4 at 3,850,240; smallest exposing start
+  2,890,244) and printed (obpage=) for audit. With bit 9
+  clear it probes one acquire for the fail-closed refusal
+  (NOT_CONFIGURED on a probed controller, UNSUPPORTED with
+  none) and leaves the obligation at its not-run sentinel.
+- `VBESCAN.COM` — 9,440 B, sha256
+  `840efe59395bb9618f1742f1ffda788f1086569257e1e0d9fb4e7be721868754`.
+  Ops 0x16/0x17, two sessions. Session A: baseline
+  CreateSurface, Get (firmware pitch verbatim on hardware),
+  Set to 1024 px (write-backs must be the hardware actuals,
+  2048/1024), adoption proof — Get reads the adopted pitch,
+  CreateSurface answers NOT_CONFIGURED (arena invalidated),
+  a FillRect + Upload read back through the client's own
+  LFB mapping at the new pitch with zero mismatches — then
+  restore to 800 px, re-verify, re-configure the arena,
+  surfaces live again. Session B re-SetLfbs with
+  lfb_size = 1,200,000 (frame fits, the widened page does
+  not): the same Set must answer UNSUPPORTED by the
+  page-fit rule alone, bracketed by Gets that prove the
+  pitch did not move.
+- `VBEPAL.COM` — 9,376 B, sha256
+  `68d1f7f998e64a33db9073103567c56a2e104d016586174d83c3a081b5dfe4c7`.
+  Ops 0x18/0x19 + 0x1A/0x1B in mode 0103 (800x600x8):
+  eight colour bands + a 64-step gradient strip painted by
+  index, SetPaletteData for bars and ramp, SetDacFormat(8)
+  whose write-back is the arbitration (the documented live
+  route answers actual=6; an actual=8 fails the leg loudly
+  with dac8a=8 in the log as the finding), GetDacFormat
+  must agree with the write-back, sub-6 request clamps to
+  6 with truthful write-back. Negatives: SECONDARY ->
+  UNSUPPORTED, range violation -> INVALID_RECT on
+  hardware, GetPaletteData -> UNSUPPORTED (ruled
+  set-only). Restores a grey-ramp palette and DAC 6.
+- `VBEPM.COM` — 4,016 B, sha256
+  `386fa2f9e90eff8dc26c8f939e9bee34359f74aca2cefcc9a7c81d07827813e8`.
+  Ops 0x1E/0x1F, real-mode only (no mode, no DPMI — the
+  family needs only a probed controller). GetPowerState
+  first, mask logged verbatim; cap bit 14 must agree with
+  the mask (bit set iff mask nonzero) and pm_version must
+  be 0x10. Mask 0 is the verdict: nothing else is
+  attempted. Otherwise refusal probes first (undefined
+  state -> INVALID_RECT; reduced-on -> UNSUPPORTED when
+  unadvertised; both refused before any register write),
+  then each advertised state among {1, 2, 4, 8} is set
+  with a ~3 s pause and returned to On, and the client
+  ends with an unconditional On + Get (current must be 0).
+
+Route-proof flag mechanism: the five `*_ROUTE_PROVEN`
+constants are now `cfg!(feature = ...)` on new Cargo
+features `qual-display-start`, `qual-scanline`, `qual-dac`,
+`qual-palette`, `qual-power` (aggregate `qual-all`), all
+default OFF — the shipped build stays dark, and a
+qualification build is a flags-on build of otherwise
+identical source, so a leg's verdict transfers to the
+shipped source unchanged. Host suite: 81/81 green in the
+default configuration and 81/81 with `--all-features`; the
+one configuration-sensitive test now asserts each Phase 4
+cap bit equals its flag's value. A throwaway probe test
+(not committed) confirmed the constants flip per feature.
+The landing sequence per family is therefore: gate-build
+the provider with the family's `qual-*` feature enabled ->
+run the leg on silicon -> on a pass, move the feature into
+`default` in `crates/ferric-vbe/Cargo.toml` (one line) and
+the cap bit ships.
+
+QEMU smokes (`qemu_vbe{start,scan,pal,pm}_smoke.py`)
+against the gate-built VBE-V13.JLM, flags off: **all four
+PASS** — VBEPM 7/7, VBESTART 7/7, VBESCAN 7/7, VBEPAL 7/7,
+each asserting the refusal profile VBECORQ verified (the
+families refuse UNSUPPORTED with no controller, the
+flag-ordering refusals still answer INVALID_RECT, caps
+dark, state restored, failures=0). The smokes caught two
+real client bugs before any silicon run: VBESTART's probe
+acquire expected NOT_CONFIGURED in both worlds (without a
+controller the refusal is UNSUPPORTED — the VBECURQ QEMU
+evidence said so all along), and an EAX-clobber in
+VBESCAN's scanline-set check plus four sites in VBEPAL
+(write-back reads landed between the result-code store and
+its expect2 check, so the check compared the write-back,
+not the rc — it would have failed on silicon too). Both
+fixed; the pinned JLM and base image were re-verified
+untouched after the runs. Environment note: the sandbox
+had lost its QEMU/mtools install; the smokes ran under a
+local-prefix QEMU 8.2.2 (the noble package version,
+assembled from the distribution .debs under
+`~/workspace/tools/qemu-local`), not the apt install.
+
+Draft silicon package (in the worktree's `out/`, not
+staged anywhere): `RUNP4.BAT` (259 B, sha256
+`a33cedb93b56ce455ffbc6c336d804e0d757a5001838fec9d21c1d335f2d37aa`)
+JLOADs VBE.JLM into P4.LOG, then runs VBESTART, VBESCAN,
+VBEPAL, VBEPM into VSTART.LOG, VSCAN.LOG, VPAL.LOG,
+VPM.LOG and marks P4_DONE. Staging list for `C:\VP4`:
+VBE-V13.JLM (as VBE.JLM), VBESTART.COM, VBESCAN.COM,
+VBEPAL.COM, VBEPM.COM, RUNP4.BAT. The qualification build
+(flags-on provider) is a separate gate stage and is not
+part of this package.
+
+Three disagreements between the design doc and this
+branch's implementation, recorded for the silicon runs:
+
+1. **The provider does not implement the cursor
+   obligation.** `set_display_start_impl` validates
+   alignment, the 20-bit field, and full-page fit only —
+   no reservation-exposure refusal. The obligation text
+   lives on `feat/vbe-phase2-3` (cursor amendment), which
+   is not an ancestor of this branch. Against this
+   branch's provider on silicon, VBESTART's obligation
+   check records a failure by design: the leg is the
+   missing check's test.
+2. **The arena here is pre-amendment.** Cap bit 9 follows
+   the first-fit `reserve_region` at the arena start, so
+   for mode 0114 with the derived arena (offset
+   16,363,520, past the cursor limit) no reservation is
+   held and the obligation check stays unreachable in
+   this mode until the phase2-3 amendment merges into
+   this line. VBESTART's tail-reservation derivation is
+   written against the amended rule, which is the rule
+   that will be in force when the check can bite.
+3. **The DAC leg arbitrates less than the family name
+   suggests.** The live route's `dac_max_bits` is 6 by
+   construction (`LegacyCoreRegs::new`; `set_dac_width`
+   is a documented no-op), so VBEPAL proves the palette
+   write route and the truthful-write-back behaviour; it
+   cannot prove an 8-bit DAC switch on this provider.
+   Its log fields (dac8a=, dgsw=) keep that unambiguous.
+
 ## Phase 5 — Complete the proven BladeXP acceleration set
 
 From tridentfb and X.Org xf86-video-trident (the sources the
