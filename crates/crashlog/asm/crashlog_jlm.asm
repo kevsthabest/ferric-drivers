@@ -272,8 +272,10 @@ record_fault:
 .mode_edd:
     mov byte [edi + REC_FLAGS], FLAG_EDD
 .mode_done:
+    mov byte [last_stage], 11           ; milestone: buffer zeroed + header in
     mov eax, [ebx + 36]                 ; Client_Error
     mov [edi + REC_ERROR], eax
+    mov byte [last_stage], 12           ; milestone: frame Error read survived
 
     ; --- RTC snapshot (CMOS ports, best effort, no waiting) --------------
     xor ecx, ecx
@@ -684,6 +686,8 @@ _v86_dispatch:
     mov [edi + 24], al
     mov al, [cur_fault]
     mov [edi + 25], al
+    mov eax, [dosbuf_linear]
+    mov [edi + 44], eax                 ; diag: fault-time buffer address
     lea esi, [ctx_tag]
     lea edi, [edi + 28]
     mov ecx, 16
