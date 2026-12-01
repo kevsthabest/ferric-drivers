@@ -516,8 +516,55 @@ real-mode degrade audit below it. Its QEMU smoke pins the
 gate-built v1.2 JLM and passes the degrade path 6/6 (ops 20–31
 all UNSUPPORTED, failures=0); the dispatched expectation set is
 written into the smoke and activates when the pin moves to a
-gate-built v1.3 JLM. Not merged; no gate build has run for
-this branch yet.
+gate-built v1.3 JLM. Not merged.
+
+### Phase 4 gate build (2026-12-01): v1.3 pinned, QEMU dispatched set green
+
+The Docker gate build for `feat/vbe-core-ops` at `f4cb8fb`
+ran on the standard gate image and passed end to end:
+ferric-vbe and cbprobe both exit 0; guardrails green in-build
+(386 purity 4,709 instructions, asm purity, read-only). Host
+suite re-run against the same tree: 81 green (abi 15 +
+ferric-vbe 66); i386 `cargo check` clean.
+
+Pinned artifacts (in the review tree's `out/`):
+
+- `VBE-V13.JLM` — 31,232 B, sha256
+  `ea3d73d885aba529fe3d84b4d266ac5ff9b6a236d45a6ac0877e7bed378f4877`.
+- `VBECORQ.COM` — 9,248 B, sha256
+  `bdb7da4f7fabf6f220300cdb5ef90c0bd13f7b25fd50200d327bbaae1ba83669`,
+  byte-identical to the sandbox build recorded above.
+
+QEMU smokes against the gate-built VBE-V13.JLM (pins swapped
+per each smoke's convention and restored hash-verified
+afterwards):
+
+- **VBECORQ dispatched set: 7/7 PASS.** The pin moved to
+  VBE-V13.JLM and the smoke took its dispatched branch for the
+  first time: abi=00010003, WindowControl answers its
+  deliberate INVALID_MODE (3), the register families refuse
+  UNSUPPORTED (6), the power family refuses NOT_CONFIGURED
+  (2), GetPaletteData refuses UNSUPPORTED (6), release and
+  post-release answers as designed, failures=0.
+- **VBECURQ degrade: 11/11 PASS** against VBE-V13.JLM — the
+  v1.2 cursor expectations (cap bit clear without a Trident,
+  probe acquire UNSUPPORTED, sequence skipped) hold unchanged
+  under the v1.3 provider.
+- **VBESURF: 12/12 PASS** against VBE-V13.JLM — surface ops
+  unregressed by the v1.3 wiring.
+- **Relaxed-gate regressions: PASS.** VBEUPTST (4/4, op 7
+  exercised and verified) and VBESCRL2 (8/8, all sections
+  pixel-clean) against VBE-V13.JLM, using throwaway client
+  copies whose only change is the ABI gate constant
+  (0x00010000 → 0x00010003, one byte in each binary); the
+  pinned clients and every swapped pin were restored and
+  hash-verified.
+
+What this does not change: no cap bit is advertised and no
+silicon claim is made. The per-family legs (VBESTART,
+VBESCAN, VBEPAL, VBEPM) remain the only route to lighting
+the five cap bits, exactly as the silicon-gates list above
+states.
 
 ## Phase 5 — Complete the proven BladeXP acceleration set
 
