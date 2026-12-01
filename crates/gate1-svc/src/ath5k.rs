@@ -3380,6 +3380,20 @@ pub unsafe extern "C" fn gate1_wifi_diag(dst_lin: u32, cap: u32) -> u32 {
     w.push_kv_u32("err", nerr);
     w.push_crlf();
 
+    // IRQ-11 freeze-investigation instrumentation: the hook's stack
+    // watermark and entry counts, the DMA block's physical/linear
+    // base pair (equal on a healthy boot), and the tail-canary miss
+    // count (zero unless a device write overran the receive ring).
+    let (esp_min, entries, reentries, dphys, dlin, canary) = crate::net_diag_instr();
+    w.push_str("NETI: ");
+    w.push_kv_hex32("espmin", esp_min);
+    w.push_kv_u32("ent", entries);
+    w.push_kv_u32("reent", reentries);
+    w.push_kv_hex32("dphys", dphys);
+    w.push_kv_hex32("dlin", dlin);
+    w.push_kv_u32("canary", canary);
+    w.push_crlf();
+
     w.push_str("LTX(");
     w.push_u32(st.last_tx_len as u32);
     w.push_str("): ");
