@@ -1375,6 +1375,28 @@ the bitmaps show the GE's actual rendering directly.
 Receipts: `out/vbe-phase5-xaa-gate-output.log` /
 `-result.txt`.
 
+**Pattern silicon verdict + the flip (2026-12-01).**
+The VBE-V14D re-run (VACC.LOG `1e3e29d1…`) landed the
+pattern family **pixel-exact**: pf/pt/pf2 all zero,
+and the PD1/PD2 bitmap lines are identical to the
+software model tile for tile. The defect was the
+DRAW_MODE form — SOLIDFILL present and the X.Org
+bits 18-20 missing distorted the GE's pattern
+expansion in a way no upload permutation could
+cancel (both upload orders produced the same count);
+the proven driver's exact form renders it straight.
+`qual-pattern-fill` is flipped into `default`
+(`41e2146`), so every Phase 5 family now advertises;
+the flip takes effect at the next gate build.
+**Phase 5 qualification is closed.** One open quirk,
+blit-side and not part of the fill family: the
+client's synthetic PATCOPY-blit probe (pattern operand
+via the FG register) read rp_mm=8 in the V14C and
+V14D runs after reading 0 in the V14B run, while every
+P-dependent blit ROP in the rb set stayed pixel-exact
+in all runs — recorded here for its own look; it does
+not gate the fill family.
+
 Package note: `P5.LOG` shows JLOAD reporting the v1.4
 JLM already loaded — RUNP4's load was still resident and
 both packages carry the identical gate build; benign.
