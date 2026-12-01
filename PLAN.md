@@ -1144,6 +1144,61 @@ Where the reference evidence and this codebase disagreed:
   blits; unconditional self-copy no-op); both were narrowed to
   the documented semantics in this phase, with tests.
 
+### Phase 5 gate build (2026-12-01): v1.4 pinned, full smoke set green
+
+Gate build of this branch at `d4aac00` (the branch head at
+build time; it has since advanced by the smoke-expectation
+commits `d94c731` and `0b72bca`, which touch only QEMU smoke
+scripts, not built artifacts) in the Docker gate (image
+`ferric-dos-build:gate1` `3cf83690…`) on LAZYDOG: bundle
+sha256 `0bacd499…` (904,137 B) verified identical after
+transfer, tree `luna-gates\vbe-phase5` cloned with
+`core.autocrlf=false`, HEAD verified. ferric-vbe exit=0,
+cbprobe exit=0, overall exit=0 (receipts
+`out/vbe-phase5-gate-output.log` +
+`out/vbe-phase5-gate-result.txt`). In-build guardrails:
+386 purity (5,468 instructions), asm purity, read-only —
+all PASS. Host suite 97 green in both configurations
+(abi 18 + ferric-vbe 79, default and `--all-features`).
+Scratch tree and transferred bundle removed afterwards,
+removal verified.
+
+Pin: `out/VBE-V14.JLM`, 33,792 B, sha256
+`c721d83d75d98178be27200095f876135b0e766622d5338f3f0103b7df4dbba3`.
+The gate JLM differs from the sandbox local build
+(`f6e83b95…`) in exactly 2 of 33,792 bytes; the gate build
+is canonical. All six gate-built clients are byte-identical
+to their sandbox pins: VBESTART `40a18530…`, VBESCAN
+`840efe59…`, VBEPAL `68d1f7f9…`, VBEPM `386fa2f9…`,
+VBEACCQ `0b28d234…`, VBECORQ `bdb7da4f…`.
+
+QEMU smokes against the gate pin (local-prefix QEMU
+8.2.2): VBECORQ dispatched set 7/7 — the first activation
+of the v1.4 expectations (`d94c731`: the v1.4 bump did not
+change ops 0x14–0x1F, so the v1.3 expectation sets carry
+over; only the asserted ABI string advanced); the four
+Phase 4 leg smokes 7/7 each after the same expectation
+advance and pin move (`0b72bca`); VBEACCQ 8/8; VBESURF
+12/12; VBECURQ degrade path 11/11; relaxed-gate VBEUPTST
+4/4 and VBESCRL2 8/8 (the pinned clients refuse non-1.0
+ABIs at their own gates by design; the relaxed copies
+differ from the pins in exactly one byte, the ABI
+immediate's low byte). Every temporary pin swap was
+restored and hash-verified afterwards.
+
+Silicon packages prepared but **not yet staged**: the
+staging drivers and manifests are in place on LAZYDOG
+(`frz-stage\vp4`, `frz-stage\vp5`, adapter `stage()` path),
+but AGENTD was not answering anywhere on the LAN when the
+stage ran (2026-12-01 ~11:20 AST), so no artifact has
+been transferred to the DynaBook yet. Pending, in order:
+stage `C:\VP4` (gate VBE.JLM, the four gate-built leg
+clients, RUNP4.BAT `a33cedb9…`) and `C:\VP5` (gate
+VBE.JLM, gate-built VBEACCQ.COM, RUNP5.BAT `1334058e…`,
+145 B) once the daemon is up; then the console window
+runs them. On a family's silicon pass its `qual-*`
+feature moves into `default`, as with Phase 4.
+
 ## Phase 6 — Landing order, docs, and the definition of "full service"
 
 Landing order to main, each as its own PR behind its gate:
