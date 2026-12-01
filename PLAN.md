@@ -1290,6 +1290,22 @@ next gate build (which also carries the Phase 4 feature
 flips, `c2aade7`) is the arbitrating silicon run for the
 fix and for the three untested families.
 
+**Fix gate build (2026-12-01).** `feat/vbe-phase5` at
+`3fe8c70` (flips `c2aade7` + fix `56e20f6`) gate-built on
+LAZYDOG: **VBE-V14B.JLM, 33,792 B, sha256 `f2d740ee…`**;
+gate-built clients byte-identical to their pins;
+guardrails PASS; host suite 98 green in both
+configurations. QEMU smokes against the gate pin all
+PASS (VBECORQ dispatched set, the four leg smokes,
+VBEACCQ, VBESURF, VBECURQ degrade, relaxed-gate
+VBEUPTST and VBESCRL2). `C:\VP5` re-staged with the new
+pin (adapter stage(), on-machine HASH-verified). The
+VBEACCQ re-run is the remaining silicon step: it
+arbitrates the fill fix and gives the blit,
+pattern-fill, and line families their first real
+silicon contact. Receipts:
+`out/vbe-phase5-fix-gate-output.log` / `-result.txt`.
+
 Package note: `P5.LOG` shows JLOAD reporting the v1.4
 JLM already loaded — RUNP4's load was still resident and
 both packages carry the identical gate build; benign.
