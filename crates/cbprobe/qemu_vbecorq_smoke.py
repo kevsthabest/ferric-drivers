@@ -11,7 +11,7 @@ provider gets a clean "not supported", never a crash or a stray
 success.
 
 The dispatched-path assertions below are written and ready, not
-faked: when the pin moves to a gate-built v1.3 JLM (out/VBE-V13.JLM
+faked: when the pin moves to a gate-built v1.4 JLM (out/VBE-V14.JLM
 or its successor), the same script takes the dispatched branch and
 asserts the no-Trident expectation set (register families refuse
 UNSUPPORTED, power refuses NOT_CONFIGURED, WindowControl answers
@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 
 # The JLM this smoke pins, copied into the image as VBE.JLM. Move
-# this to the gate-built v1.3 artifact to activate the dispatched
+# this to the gate-built v1.4 artifact to activate the dispatched
 # assertions.
 PINNED_JLM = "VBE-V12.JLM"
 
@@ -174,11 +174,13 @@ def main() -> int:
                 md.group("fail") == "0",
             ))
         elif m2 is not None and m3 is not None:
-            # Dispatched path against a v1.3 provider, no Trident:
-            # the software-branch expectation set.
+            # Dispatched path against a v1.4 provider, no Trident:
+            # the software-branch expectation set. The v1.4 bump did
+            # not change ops 0x14-0x1F, so the v1.3 expectation sets
+            # below carry over verbatim; only the ABI string advanced.
             checks.append((
-                "v1.3 provider (abi=00010003)",
-                m1 is not None and m1.group("abi") == "00010003",
+                "v1.4 provider (abi=00010004)",
+                m1 is not None and m1.group("abi") == "00010004",
             ))
             checks.append((
                 "no Trident under QEMU (trident=0)",
