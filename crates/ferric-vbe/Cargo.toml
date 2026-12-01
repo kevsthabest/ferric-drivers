@@ -15,14 +15,42 @@ license.workspace = true
 # transfers to the shipped source unchanged. When a family's leg
 # passes on silicon, its feature moves into `default` in a
 # follow-up change; until then the shipped build stays dark.
+# Silicon-qualified families (Phase 4 legs, DynaBook,
+# 2026-12-01: VSTART.LOG / VSCAN.LOG / VPAL.LOG, all
+# failures=0 against the gate-built VBE-V14.JLM) advertise
+# their cap bits in the shipped build. qual-dac stays dark:
+# the leg proved the palette route and truthful write-back,
+# but the provider's DAC width is 6 by construction (the
+# live route's set_dac_width is a no-op), so there is no
+# 8-bit switch to advertise. qual-power stays dark: VBEPM
+# measured mask=0 on silicon — no states exist to advertise.
+# Phase 5 legs (VBEACCQ re-runs against gate-built
+# VBE-V14B/C/D.JLM, 2026-12-01): the full-ROP3 fills and
+# blits and DrawLine all landed pixel-exact, so qual-rop3
+# and qual-line advertise. The pattern family landed
+# pixel-exact on the V14D run (pf/pt/pf2 all zero, the
+# client's PD bitmap dumps identical to the model) once
+# the GE pattern path took the X.Org BladeXP DRAW_MODE
+# form (PATMONO | 7<<18, no SOLIDFILL) — the earlier
+# distortion was the draw mode, not the pattern upload —
+# so qual-pattern-fill advertises too. Every Phase 5
+# family is now silicon-proven; the only dark Phase 4/5
+# switches left are qual-dac and qual-power, dark by
+# measurement (no 8-bit DAC switch, power mask 0).
+default = ["qual-display-start", "qual-scanline", "qual-palette", "qual-rop3", "qual-pattern-fill", "qual-line"]
 qual-display-start = []
 qual-scanline = []
 qual-dac = []
 qual-palette = []
 qual-power = []
+# Phase 5 route-proof switches, same discipline, one per
+# drawing family (full ROP3, mono pattern fill, DrawLine).
+qual-rop3 = []
+qual-pattern-fill = []
+qual-line = []
 # Convenience aggregate for a full qualification build and for
 # the both-configurations host-test run.
-qual-all = ["qual-display-start", "qual-scanline", "qual-dac", "qual-palette", "qual-power"]
+qual-all = ["qual-display-start", "qual-scanline", "qual-dac", "qual-palette", "qual-power", "qual-rop3", "qual-pattern-fill", "qual-line"]
 
 [lib]
 crate-type = ["staticlib"]

@@ -1,7 +1,7 @@
 """Display-start leg (VBESTART, ops 0x14/0x15) smoke: JLOAD the
 pinned VBE.JLM under QEMU std VGA and run VBESTART.COM.
 
-The pinned JLM is the gate-built v1.3 artifact (out/VBE-V13.JLM).
+The pinned JLM is the gate-built v1.4 artifact (out/VBE-V14.JLM).
 QEMU has no Trident, so this run qualifies the flags-off refusal
 profile the silicon leg will meet in the shipped build: the
 register family refuses UNSUPPORTED (6), the flag-ordering
@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 
 # The JLM this smoke pins, copied into the image as VBE.JLM.
-PINNED_JLM = "VBE-V13.JLM"
+PINNED_JLM = "VBE-V14.JLM"
 
 
 def main() -> int:
@@ -139,8 +139,8 @@ def main() -> int:
 
         checks = [("VBESTART field line reported", m1 is not None)]
         checks.append((
-            "v1.3 provider (abi=00010003)",
-            m1 is not None and m1.group("abi") == "00010003",
+            "v1.4 provider (abi=00010004)",
+            m1 is not None and m1.group("abi") == "00010004",
         ))
         checks.append((
             "no Trident under QEMU (trident=0)",
@@ -151,12 +151,12 @@ def main() -> int:
             m1 is not None and m1.group("rs") == "11",
         ))
         expected2 = {
-            "cfg": "0", "dscap": "0", "curcap": "0", "dg0": "6",
+            "cfg": "0", "dscap": "1", "curcap": "0", "dg0": "6",
             "ds": "6", "dg1": "6", "ds0": "6", "dss": "4",
             "dsx": "4", "dsm": "6",
         }
         checks.append((
-            "line-2 refusal profile (family 6, flag refusals 4, caps dark)",
+            "line-2 refusal profile (family 6, flag refusals 4, display-start cap lit since the Phase 4 flip)",
             m2 is not None
             and all(m2.group(name) == want for name, want in expected2.items()),
         ))

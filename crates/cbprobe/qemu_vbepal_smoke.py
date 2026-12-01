@@ -1,7 +1,7 @@
 """Palette/DAC leg (VBEPAL, ops 0x18-0x1B) smoke: JLOAD the pinned
 VBE.JLM under QEMU std VGA and run VBEPAL.COM.
 
-The pinned JLM is the gate-built v1.3 artifact (out/VBE-V13.JLM).
+The pinned JLM is the gate-built v1.4 artifact (out/VBE-V14.JLM).
 QEMU has no Trident, so this run qualifies the flags-off refusal
 profile: both families refuse UNSUPPORTED (6) - including the
 SECONDARY probe, whose silicon answer is the same code by a
@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 
 # The JLM this smoke pins, copied into the image as VBE.JLM.
-PINNED_JLM = "VBE-V13.JLM"
+PINNED_JLM = "VBE-V14.JLM"
 
 
 def main() -> int:
@@ -139,8 +139,8 @@ def main() -> int:
 
         checks = [("VBEPAL field line reported", m1 is not None)]
         checks.append((
-            "v1.3 provider (abi=00010003)",
-            m1 is not None and m1.group("abi") == "00010003",
+            "v1.4 provider (abi=00010004)",
+            m1 is not None and m1.group("abi") == "00010004",
         ))
         checks.append((
             "no Trident under QEMU (trident=0)",
@@ -151,13 +151,13 @@ def main() -> int:
             m1 is not None and m1.group("mode") == "0103",
         ))
         expected2 = {
-            "dcap": "0", "pcap": "0", "dg0": "6", "dg0b": "0",
+            "dcap": "0", "pcap": "1", "dg0": "6", "dg0b": "0",
             "dgsw": "0", "pal": "6", "palg": "6", "dac8": "6",
             "dac8a": "0", "dg1": "6", "dg1b": "0", "dac4": "6",
             "dac4a": "0",
         }
         checks.append((
-            "line-2 refusal profile (families 6, write-backs untouched, caps dark)",
+            "line-2 refusal profile (families 6, write-backs untouched, palette cap lit since the Phase 4 flip, dac dark)",
             m2 is not None
             and all(m2.group(name) == want for name, want in expected2.items()),
         ))

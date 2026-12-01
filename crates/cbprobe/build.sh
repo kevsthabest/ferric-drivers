@@ -12,7 +12,7 @@ OUT_DIR="${ROOT_DIR}/out"
 mkdir -p "${OUT_DIR}"
 
 echo "[cbprobe] Checking VBE client assembly purity..."
-python3 scripts/check_asm_purity.py crates/cbprobe/asm/vbectl.asm crates/cbprobe/asm/vbeprobe.asm crates/cbprobe/asm/vbediag.asm crates/cbprobe/asm/vbeuptst.asm crates/cbprobe/asm/vbescrl.asm crates/cbprobe/asm/vbescrl2.asm crates/cbprobe/asm/vbecurp.asm crates/cbprobe/asm/vbecurp2.asm crates/cbprobe/asm/vbesurf.asm crates/cbprobe/asm/vbecurq.asm crates/cbprobe/asm/vbecurq2.asm crates/cbprobe/asm/vbecorq.asm crates/cbprobe/asm/vbestart.asm crates/cbprobe/asm/vbescan.asm crates/cbprobe/asm/vbepal.asm crates/cbprobe/asm/vbepm.asm
+python3 scripts/check_asm_purity.py crates/cbprobe/asm/vbectl.asm crates/cbprobe/asm/vbeprobe.asm crates/cbprobe/asm/vbediag.asm crates/cbprobe/asm/vbeuptst.asm crates/cbprobe/asm/vbescrl.asm crates/cbprobe/asm/vbescrl2.asm crates/cbprobe/asm/vbecurp.asm crates/cbprobe/asm/vbecurp2.asm crates/cbprobe/asm/vbesurf.asm crates/cbprobe/asm/vbecurq.asm crates/cbprobe/asm/vbecurq2.asm crates/cbprobe/asm/vbecorq.asm crates/cbprobe/asm/vbestart.asm crates/cbprobe/asm/vbescan.asm crates/cbprobe/asm/vbepal.asm crates/cbprobe/asm/vbepm.asm crates/cbprobe/asm/vbeaccq.asm
 
 echo "[cbprobe] Assembling CBPROBE.COM, CBINIT.COM, WPROBE.COM, WSCAN.COM, WCONN.COM, USBPROBE.COM, USBCP.COM, EXFAT.COM, NTFS.COM, FSLOAD.COM, XREDIR.COM, USBEJECT.COM, USBDRV.SYS, AUDPROBE.COM, MIXER.COM, PWRCTL.COM, VBEPROBE.COM, VBECTL.COM, and EHCPROBE.COM..."
 nasm -f bin -o "${OUT_DIR}/CBPROBE.COM" crates/cbprobe/asm/cbprobe.asm
@@ -127,6 +127,16 @@ nasm -f bin -o "${OUT_DIR}/VBEPAL.COM" crates/cbprobe/asm/vbepal.asm
 sha256sum "${OUT_DIR}/VBEPAL.COM"
 nasm -f bin -o "${OUT_DIR}/VBEPM.COM" crates/cbprobe/asm/vbepm.asm
 sha256sum "${OUT_DIR}/VBEPM.COM"
+
+# Phase 5 drawing-families leg (combined by design: the three
+# families share one mode session and one readback discipline,
+# and the log keeps a named field set per family): full ROP3 on
+# fill/blit with pixel readback against an asm truth table, the
+# pattern-operand probe, mono pattern fill opaque + transparent
+# at an origin-anchoring offset, and DrawLine axis-aligned
+# proofs plus the diagonal refusal.
+nasm -f bin -o "${OUT_DIR}/VBEACCQ.COM" crates/cbprobe/asm/vbeaccq.asm
+sha256sum "${OUT_DIR}/VBEACCQ.COM"
 
 # Dedicated benchmark shares mode discovery and DPMI cleanup with VBECTL.
 nasm -DVBE_BENCH=1 -f bin -o "${OUT_DIR}/VBEBENCH.COM" crates/cbprobe/asm/vbectl.asm

@@ -972,6 +972,435 @@ blit-after-fill pixel proof; then make blit write OPER
 explicitly, matching whichever behaviour the proof supports,
 and add the sequence to the register tests.
 
+### Phase 5 implementation record (2026-12-01, branch `feat/vbe-phase5`)
+
+Host-side implementation complete; the silicon leg is the
+remaining gate. Commits: `babaa24` (ABI v1.4 contract),
+`77d758b` (software engine), `7c4568e` (BladeXP GE), `33822c2`
+(provider, dispatchers, arena), `f4c6488` (VBEACCQ + smoke),
+plus this record. The standing OPER question above was already
+closed by events before this phase started: it was the
+down-scroll silicon bug, fixed in v1.0 (blit and configure both
+program OPER with the 0x40 bit) and silicon-proven; nothing in
+this phase reopens it.
+
+Design decisions, and why:
+
+- **One ABI minor bump, v1.4 (`0x0001_0004`).** ROP3 needed no
+  layout change: the `rop` fields on FillRect/BitBlt/
+  BlitSurface already exist and are u32. Two new ops:
+  PatternFill `0x20` (new 28-byte request — no frozen layout
+  could honestly carry two colours, two pattern dwords and
+  flags) and DrawLine `0x21` (16-byte request). v1.3 clients
+  are unaffected: every layout they use is byte-identical.
+- **rop field semantics.** 0 keeps its v1.0 meaning — the op's
+  default shorthand (PATCOPY for fill/line, SRCCOPY for blit) —
+  because 0 was already spoken for in v1.0; literal BLACKNESS
+  (ROP3 0x00) is spelled as a PATCOPY fill of colour 0, the
+  same pixels by the truth table. Every other value up to 0xFF
+  is the literal ROP3 byte; bits above bit 7 are refused
+  (`VBE_ERR_UNSUPPORTED` from the drawing engines,
+  `VBE_ERR_INVALID_RECT` from the arena's own validation — each
+  path keeps its established error flavour).
+- **Operand convention, fixed in the ABI docs.** Result bit =
+  bit `(P<<2)|(S<<1)|D` of the byte, applied bitwise over the
+  stored pixel representation. Fill/line: P = colour and S is
+  tied to P (there is no source rectangle; S:=P is also what
+  makes the v1.0-accepted SRCCOPY-on-fill identical to
+  PATCOPY, as both engines always treated it). Blit: S =
+  source, D = destination, P = all-ones — the ABI has no brush
+  state, and every ROP2-class code is P-independent, so the
+  convention is observable only for deliberately ternary
+  codes. The GE blit additionally programs FG = 0xFFFF_FFFF
+  beside the ROP write, so if the hardware takes a pattern
+  input in screen-to-screen mode it sees the defined operand;
+  VBEACCQ's PATCOPY probe (patval=) arbitrates what the GE
+  actually feeds.
+- **Software engine.** `rop3_apply` evaluates the byte by its
+  minterm expansion, confined to the stored pixel width; it is
+  the crate's scalar reference. PATCOPY/SRCCOPY keep their fast
+  paths; other bytes take per-pixel paths, and the blit's
+  iteration preserves the snapshot semantics the memmove paths
+  guarantee (rows bottom-up / columns right-to-left). A
+  self-copy is a no-op only under SRCCOPY — the one byte whose
+  truth table says so — in both engines and in the provider's
+  BitBlt wrapper, whose unconditional self-copy short-circuit
+  had to be narrowed to match. Overlapping ROP blits on the GE
+  inherit the direction-flag discipline SRCCOPY was proven
+  with; the software engine remains the definition.
+- **Pattern fill.** The two pattern dwords are the GE pattern
+  registers verbatim (rows 0..=3 in `pattern_lo`, 4..=7 in
+  `pattern_hi`, one byte per row lowest-first, bit 7 =
+  leftmost pixel — the cursor image's existing convention).
+  Anchoring is to the framebuffer origin, never the rectangle,
+  so adjacent fills tile seamlessly; the layout lives in one
+  place (`VbePatternFillReq::pattern_bit`) shared by the
+  software engine and the tests. Flag bit 0 =
+  transparent background; all other flag bits must be zero in
+  v1.4. No rop field by design — the expansion is the whole
+  operation. GE sequence mirrors fill_rect (PATTERN_LO/HI, FG,
+  BG, ROP = PATCOPY, DRAW_MODE = SOLIDFILL | PATMONO 0x0020 |
+  transparent 0x1000, DIM, DST, COMMAND, OPER).
+- **DrawLine.** Normalization lives in the ABI
+  (`to_fill_req`): horizontal/vertical/point become the
+  inclusive 1-pixel fill; a diagonal is `VBE_ERR_INVALID_RECT`,
+  documented in the op's own docs. No clipping — an
+  out-of-mode endpoint refuses whole through the fill's bounds
+  validation, per this plan's standing rule. The provider
+  reuses the fill dispatch body (`fill_rect_run`).
+- **BlitSurface inherits ROP3.** The arena's two rop gates
+  (which restricted surface blits to SRCCOPY) now refuse only
+  non-byte fields; the GE plan passes the byte through and
+  `blit_to_visible` evaluates non-copy ROPs per pixel with the
+  reference over its disjoint slices.
+- **Cap bits + features, Phase 4 pattern exactly.**
+  `VBE_CAP_ROP3 = 1<<15`, `VBE_CAP_PATTERN_FILL = 1<<16`,
+  `VBE_CAP_DRAW_LINE = 1<<17`; features `qual-rop3`,
+  `qual-pattern-fill`, `qual-line` (in `qual-all`) gate
+  `*_ROUTE_PROVEN` constants that gate only the bits. All three
+  stay dark in the shipped build until VBEACCQ passes on
+  silicon.
+
+Experiments — bring-up design (no implementation in this
+pass, per the phase ruling):
+
+- **Bresenham + dashed lines (GE_BRESLINE 0x04, GER_STYLE
+  0x2144).** One attended DynaBook session, time-boxed at two
+  hours of machine time including at most one client rebuild.
+  A throwaway probe client (not a shipped op) programs the
+  `#if 0` sequences for a battery of slopes (shallow, steep,
+  negative, axis) and compares VRAM readback pixel-for-pixel
+  against the CPU Bresenham set for the same endpoints; the
+  dashed variant must additionally show style continuity
+  across a multi-segment polyline. Pass = every slope's pixel
+  set exact and the style register demonstrably advancing.
+  Park criteria: the command does not execute, the pixel set
+  differs from the reference set on any slope, or GER_STYLE
+  writes have no observable effect — park with the probe log
+  recorded here, no second session without new evidence.
+- **SRCMONO colour expansion (data port 0x2160).** One
+  attended session, same two-hour box. The probe streams a
+  known mono bitmap (asymmetric, byte- and word-aligned
+  variants) through the port per the `#if 0` code and reads
+  back the expanded rectangle: set bits must be FG, clear
+  bits BG (or untouched in the transparent form), pixel-exact
+  against the software expansion of the same bitmap. Pass =
+  exact expansion for both alignments. Park criteria: the
+  port does not accept or stream data as the disabled code
+  implies, or the expansion is not pixel-identical — park
+  with evidence; glyph upload stays on the negotiated-upload
+  path, which already works.
+
+Verification:
+
+- Host suite **97 green in both configurations** (default and
+  `--all-features`): abi 18, ferric-vbe 79 — up from the
+  84-test baseline (abi +3, ferric-vbe +10). i386
+  `cargo check` clean; asm purity and read-only/INT21
+  guardrails PASS. The ROP3 proofs run against an independent
+  bit-by-bit truth-table reference written in the tests: every
+  literal ROP3 byte for fill and blit at 8/16/24/32bpp, the
+  sixteen ROP2-class codes as their named boolean functions,
+  overlapping ROP blits in all shift directions, pattern
+  opaque/transparent/tiling, and the GE register sequences.
+- **VBEACCQ.COM: 10,528 B, sha256
+  `0b28d23425c93e62727d81358dc1c1c59bd1e7dc6243bc473fe977f5c1181511`.**
+  Combined client by design: the three families share one mode
+  session and one readback discipline, and the log keeps a
+  named field set per family (rf_/rb_/rp_ for ROP3, pf_/pt_
+  for pattern, l* for lines), so per-family verdicts stay
+  unambiguous. QEMU smoke `qemu_vbeaccq_smoke.py` **PASS 8/8**
+  against the locally built JLM from this branch — **VBE.JLM
+  33,792 B, sha256
+  `f6e83b95cb5b8cf7cf95e1a5a97a3d5f0762fdd45db458be7599c288880d2b1a`
+  (local build, not a gate pin)**; the smoke's pin moves to
+  the gate artifact when the gate build runs. Under QEMU:
+  abi=00010004, backend=1, caps 0/0/0, all mismatch counts 0,
+  patval=65535, rbad=6, pfbad=4, ld=4, failures=0. (Smoke run
+  against the system QEMU 8.2.2 Ubuntu build: the extract-only
+  local-prefix QEMU now aborts on the system install's foreign
+  modules; same upstream version.)
+- Remaining: the gate build of this branch (new pin), then
+  the VBEACCQ silicon leg in an attended window. The leg's
+  open questions are the ones host proofs cannot reach: the
+  GE's ROP3 pass-through on real registers, its pattern
+  anchoring (the ABI's origin rule vs whatever the hardware
+  does), and its pattern-operand source for ternary blits
+  (patval=). On a pass, each family's feature moves into
+  `default` in a follow-up change, as with Phase 4.
+
+Where the reference evidence and this codebase disagreed:
+
+- The reference drivers pass the ROP3 byte through and never
+  state an operand convention — on Windows the brush is real
+  state, here there is none, so the ABI had to fix one (above)
+  rather than inherit one.
+- Nothing in either reference source states the GE's pattern
+  anchoring or its screen-to-screen pattern-operand source.
+  Both are recorded as silicon questions for the leg instead
+  of being assumed from the register map.
+- The codebase's own arena gates and BitBlt wrapper
+  contradicted the v1.4 field semantics (SRCCOPY-only surface
+  blits; unconditional self-copy no-op); both were narrowed to
+  the documented semantics in this phase, with tests.
+
+### Phase 5 gate build (2026-12-01): v1.4 pinned, full smoke set green
+
+Gate build of this branch at `d4aac00` (the branch head at
+build time; it has since advanced by the smoke-expectation
+commits `d94c731` and `0b72bca`, which touch only QEMU smoke
+scripts, not built artifacts) in the Docker gate (image
+`ferric-dos-build:gate1` `3cf83690…`) on LAZYDOG: bundle
+sha256 `0bacd499…` (904,137 B) verified identical after
+transfer, tree `luna-gates\vbe-phase5` cloned with
+`core.autocrlf=false`, HEAD verified. ferric-vbe exit=0,
+cbprobe exit=0, overall exit=0 (receipts
+`out/vbe-phase5-gate-output.log` +
+`out/vbe-phase5-gate-result.txt`). In-build guardrails:
+386 purity (5,468 instructions), asm purity, read-only —
+all PASS. Host suite 97 green in both configurations
+(abi 18 + ferric-vbe 79, default and `--all-features`).
+Scratch tree and transferred bundle removed afterwards,
+removal verified.
+
+Pin: `out/VBE-V14.JLM`, 33,792 B, sha256
+`c721d83d75d98178be27200095f876135b0e766622d5338f3f0103b7df4dbba3`.
+The gate JLM differs from the sandbox local build
+(`f6e83b95…`) in exactly 2 of 33,792 bytes; the gate build
+is canonical. All six gate-built clients are byte-identical
+to their sandbox pins: VBESTART `40a18530…`, VBESCAN
+`840efe59…`, VBEPAL `68d1f7f9…`, VBEPM `386fa2f9…`,
+VBEACCQ `0b28d234…`, VBECORQ `bdb7da4f…`.
+
+QEMU smokes against the gate pin (local-prefix QEMU
+8.2.2): VBECORQ dispatched set 7/7 — the first activation
+of the v1.4 expectations (`d94c731`: the v1.4 bump did not
+change ops 0x14–0x1F, so the v1.3 expectation sets carry
+over; only the asserted ABI string advanced); the four
+Phase 4 leg smokes 7/7 each after the same expectation
+advance and pin move (`0b72bca`); VBEACCQ 8/8; VBESURF
+12/12; VBECURQ degrade path 11/11; relaxed-gate VBEUPTST
+4/4 and VBESCRL2 8/8 (the pinned clients refuse non-1.0
+ABIs at their own gates by design; the relaxed copies
+differ from the pins in exactly one byte, the ABI
+immediate's low byte). Every temporary pin swap was
+restored and hash-verified afterwards.
+
+Silicon packages **staged** (adapter `stage()` path,
+PUT + on-machine HASH per artifact, nothing executed, no
+reboot): `C:\VP4` (gate VBE.JLM `c721d83d…`, the four
+gate-built leg clients, RUNP4.BAT `a33cedb9…`) and
+`C:\VP5` (gate VBE.JLM, gate-built VBEACCQ.COM
+`0b28d234…`, RUNP5.BAT `1334058e…`, 145 B) — staging
+completed 2026-12-01 ~11:31 AST after a first attempt
+found AGENTD not answering on the LAN. The console
+window runs are the remainder: RUNP4.BAT and RUNP5.BAT,
+alongside the CRASHLOG package already at `C:\CL`. On a
+family's silicon pass its `qual-*` feature moves into
+`default`, as with Phase 4.
+
+### Silicon console window (2026-12-01): Phase 4 legs pass, Phase 5 leg times out, CLDPROBE answers EDD
+
+One console window ran all three staged packages against
+the gate-built VBE-V14.JLM. Logs in `out/`, collected
+byte-identical via AGENTD.
+
+**CLDPROBE** (`CLDPROBE.TXT`, sha256 `82f56277…`):
+`EDD_PRESENT=1`, `EDD_VERSION=21`, `EDD_SECTORS=39062520`,
+CHS 1024/255/63. The DynaBook BIOS has INT 13h extensions
+(EDD 2.1) — CRASHLOG's open Q3 is answered, and CRASHSET
+arms through the EDD path. The CRASHSET + FLTGEN sequence
+is the remaining CRASHLOG leg.
+
+**Phase 4 legs — all pass, failures=0 everywhere:**
+
+- `VSTART.LOG` (`84318cee…`): display-start PASS.
+  Set/Get work on the CRTC path; SCHEDULED, unknown-flag,
+  and misaligned starts all refused INVALID_RECT(4); the
+  cursor-obligation check fired exactly as derived — the
+  exposing start refused INVALID_RECT with
+  `obpage=3850240`, cursor released cleanly afterwards.
+- `VSCAN.LOG` (`5ed2ad64…`): scanline PASS. Adoption to
+  2048 bytes / 1024 px with truthful write-backs, arena
+  invalidation on adoption (CreateSurface →
+  NOT_CONFIGURED), pixel-exact fill + upload at the
+  adopted pitch (`geomis=0`), clean restore, and the
+  page-fit refusal (UNSUPPORTED) with the pitch never
+  moving.
+- `VPAL.LOG` (`fbdb549e…`): palette PASS —
+  SetPaletteData lands on hardware; SECONDARY →
+  UNSUPPORTED, range violation → INVALID_RECT,
+  GetPaletteData → UNSUPPORTED (set-only, as ruled).
+  DAC: SetDacFormat(8) accepted with a truthful write-back
+  of 6; the route is honest but no 8-bit switch exists on
+  this provider (DAC width 6 by construction).
+- `VPM.LOG` (`331ae7b1…`): power verdict **mask=0**
+  (`pmver=16` as designed, every attempt at the not-run
+  sentinel). No states exist to advertise.
+
+Feature flips (`c2aade7`): `qual-display-start`,
+`qual-scanline`, and `qual-palette` moved into `default`.
+`qual-dac` stays dark (nothing to advertise) and
+`qual-power` stays dark (mask 0). Unshipped until the
+next gate build.
+
+**Phase 5 leg — FAILED on silicon.** `VACC.LOG`
+(`6a1d6bd9…`): every Phase 5 op returned **HW_TIMEOUT
+(7)** with pixel mismatches (`rf_mm=960`, `rb_mm=768`,
+`rp_mm=128`, `pf_mm=273`, `pt_mm=38`, `l_mm=184`;
+`failures=26`). The same client passed 8/8 against the
+software engine in QEMU, and GE fills served VBESCAN in
+the same console window, so the engine and the JLM are
+broadly healthy; the timeout is specific to the Phase 5
+op set's first silicon contact. First diagnosis fork:
+whether one op wedges the engine and the rest cascade,
+or each times out independently — the client's call
+order against the GE command sequences decides it. No
+Phase 5 feature lit; cap bits 15/16/17 stay dark.
+
+**Phase 5 diagnosis and fix (same day).** The uniform
+timeout was one genuine wedge plus the provider's fault
+latch, proven by the mismatch arithmetic: `rf_mm` 960 =
+5 × 192 (the 0xF0 fill case pixel-correct, five cases
+never executed), `rb_mm` 768 = 6 × 128 (no blit
+executed), `patval` read back the client's staged
+destination word verbatim (the probe blit never ran),
+`pf_mm` 273 = the whole pattern rect. The one genuine
+event is the second fill case, **rop 0xCC (SRCCOPY) in
+SOLIDFILL**: in that draw mode the GE has no framebuffer
+source to feed an S-dependent truth table, and the
+command never retires. Everything after it — including
+the validation-only `rbad` probe, which the latched
+fault answers with HW_TIMEOUT before validation — never
+reached the engine. **The blit, pattern-fill, and line
+families were never actually exercised on silicon in
+this session; their verdicts remain open.**
+
+Fix (`56e20f6`): the ABI already defines a fill's source
+operand as the pattern (S := P), which is what the
+software engine computes. `rop3_fill_reduced` rewrites
+any byte into the S-independent byte computing the same
+function under that convention (0xCC → 0xF0, 0x66 →
+0x5A), and the GE fill path programs the reduced byte;
+blits keep the verbatim byte. Proven host-side by a
+256-byte property test against the scalar reference and
+pinned GE register sequences; host suite 98 green in
+both configurations. The VBEACCQ re-run against the
+next gate build (which also carries the Phase 4 feature
+flips, `c2aade7`) is the arbitrating silicon run for the
+fix and for the three untested families.
+
+**Fix gate build (2026-12-01).** `feat/vbe-phase5` at
+`3fe8c70` (flips `c2aade7` + fix `56e20f6`) gate-built on
+LAZYDOG: **VBE-V14B.JLM, 33,792 B, sha256 `f2d740ee…`**;
+gate-built clients byte-identical to their pins;
+guardrails PASS; host suite 98 green in both
+configurations. QEMU smokes against the gate pin all
+PASS (VBECORQ dispatched set, the four leg smokes,
+VBEACCQ, VBESURF, VBECURQ degrade, relaxed-gate
+VBEUPTST and VBESCRL2). `C:\VP5` re-staged with the new
+pin (adapter stage(), on-machine HASH-verified). The
+VBEACCQ re-run is the remaining silicon step: it
+arbitrates the fill fix and gives the blit,
+pattern-fill, and line families their first real
+silicon contact. Receipts:
+`out/vbe-phase5-fix-gate-output.log` / `-result.txt`.
+
+**Silicon re-run and the pattern verdict (2026-12-01).**
+First re-run attempt invalid: the morning's v1.4 JLM was
+still resident, JLOAD refused the new file, and the log
+came back byte-identical to the failed run — caught by
+the hash, not by eye. After a one-time reboot the new
+build really loaded (`P5.LOG`: "loaded successfully")
+and the leg arbitrated (`VACC.LOG` `4e7f3a0c…`):
+**fills pixel-exact** (`rf_mm=0` — the reduced-ROP fix
+confirmed on the GE), **blits pixel-exact** (`rb_mm=0`,
+`patval=65535`), **lines exact** (`l_mm=0`, diagonal
+refused 4), refusals correct — and **pattern fill wrong
+in a new way**: `pf_mm=53`, `pt_mm=53` of 273, ops
+accepted. Transform analysis against the client's
+framebuffer-anchored model: columns, bit order, and the
+anchor are exact; the GE consumes the pattern rows
+bottom-up — rendered row at framebuffer y is ABI row
+(-y) mod 8, the one transform family matching 53
+exactly. Fix on this branch: `pattern_upload_dwords` in
+`trident_2d.rs` uploads the rows as [0, 7, 6, 5, 4, 3,
+2, 1], cancelling the reversal (host-tested against the
+leg's own pattern). Because a diagonal cannot separate
+row reversal from its look-alikes, the client gains a
+**pf2 case** — an asymmetric corner glyph (rows FE 02
+02 02 / 00 00 00 00) whose image moves under any
+reversal, transpose, or phase error; QEMU-validated
+against the software engine, new client pin
+`f0492fa6…`. Flips by the leg's evidence:
+`qual-rop3` and `qual-line` moved into `default`;
+`qual-pattern-fill` stays dark until the pf2 re-run
+lands clean. Host suite 99 green in both
+configurations. Remaining: one gate build (flips +
+pattern fix + pf2 client), `C:\VP5` re-stage, one
+console re-run.
+
+**Pattern close-out gate build (2026-12-01).**
+`feat/vbe-phase5` at `96af013` (flips `a33f291` + pf2
+client `36c55f2`) gate-built on LAZYDOG: **VBE-V14C.JLM,
+33,792 B, sha256 `23aec66c…`**; the gate-built pf2
+client is byte-identical to the local build
+(`f0492fa6…`). QEMU smokes against the gate pin all
+PASS after the four leg/accq smokes' cap expectations
+followed the flips (`7a3ddbf`: the flipped families'
+caps now read 1 under QEMU too — the advertisement is
+a build property; the families still refuse 6 on the
+software engine). `C:\VP5` re-staged with the new JLM
+and client (adapter stage(), on-machine HASH-verified)
+and the machine rebooted once, so the re-run loads the
+new build in a fresh boot. The re-run's pf/pf2 counts
+are the pattern family's last open verdict; a clean
+landing flips `qual-pattern-fill` into `default`.
+Receipts: `out/vbe-phase5-pf2-gate-output.log` /
+`-result.txt`.
+
+**Pattern DRAW_MODE gate build (2026-12-01).**
+`feat/vbe-phase5` at `116d93c` (DRAW_MODE fix
+`32b68c0` + PD dump client `116d93c`) gate-built on
+LAZYDOG: **VBE-V14D.JLM, 33,792 B, sha256
+`191d4a9c…`**; the gate-built client is byte-identical
+to the local build (`7879afc1…`). Full QEMU smoke set
+PASS against the gate pin. `C:\VP5` re-staged with
+both (adapter stage(), on-machine HASH-verified) and
+the machine rebooted once for a fresh-boot run. The
+re-run's log carries the PD1/PD2 bitmap lines: if the
+pattern counts land at zero the X.Org DRAW_MODE form
+was the defect and `qual-pattern-fill` flips; if not,
+the bitmaps show the GE's actual rendering directly.
+Receipts: `out/vbe-phase5-xaa-gate-output.log` /
+`-result.txt`.
+
+**Pattern silicon verdict + the flip (2026-12-01).**
+The VBE-V14D re-run (VACC.LOG `1e3e29d1…`) landed the
+pattern family **pixel-exact**: pf/pt/pf2 all zero,
+and the PD1/PD2 bitmap lines are identical to the
+software model tile for tile. The defect was the
+DRAW_MODE form — SOLIDFILL present and the X.Org
+bits 18-20 missing distorted the GE's pattern
+expansion in a way no upload permutation could
+cancel (both upload orders produced the same count);
+the proven driver's exact form renders it straight.
+`qual-pattern-fill` is flipped into `default`
+(`41e2146`), so every Phase 5 family now advertises;
+the flip takes effect at the next gate build.
+**Phase 5 qualification is closed.** One open quirk,
+blit-side and not part of the fill family: the
+client's synthetic PATCOPY-blit probe (pattern operand
+via the FG register) read rp_mm=8 in the V14C and
+V14D runs after reading 0 in the V14B run, while every
+P-dependent blit ROP in the rb set stayed pixel-exact
+in all runs — recorded here for its own look; it does
+not gate the fill family.
+
+Package note: `P5.LOG` shows JLOAD reporting the v1.4
+JLM already loaded — RUNP4's load was still resident and
+both packages carry the identical gate build; benign.
+
 ## Phase 6 — Landing order, docs, and the definition of "full service"
 
 Landing order to main, each as its own PR behind its gate:

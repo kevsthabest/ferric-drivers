@@ -242,7 +242,11 @@ impl VramArena {
             || u32::from(req.src_y)+u32::from(req.h)>u32::from(s.height)
             || u32::from(req.dst_x)+u32::from(req.w)>u32::from(mode.width)
             || u32::from(req.dst_y)+u32::from(req.h)>u32::from(mode.height)
-            || (req.rop!=0 && req.rop!=abi::vbe_abi::VBE_ROP_SRCCOPY) {
+            // Since ABI v1.4 the blit rop field carries the full
+            // ROP3 byte (0 = SRCCOPY shorthand); only a field
+            // that is not a byte at all is refused here — the GE
+            // path below programs the byte like any other blit.
+            || req.rop>0xFF {
             return Err(VBE_ERR_INVALID_RECT);
         }
         let end=s.offset+s.length;
@@ -266,7 +270,7 @@ impl VramArena {
         let bytes = mode.bytes_per_pixel().ok_or(VBE_ERR_INVALID_MODE)?;
         if bytes != u32::from(surface.pixel_bytes)
             || req.w == 0 || req.h == 0
-            || (req.rop != 0 && req.rop != abi::vbe_abi::VBE_ROP_SRCCOPY)
+            || req.rop > 0xFF
             || u32::from(req.src_x)+u32::from(req.w)>u32::from(surface.width)
             || u32::from(req.src_y)+u32::from(req.h)>u32::from(surface.height)
             || u32::from(req.dst_x)+u32::from(req.w)>u32::from(mode.width)
@@ -281,11 +285,34 @@ impl VramArena {
         let (screen, offscreen) = mapped.split_at_mut(visible as usize);
         let base = (surface.offset-visible) as usize;
         let row = usize::from(req.w)*bytes as usize;
+        // The gate above leaves only byte-valued rop fields, so
+        // this resolution cannot fail; SRCCOPY keeps the plain
+        // byte copy, every other byte evaluates per pixel with
+        // the software engine's reference (P = all-ones, the
+        // ABI's blit convention). Source and destination live in
+        // disjoint slices by construction, so no overlap order
+        // needs preserving here.
+        let rop = crate::sw_2d::rop3_effective(req.rop, abi::vbe_abi::VBE_ROP_SRCCOPY as u8)
+            .ok_or(VBE_ERR_INVALID_RECT)?;
+        if rop == abi::vbe_abi::VBE_ROP_SRCCOPY as u8 {
+            for y in 0..usize::from(req.h) {
+                let src = base+(usize::from(req.src_y)+y)*surface.pitch as usize+usize::from(req.src_x)*bytes as usize;
+                let dst = (usize::from(req.dst_y)+y)*mode.pitch as usize+usize::from(req.dst_x)*bytes as usize;
+                for (out,input) in screen[dst..dst+row].iter_mut().zip(&offscreen[src..src+row]) {
+                    unsafe { core::ptr::write_volatile(out,*input); }
+                }
+            }
+            return Ok(());
+        }
+        let mask = crate::sw_2d::pixel_mask(bytes as usize);
+        let bpp = bytes as usize;
         for y in 0..usize::from(req.h) {
-            let src = base+(usize::from(req.src_y)+y)*surface.pitch as usize+usize::from(req.src_x)*bytes as usize;
-            let dst = (usize::from(req.dst_y)+y)*mode.pitch as usize+usize::from(req.dst_x)*bytes as usize;
-            for (out,input) in screen[dst..dst+row].iter_mut().zip(&offscreen[src..src+row]) {
-                unsafe { core::ptr::write_volatile(out,*input); }
+            for x in 0..usize::from(req.w) {
+                let src = base+(usize::from(req.src_y)+y)*surface.pitch as usize+(usize::from(req.src_x)+x)*bpp;
+                let dst = (usize::from(req.dst_y)+y)*mode.pitch as usize+(usize::from(req.dst_x)+x)*bpp;
+                let s = crate::sw_2d::load_pixel(&offscreen[src..src+bpp]);
+                let d = crate::sw_2d::load_pixel(&screen[dst..dst+bpp]);
+                crate::sw_2d::store_pixel(&mut screen[dst..dst+bpp], crate::sw_2d::rop3_apply(rop, mask, s, d, mask));
             }
         }
         Ok(())

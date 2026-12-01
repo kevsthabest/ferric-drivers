@@ -65,6 +65,8 @@ extern vbe_jlm_window_control
 extern vbe_jlm_get_current_mode
 extern vbe_jlm_set_power_state
 extern vbe_jlm_get_power_state
+extern vbe_jlm_pattern_fill
+extern vbe_jlm_draw_line
 extern vbe_jlm_detach
 
 section .data align=4
@@ -240,6 +242,10 @@ _v86_dispatch:
     je .set_power_state
     cmp eax, 31
     je .get_power_state
+    cmp eax, 32
+    je .pattern_fill
+    cmp eax, 33
+    je .draw_line
     mov word [ebp + CLIENT_EAX], 6          ; VBE_ERR_UNSUPPORTED
     mov dword [vbe_dispatch_busy], 0
     ret
@@ -722,6 +728,40 @@ _v86_dispatch:
     mov dword [vbe_dispatch_busy], 0
     ret
 
+.pattern_fill:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_pattern_fill
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.draw_line:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_draw_line
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
 .sync:
     mov edx, esp
     mov esp, vbe_r0_stack_top
@@ -820,6 +860,10 @@ _pm_dispatch:
     je .pm_set_power_state
     cmp eax, 31
     je .pm_get_power_state
+    cmp eax, 32
+    je .pm_pattern_fill
+    cmp eax, 33
+    je .pm_draw_line
     mov dword [ebp + CLIENT_EAX], 6         ; VBE_ERR_UNSUPPORTED
     mov dword [vbe_dispatch_busy], 0
     ret
@@ -1218,6 +1262,34 @@ _pm_dispatch:
     push dword 1
     push eax
     call vbe_jlm_get_power_state
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_pattern_fill:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_pattern_fill
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_draw_line:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_draw_line
     add esp, 8
     pop esp
     mov dword [ebp + CLIENT_EAX], eax

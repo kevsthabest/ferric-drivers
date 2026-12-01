@@ -1,7 +1,7 @@
 """Power leg (VBEPM, ops 0x1E/0x1F) smoke: JLOAD the pinned
 VBE.JLM under QEMU std VGA and run VBEPM.COM.
 
-The pinned JLM is the gate-built v1.3 artifact (out/VBE-V13.JLM).
+The pinned JLM is the gate-built v1.4 artifact (out/VBE-V14.JLM).
 QEMU has no Trident, so the power family answers
 NOT_CONFIGURED (2), the mask stays 0, and the mask-driven leg
 logs that as the complete verdict: no refusal probes, no state
@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 
 # The JLM this smoke pins, copied into the image as VBE.JLM.
-PINNED_JLM = "VBE-V13.JLM"
+PINNED_JLM = "VBE-V14.JLM"
 
 
 def main() -> int:
@@ -134,8 +134,8 @@ def main() -> int:
 
         checks = [("VBEPM field line reported", m1 is not None)]
         checks.append((
-            "v1.3 provider (abi=00010003)",
-            m1 is not None and m1.group("abi") == "00010003",
+            "v1.4 provider (abi=00010004)",
+            m1 is not None and m1.group("abi") == "00010004",
         ))
         checks.append((
             "no Trident under QEMU (trident=0)",
