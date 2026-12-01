@@ -164,12 +164,12 @@ def main() -> int:
             m1 is not None and m1.group("rs") == "11",
         ))
         expected2 = {
-            "caprop": "0", "cappat": "0", "capline": "0",
+            "caprop": "1", "cappat": "0", "capline": "1",
             "rf_rc": "0", "rf_mm": "0", "rbad": "6",
             "rb_rc": "0", "rb_mm": "0",
         }
         checks.append((
-            "line-2 ROP3 profile (caps dark, fills+blits pixel-exact, bad field refused 6)",
+            "line-2 ROP3 profile (rop3+line caps lit, pattern dark, fills+blits pixel-exact, bad field refused 6)",
             m2 is not None
             and all(m2.group(name) == want for name, want in expected2.items()),
         ))

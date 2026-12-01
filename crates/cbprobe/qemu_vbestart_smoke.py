@@ -151,12 +151,12 @@ def main() -> int:
             m1 is not None and m1.group("rs") == "11",
         ))
         expected2 = {
-            "cfg": "0", "dscap": "0", "curcap": "0", "dg0": "6",
+            "cfg": "0", "dscap": "1", "curcap": "0", "dg0": "6",
             "ds": "6", "dg1": "6", "ds0": "6", "dss": "4",
             "dsx": "4", "dsm": "6",
         }
         checks.append((
-            "line-2 refusal profile (family 6, flag refusals 4, caps dark)",
+            "line-2 refusal profile (family 6, flag refusals 4, display-start cap lit since the Phase 4 flip)",
             m2 is not None
             and all(m2.group(name) == want for name, want in expected2.items()),
         ))

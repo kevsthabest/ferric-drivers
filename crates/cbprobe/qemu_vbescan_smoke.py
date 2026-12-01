@@ -156,7 +156,7 @@ def main() -> int:
             m1 is not None and m1.group("rs") == "11",
         ))
         expected2 = {
-            "cfg": "0", "scap": "0", "cs1": "0", "sget": "6",
+            "cfg": "0", "scap": "1", "cs1": "0", "sget": "6",
             "sset": "6", "actb": "0", "actp": "0", "sget2": "65535",
             "cs2": "65535", "fill": "65535", "up": "65535",
             "geomis": "0",

@@ -151,13 +151,13 @@ def main() -> int:
             m1 is not None and m1.group("mode") == "0103",
         ))
         expected2 = {
-            "dcap": "0", "pcap": "0", "dg0": "6", "dg0b": "0",
+            "dcap": "0", "pcap": "1", "dg0": "6", "dg0b": "0",
             "dgsw": "0", "pal": "6", "palg": "6", "dac8": "6",
             "dac8a": "0", "dg1": "6", "dg1b": "0", "dac4": "6",
             "dac4a": "0",
         }
         checks.append((
-            "line-2 refusal profile (families 6, write-backs untouched, caps dark)",
+            "line-2 refusal profile (families 6, write-backs untouched, palette cap lit since the Phase 4 flip, dac dark)",
             m2 is not None
             and all(m2.group(name) == want for name, want in expected2.items()),
         ))
