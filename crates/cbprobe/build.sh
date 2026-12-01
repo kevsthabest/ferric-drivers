@@ -12,7 +12,7 @@ OUT_DIR="${ROOT_DIR}/out"
 mkdir -p "${OUT_DIR}"
 
 echo "[cbprobe] Checking VBE client assembly purity..."
-python3 scripts/check_asm_purity.py crates/cbprobe/asm/vbectl.asm crates/cbprobe/asm/vbeprobe.asm crates/cbprobe/asm/vbediag.asm crates/cbprobe/asm/vbeuptst.asm crates/cbprobe/asm/vbescrl.asm crates/cbprobe/asm/vbescrl2.asm crates/cbprobe/asm/vbecurp.asm crates/cbprobe/asm/vbecurp2.asm crates/cbprobe/asm/vbesurf.asm crates/cbprobe/asm/vbecurq.asm
+python3 scripts/check_asm_purity.py crates/cbprobe/asm/vbectl.asm crates/cbprobe/asm/vbeprobe.asm crates/cbprobe/asm/vbediag.asm crates/cbprobe/asm/vbeuptst.asm crates/cbprobe/asm/vbescrl.asm crates/cbprobe/asm/vbescrl2.asm crates/cbprobe/asm/vbecurp.asm crates/cbprobe/asm/vbecurp2.asm crates/cbprobe/asm/vbesurf.asm crates/cbprobe/asm/vbecurq.asm crates/cbprobe/asm/vbecurq2.asm
 
 echo "[cbprobe] Assembling CBPROBE.COM, CBINIT.COM, WPROBE.COM, WSCAN.COM, WCONN.COM, USBPROBE.COM, USBCP.COM, EXFAT.COM, NTFS.COM, FSLOAD.COM, XREDIR.COM, USBEJECT.COM, USBDRV.SYS, AUDPROBE.COM, MIXER.COM, PWRCTL.COM, VBEPROBE.COM, VBECTL.COM, and EHCPROBE.COM..."
 nasm -f bin -o "${OUT_DIR}/CBPROBE.COM" crates/cbprobe/asm/cbprobe.asm
@@ -100,6 +100,13 @@ sha256sum "${OUT_DIR}/VBESURF.COM"
 # designed fail-closed refusal instead.
 nasm -f bin -o "${OUT_DIR}/VBECURQ.COM" crates/cbprobe/asm/vbecurq.asm
 sha256sum "${OUT_DIR}/VBECURQ.COM"
+
+# VBECURQ variant walking a ConfigureArena offset ladder (1-4 mode
+# pages, then the original top-derived region as control) to find
+# where the driver-owned cursor reservation fits below the 4 MiB
+# hardware limit; same cap-bit discipline and sequence as VBECURQ.
+nasm -f bin -o "${OUT_DIR}/VBECURQ2.COM" crates/cbprobe/asm/vbecurq2.asm
+sha256sum "${OUT_DIR}/VBECURQ2.COM"
 
 # Dedicated benchmark shares mode discovery and DPMI cleanup with VBECTL.
 nasm -DVBE_BENCH=1 -f bin -o "${OUT_DIR}/VBEBENCH.COM" crates/cbprobe/asm/vbectl.asm

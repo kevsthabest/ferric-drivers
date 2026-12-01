@@ -369,6 +369,62 @@ of the cursor itself — the acquire/release audit and cursor
 over accelerated content — is still outstanding and still
 gates any hardware claim for cap bit 9.
 
+VBECURQ2 (2026-11-30, host-side on feat/vbe-phase2-3): the VQ
+silicon run showed VBECURQ's top-derived arena (offset
+16,363,520) accepted with the cursor cap bit clear — the
+region holds no space below CURSOR_LIMIT for the driver-owned
+reservation, so the sequence never ran and the degrade path
+answered exactly as designed. Whether a LOW arena offset is
+accepted is the open question: ConfigureArena validates the
+offset against the driver's scanout_end, whose value on the
+real Trident BIOS is unknown (the top offset's acceptance
+only bounds it at 16,363,520). VBECURQ2
+(crates/cbprobe/asm/vbecurq2.asm; VBECURQ itself untouched)
+walks a ladder of ConfigureArena offsets — 1, 2, 3, then 4
+mode pages of 960,000 bytes, each spanning to the end of the
+aperture, the firmware image-page count carried unchanged —
+printing every attempt with the cap bits whenever the
+configure is accepted, and stops at the first configuration
+advertising the cursor bit to run VBECURQ's full sequence
+unchanged. If no rung offers the bit, it re-attempts the
+original top-derived configuration (413,696 bytes anchored
+at the aperture end) as a control and runs VBECURQ's probe
+acquire there, so a negative result is checked against the
+recorded VQ baseline instead of standing as a client bug
+suspect; a control refusal, which would contradict that
+record, counts as a failure. What each silicon outcome
+proves:
+
+- A rung accepted with cursor_cap=1, sequence clean: the
+  client-configuration path to cursor qualification exists,
+  and the winning offset measures the real scanout_end from
+  above (the first refused rung bounds it from below).
+- Rungs accepted but the bit clear at every one: scanout_end
+  is not the blocker — the reservation's placement rule is,
+  and the ladder log shows exactly which configurations were
+  in force when the bit stayed clear.
+- Ladder fully refused, control reproducing the VQ result:
+  the driver's scanout reservation consumes the low aperture
+  and no client-side configuration can place the cursor
+  reservation. The cursor then needs a driver-side design
+  amendment (a reservation placed outside the client arena,
+  or a scanout_end that reflects the mode's real pages) —
+  a decision for the user, not part of this client.
+
+Built client: VBECURQ2.COM 10,064 B, sha256
+6840f95a0e17d7de08ae6074550b9aeaa9b3856daf89ca1df093bb3c50b6dc16
+(sandbox NASM build; the same build reproduces VBECURQ.COM's
+established pin byte-identically). QEMU smoke
+(qemu_vbecurq2_smoke.py) passes 15/15 against the pinned
+VBE-V12.JLM on the degrade path: under SeaBIOS all four rungs
+are refused (rc=3) and the control reproduces VBECURQ's QEMU
+result (cfg_rc=0, surfaces_cap=1, cursor_cap=0, probe refused
+UNSUPPORTED, failures=0) — structure proof only; the ladder's
+silicon verdict is still outstanding. The silicon runner
+follows the RUNVQ idiom (RUNVQ2.BAT, uncommitted package
+material in out/): the client runs with output redirected to
+VCURQ2.LOG.
+
 ## Phase 4 — The layerable VBE core surface
 
 Per the VBE 3.0 spec (VESA Core Functions Standard, 1998): the
