@@ -12,7 +12,7 @@ OUT_DIR="${ROOT_DIR}/out"
 mkdir -p "${OUT_DIR}"
 
 echo "[cbprobe] Checking VBE client assembly purity..."
-python3 scripts/check_asm_purity.py crates/cbprobe/asm/vbectl.asm crates/cbprobe/asm/vbeprobe.asm crates/cbprobe/asm/vbediag.asm crates/cbprobe/asm/vbeuptst.asm crates/cbprobe/asm/vbescrl.asm crates/cbprobe/asm/vbescrl2.asm crates/cbprobe/asm/vbecurp.asm crates/cbprobe/asm/vbecurp2.asm crates/cbprobe/asm/vbesurf.asm crates/cbprobe/asm/vbecurq.asm crates/cbprobe/asm/vbecorq.asm
+python3 scripts/check_asm_purity.py crates/cbprobe/asm/vbectl.asm crates/cbprobe/asm/vbeprobe.asm crates/cbprobe/asm/vbediag.asm crates/cbprobe/asm/vbeuptst.asm crates/cbprobe/asm/vbescrl.asm crates/cbprobe/asm/vbescrl2.asm crates/cbprobe/asm/vbecurp.asm crates/cbprobe/asm/vbecurp2.asm crates/cbprobe/asm/vbesurf.asm crates/cbprobe/asm/vbecurq.asm crates/cbprobe/asm/vbecorq.asm crates/cbprobe/asm/vbestart.asm crates/cbprobe/asm/vbescan.asm crates/cbprobe/asm/vbepal.asm crates/cbprobe/asm/vbepm.asm
 
 echo "[cbprobe] Assembling CBPROBE.COM, CBINIT.COM, WPROBE.COM, WSCAN.COM, WCONN.COM, USBPROBE.COM, USBCP.COM, EXFAT.COM, NTFS.COM, FSLOAD.COM, XREDIR.COM, USBEJECT.COM, USBDRV.SYS, AUDPROBE.COM, MIXER.COM, PWRCTL.COM, VBEPROBE.COM, VBECTL.COM, and EHCPROBE.COM..."
 nasm -f bin -o "${OUT_DIR}/CBPROBE.COM" crates/cbprobe/asm/cbprobe.asm
@@ -106,6 +106,20 @@ sha256sum "${OUT_DIR}/VBECURQ.COM"
 # refusal for the unallocated opcodes instead.
 nasm -f bin -o "${OUT_DIR}/VBECORQ.COM" crates/cbprobe/asm/vbecorq.asm
 sha256sum "${OUT_DIR}/VBECORQ.COM"
+
+# Phase 4 silicon legs, one per capability family: display start
+# (0x14/0x15, incl. the cursor-reservation obligation check),
+# scanline length (0x16/0x17, incl. pitch adoption + page fit),
+# palette/DAC (0x18-0x1B in an 8bpp mode), power (0x1E/0x1F,
+# real-mode only, mask-driven).
+nasm -f bin -o "${OUT_DIR}/VBESTART.COM" crates/cbprobe/asm/vbestart.asm
+sha256sum "${OUT_DIR}/VBESTART.COM"
+nasm -f bin -o "${OUT_DIR}/VBESCAN.COM" crates/cbprobe/asm/vbescan.asm
+sha256sum "${OUT_DIR}/VBESCAN.COM"
+nasm -f bin -o "${OUT_DIR}/VBEPAL.COM" crates/cbprobe/asm/vbepal.asm
+sha256sum "${OUT_DIR}/VBEPAL.COM"
+nasm -f bin -o "${OUT_DIR}/VBEPM.COM" crates/cbprobe/asm/vbepm.asm
+sha256sum "${OUT_DIR}/VBEPM.COM"
 
 # Dedicated benchmark shares mode discovery and DPMI cleanup with VBECTL.
 nasm -DVBE_BENCH=1 -f bin -o "${OUT_DIR}/VBEBENCH.COM" crates/cbprobe/asm/vbectl.asm
