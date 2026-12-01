@@ -5,19 +5,179 @@
 //! overlap-safe screen-to-screen `BitBlt`.
 
 use abi::vbe_abi::{
-    VBE_ERR_INVALID_MODE, VBE_ERR_INVALID_RECT, VBE_ERR_UNSUPPORTED, VBE_OK, VBE_ROP_PATCOPY,
-    VBE_ROP_SRCCOPY, VbeBlitReq, VbeFillReq, VbeModeDesc, VbeUploadReq,
+    VBE_ERR_INVALID_MODE, VBE_ERR_INVALID_RECT, VBE_ERR_UNSUPPORTED, VBE_OK, VBE_PF_TRANSPARENT_BG,
+    VBE_ROP_PATCOPY, VBE_ROP_SRCCOPY, VbeBlitReq, VbeFillReq, VbeModeDesc, VbePatternFillReq,
+    VbeUploadReq,
 };
 
+/// Resolve a request's `rop` field to the effective ROP3 byte:
+/// 0 is the ABI's default shorthand (the caller supplies the
+/// op's default), any other value up to 0xFF is the literal
+/// byte, and a value with bits above bit 7 is not a ROP3 at all
+/// (`None`, which every engine answers with
+/// `VBE_ERR_UNSUPPORTED`). One resolution, shared by both
+/// engines and the surface arena, so the field means the same
+/// thing on every path.
+pub const fn rop3_effective(field: u32, default: u8) -> Option<u8> {
+    if field == 0 {
+        Some(default)
+    } else if field <= 0xFF {
+        Some(field as u8)
+    } else {
+        None
+    }
+}
+
+/// Evaluate a ROP3 byte for one pixel — the scalar reference
+/// every engine and test in this crate is measured against.
+///
+/// The byte is a truth table over the Pattern, Source and
+/// Destination bits: for each bit position, the result bit is
+/// bit `(P << 2) | (S << 1) | D` of `rop`. The evaluation uses
+/// the minterm expansion — OR together the conjunctions the
+/// table marks 1 — which is the truth table restated in word
+/// operations, so the correspondence can be checked by reading
+/// one against the other. `mask` confines the result to the
+/// stored pixel width; complements are taken before masking,
+/// which is sound because every term is ANDed with a masked
+/// operand or its complement and the final AND discards the
+/// rest.
+///
+/// The sixteen ROP2-class codes (the binary ops) are the ROP3
+/// bytes whose table does not depend on P; their byte is the
+/// 4-bit (S, D) table repeated in both halves: 0x00 = 0
+/// (BLACKNESS), 0x11 = ~(S|D) (NOTSRCERASE), 0x22 = ~S&D,
+/// 0x33 = ~S (NOTSRCCOPY), 0x44 = S&~D (SRCERASE), 0x55 = ~D
+/// (DSTINVERT), 0x66 = S^D (SRCINVERT), 0x77 = ~(S&D),
+/// 0x88 = S&D (SRCAND), 0x99 = ~(S^D), 0xAA = D, 0xBB = ~S|D
+/// (MERGEPAINT), 0xCC = S (SRCCOPY), 0xDD = S|~D, 0xEE = S|D
+/// (SRCPAINT), 0xFF = 1 (WHITENESS). The tests pin each of
+/// these against its boolean function, so the mapping is
+/// verified, not just asserted here.
+pub fn rop3_apply(rop: u8, p: u32, s: u32, d: u32, mask: u32) -> u32 {
+    let mut out = 0u32;
+    let mut idx = 0u32;
+    while idx < 8 {
+        if (rop >> idx) & 1 != 0 {
+            let term = (if idx & 4 != 0 { p } else { !p })
+                & (if idx & 2 != 0 { s } else { !s })
+                & (if idx & 1 != 0 { d } else { !d });
+            out |= term;
+        }
+        idx += 1;
+    }
+    out & mask
+}
+
+/// The stored-pixel mask for a packed format of `bytes_pp`
+/// bytes: ROP evaluation is confined to the stored width, so
+/// e.g. a 15bpp pixel's unused top bit is never invented by a
+/// complement.
+#[inline]
+pub const fn pixel_mask(bytes_pp: usize) -> u32 {
+    match bytes_pp {
+        1 => 0xFF,
+        2 => 0xFFFF,
+        3 => 0x00FF_FFFF,
+        _ => 0xFFFF_FFFF,
+    }
+}
+
+/// Load one stored pixel (little-endian, `bytes.len()` bytes).
+#[inline]
+pub fn load_pixel(bytes: &[u8]) -> u32 {
+    let mut v = 0u32;
+    for (i, b) in bytes.iter().enumerate() {
+        v |= (*b as u32) << (8 * i);
+    }
+    v
+}
+
+/// Store one stored pixel (little-endian, `bytes.len()` bytes).
+/// Volatile stores, like the rest of this module: framebuffer
+/// writes must not be elided or merged by the compiler.
+#[inline]
+pub fn store_pixel(bytes: &mut [u8], val: u32) {
+    let ptr = bytes.as_mut_ptr();
+    for i in 0..bytes.len() {
+        // SAFETY: i is within the caller's validated pixel slice.
+        unsafe { core::ptr::write_volatile(ptr.add(i), (val >> (8 * i)) as u8); }
+    }
+}
+
 /// Fill a rectangle `[x, x+w) x [y, y+h)` in `lfb` with a native-format `color`.
+///
+/// The ROP3 byte is applied with the ABI's fill convention
+/// (P = colour, S tied to P, D = the destination pixel); the
+/// PATCOPY case — the only one v1.0 could express — keeps the
+/// packed fast path, and every other byte takes the per-pixel
+/// reference path.
 pub fn sw_fill_rect(lfb: &mut [u8], mode: &VbeModeDesc, req: &VbeFillReq) -> Result<(), u32> {
     let bytes_pp = mode.bytes_per_pixel().ok_or(VBE_ERR_INVALID_MODE)? as usize;
     req.validate_bounds(mode)?;
     if req.w == 0 || req.h == 0 {
         return Ok(());
     }
-    if req.rop != 0 && req.rop != VBE_ROP_PATCOPY && req.rop != VBE_ROP_SRCCOPY {
+    let Some(rop) = rop3_effective(req.rop, VBE_ROP_PATCOPY as u8) else {
         return Err(VBE_ERR_UNSUPPORTED);
+    };
+    let pitch = mode.pitch as usize;
+    let x0 = req.x as usize;
+    let y0 = req.y as usize;
+    let w = req.w as usize;
+    let h = req.h as usize;
+
+    let last_row_end = (y0 + h - 1)
+        .checked_mul(pitch)
+        .and_then(|r| r.checked_add((x0 + w).checked_mul(bytes_pp)?))
+        .ok_or(VBE_ERR_INVALID_RECT)?;
+    if last_row_end > lfb.len() {
+        return Err(VBE_ERR_INVALID_RECT);
+    }
+
+    if rop == VBE_ROP_PATCOPY as u8 {
+        let x_byte_off = x0 * bytes_pp;
+        let row_bytes = w * bytes_pp;
+        if x_byte_off == 0 && row_bytes == pitch {
+            fill_packed(&mut lfb[y0 * pitch..last_row_end], bytes_pp, req.color);
+        } else {
+            for row in 0..h {
+                let start = (y0 + row) * pitch + x_byte_off;
+                fill_packed(&mut lfb[start..start + row_bytes], bytes_pp, req.color);
+            }
+        }
+        return Ok(());
+    }
+
+    let mask = pixel_mask(bytes_pp);
+    let p = req.color & mask;
+    for row in 0..h {
+        for col in 0..w {
+            let off = (y0 + row) * pitch + (x0 + col) * bytes_pp;
+            let d = load_pixel(&lfb[off..off + bytes_pp]);
+            store_pixel(&mut lfb[off..off + bytes_pp], rop3_apply(rop, p, p, d, mask));
+        }
+    }
+
+    Ok(())
+}
+
+/// Fill a rectangle with a monochrome 8x8 pattern expanded to
+/// two colours (`VbePatternFillReq`). Pixel semantics are the
+/// ABI's: the pattern is anchored to the framebuffer origin, a
+/// set bit paints `fg`, a clear bit paints `bg` — or nothing,
+/// when the transparent-background flag is set. The hardware
+/// path must produce these exact pixels (the Phase 2 ruling's
+/// pixel-identity requirement), which is why the expansion is
+/// defined here once, against `VbePatternFillReq::pattern_bit`.
+pub fn sw_pattern_fill(lfb: &mut [u8], mode: &VbeModeDesc, req: &VbePatternFillReq) -> Result<(), u32> {
+    let bytes_pp = mode.bytes_per_pixel().ok_or(VBE_ERR_INVALID_MODE)? as usize;
+    if req.flags & !VBE_PF_TRANSPARENT_BG != 0 {
+        return Err(VBE_ERR_INVALID_RECT);
+    }
+    req.validate_bounds(mode)?;
+    if req.w == 0 || req.h == 0 {
+        return Ok(());
     }
     let pitch = mode.pitch as usize;
     let x0 = req.x as usize;
@@ -33,14 +193,20 @@ pub fn sw_fill_rect(lfb: &mut [u8], mode: &VbeModeDesc, req: &VbeFillReq) -> Res
         return Err(VBE_ERR_INVALID_RECT);
     }
 
-    let x_byte_off = x0 * bytes_pp;
-    let row_bytes = w * bytes_pp;
-    if x_byte_off == 0 && row_bytes == pitch {
-        fill_packed(&mut lfb[y0 * pitch..last_row_end], bytes_pp, req.color);
-    } else {
-        for row in 0..h {
-            let start = (y0 + row) * pitch + x_byte_off;
-            fill_packed(&mut lfb[start..start + row_bytes], bytes_pp, req.color);
+    let mask = pixel_mask(bytes_pp);
+    let fg = req.fg & mask;
+    let bg = req.bg & mask;
+    let transparent = req.flags & VBE_PF_TRANSPARENT_BG != 0;
+    for row in 0..h {
+        let y = y0 + row;
+        for col in 0..w {
+            let x = x0 + col;
+            let off = y * pitch + x * bytes_pp;
+            if req.pattern_bit(x as u32, y as u32) {
+                store_pixel(&mut lfb[off..off + bytes_pp], fg);
+            } else if !transparent {
+                store_pixel(&mut lfb[off..off + bytes_pp], bg);
+            }
         }
     }
 
@@ -126,15 +292,31 @@ pub fn sw_upload(lfb: &mut [u8], mode: &VbeModeDesc, req: &VbeUploadReq, src: &[
 }
 
 /// Overlap-safe screen-to-screen BitBLT within `lfb`.
+///
+/// The ROP3 byte is applied with the ABI's blit convention
+/// (S = source pixel, D = destination pixel, P = all-ones).
+/// SRCCOPY keeps the memmove paths; every other byte takes the
+/// per-pixel path, which iterates in the same snapshot order
+/// the memmove paths guarantee — rows bottom-up when the
+/// destination is below the source, columns right-to-left when
+/// it is right of it — so a source pixel is always read before
+/// the write that could overwrite it, and each destination
+/// pixel's D is its own pre-operation value. A self-copy
+/// (source origin == destination origin) is a no-op only under
+/// SRCCOPY, the one byte where the truth table says so; under
+/// any other byte it executes per-pixel like any overlap.
 pub fn sw_bit_blt(lfb: &mut [u8], mode: &VbeModeDesc, req: &VbeBlitReq) -> Result<(), u32> {
     let bytes_pp = mode.bytes_per_pixel().ok_or(VBE_ERR_INVALID_MODE)? as usize;
     req.validate_bounds(mode)?;
-    if req.w == 0 || req.h == 0 || (req.src_x == req.dst_x && req.src_y == req.dst_y) {
+    if req.w == 0 || req.h == 0 {
         return Ok(());
     }
 
-    if req.rop != 0 && req.rop != VBE_ROP_SRCCOPY {
+    let Some(rop) = rop3_effective(req.rop, VBE_ROP_SRCCOPY as u8) else {
         return Err(VBE_ERR_UNSUPPORTED);
+    };
+    if rop == VBE_ROP_SRCCOPY as u8 && req.src_x == req.dst_x && req.src_y == req.dst_y {
+        return Ok(());
     }
     let pitch = mode.pitch as usize;
     let sx = req.src_x as usize;
@@ -159,6 +341,24 @@ pub fn sw_bit_blt(lfb: &mut [u8], mode: &VbeModeDesc, req: &VbeBlitReq) -> Resul
     let row_bytes = w * bytes_pp;
     let sx_off = sx * bytes_pp;
     let dx_off = dx * bytes_pp;
+
+    if rop != VBE_ROP_SRCCOPY as u8 {
+        let mask = pixel_mask(bytes_pp);
+        let copy_bottom_up = dy > sy;
+        let copy_right_first = dx > sx;
+        for step in 0..h {
+            let row = if copy_bottom_up { h - 1 - step } else { step };
+            for cstep in 0..w {
+                let col = if copy_right_first { w - 1 - cstep } else { cstep };
+                let soff = (sy + row) * pitch + (sx + col) * bytes_pp;
+                let doff = (dy + row) * pitch + (dx + col) * bytes_pp;
+                let s = load_pixel(&lfb[soff..soff + bytes_pp]);
+                let d = load_pixel(&lfb[doff..doff + bytes_pp]);
+                store_pixel(&mut lfb[doff..doff + bytes_pp], rop3_apply(rop, mask, s, d, mask));
+            }
+        }
+        return Ok(());
+    }
 
     let copy_bottom_up = dy > sy;
     // A tightly packed full-width rectangle is one contiguous memmove.
@@ -205,7 +405,11 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_rops_leave_framebuffer_unchanged() {
+    fn out_of_range_rops_leave_framebuffer_unchanged() {
+        // A rop field with bits above bit 7 is not a ROP3 byte
+        // at all: refused, and nothing is painted. (0x66 itself
+        // is SRCINVERT since v1.4 and executes; the pixel proofs
+        // for it are below.)
         let mode = test_mode(16, 16, 32);
         let mut fb = vec![0x5Au8; mode.lfb_size as usize];
         let before = fb.clone();
@@ -215,7 +419,7 @@ mod tests {
             w: 4,
             h: 4,
             color: 0,
-            rop: 0x66,
+            rop: 0x166,
         };
         let blit = VbeBlitReq {
             src_x: 1,
@@ -224,11 +428,309 @@ mod tests {
             dst_y: 2,
             w: 4,
             h: 4,
-            rop: 0x66,
+            rop: 0x166,
         };
         assert_eq!(sw_fill_rect(&mut fb, &mode, &fill), Err(VBE_ERR_UNSUPPORTED));
         assert_eq!(sw_bit_blt(&mut fb, &mode, &blit), Err(VBE_ERR_UNSUPPORTED));
         assert_eq!(fb, before);
+    }
+
+    /// Independent scalar reference for the ROP3 truth table:
+    /// one bit at a time, straight from the ABI's definition.
+    /// `rop3_apply` (the minterm expansion) is proven against
+    /// this, and the engine proofs below are proven against
+    /// this — never against the code they test.
+    fn ref_rop3(rop: u8, p: u32, s: u32, d: u32, stored_bits: u32) -> u32 {
+        let mut out = 0u32;
+        for b in 0..stored_bits {
+            let idx = (((p >> b) & 1) << 2) | (((s >> b) & 1) << 1) | ((d >> b) & 1);
+            out |= (((rop as u32) >> idx) & 1) << b;
+        }
+        out
+    }
+
+    #[test]
+    fn rop3_apply_matches_the_bit_by_bit_truth_table() {
+        let triples = [
+            (0x0000_0000u32, 0x0000_0000u32, 0x0000_0000u32),
+            (0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF),
+            (0xA5C3_5A3C, 0x3CC3_69F0, 0x0FF0_F00F),
+            (0x1234_5678, 0x9ABC_DEF0, 0x5555_AAAA),
+            (0x8000_0001, 0x0001_8000, 0xDEAD_BEEF),
+        ];
+        for rop in 0..=0xFFu8 {
+            for &(p, s, d) in &triples {
+                for &(bits, mask) in &[(8u32, 0xFFu32), (16, 0xFFFF), (24, 0x00FF_FFFF), (32, 0xFFFF_FFFF)] {
+                    assert_eq!(
+                        rop3_apply(rop, p, s, d, mask),
+                        ref_rop3(rop, p, s, d, bits),
+                        "rop={rop:#04x} p={p:#x} s={s:#x} d={d:#x} bits={bits}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rop2_class_codes_are_the_named_boolean_functions() {
+        // The documented mapping, verified as boolean algebra
+        // over mixed-bit operands (P is an unrelated value: a
+        // ROP2-class result must not depend on it).
+        let s = 0x3CC3_69F0u32;
+        let d = 0x0FF0_F00Fu32;
+        let p = 0xA5C3_5A3Cu32;
+        let m = 0xFFFF_FFFFu32;
+        let cases: [(u8, u32); 16] = [
+            (0x00, 0),
+            (0x11, !(s | d)),
+            (0x22, !s & d),
+            (0x33, !s),
+            (0x44, s & !d),
+            (0x55, !d),
+            (0x66, s ^ d),
+            (0x77, !(s & d)),
+            (0x88, s & d),
+            (0x99, !(s ^ d)),
+            (0xAA, d),
+            (0xBB, !s | d),
+            (0xCC, s),
+            (0xDD, s | !d),
+            (0xEE, s | d),
+            (0xFF, m),
+        ];
+        for (rop, want) in cases {
+            assert_eq!(rop3_apply(rop, p, s, d, m), want & m, "rop={rop:#04x}");
+            assert_eq!(rop3_apply(rop, 0, s, d, m), want & m, "rop={rop:#04x} must ignore P");
+        }
+    }
+
+    #[test]
+    fn fill_with_every_rop3_matches_scalar_reference() {
+        for bpp in [8u8, 16, 24, 32] {
+            let bytes = usize::from(bpp).div_ceil(8);
+            let stored_bits = (bytes * 8) as u32;
+            let mask = pixel_mask(bytes);
+            let mode = test_mode(13, 9, bpp);
+            let pitch = mode.pitch as usize;
+            let base: Vec<u8> = (0..mode.lfb_size as usize)
+                .map(|i| (i.wrapping_mul(73) ^ (i >> 3)) as u8)
+                .collect();
+            let color = 0xA5C3_5A3Cu32;
+            // Literal bytes 1..=0xFF: field 0 is the default
+            // shorthand, not BLACKNESS, and is asserted as such
+            // below.
+            for rop in 1..=0xFFu8 {
+                let mut fb = base.clone();
+                let req = VbeFillReq {
+                    x: 2, y: 1, w: 9, h: 7,
+                    color,
+                    rop: rop as u32,
+                };
+                assert_eq!(sw_fill_rect(&mut fb, &mode, &req), Ok(()), "bpp={bpp} rop={rop:#x}");
+                for y in 0..9usize {
+                    for x in 0..13usize {
+                        let off = y * pitch + x * bytes;
+                        let got = load_pixel(&fb[off..off + bytes]);
+                        let want = if (2..11).contains(&x) && (1..8).contains(&y) {
+                            let d = load_pixel(&base[off..off + bytes]);
+                            ref_rop3(rop, color & mask, color & mask, d, stored_bits)
+                        } else {
+                            load_pixel(&base[off..off + bytes])
+                        };
+                        assert_eq!(got, want, "bpp={bpp} rop={rop:#04x} at ({x},{y})");
+                    }
+                }
+            }
+            // The v1.0 default shorthand paints exactly PATCOPY.
+            let mut a = base.clone();
+            let mut b = base.clone();
+            let req0 = VbeFillReq { x: 2, y: 1, w: 9, h: 7, color, rop: 0 };
+            let reqf = VbeFillReq { rop: VBE_ROP_PATCOPY, ..req0 };
+            assert_eq!(sw_fill_rect(&mut a, &mode, &req0), Ok(()));
+            assert_eq!(sw_fill_rect(&mut b, &mode, &reqf), Ok(()));
+            assert_eq!(a, b, "bpp={bpp}: rop 0 must equal PATCOPY");
+        }
+    }
+
+    #[test]
+    fn blit_with_every_rop3_matches_scalar_reference() {
+        for bpp in [8u8, 16, 24, 32] {
+            let bytes = usize::from(bpp).div_ceil(8);
+            let stored_bits = (bytes * 8) as u32;
+            let mask = pixel_mask(bytes);
+            let mode = test_mode(20, 12, bpp);
+            let pitch = mode.pitch as usize;
+            let base: Vec<u8> = (0..mode.lfb_size as usize)
+                .map(|i| (i.wrapping_mul(41) ^ (i >> 2) ^ 0x5A) as u8)
+                .collect();
+            for rop in 1..=0xFFu8 {
+                let mut fb = base.clone();
+                // Disjoint source and destination rectangles.
+                let req = VbeBlitReq {
+                    src_x: 1, src_y: 1, dst_x: 11, dst_y: 2,
+                    w: 8, h: 6, rop: rop as u32,
+                };
+                assert_eq!(sw_bit_blt(&mut fb, &mode, &req), Ok(()), "bpp={bpp} rop={rop:#x}");
+                for y in 0..12usize {
+                    for x in 0..20usize {
+                        let off = y * pitch + x * bytes;
+                        let got = load_pixel(&fb[off..off + bytes]);
+                        let want = if (11..19).contains(&x) && (2..8).contains(&y) {
+                            let soff = (y - 1) * pitch + (x - 10) * bytes;
+                            let s = load_pixel(&base[soff..soff + bytes]);
+                            let d = load_pixel(&base[off..off + bytes]);
+                            ref_rop3(rop, mask, s, d, stored_bits)
+                        } else {
+                            load_pixel(&base[off..off + bytes])
+                        };
+                        assert_eq!(got, want, "bpp={bpp} rop={rop:#04x} at ({x},{y})");
+                    }
+                }
+            }
+            // The v1.0 default shorthand copies exactly SRCCOPY.
+            let mut a = base.clone();
+            let mut b = base.clone();
+            let req0 = VbeBlitReq {
+                src_x: 1, src_y: 1, dst_x: 11, dst_y: 2, w: 8, h: 6, rop: 0,
+            };
+            let reqc = VbeBlitReq { rop: VBE_ROP_SRCCOPY, ..req0 };
+            assert_eq!(sw_bit_blt(&mut a, &mode, &req0), Ok(()));
+            assert_eq!(sw_bit_blt(&mut b, &mode, &reqc), Ok(()));
+            assert_eq!(a, b, "bpp={bpp}: rop 0 must equal SRCCOPY");
+        }
+    }
+
+    #[test]
+    fn blit_rop_overlap_matches_snapshot_semantics() {
+        // With a ROP, an overlapping copy must read the source
+        // as it was before the operation (and each destination
+        // pixel's own pre-operation value), in every shift
+        // direction — the property the iteration order exists
+        // to guarantee.
+        let mode = test_mode(16, 16, 32);
+        let pitch = mode.pitch as usize;
+        let base: Vec<u8> = (0..mode.lfb_size as usize)
+            .map(|i| (i.wrapping_mul(97) ^ (i >> 4)) as u8)
+            .collect();
+        for rop in [0x66u8, 0x88, 0xEE, 0x3C] {
+            for &(dx, dy) in &[(6u16, 6u16), (2, 6), (6, 2), (2, 2), (4, 4)] {
+                let mut fb = base.clone();
+                let req = VbeBlitReq {
+                    src_x: 4, src_y: 4, dst_x: dx, dst_y: dy,
+                    w: 8, h: 8, rop: rop as u32,
+                };
+                assert_eq!(sw_bit_blt(&mut fb, &mode, &req), Ok(()));
+                for y in 0..16usize {
+                    for x in 0..16usize {
+                        let off = y * pitch + x * 4;
+                        let got = load_pixel(&fb[off..off + 4]);
+                        let want = if (dx as usize..dx as usize + 8).contains(&x)
+                            && (dy as usize..dy as usize + 8).contains(&y)
+                        {
+                            let soff = (y - dy as usize + 4) * pitch + (x - dx as usize + 4) * 4;
+                            let s = load_pixel(&base[soff..soff + 4]);
+                            let d = load_pixel(&base[off..off + 4]);
+                            ref_rop3(rop, 0xFFFF_FFFF, s, d, 32)
+                        } else {
+                            load_pixel(&base[off..off + 4])
+                        };
+                        assert_eq!(got, want, "rop={rop:#04x} shift=({dx},{dy}) at ({x},{y})");
+                    }
+                }
+            }
+        }
+        // A self-copy under a non-copy ROP executes (it is not
+        // silently a no-op): SRCINVERT of a pixel with itself is
+        // black, NOTSRCCOPY inverts it.
+        let mut fb = base.clone();
+        let self_xor = VbeBlitReq {
+            src_x: 4, src_y: 4, dst_x: 4, dst_y: 4, w: 8, h: 8, rop: 0x66,
+        };
+        assert_eq!(sw_bit_blt(&mut fb, &mode, &self_xor), Ok(()));
+        for y in 4..12usize {
+            for x in 4..12usize {
+                let off = y * pitch + x * 4;
+                assert_eq!(load_pixel(&fb[off..off + 4]), 0, "self-XOR at ({x},{y})");
+            }
+        }
+    }
+
+    #[test]
+    fn pattern_fill_matches_reference_opaque_transparent_and_tiled() {
+        for bpp in [8u8, 16, 32] {
+            let bytes = usize::from(bpp).div_ceil(8);
+            let mask = pixel_mask(bytes);
+            let mode = test_mode(24, 20, bpp);
+            let pitch = mode.pitch as usize;
+            let sentinel = 0x69A5_5AA6u32 & mask;
+            let req = VbePatternFillReq {
+                x: 3, y: 5, w: 17, h: 11,
+                fg: 0xF800_7E0F, // high bits above the pixel are junk on purpose: the engine must mask
+                bg: 0x0BAD_F00D,
+                pattern_lo: 0x1020_4080,
+                pattern_hi: 0x0102_0408,
+                flags: 0,
+            };
+            let fg = req.fg & mask;
+            let bg = req.bg & mask;
+            let mut fb = vec![0u8; mode.lfb_size as usize];
+            for px in fb.chunks_exact_mut(bytes) {
+                px.copy_from_slice(&sentinel.to_le_bytes()[..bytes]);
+            }
+            assert_eq!(sw_pattern_fill(&mut fb, &mode, &req), Ok(()));
+            for y in 0..20usize {
+                for x in 0..24usize {
+                    let off = y * pitch + x * bytes;
+                    let got = load_pixel(&fb[off..off + bytes]);
+                    let want = if (3..20).contains(&x) && (5..16).contains(&y) {
+                        if req.pattern_bit(x as u32, y as u32) { fg } else { bg }
+                    } else {
+                        sentinel
+                    };
+                    assert_eq!(got, want, "bpp={bpp} opaque at ({x},{y})");
+                }
+            }
+            // Transparent: clear bits keep the destination.
+            let mut fb2 = fb.clone();
+            // Re-stage the sentinel everywhere, then paint the
+            // same rect transparently over it.
+            for px in fb2.chunks_exact_mut(bytes) {
+                px.copy_from_slice(&sentinel.to_le_bytes()[..bytes]);
+            }
+            let treq = VbePatternFillReq { flags: VBE_PF_TRANSPARENT_BG, ..req };
+            assert_eq!(sw_pattern_fill(&mut fb2, &mode, &treq), Ok(()));
+            for y in 0..20usize {
+                for x in 0..24usize {
+                    let off = y * pitch + x * bytes;
+                    let got = load_pixel(&fb2[off..off + bytes]);
+                    let want = if (3..20).contains(&x) && (5..16).contains(&y)
+                        && req.pattern_bit(x as u32, y as u32)
+                    {
+                        fg
+                    } else {
+                        sentinel
+                    };
+                    assert_eq!(got, want, "bpp={bpp} transparent at ({x},{y})");
+                }
+            }
+            // Anchoring: two side-by-side fills paint exactly
+            // what one wide fill paints (the pattern phase comes
+            // from the framebuffer origin, not the rectangle).
+            let mut one = vec![0u8; mode.lfb_size as usize];
+            let mut two = vec![0u8; mode.lfb_size as usize];
+            let wide = VbePatternFillReq { x: 0, y: 0, w: 16, h: 8, ..req };
+            let left = VbePatternFillReq { x: 0, y: 0, w: 8, h: 8, ..req };
+            let right = VbePatternFillReq { x: 8, y: 0, w: 8, h: 8, ..req };
+            assert_eq!(sw_pattern_fill(&mut one, &mode, &wide), Ok(()));
+            assert_eq!(sw_pattern_fill(&mut two, &mode, &left), Ok(()));
+            assert_eq!(sw_pattern_fill(&mut two, &mode, &right), Ok(()));
+            assert_eq!(one, two, "bpp={bpp}: tiled fills must equal one wide fill");
+            // Unknown flag bits are refused before anything paints.
+            let mut fb3 = vec![0u8; mode.lfb_size as usize];
+            let bad = VbePatternFillReq { flags: 0x8000_0000, ..req };
+            assert_eq!(sw_pattern_fill(&mut fb3, &mode, &bad), Err(VBE_ERR_INVALID_RECT));
+            assert!(fb3.iter().all(|&b| b == 0));
+        }
     }
 
     #[test]
