@@ -212,3 +212,38 @@ Per the amended spec §5:
    extensions on the DynaBook BIOS before the recorder's disk path is
    trusted there; then a V86 fault generator end-to-end on the real
    BIOS/disk path, then an armed soak during freeze-test rungs.
+
+## Gate build and pinned artifacts (2026-12-01)
+
+The crate was built in the pinned Docker gate image
+(`ferric-dos-build:gate1`, image `3cf83690f002`) from a bundle of
+`feat/crashlog` at `0516a54` (bundle sha256
+`db9bb2519a052a39953d05b521c54c5b76cb7c1909dda11447be36574e500b30`),
+cloned fresh on the gate machine. Build exit 0; guardrails in the
+build: asm purity clean (9 source files), read-only guardrail clean
+in `--forbid-int21` mode over the JLM. Receipts:
+`out/crashlog-gate-output.log`, `out/crashlog-gate-result.txt`
+(`exit=0 at 2026-12-01T00:58:06-04:00`).
+
+Pinned artifacts (gate build is canonical; sizes and sha256):
+
+| Artifact | Bytes | SHA-256 | vs local build |
+|---|---|---|---|
+| CRASHLOG.JLM | 7,168 | `3b236e8a58ef39046772a4d8c5c8bb69947f265d04858115104273420f741f9b` | differs (see below) |
+| CLDPROBE.COM | 429 | `37a9bf4af77b3e65a8fc11c8849b3d71074aa4f4be593f8932f0b1ba36c4cad5` | identical |
+| CRASHSET.COM | 14,076 | `4ded2ac60b91f8269e88eaee2abdc268b9e498d28cc96d08ca8e35eb251e1297` | identical |
+| CLTAG.COM | 194 | `42248d863b634ede88adacb721147e77e1ffef0d8efe5c7ba0e7aaa7c133e4fd` | identical |
+| CRASHLOG.EXE | 2,470 | `6a267628816ce396619266ab3d5118f6bc0264f1f4dd5215bdd86f26ea93b7f8` | identical |
+| FLTGEN.COM | 364 | `e75d0adcdf22c48323e613b3b8107af9b5d1271605d139a94d35937733c39916` | identical |
+| DPMFLT.COM | 163 | `00717722a72b265394904304c986353ad5f380c96e3e5fddad60f28b970295c5` | identical |
+
+The gate-built CRASHLOG.JLM differs from the local build
+(`41f68901bcda66414a0ba5aac44c625ac2fb81227cb28abb7f814d8cadd1b8e4`)
+in exactly 2 of 7,168 bytes, at file offsets 0x80–0x81 in the header
+region; code and data are byte-identical. Because the recorder JLM is
+not byte-identical to the local build, the QEMU smoke (hardwired to
+the local build outputs) was not re-run against the gate artifacts:
+the 30/30 result stands for the local byte set, and the six utility
+artifacts the smoke also exercises are byte-identical between the
+two builds. The gate-built JLM's first silicon exercise is the
+CLDPROBE-first leg sequence in the test plan above.
