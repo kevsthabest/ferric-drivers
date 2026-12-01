@@ -360,12 +360,21 @@ track visibility state the driver already owns (Decision,
   dispatch-level against the silicon-model register file (full
   lifecycle, cap gating, BUSY cases, starvation, teardown
   ordering); suite at this commit: abi 14, ferric-vbe 52.
-- Side observation for a future probe: `release_hw`'s
-  read-modify-write of CRTC 0x39 goes through the same MMIO
-  mirror verdict 2 found broken for neighbouring indices; 0x39
-  itself was not probed. VBECURP2 (crates/cbprobe) extends the
-  probe to 0x38–0x3A with a report-only read-modify-write
-  simulation and rides the future cursor silicon package.
+- CRTC 0x39 hazard, confirmed on silicon and fixed:
+  VBECURP2's report-only RMW simulation (VCURP2.LOG, sha256
+  e56a4bd3…) showed 0x39 holding 0x04 through the legacy ports
+  while the MMIO mirror read FF, so `release_hw`'s mirrored
+  read-modify-write would have written back 0xFE instead of
+  clearing bit 0 from 0x04 — silently destroying the register's
+  other bits on every release. The audit found 0x39 was the
+  only mirrored CRTC read-modify-write in the driver (0x38 and
+  0x3A are never accessed through the mirror; the constants
+  remain only as the record of where the mirror sits).
+  `release_hw` now performs the clear through the legacy ports,
+  mirroring the cursor register layer — index written, never
+  read — with a silicon-model host test proving the other bits
+  survive (0x05 in, 0x04 out, no MMIO CRTC traffic). Host-side
+  on feat/vbe-phase2-3; rides the next gate build.
 
 Gate build (2026-11-30, the combined stage recorded in
 Phase 2 above): the v1.2 JLM carrying these ops is gate-built

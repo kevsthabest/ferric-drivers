@@ -1178,7 +1178,8 @@ pub extern "C" fn vbe_jlm_release_hw() -> u32 {
     let st = state();
     if st.mmio_lin != 0 {
         let mut bus = LiveMmioBus::new(st.mmio_lin);
-        return match st.trident.release_hw(&mut bus) {
+        let mut pio = LiveVgaPio;
+        return match st.trident.release_hw(&mut bus, &mut pio) {
             Ok(()) => {
                 st.hw_fault = false;
                 match st.clear_lfb_mapping() {
@@ -1230,7 +1231,8 @@ pub extern "C" fn vbe_jlm_detach() {
     teardown_cursor(st);
     if st.mmio_lin != 0 {
         let mut bus = LiveMmioBus::new(st.mmio_lin);
-        let _ = st.trident.release_hw(&mut bus);
+        let mut pio = LiveVgaPio;
+        let _ = st.trident.release_hw(&mut bus, &mut pio);
     }
     let _ = st.clear_lfb_mapping();
     if st.mmio_lin != 0 {
