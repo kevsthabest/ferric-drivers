@@ -306,19 +306,27 @@ pub extern "C" fn vbe_jlm_init() -> u32 {
 /// on real hardware, and the design's standing rule is that a bit
 /// is set only for a route proven in the live, MMIO-enabled
 /// state — never for a route that is merely written. In v1.3 no
-/// route is proven (the access-route evidence rides the pending
-/// Phase 3 silicon package, and each family then has its own
-/// leg: VBESTART, VBESCAN, VBEPAL, VBEPM), so every flag is false
-/// and all five bits stay clear while the ops themselves are
-/// implemented behind the designated primary route
-/// (`core_regs::LegacyCoreRegs`) and host-tested against its
-/// silicon model. A family's silicon leg passing flips exactly
-/// its flag, in a later minor.
-const DISPLAY_START_ROUTE_PROVEN: bool = false;
-const SCANLINE_ROUTE_PROVEN: bool = false;
-const DAC_ROUTE_PROVEN: bool = false;
-const PALETTE_ROUTE_PROVEN: bool = false;
-const POWER_ROUTE_PROVEN: bool = false;
+/// route is proven yet (each family has its own silicon leg:
+/// VBESTART, VBESCAN, VBEPAL, VBEPM), so every flag is false in
+/// the shipped build and all five bits stay clear while the ops
+/// themselves are implemented behind the designated primary
+/// route (`core_regs::LegacyCoreRegs`) and host-tested against
+/// its silicon model.
+///
+/// Each flag is a compile-time constant gated on a Cargo feature
+/// (see the [features] table in this crate's Cargo.toml) rather
+/// than a literal, because a silicon leg has to run against a
+/// build that advertises the bit — clients key their expectation
+/// sets on it — while the shipped build must stay dark. Gating
+/// the constant makes the qualification build a flags-on build
+/// of otherwise identical source, so a leg's verdict transfers
+/// to the shipped source unchanged; when a family passes, its
+/// feature moves into `default` and the bit ships.
+const DISPLAY_START_ROUTE_PROVEN: bool = cfg!(feature = "qual-display-start");
+const SCANLINE_ROUTE_PROVEN: bool = cfg!(feature = "qual-scanline");
+const DAC_ROUTE_PROVEN: bool = cfg!(feature = "qual-dac");
+const PALETTE_ROUTE_PROVEN: bool = cfg!(feature = "qual-palette");
+const POWER_ROUTE_PROVEN: bool = cfg!(feature = "qual-power");
 
 /// Build a [`VbeCaps`] snapshot from the current JLM state.
 fn build_caps(st: &VbeState) -> VbeCaps {
@@ -3037,18 +3045,36 @@ mod tests {
     }
 
     #[test]
-    fn phase4_cap_bits_stay_clear_until_routes_are_proven() {
-        // The fullest configuration state the provider can be in —
-        // probe, mode, arena, reservation — still advertises no
-        // Phase 4 bit in v1.3: the bits promise silicon-proven
-        // routes, and none is proven yet.
+    fn phase4_cap_bits_follow_the_route_proof_flags() {
+        // In the fullest configuration state the provider can be
+        // in — probe, mode, arena, reservation — each Phase 4 bit
+        // is exactly its route-proof flag: clear in the shipped
+        // build (no route proven yet), set in a qualification
+        // build that turns the family's feature on. The bits
+        // promise silicon-proven routes, so they must track the
+        // flags in both configurations, never drift from them.
         let st = cursor_state();
         let flags = build_caps(&st).caps_flags;
-        assert_eq!(flags & VBE_CAP_DISPLAY_START, 0);
-        assert_eq!(flags & VBE_CAP_SCANLINE, 0);
-        assert_eq!(flags & VBE_CAP_DAC_FORMAT, 0);
-        assert_eq!(flags & VBE_CAP_PALETTE, 0);
-        assert_eq!(flags & VBE_CAP_POWER, 0);
+        assert_eq!(
+            flags & VBE_CAP_DISPLAY_START,
+            if DISPLAY_START_ROUTE_PROVEN { VBE_CAP_DISPLAY_START } else { 0 }
+        );
+        assert_eq!(
+            flags & VBE_CAP_SCANLINE,
+            if SCANLINE_ROUTE_PROVEN { VBE_CAP_SCANLINE } else { 0 }
+        );
+        assert_eq!(
+            flags & VBE_CAP_DAC_FORMAT,
+            if DAC_ROUTE_PROVEN { VBE_CAP_DAC_FORMAT } else { 0 }
+        );
+        assert_eq!(
+            flags & VBE_CAP_PALETTE,
+            if PALETTE_ROUTE_PROVEN { VBE_CAP_PALETTE } else { 0 }
+        );
+        assert_eq!(
+            flags & VBE_CAP_POWER,
+            if POWER_ROUTE_PROVEN { VBE_CAP_POWER } else { 0 }
+        );
     }
 
     #[test]

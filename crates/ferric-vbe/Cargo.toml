@@ -4,6 +4,26 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Phase 4 route-proof switches, one per capability family. Each
+# feature's only effect is to flip the matching *_ROUTE_PROVEN
+# constant in src/lib.rs, which advertises that family's cap bit
+# (and, for power, its supported-state mask). They exist so a
+# silicon qualification build is a flags-on build of otherwise
+# identical source: the binary that runs a family's leg differs
+# from the shipped binary only in these constants, so a pass
+# transfers to the shipped source unchanged. When a family's leg
+# passes on silicon, its feature moves into `default` in a
+# follow-up change; until then the shipped build stays dark.
+qual-display-start = []
+qual-scanline = []
+qual-dac = []
+qual-palette = []
+qual-power = []
+# Convenience aggregate for a full qualification build and for
+# the both-configurations host-test run.
+qual-all = ["qual-display-start", "qual-scanline", "qual-dac", "qual-palette", "qual-power"]
+
 [lib]
 crate-type = ["staticlib"]
 
