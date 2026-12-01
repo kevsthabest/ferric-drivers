@@ -575,6 +575,49 @@ start:
         mov cx, 4
         call expect2
 
+.pf2_stage:
+        ; Second pattern, a deliberately asymmetric corner
+        ; glyph (top bar, right stem, empty bottom half). The
+        ; first silicon leg's diagonal proved the GE consumes
+        ; the pattern rows bottom-up, but a diagonal cannot
+        ; separate row reversal from the transforms that
+        ; coincide on it; this glyph can — any row or column
+        ; reversal, transpose, or phase error moves pixels.
+        mov word [pf_req + 0], 5
+        mov word [pf_req + 2], 30
+        mov word [pf_req + 4], 19
+        mov word [pf_req + 6], 11
+        mov dword [pf_req + 8], 0xF800          ; fg
+        mov dword [pf_req + 12], 0x001F         ; bg
+        mov dword [pf_req + 16], 0x020202FE     ; rows 0..3: FE 02 02 02
+        mov dword [pf_req + 20], 0x00000000     ; rows 4..7: 00 00 00 00
+        mov eax, [pf_req + 16]
+        mov [pat_lo], eax
+        mov eax, [pf_req + 20]
+        mov [pat_hi], eax
+        mov word [st_x], 5
+        mov word [st_y], 30
+        mov word [st_w], 19
+        mov word [st_h], 11
+        mov word [st_val], 0xFFFF
+        call stage_rect
+        mov dword [pf_req + 24], 0
+        mov ax, 32
+        mov di, pf_req
+        call provider_call
+        mov [pf2_rc], ax
+        mov bx, 0
+        mov cx, 0
+        call expect2
+        call sync_op
+        mov word [chk_fg], 0xF800
+        mov word [chk_d], 0x001F
+        call check_pattern
+        mov [pf2_mm], ax
+        cmp word [pf2_mm], 0
+        je .section_l
+        inc word [fail_count]
+
 .section_l:
         ; ================= Section L: lines =================
         ; Stage the whole line area to background 0 via the CPU.
@@ -921,6 +964,21 @@ start:
         mov si, msg_l_failures
         call append_str
         mov ax, [fail_count]
+        call append_dec16
+        mov si, msg_crlf
+        call append_str
+        mov byte [di], '$'
+        mov dx, out_buf
+        call print_str_pm
+
+        mov di, out_buf
+        mov si, msg_line5
+        call append_str
+        mov ax, [pf2_rc]
+        call append_dec16
+        mov si, msg_l5_pf2mm
+        call append_str
+        mov ax, [pf2_mm]
         call append_dec16
         mov si, msg_crlf
         call append_str
@@ -1682,6 +1740,8 @@ rb_mm:          dw 0
 rp_mm:          dw 0
 pf_mm:          dw 0
 pt_mm:          dw 0
+pf2_rc:         dw 0xFFFF
+pf2_mm:         dw 0
 l_mm:           dw 0
 fail_count:     dw 0
 prov_op:        dw 0
@@ -1766,6 +1826,8 @@ msg_l3_pfmm:    db ' pf_mm=$'
 msg_l3_ptrc:    db ' pt_rc=$'
 msg_l3_ptmm:    db ' pt_mm=$'
 msg_l3_pfbad:   db ' pfbad=$'
+msg_line5:      db 'VBEACCQ pf2_rc=$'
+msg_l5_pf2mm:   db ' pf2_mm=$'
 msg_line4:      db 'VBEACCQ lh=$'
 msg_l4_lv:      db ' lv=$'
 msg_l4_lp:      db ' lp=$'
