@@ -29,6 +29,7 @@ ld -m elf_i386 -r --gc-sections -T crates/gate1-svc/jlm_merge.ld \
     -u vbe_jlm_create_surface -u vbe_jlm_destroy_surface -u vbe_jlm_blit_surface -u vbe_jlm_upload_surface -u vbe_jlm_configure_arena \
     -u vbe_jlm_cursor_acquire -u vbe_jlm_cursor_set_image -u vbe_jlm_cursor_set_colors -u vbe_jlm_cursor_move -u vbe_jlm_cursor_show -u vbe_jlm_cursor_hide -u vbe_jlm_cursor_release \
     -u vbe_jlm_set_display_start -u vbe_jlm_get_display_start -u vbe_jlm_set_scanline -u vbe_jlm_get_scanline -u vbe_jlm_set_dac_format -u vbe_jlm_get_dac_format -u vbe_jlm_set_palette_data -u vbe_jlm_get_palette_data -u vbe_jlm_window_control -u vbe_jlm_get_current_mode -u vbe_jlm_set_power_state -u vbe_jlm_get_power_state \
+    -u vbe_jlm_pattern_fill -u vbe_jlm_draw_line \
     "${LIB_A}" -o "${JLM_RUST_OBJ}"
 python3 scripts/check_386_purity.py --require-code "${JLM_RUST_OBJ}"
 

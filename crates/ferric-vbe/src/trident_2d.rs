@@ -7,8 +7,7 @@
 
 use abi::vbe_abi::{
     VBE_ERR_HW_TIMEOUT, VBE_ERR_INVALID_MODE, VBE_ERR_INVALID_RECT, VBE_ERR_UNSUPPORTED,
-    VBE_PF_TRANSPARENT_BG, VBE_ROP_PATCOPY, VBE_ROP_SRCCOPY, VbeBlitReq, VbeFillReq, VbeModeDesc,
-    VbePatternFillReq,
+    VBE_PF_TRANSPARENT_BG, VbeBlitReq, VbeFillReq, VbeModeDesc, VbePatternFillReq,
 };
 
 use crate::sw_2d::rop3_effective;
@@ -612,6 +611,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use abi::vbe_abi::{VBE_ROP_PATCOPY, VBE_ROP_SRCCOPY};
     use crate::trident_cursor::test_support::SiliconPio;
 
     #[derive(Default)]

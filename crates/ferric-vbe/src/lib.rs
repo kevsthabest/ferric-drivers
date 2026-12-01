@@ -22,14 +22,15 @@ use abi::vbe_abi::{
     VBE_CAP_DAC_FORMAT, VBE_CAP_DISPLAY_START, VBE_CAP_FILL_RECT, VBE_CAP_HW_TRIDENT_2D,
     VBE_CAP_HW_CURSOR, VBE_CAP_LFB_MAPPED, VBE_CAP_PALETTE, VBE_CAP_PM32_API, VBE_CAP_POWER,
     VBE_CAP_SCANLINE, VBE_CAP_SURFACES, VBE_CAP_SW_2D, VBE_CAP_RGB555_SW, VBE_CAP_UPLOAD,
+    VBE_CAP_DRAW_LINE, VBE_CAP_PATTERN_FILL, VBE_CAP_ROP3, VBE_PF_TRANSPARENT_BG, VBE_ROP_SRCCOPY,
     VBE_CURSOR_IMAGE_BYTES, VBE_DS_SCHEDULED, VBE_DS_WAIT, VBE_ERR_BUSY, VBE_ERR_HW_TIMEOUT, VBE_ERR_INVALID_MODE,
     VBE_ERR_INVALID_PTR, VBE_ERR_INVALID_RECT, VBE_ERR_MAP_FAILED, VBE_ERR_NOT_CONFIGURED,
     VBE_ERR_UNSUPPORTED, VBE_OK, VBE_PAL_SECONDARY, VBE_PAL_WAIT_RETRACE, VBE_PM_OFF, VBE_PM_ON,
     VBE_PM_REDUCED_ON, VBE_PM_STANDBY, VBE_PM_SUSPEND, VBE_PM_VERSION, VBE_SL_BYTES, VbeBlitReq,
     VbeBlitSurfaceReq, VbeCaps, VbeConfigureArenaReq, VbeCreateSurfaceReq, VbeCursorAcquireReq,
     VbeCursorColorsReq, VbeCursorMoveReq, VbeCursorSetImageReq, VbeDestroySurfaceReq,
-    VbeFillReq, VbeGetCurrentModeReq, VbeGetDacFormatReq, VbeGetDisplayStartReq,
-    VbeGetPaletteDataReq, VbeGetPowerStateReq, VbeGetScanlineReq, VbeModeDesc,
+    VbeDrawLineReq, VbeFillReq, VbeGetCurrentModeReq, VbeGetDacFormatReq, VbeGetDisplayStartReq,
+    VbeGetPaletteDataReq, VbeGetPowerStateReq, VbeGetScanlineReq, VbeModeDesc, VbePatternFillReq,
     VbeSetDacFormatReq, VbeSetDisplayStartReq, VbeSetPaletteDataReq, VbeSetPowerStateReq,
     VbeSetScanlineReq, VbeUploadReq, VbeUploadSurfaceReq, VbeWindowReq,
 };
@@ -328,6 +329,20 @@ const DAC_ROUTE_PROVEN: bool = cfg!(feature = "qual-dac");
 const PALETTE_ROUTE_PROVEN: bool = cfg!(feature = "qual-palette");
 const POWER_ROUTE_PROVEN: bool = cfg!(feature = "qual-power");
 
+/// Silicon-proof state of the Phase 5 drawing families, under
+/// the same discipline as the Phase 4 flags above: one Cargo
+/// feature per family, the constant gates only the cap bit, and
+/// the shipped build stays dark until the family's silicon leg
+/// (VBEACCQ) passes. The families differ from Phase 4's in one
+/// respect: their software paths are pixel-proven on host
+/// against the scalar ROP3 reference, so what the leg proves is
+/// the hardware path's identity with that definition — the GE's
+/// ROP3 pass-through, its pattern anchoring, and its pattern
+/// operand source for ternary blits.
+const ROP3_ROUTE_PROVEN: bool = cfg!(feature = "qual-rop3");
+const PATTERN_FILL_ROUTE_PROVEN: bool = cfg!(feature = "qual-pattern-fill");
+const DRAW_LINE_ROUTE_PROVEN: bool = cfg!(feature = "qual-line");
+
 /// Build a [`VbeCaps`] snapshot from the current JLM state.
 fn build_caps(st: &VbeState) -> VbeCaps {
     let mut caps = VbeCaps::empty();
@@ -373,6 +388,18 @@ fn build_caps(st: &VbeState) -> VbeCaps {
     }
     if st.pci.is_some() && POWER_ROUTE_PROVEN {
         flags |= VBE_CAP_POWER;
+    }
+    // The Phase 5 family bits carry the same proof gate (see
+    // the Phase 5 *_ROUTE_PROVEN constants): an active mode and
+    // no latched fault, like the register families.
+    if st.mode.width != 0 && !st.hw_fault && ROP3_ROUTE_PROVEN {
+        flags |= VBE_CAP_ROP3;
+    }
+    if st.mode.width != 0 && !st.hw_fault && PATTERN_FILL_ROUTE_PROVEN {
+        flags |= VBE_CAP_PATTERN_FILL;
+    }
+    if st.mode.width != 0 && !st.hw_fault && DRAW_LINE_ROUTE_PROVEN {
+        flags |= VBE_CAP_DRAW_LINE;
     }
     if let Some(info) = st.pci {
         caps.pci_vendor = info.vendor;
@@ -504,7 +531,14 @@ pub unsafe extern "C" fn vbe_jlm_fill_rect(req_lin: u32, is_pm32: u32) -> u32 {
         return VBE_ERR_INVALID_PTR;
     }
     let req = unsafe { core::ptr::read_unaligned(req_lin as *const VbeFillReq) };
-    let st = state();
+    fill_rect_run(state(), &req)
+}
+
+/// The FillRect dispatch, shared by op 3 and op 0x21 (DrawLine,
+/// whose requests normalize into fills before they get here):
+/// fault and configuration gates, bounds, the GE attempt with
+/// the software fallthrough.
+fn fill_rect_run(st: &mut VbeState, req: &VbeFillReq) -> u32 {
     if st.hw_fault {
         return VBE_ERR_HW_TIMEOUT;
     }
@@ -520,7 +554,7 @@ pub unsafe extern "C" fn vbe_jlm_fill_rect(req_lin: u32, is_pm32: u32) -> u32 {
 
     if st.mmio_lin != 0 && st.trident.is_hw_ready() {
         let mut bus = LiveMmioBus::new(st.mmio_lin);
-        match st.trident.fill_rect(&mut bus, &st.mode, &req) {
+        match st.trident.fill_rect(&mut bus, &st.mode, req) {
             Ok(()) => return VBE_OK,
             Err(VBE_ERR_UNSUPPORTED) => {
                 if let Err(code) = st.trident.sync(&mut bus) {
@@ -539,7 +573,7 @@ pub unsafe extern "C" fn vbe_jlm_fill_rect(req_lin: u32, is_pm32: u32) -> u32 {
 
     let lfb =
         unsafe { core::slice::from_raw_parts_mut(st.lfb_lin as *mut u8, st.mode.lfb_size as usize) };
-    match sw_2d::sw_fill_rect(lfb, &st.mode, &req) {
+    match sw_2d::sw_fill_rect(lfb, &st.mode, req) {
         Ok(()) => VBE_OK,
         Err(code) => code,
     }
@@ -562,7 +596,19 @@ pub unsafe extern "C" fn vbe_jlm_bit_blt(req_lin: u32, is_pm32: u32) -> u32 {
     if let Err(code) = req.validate_bounds(&st.mode) {
         return code;
     }
-    if req.w == 0 || req.h == 0 || (req.src_x == req.dst_x && req.src_y == req.dst_y) {
+    if req.w == 0 || req.h == 0 {
+        return VBE_OK;
+    }
+    // A self-copy short-circuits only when the effective ROP is
+    // SRCCOPY — the one byte under which skipping the operation
+    // is the truth-table answer. Since v1.4 any other byte must
+    // reach the engines and execute per-pixel (both engines make
+    // the same distinction), and an out-of-range field must
+    // reach them and be refused.
+    if sw_2d::rop3_effective(req.rop, VBE_ROP_SRCCOPY as u8) == Some(VBE_ROP_SRCCOPY as u8)
+        && req.src_x == req.dst_x
+        && req.src_y == req.dst_y
+    {
         return VBE_OK;
     }
 
@@ -591,6 +637,101 @@ pub unsafe extern "C" fn vbe_jlm_bit_blt(req_lin: u32, is_pm32: u32) -> u32 {
         Ok(()) => VBE_OK,
         Err(code) => code,
     }
+}
+
+// ---------------------------------------------------------------------
+// ABI v1.4 Phase 5 drawing ops (0x20-0x21). PatternFill expands a
+// monochrome 8x8 pattern to two colours; DrawLine is the
+// reference drivers' line — an axis-aligned 1-pixel fill — and
+// nothing more. Both dispatch exactly like FillRect: fault and
+// configuration gates, bounds, the GE attempt with the software
+// fallthrough.
+// ---------------------------------------------------------------------
+
+fn pattern_fill_impl(st: &mut VbeState, req: &VbePatternFillReq) -> u32 {
+    if st.hw_fault {
+        return VBE_ERR_HW_TIMEOUT;
+    }
+    if !st.lfb_mapped || st.lfb_lin == 0 || st.mode.width == 0 {
+        return VBE_ERR_NOT_CONFIGURED;
+    }
+    // The flag field is validated here as well as in both
+    // engines, so an unknown flag is refused before any engine
+    // or framebuffer is touched (the engines repeat the check
+    // because they are also called directly).
+    if req.flags & !VBE_PF_TRANSPARENT_BG != 0 {
+        return VBE_ERR_INVALID_RECT;
+    }
+    if let Err(code) = req.validate_bounds(&st.mode) {
+        return code;
+    }
+    if req.w == 0 || req.h == 0 {
+        return VBE_OK;
+    }
+
+    if st.mmio_lin != 0 && st.trident.is_hw_ready() {
+        let mut bus = LiveMmioBus::new(st.mmio_lin);
+        match st.trident.pattern_fill(&mut bus, &st.mode, req) {
+            Ok(()) => return VBE_OK,
+            Err(VBE_ERR_UNSUPPORTED) => {
+                if let Err(code) = st.trident.sync(&mut bus) {
+                    st.hw_fault = true;
+                    return code;
+                }
+            }
+            Err(code) => {
+                if code == VBE_ERR_HW_TIMEOUT {
+                    st.hw_fault = true;
+                }
+                return code;
+            }
+        }
+    }
+
+    let lfb =
+        unsafe { core::slice::from_raw_parts_mut(st.lfb_lin as *mut u8, st.mode.lfb_size as usize) };
+    match sw_2d::sw_pattern_fill(lfb, &st.mode, req) {
+        Ok(()) => VBE_OK,
+        Err(code) => code,
+    }
+}
+
+fn draw_line_impl(st: &mut VbeState, req: &VbeDrawLineReq) -> u32 {
+    if st.hw_fault {
+        return VBE_ERR_HW_TIMEOUT;
+    }
+    if !st.lfb_mapped || st.lfb_lin == 0 || st.mode.width == 0 {
+        return VBE_ERR_NOT_CONFIGURED;
+    }
+    // Normalization is the whole op: an axis-aligned request
+    // becomes the 1-pixel fill that draws it (diagonals are
+    // refused inside the conversion, documented there), and the
+    // fill dispatch — bounds included — takes it from there.
+    let fill = match req.to_fill_req() {
+        Ok(fill) => fill,
+        Err(code) => return code,
+    };
+    fill_rect_run(st, &fill)
+}
+
+/// V86/PM32 API `AX=0x0020`: monochrome pattern fill from [`VbePatternFillReq`] at `req_lin`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vbe_jlm_pattern_fill(req_lin: u32, is_pm32: u32) -> u32 {
+    if !is_valid_caller_buf(req_lin, VbePatternFillReq::SIZE as u32, is_pm32 != 0) {
+        return VBE_ERR_INVALID_PTR;
+    }
+    let req = unsafe { core::ptr::read_unaligned(req_lin as *const VbePatternFillReq) };
+    pattern_fill_impl(state(), &req)
+}
+
+/// V86/PM32 API `AX=0x0021`: axis-aligned line from [`VbeDrawLineReq`] at `req_lin`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vbe_jlm_draw_line(req_lin: u32, is_pm32: u32) -> u32 {
+    if !is_valid_caller_buf(req_lin, VbeDrawLineReq::SIZE as u32, is_pm32 != 0) {
+        return VBE_ERR_INVALID_PTR;
+    }
+    let req = unsafe { core::ptr::read_unaligned(req_lin as *const VbeDrawLineReq) };
+    draw_line_impl(state(), &req)
 }
 
 /// Negotiated upload: caller-owned conventional-memory header + inline pixels.
@@ -3195,6 +3336,66 @@ mod tests {
             flags & VBE_CAP_POWER,
             if POWER_ROUTE_PROVEN { VBE_CAP_POWER } else { 0 }
         );
+    }
+
+    #[test]
+    fn phase5_cap_bits_follow_the_route_proof_flags() {
+        // Same contract as the Phase 4 bits: in the fullest
+        // configuration state, each Phase 5 bit is exactly its
+        // route-proof flag in both build configurations.
+        let st = cursor_state();
+        let flags = build_caps(&st).caps_flags;
+        assert_eq!(
+            flags & VBE_CAP_ROP3,
+            if ROP3_ROUTE_PROVEN { VBE_CAP_ROP3 } else { 0 }
+        );
+        assert_eq!(
+            flags & VBE_CAP_PATTERN_FILL,
+            if PATTERN_FILL_ROUTE_PROVEN { VBE_CAP_PATTERN_FILL } else { 0 }
+        );
+        assert_eq!(
+            flags & VBE_CAP_DRAW_LINE,
+            if DRAW_LINE_ROUTE_PROVEN { VBE_CAP_DRAW_LINE } else { 0 }
+        );
+    }
+
+    #[test]
+    fn phase5_ops_refuse_cleanly_before_any_engine() {
+        let pf = VbePatternFillReq {
+            x: 0, y: 0, w: 8, h: 8,
+            fg: 1, bg: 0,
+            pattern_lo: 0xFF, pattern_hi: 0,
+            flags: 0,
+        };
+        let ln = VbeDrawLineReq { x0: 0, y0: 0, x1: 8, y1: 0, color: 1, rop: 0 };
+
+        // No mode committed.
+        let mut st = VbeState::new();
+        assert_eq!(pattern_fill_impl(&mut st, &pf), VBE_ERR_NOT_CONFIGURED);
+        assert_eq!(draw_line_impl(&mut st, &ln), VBE_ERR_NOT_CONFIGURED);
+
+        // A latched fault beats configuration.
+        let mut st = surface_state();
+        st.hw_fault = true;
+        assert_eq!(pattern_fill_impl(&mut st, &pf), VBE_ERR_HW_TIMEOUT);
+        assert_eq!(draw_line_impl(&mut st, &ln), VBE_ERR_HW_TIMEOUT);
+
+        // Configured: unknown pattern flags, an out-of-mode
+        // pattern rect, and a diagonal line are all refused
+        // before any engine or framebuffer access — the
+        // fixture's lfb_lin is not a real buffer, so reaching
+        // the drawing code would fault this test outright.
+        let mut st = surface_state();
+        let bad_pf = VbePatternFillReq { flags: 0x8000_0000, ..pf };
+        assert_eq!(pattern_fill_impl(&mut st, &bad_pf), VBE_ERR_INVALID_RECT);
+        let oob_pf = VbePatternFillReq { x: 60, w: 16, ..pf };
+        assert_eq!(pattern_fill_impl(&mut st, &oob_pf), VBE_ERR_INVALID_RECT);
+        let diag = VbeDrawLineReq { x0: 0, y0: 0, x1: 8, y1: 8, color: 1, rop: 0 };
+        assert_eq!(draw_line_impl(&mut st, &diag), VBE_ERR_INVALID_RECT);
+        // An axis-aligned line that leaves the mode is refused
+        // by the fill dispatch's bounds check, not clipped.
+        let oob_ln = VbeDrawLineReq { x0: 0, y0: 0, x1: 100, y1: 0, color: 1, rop: 0 };
+        assert_eq!(draw_line_impl(&mut st, &oob_ln), VBE_ERR_INVALID_RECT);
     }
 
     #[test]

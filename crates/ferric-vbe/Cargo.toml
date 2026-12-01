@@ -20,9 +20,14 @@ qual-scanline = []
 qual-dac = []
 qual-palette = []
 qual-power = []
+# Phase 5 route-proof switches, same discipline, one per
+# drawing family (full ROP3, mono pattern fill, DrawLine).
+qual-rop3 = []
+qual-pattern-fill = []
+qual-line = []
 # Convenience aggregate for a full qualification build and for
 # the both-configurations host-test run.
-qual-all = ["qual-display-start", "qual-scanline", "qual-dac", "qual-palette", "qual-power"]
+qual-all = ["qual-display-start", "qual-scanline", "qual-dac", "qual-palette", "qual-power", "qual-rop3", "qual-pattern-fill", "qual-line"]
 
 [lib]
 crate-type = ["staticlib"]
