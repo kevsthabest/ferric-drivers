@@ -494,10 +494,28 @@ read_bios_sector:
     mov [dap_blk + 4], di
     mov ax, ds
     mov [dap_blk + 6], ax
+    ; A single transient EDD failure must not fail the whole arm:
+    ; on the target machine the discovery reads intermittently fail
+    ; once and succeed on an immediate retry (observed repeatedly in
+    ; the silicon leg, 2026-12-01). Three attempts, with a drive
+    ; reset between them; the DAP in memory is unchanged by a failed
+    ; transfer, so a retry only reloads SI/AH/DL.
+    mov byte [rb_tries], 3
+.edd_try:
     mov si, dap_blk
     mov ah, 0x42
     mov dl, BIOS_DRIVE
     int 0x13
+    jnc .edd_ok
+    dec byte [rb_tries]
+    jz .edd_fail
+    mov ah, 0x00
+    mov dl, BIOS_DRIVE
+    int 0x13
+    jmp .edd_try
+.edd_fail:
+    stc
+.edd_ok:
     popad
     ret
 .chs:
@@ -549,7 +567,19 @@ find_ring_file:
     pop ecx
     pop eax
     jc .err
+    ; scan_dir_sector clobbers AX (name compares, entry fields) and
+    ; CX (its entry counter); EAX is this loop's sector pointer and
+    ; ECX its remaining count, so both are preserved across the call.
+    ; The pops do not affect flags, so the scan's CF survives. (On
+    ; silicon the ring file sits in root sector 6: the unpreserved
+    ; scan corrupted the sector pointer after sector 0 and the walk
+    ; read a data sector, saw a zero "entry", and reported the file
+    ; absent. QEMU never caught it -- there the file is in sector 0.)
+    push eax
+    push ecx
     call scan_dir_sector
+    pop ecx
+    pop eax
     jnc .hit
     cmp byte [dir_end], 0
     jne .absent
@@ -590,7 +620,14 @@ scan_cluster_dir:
     pop ecx
     pop eax
     jc .sc_err
+    ; Preserve the sector pointer (EAX) and the sector count (ECX)
+    ; across scan_dir_sector, which clobbers AX and CX; see the
+    ; matching note in find_ring_file's FAT16 loop.
+    push eax
+    push ecx
     call scan_dir_sector
+    pop ecx
+    pop eax
     jnc .sc_hit
     cmp byte [dir_end], 0
     jne .sc_end
@@ -1108,6 +1145,7 @@ chs_head:       db 0
 chs_sec:        db 0
 rb_lba:         dd 0
 rb_buf:         dw 0
+rb_tries:       db 0
 rb_cyl:         dw 0
 rb_head:        db 0
 rb_sec:         db 0

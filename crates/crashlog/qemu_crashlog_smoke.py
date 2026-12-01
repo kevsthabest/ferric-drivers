@@ -117,6 +117,18 @@ def make_hdd(path: Path) -> None:
         struct.pack_into("<H", data, fat, 0xFF00 | 0xF8)
         struct.pack_into("<H", data, fat + 2, 0xFFFF)
 
+    # Filler root entries: 40 inert files push the runtime-created
+    # CRASHLOG.BIN entry into root sector 2, so CRASHSET's root scan
+    # must walk past sector 0. On silicon the file sits in sector 6
+    # and an unpreserved sector pointer in the scan hid it there;
+    # with an empty root the file always landed in sector 0 and the
+    # smoke could not see that failure.
+    root = bs + (reserved + nfats * spf) * 512
+    for i in range(40):
+        ent = root + i * 32
+        data[ent:ent + 11] = ("FILL%02d  TXT" % i).encode()
+        data[ent + 11] = 0x20                     # archive attribute
+
     # MBR: one bootable FAT16-LBA partition covering the rest.
     e = 0x1BE
     data[e + 0] = 0x80

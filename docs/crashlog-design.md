@@ -284,3 +284,54 @@ The QEMU smoke re-passes 30/30 with the fixed CRASHSET (the
 harness image exercises the superfloppy path). A gate rebuild
 and the silicon re-run of the leg follow; the recorder JLM is
 unchanged by this fix.
+
+## Silicon leg 1b (2026-12-01): the stage-4 scan bug
+
+The re-based CRASHSET got further on silicon: discovery found
+the volume (base LBA 63), the BPB walk passed, and the ring
+file was created -- then the stage-4 re-scan (find_ring_file
+again, to locate the file it had just created) reported a disk
+I/O error. The volume is FAT32 (spc 32, root at cluster 2), a
+path the QEMU smoke never exercises (its image is FAT16), and
+stage 4's message also fires on a plain not-found, so the
+message itself could not be trusted.
+
+A probe series (CLWALK/CLWALK2: independent re-implementations
+of the discovery, geometry, and root-chain walk) cleared the
+disk entirely: the BPB geometry matched CRASHSET's own
+derivation, the root sector read fine, a 64K-straddling buffer
+read fine, and the walk found CRASHLOG.BIN in cluster 2
+(first_cluster 48105, size 32768). A splice repro (CLREPRO:
+CRASHSET's own front half and routines verbatim behind a
+delete/find/create/find driver) then reproduced the failure in
+isolation: FIND2 returned absent with dir_end set. A per-sector
+manual scan using CRASHSET's read_logical + scan_dir_sector
+hit the file at sector 6 of the cluster, and an instrumented
+scan_cluster_dir traced the sectors it actually visited:
+19094, then 19028 -- not 19095.
+
+Root cause: scan_cluster_dir keeps the sector number in EAX
+across `call scan_dir_sector`, and scan_dir_sector clobbers
+AL/AX (name compares, entry fields) and CX (its entry
+counter). After sector 0 the pointer was garbage
+(19094 = 0x4A96; AL left as 0x53 by the scan, `inc eax` yielded
+0x4A54 = 19028), the walk read a data-area sector, saw a zero
+"entry", concluded end-of-directory, and reported the file
+absent. find_ring_file's FAT16 loop held the same pattern
+(sector in EAX, count in ECX, neither preserved across the
+scan). QEMU hid it because the smoke's empty root always put
+the file in sector 0, where the scan matches before the
+corruption matters.
+
+Fix: both loops now preserve EAX and ECX across
+scan_dir_sector (the pops do not affect flags, so the scan's
+CF survives). The QEMU smoke now writes 40 filler root entries
+into its image, pushing the created ring file into root
+sector 2: the pre-fix CRASHSET fails that smoke at "recorder
+armed" and the fixed one passes 30/30.
+
+Separately, the probes showed volume discovery failing
+transiently on roughly half the runs and succeeding on an
+immediate retry. read_bios_sector's EDD path now makes up to
+three attempts with a drive reset between them, so one
+transient failure cannot fail the arm.
