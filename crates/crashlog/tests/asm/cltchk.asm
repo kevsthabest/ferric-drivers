@@ -13,11 +13,11 @@ start:
     push 0x0040
     pop ds
     mov eax, [0x00F0]
-    mov [seen], eax
-    mov al, [0x00F4]
-    mov [count], al
+    mov bl, [0x00F4]
     push cs
     pop ds
+    mov [seen], eax
+    mov [count], bl
     mov dx, msg_seen
     mov ah, 0x09
     int 0x21
@@ -35,15 +35,19 @@ start:
     int 0x21
 
 print_hex8:
-    push ax
+    ; The byte rides in BL for the same reason as FLTGEN's
+    ; print_hex16: INT 21h AH=02h clobbers AX (AL = char, AH = 02h),
+    ; so a second nibble read from AX would print garbage.
+    push bx
     push dx
-    mov dx, ax
+    mov bl, al
+    mov dl, bl
     shr dl, 4
     call .nib
-    mov dx, ax
+    mov dl, bl
     call .nib
     pop dx
-    pop ax
+    pop bx
     ret
 .nib:
     and dl, 0x0F

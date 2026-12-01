@@ -153,8 +153,28 @@ Rust core behind a stub like the larger JLMs: everything it does —
 frame copies, a bitwise CRC-16, CMOS port reads, one nested-exec BIOS
 call — is assembly-shaped, and the fault path stays auditable in one
 file. The DOS utilities follow the cbprobe pure-`.COM` pattern; the
-reader is a hand-headed MZ `.EXE` because it needs a 32 kB buffer
-segment of its own.
+reader is a hand-headed MZ `.EXE` that reads the ring one record at a
+time into its own segment — an early build allocated a 32 KiB buffer
+for the whole ring, and DOS refused the allocation in the loaded
+profile the reader must run beside, so the reader never started
+there. A test utility has to fit next to the drivers it inspects.
+
+Three more defects the QEMU runs caught, recorded because each is a
+trap the next author would walk into again:
+
+- The EDD disk address packet's LBA must be stored before AX is
+  loaded with DS for the packet's segment field — AX is EAX's low
+  half, so the other order arms the recorder against a nonsense LBA
+  and every ring scan concludes the ring is empty (the recorder then
+  restarts its sequence at 0 and overwrites history).
+- The utilities' hex printers hold their value in BX/BL across
+  prints: INT 21h AH=02h returns the printed character in AL and
+  leaves AH=02h, so a printer that re-reads AX after its first byte
+  prints the hex of the ASCII it just emitted.
+- The chain fixture stamps the inter-application area at linear
+  0x4F0 (segment 0040h, offset 00F0h) — 0x400F0 is a different,
+  unrelated address, and the fault still gets handled either way, so
+  only the checker's zero stamp betrays the mistake.
 
 `scripts/check_readonly.py` mechanically forbids INT 13h write
 functions (AH=03h/43h) in target sources — a Gates 0–2 guardrail for

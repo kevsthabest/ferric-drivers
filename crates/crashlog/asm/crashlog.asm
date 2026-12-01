@@ -77,12 +77,11 @@ entry:
     mov sp, 0x800
     sti
 
-    ; Allocate the 32 KiB ring buffer.
-    mov bx, RING_BYTES / 16
-    mov ah, 0x48
-    int 0x21
-    jc .nomem
-    mov [bufseg], ax
+    ; The ring is read one record at a time into rec_copy (see
+    ; load_record): an earlier build allocated a 32 KiB buffer for
+    ; the whole ring, and DOS refused the allocation in the loaded
+    ; profile-2 environment, so the reader never ran there. A test
+    ; utility must fit beside the drivers it inspects.
 
     ; /RAW in the command tail?
     mov byte [raw_mode], 0
@@ -101,23 +100,20 @@ entry:
     jmp .scan
 .scanned:
 
-    ; Open and read the ring.
+    ; Open the ring and verify its size (seek to end).
     mov dx, ring_path
     mov ax, 0x3D00
     int 0x21
     jc .nofile
+    mov [ring_handle], ax
     mov bx, ax
-    push ds
-    mov ds, [bufseg]
+    xor cx, cx
     xor dx, dx
-    mov cx, RING_BYTES
-    mov ah, 0x3F
+    mov ax, 0x4202
     int 0x21
-    pop ds
-    push ax
-    mov ah, 0x3E
-    int 0x21
-    pop ax
+    jc .badsize
+    cmp dx, 0
+    jne .badsize
     cmp ax, RING_BYTES
     jne .badsize
 
@@ -132,9 +128,6 @@ entry:
     mov ax, 0x4C00
     int 0x21
 
-.nomem:
-    mov dx, msg_nomem
-    jmp .err
 .nofile:
     mov dx, msg_nofile
     jmp .err
@@ -154,44 +147,88 @@ write_raw:
     mov ah, 0x3C
     int 0x21
     jc .done
-    mov bx, ax
-    push ds
-    mov ds, [bufseg]
+    mov [raw_handle], ax
+    ; Rewind the ring, then copy record by record.
+    mov bx, [ring_handle]
+    xor cx, cx
     xor dx, dx
-    mov cx, RING_BYTES
+    mov ax, 0x4200
+    int 0x21
+    mov cx, 64
+.copy:
+    push cx
+    mov bx, [ring_handle]
+    mov dx, rec_copy
+    mov cx, REC_SIZE
+    mov ah, 0x3F
+    int 0x21
+    mov bx, [raw_handle]
+    mov dx, rec_copy
+    mov cx, REC_SIZE
     mov ah, 0x40
     int 0x21
-    pop ds
+    pop cx
+    loop .copy
+    mov bx, [raw_handle]
     mov ah, 0x3E
     int 0x21
 .done:
     ret
 
 ; -----------------------------------------------------------------------------
-; Record validation: slot in BX (0..63). Returns CF clear if valid.
+; load_record: BX = slot -> read that record into rec_copy.
+; Returns CF set on any I/O error or short read.
+; -----------------------------------------------------------------------------
+load_record:
+    push bx
+    push cx
+    push dx
+    mov dx, bx
+    shl dx, 9                       ; offset = slot * 512 <= 32256,
+    xor cx, cx                      ; so it fits DX with CX = 0
+    mov bx, [ring_handle]
+    mov ax, 0x4200
+    int 0x21
+    jc .err
+    mov bx, [ring_handle]
+    mov dx, rec_copy
+    mov cx, REC_SIZE
+    mov ah, 0x3F
+    int 0x21
+    jc .err
+    cmp ax, REC_SIZE
+    jne .err
+    pop dx
+    pop cx
+    pop bx
+    clc
+    ret
+.err:
+    pop dx
+    pop cx
+    pop bx
+    stc
+    ret
+
+; -----------------------------------------------------------------------------
+; Record validation: slot in BX (0..63), loaded via load_record.
+; Returns CF clear if the record in rec_copy is valid.
 ; -----------------------------------------------------------------------------
 slot_valid:
-    push ds
-    mov ds, [bufseg]
-    mov si, bx
-    shl si, 9
-    cmp dword [si], 0x31474C43          ; "CLG1"
+    call load_record
+    jc .bad
+    cmp dword [rec_copy], 0x31474C43        ; "CLG1"
     jne .bad
-    cmp word [si + R_TAIL], 0x4C43
+    cmp word [rec_copy + R_TAIL], 0x4C43
     jne .bad
-    push bx
-    push si
+    mov si, rec_copy
     mov cx, 508
-    call crc16_here                     ; DS:SI, CX -> AX
-    pop si
-    pop bx
-    cmp ax, [si + R_CRC]
+    call crc16_here                         ; DS:SI, CX -> AX
+    cmp ax, [rec_copy + R_CRC]
     jne .bad
-    pop ds
     clc
     ret
 .bad:
-    pop ds
     stc
     ret
 
@@ -243,12 +280,7 @@ dump_ring:
     jne .skip
     call slot_valid
     jc .skip
-    push ds
-    mov ds, [bufseg]
-    mov si, bx
-    shl si, 9
-    mov eax, [si + R_SEQ]
-    pop ds
+    mov eax, [rec_copy + R_SEQ]
     cmp word [best_slot], 0xFFFF
     je .take
     cmp eax, [best_seq]
@@ -279,18 +311,8 @@ dump_ring:
 
 ; print_record: BX = slot. Copies the record locally, then prints.
 print_record:
-    push bx
-    push ds
-    mov ds, [bufseg]
-    mov si, bx
-    shl si, 9
-    push cs
-    pop es
-    mov di, rec_copy
-    mov cx, REC_SIZE / 2
-    rep movsw
-    pop ds
-    pop bx
+    call load_record
+    jc .ret
     mov [cur_slot], bx
 
     mov dx, msg_rec1
@@ -503,6 +525,7 @@ print_record:
     mov si, 3
     call print_reg_at_instr
     call crlf
+.ret:
     ret
 
 print_reg_at_instr:
@@ -556,15 +579,16 @@ crlf:
     mov dx, msg_crlf
     jmp print
 print_bcd:
-    push ax
+    push bx
     push dx
-    mov dx, ax
+    mov bl, al
+    mov dl, bl
     shr dl, 4
     call .nib
-    mov dx, ax
+    mov dl, bl
     call .nib
     pop dx
-    pop ax
+    pop bx
     ret
 .nib:
     and dl, 0x0F
@@ -573,15 +597,19 @@ print_bcd:
     int 0x21
     ret
 print_hex8:
-    push ax
+    ; The byte rides in BL for the same reason as FLTGEN's
+    ; print_hex16: INT 21h AH=02h clobbers AX (AL = char, AH = 02h),
+    ; so a second nibble read from AX would print garbage.
+    push bx
     push dx
-    mov dx, ax
+    mov bl, al
+    mov dl, bl
     shr dl, 4
     call .nib
-    mov dx, ax
+    mov dl, bl
     call .nib
     pop dx
-    pop ax
+    pop bx
     ret
 .nib:
     and dl, 0x0F
@@ -642,7 +670,8 @@ print_dec32:
 ; =============================================================================
 ; Data.
 ; =============================================================================
-bufseg:         dw 0
+ring_handle:    dw 0xFFFF
+raw_handle:     dw 0xFFFF
 raw_mode:       db 0
 printed_any:    db 0
 best_seq:       dd 0
@@ -655,7 +684,6 @@ ring_path:      db "C:\CRASHLOG.BIN", 0
 raw_path:       db "CRASHLOG.RAW", 0
 
 msg_header:     db "CRASHLOG ring dump (newest first)", 13, 10, "$"
-msg_nomem:      db "CRASHLOG: out of memory", 13, 10, "$"
 msg_nofile:     db "CRASHLOG: C:\CRASHLOG.BIN not found", 13, 10, "$"
 msg_badsize:    db "CRASHLOG: ring file has wrong size", 13, 10, "$"
 msg_none:       db "CRASHLOG: no valid records in the ring", 13, 10, "$"

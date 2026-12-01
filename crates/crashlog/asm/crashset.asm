@@ -393,11 +393,16 @@ read_bios_sector:
     mov byte [dap_blk], 0x10
     mov byte [dap_blk + 1], 0
     mov word [dap_blk + 2], 1
+    ; The LBA goes into the packet BEFORE AX is loaded with DS for
+    ; the segment field: AX is EAX's low half, so the other order
+    ; stores the data segment as the LBA's low word (an early build
+    ; read every ring sector from a nonsense LBA and concluded the
+    ; ring was empty).
+    mov [dap_blk + 8], eax
+    mov dword [dap_blk + 12], 0
     mov [dap_blk + 4], di
     mov ax, ds
     mov [dap_blk + 6], ax
-    mov [dap_blk + 8], eax
-    mov dword [dap_blk + 12], 0
     mov si, dap_blk
     mov ah, 0x42
     mov dl, BIOS_DRIVE
@@ -919,15 +924,19 @@ print_hex8_digit:
     ret
 
 print_hex8:
-    push ax
+    ; The byte rides in BL for the same reason as FLTGEN's
+    ; print_hex16: INT 21h AH=02h clobbers AX (AL = char, AH = 02h),
+    ; so a second nibble read from AX would print garbage.
+    push bx
     push dx
-    mov dx, ax
+    mov bl, al
+    mov dl, bl
     shr dl, 4
     call .nib
-    mov dx, ax
+    mov dl, bl
     call .nib
     pop dx
-    pop ax
+    pop bx
     ret
 .nib:
     and dl, 0x0F

@@ -43,7 +43,7 @@ fault6_hook:
     pushfd                          ; inc would clobber flags; chain
     push eax                        ; members pass everything through
     push edi
-    mov edi, 0x400F0                ; 0040:00F0 linear
+    mov edi, 0x4F0                  ; 0040:00F0 linear = 0x40*16 + 0xF0
     mov dword [edi], 0x31544C43     ; "CLT1"
     inc byte [edi + 4]              ; hit counter
     pop edi

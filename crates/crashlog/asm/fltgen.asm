@@ -100,15 +100,20 @@ after_fault:
     int 0x21
 
 print_hex16:
-    push ax
+    ; The value rides in BX: INT 21h AH=02h returns the printed
+    ; character in AL and leaves AH=02h, so AX does not survive the
+    ; first byte's prints (an early build printed the hex of the
+    ; ASCII it had just emitted). BX is preserved by the call.
+    push bx
     push dx
-    mov dx, ax
+    mov bx, ax
+    mov dx, bx
     xchg dl, dh
     call .byte
-    mov dx, ax
+    mov dx, bx
     call .byte
     pop dx
-    pop ax
+    pop bx
     ret
 .byte:
     push dx

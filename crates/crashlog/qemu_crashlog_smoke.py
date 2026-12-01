@@ -306,18 +306,18 @@ def main() -> int:
                   and regs["ESI"] == 0x0FF0E0D0 and regs["EDI"] == 0x0C0B0A09
                   and regs["EBP"] == 0x12345678)
             check("A: CS/EIP/SS/ESP match the announcement",
-                  regs["CS"] == st["cs"] and regs["EIP"] == st["eip"]
-                  and regs["SS"] == st["cs"] and regs["ESP"] == st["esp"])
+                  (regs["CS"] & 0xFFFF) == st["cs"] and regs["EIP"] == st["eip"]
+                  and (regs["SS"] & 0xFFFF) == st["cs"] and regs["ESP"] == st["esp"])
             off = st["eip"] - 0x100
             check("A: [CS:IP] bytes are the generator's own code",
                   r["csip_bytes"][:8] == fltgen_com[off:off + 8]
                   and r["csip_bytes"][:2] == b"\x0f\x0b")
             check("A: stack capture starts with the planted mark",
-                  r["stack_bytes"][:8] == b"STKMARK!")
+                  r["stack"][:8] == b"STKMARK!")
             check("A: tag + EDD flag recorded",
-                  r["tag"].rstrip(b"\0") == b"SMOKE-A" and (r["flags"] & 1) == 1)
+                  r["tag"].split(b"\0")[0].rstrip() == b"SMOKE-A" and (r["flags"] & 1) == 1)
             check("A: RTC fields are plausible BCD",
-                  all((b >> 4) <= 9 and (b & 0xF) <= 9 for b in r["rtc"]))
+                  all((v >> 4) <= 9 and (v & 0xF) <= 9 for v in r["rtc"].values()))
 
         # ---------------- Boot B: chain + reader ----------------
         serial_b, _ = run_boot(td, hdd, [
@@ -351,7 +351,7 @@ def main() -> int:
         if 1 in by_seq:
             check("B: the chained fault was still recorded (exc 6, tag)",
                   by_seq[1]["exception"] == 6
-                  and by_seq[1]["tag"].rstrip(b"\0") == b"SMOKE-B")
+                  and by_seq[1]["tag"].split(b"\0")[0].rstrip() == b"SMOKE-B")
 
         # ---------------- Boot E: DPMI negative coverage ----------------
         serial_e, _ = run_boot(td, hdd, [
