@@ -218,6 +218,38 @@ consumers for surfaces nothing allocates. This phase lands the
 driver capability + harness proof; SDK adoption is the SDK's own
 roadmap item.
 
+Progress 2026-11-30: the combined Phase 2+3 gate build ran in
+the LAZYDOG Docker gate (branch feat/vbe-phase2-3 at 21a225e;
+bundle sha256 266421b6541bd7e04e755a83ccc3eb5873b8f3e13d0cacda173cf69a031574bf;
+image ferric-dos-build:gate1 sha256 3cf83690…; runner exit=0).
+All guardrails green: 386 purity on the intermediate and
+converted objects (3,859 instructions each), asm purity,
+read-only/INT21 guardrail on sources and the final binary,
+temp-then-rename publish. The gate-built VBE.JLM (ABI
+0x0001_0002, surfaces + cursor ops) is 26,624 B, sha256
+0418491c68f6ee4aa5bfd9a6caa1fda0893487b546eeb45ca84c934a15d9ebee,
+pinned in out/ as VBE-V12.JLM. VBESURF (12,912 B, sha256
+4b9e00b1…) then proved the dispatched path end-to-end in QEMU
+against that JLM — 12/12 assertions: the firmware-verbatim
+ConfigureArena is refused fail-closed (rc=3 INVALID_MODE), the
+derived region configures (rc=0), cap bit 8 is advertised,
+create/upload/blit/destroy/release all return 0, the blit
+readback is pixel-exact with the sentinel border untouched
+(mismatches=0), and both a forged handle and the destroyed
+handle are refused with STALE_HANDLE (9). The regression
+clients needed one diagnostic note: pinned VBEUPTST and
+VBESCRL2 hard-require ABI exactly 0x00010000
+(`cmp dword [caps_buf], 0x00010000 / jne`) and refuse the
+v1.2 JLM at that gate — by design, as they are pinned
+Phase 1 / OPER-fix evidence tools. With throwaway copies
+whose only change is relaxing that compare to any 1.x (the
+VBEDIAG rule; diagnostic-only, never committed, pins restored
+and hash-verified afterwards), both suites pass against the
+v1.2 JLM: op 7 upload_verified=1 mismatches=0 errors=0, and
+VBESCRL2 all 6 cases mismatches=0 failures=0, so no v1.0-op
+regression hides behind the version gate. Still outstanding
+for this phase: the FLTK14 harness qualification on silicon.
+
 ## Phase 3 — Hardware cursor (qualify, then enable)
 
 The cursor session code is complete but self-describes as "not
@@ -236,6 +268,250 @@ restored last), cursor over accelerated content, and only then
 advertise a cursor cap bit. The resident core's INT 33h graphics
 mouse (Stage G gfx-mouse) is the integration consumer.
 
+Silicon verdicts (2026-11-30, VBECURP probe on the DynaBook,
+four identical runs, failures=0; log VCURP.LOG sha256
+c9401636767eb6773edea10dd9eeca0952027f0b96ffbff2a1bbd86257091b53;
+chip rev 0x82):
+
+1. Colour layout — RESOLVED: three stored bytes per colour.
+   Written patterns read back exactly in the low three bytes of
+   each colour group through legacy ports (`colorA legacy
+   fg=11223300 bg=55667700`); the 4th byte (CRTC 0x4B / 0x4F)
+   stores nothing and reads 00, and the alias test (`alias
+   fg1=A1 fg4=00`) shows no 3-byte ring — a slot-4 write leaves
+   slot 1 untouched. The colour model is 24-bit, and a 4th-byte
+   write is a harmless no-op. Consequence: `set_colors` writes
+   three bytes per colour.
+2. MMIO mirror — RESOLVED: broken on the 8820 for CRTC access.
+   Index reads through the BAR1 mirror return FF on every index
+   probed (00/10/40/48/50), data reads return FFFFFFFF, and data
+   written through the mirror reads back garbled through legacy
+   ports (`mmio-written legacy-read fg=20000000 bg=A0000000`).
+   Only index writes land (MMIO-write → legacy-read returns the
+   index). Legacy-port access is consistent in both directions.
+   Consequence: cursor CRTC access must use legacy ports
+   0x3D4/0x3D5; `MmioCursorRegs`, which read the index back
+   through the mirror before every access, is replaced by a
+   legacy-port implementation that never reads the index back.
+
+Still outstanding before a cursor cap bit is advertised: the
+acquire/release audit above with the real session wired to the
+legacy-port regs, and cursor over accelerated content.
+
+Implementation (2026-11-30, host-side on feat/vbe-phase2-3; the
+cap bit is implemented and host-tested but NOT silicon-qualified
+— the outstanding items above still gate any hardware claim):
+
+ABI v1.2 (0x0001_0002) adds the cursor ops. SHOW and HIDE are
+separate ops rather than flags on MOVE, so a client never has to
+track visibility state the driver already owns (Decision,
+2026-11-30):
+
+| Op | Name | Request |
+|----|------|---------|
+| 0x0D | CURSOR_ACQUIRE | VbeCursorAcquireReq (fg, bg) + 1024-byte image inline |
+| 0x0E | CURSOR_SET_IMAGE | VbeCursorSetImageReq + 1024-byte image inline |
+| 0x0F | CURSOR_SET_COLORS | VbeCursorColorsReq (fg, bg) |
+| 0x10 | CURSOR_MOVE | VbeCursorMoveReq (i32 x, i32 y) |
+| 0x11 | CURSOR_SHOW | — |
+| 0x12 | CURSOR_HIDE | — |
+| 0x13 | CURSOR_RELEASE | — |
+
+- Colours are 0x00RRGGBB; the top byte is documented as not
+  stored, per verdict 1 above. MOVE takes the post-hotspot
+  top-left and honours the session contract (fully offscreen
+  hides; partially negative uses the hardware offset registers).
+  ACQUIRE starts hidden and answers BUSY when a firmware cursor
+  is visible or a session is already held. No new error codes:
+  NOT_CONFIGURED / BUSY / INVALID_RECT / UNSUPPORTED carry the
+  whole surface, and RELEASE stays available while a hardware
+  fault is latched because it is the recovery path.
+- Cap rule: `VBE_CAP_HW_CURSOR` (1<<9) is set only when a Trident
+  is probed AND a mode is active AND the arena is configured AND
+  the cursor reservation is held at the flip-page pool's tail AND
+  no fault is latched — the same configuration-state style as the
+  Phase 2 surfaces bit.
+- Reservation model: the cursor image lives in a driver-owned
+  region at the tail of the flip-page pool — 1024 bytes,
+  1024-aligned, ending at the lower of the pool's end and
+  CURSOR_LIMIT (4 MiB − 4096), reserved by ConfigureArena before
+  any client surface exists, freed only at arena teardown. The
+  Phase 2 arena itself cannot source it: ConfigureArena
+  validates the arena start against the whole reserved
+  image-page set, so for a mode whose pages fill the aperture
+  the arena begins above CURSOR_LIMIT and holds no space under
+  it (amendment record at the end of this phase). Client
+  surfaces can therefore never starve ACQUIRE (host test: all
+  16 slots filled and the arena fragmented, acquire still
+  succeeds). Protection is by non-disclosure (Decision,
+  2026-11-30): the region's offset never crosses the ABI and
+  there is no arena owner flag in this version, consistent with
+  the Phase 2 no-owner-token ruling.
+- Lifecycle: SetLfb, ReleaseHw and detach tear the session down
+  exactly as they invalidate surfaces — registers restored,
+  control register last, BEFORE the arena invalidation releases
+  the reservation. A re-ConfigureArena follows the same
+  discipline: validation first (a failed configure changes
+  nothing, session included), then the session's registers are
+  restored, then the arena is invalidated and the reservation
+  re-placed under the new geometry.
+- Wiring: the session runs over `LegacyCursorRegs` on the legacy
+  CRTC ports; the MMIO path stays deleted. Host coverage is
+  dispatch-level against the silicon-model register file (full
+  lifecycle, cap gating, BUSY cases, starvation, teardown
+  ordering); suite at this commit: abi 14, ferric-vbe 52.
+- CRTC 0x39 hazard, confirmed on silicon and fixed:
+  VBECURP2's report-only RMW simulation (VCURP2.LOG, sha256
+  e56a4bd3…) showed 0x39 holding 0x04 through the legacy ports
+  while the MMIO mirror read FF, so `release_hw`'s mirrored
+  read-modify-write would have written back 0xFE instead of
+  clearing bit 0 from 0x04 — silently destroying the register's
+  other bits on every release. The audit found 0x39 was the
+  only mirrored CRTC read-modify-write in the driver (0x38 and
+  0x3A are never accessed through the mirror; the constants
+  remain only as the record of where the mirror sits).
+  `release_hw` now performs the clear through the legacy ports,
+  mirroring the cursor register layer — index written, never
+  read — with a silicon-model host test proving the other bits
+  survive (0x05 in, 0x04 out, no MMIO CRTC traffic). Host-side
+  on feat/vbe-phase2-3; rides the next gate build.
+
+Gate build (2026-11-30, the combined stage recorded in
+Phase 2 above): the v1.2 JLM carrying these ops is gate-built
+and pinned (out/VBE-V12.JLM, 26,624 B, sha256 0418491c…).
+VBECURP2 gate-built at 7,696 B, sha256
+c8aada06b8dc1cb521b6c4dc459d54c2aa92daf84be3ff015c1ff442188f39aa
+— byte-identical to the sandbox build, so either copy can
+ride the silicon package. The VBECURP and VBECURP2 QEMU
+smokes pass 5/5 each against the gate-built JLM
+(degrade-clean; QEMU has no Trident). Silicon qualification
+of the cursor itself — the acquire/release audit and cursor
+over accelerated content — is still outstanding and still
+gates any hardware claim for cap bit 9.
+
+VBECURQ2 (2026-11-30, host-side on feat/vbe-phase2-3): the VQ
+silicon run showed VBECURQ's top-derived arena (offset
+16,363,520) accepted with the cursor cap bit clear — the
+region holds no space below CURSOR_LIMIT for the driver-owned
+reservation, so the sequence never ran and the degrade path
+answered exactly as designed. Whether a LOW arena offset is
+accepted is the open question: ConfigureArena validates the
+offset against the driver's scanout_end, whose value on the
+real Trident BIOS is unknown (the top offset's acceptance
+only bounds it at 16,363,520). VBECURQ2
+(crates/cbprobe/asm/vbecurq2.asm; VBECURQ itself untouched)
+walks a ladder of ConfigureArena offsets — 1, 2, 3, then 4
+mode pages of 960,000 bytes, each spanning to the end of the
+aperture, the firmware image-page count carried unchanged —
+printing every attempt with the cap bits whenever the
+configure is accepted, and stops at the first configuration
+advertising the cursor bit to run VBECURQ's full sequence
+unchanged. If no rung offers the bit, it re-attempts the
+original top-derived configuration (413,696 bytes anchored
+at the aperture end) as a control and runs VBECURQ's probe
+acquire there, so a negative result is checked against the
+recorded VQ baseline instead of standing as a client bug
+suspect; a control refusal, which would contradict that
+record, counts as a failure. What each silicon outcome
+proves:
+
+- A rung accepted with cursor_cap=1, sequence clean: the
+  client-configuration path to cursor qualification exists,
+  and the winning offset measures the real scanout_end from
+  above (the first refused rung bounds it from below).
+- Rungs accepted but the bit clear at every one: scanout_end
+  is not the blocker — the reservation's placement rule is,
+  and the ladder log shows exactly which configurations were
+  in force when the bit stayed clear.
+- Ladder fully refused, control reproducing the VQ result:
+  the driver's scanout reservation consumes the low aperture
+  and no client-side configuration can place the cursor
+  reservation. The cursor then needs a driver-side design
+  amendment (a reservation placed outside the client arena,
+  or a scanout_end that reflects the mode's real pages) —
+  a decision for the user, not part of this client.
+
+Built client: VBECURQ2.COM 10,064 B, sha256
+6840f95a0e17d7de08ae6074550b9aeaa9b3856daf89ca1df093bb3c50b6dc16
+(sandbox NASM build; the same build reproduces VBECURQ.COM's
+established pin byte-identically). QEMU smoke
+(qemu_vbecurq2_smoke.py) passes 15/15 against the pinned
+VBE-V12.JLM on the degrade path: under SeaBIOS all four rungs
+are refused (rc=3) and the control reproduces VBECURQ's QEMU
+result (cfg_rc=0, surfaces_cap=1, cursor_cap=0, probe refused
+UNSUPPORTED, failures=0) — structure proof only; the ladder's
+silicon verdict is still outstanding. The silicon runner
+follows the RUNVQ idiom (RUNVQ2.BAT, uncommitted package
+material in out/): the client runs with output redirected to
+VCURQ2.LOG.
+
+Cursor reservation amendment (2026-11-30, Decision): the
+VBECURQ2 silicon run returned the ladder's strongest negative
+outcome — ConfigureArena refused (rc=3) at offsets of 1, 2, 3
+and 4 mode pages for mode 0x0114, and the control reproduced
+the VQ baseline exactly (VCURQ2.LOG, sha256 a78a17e0…). The
+scanout reservation (reserve through the last flip page,
+Phase 2 ruling 6) closes the low aperture, so an
+arena-sourced cursor reservation can never land below
+CURSOR_LIMIT for this mode: the two ruled design points
+collide, and no client configuration can satisfy both. The
+reservation's source therefore moves from the client arena
+to the tail of the flip-page pool:
+[ min(scanout_end, CURSOR_LIMIT) − 1024,
+min(scanout_end, CURSOR_LIMIT) ), computed at ConfigureArena
+time from the scanout_end the driver already derives. The
+ruled intent is preserved in full — driver-owned, reserved
+at ConfigureArena time, never disclosed across the ABI,
+starvation-proof — and the region cannot overlap the arena,
+whose start is at or after scanout_end by construction. A
+pool too small to hold the whole region under the limit
+fails closed exactly as before: no reservation, cap bit 9
+clear, NOT_CONFIGURED on acquire. Lifecycle is unchanged:
+the reservation is held from ConfigureArena until arena
+teardown, SetLfb, ReleaseHw or detach, and a live session's
+interaction with re-ConfigureArena follows the discipline
+recorded in the lifecycle bullet above (validate, restore,
+invalidate, re-place; a failed configure changes nothing).
+The pool tail is safe to hold because no operation in this
+driver can display it; Phase 4 inherits the obligation
+recorded there. No ABI change: still v1.2, cap bit 9
+unchanged in position and meaning. Host-side on
+feat/vbe-phase2-3 (suite: abi 14, ferric-vbe 53); the silicon
+re-run is still outstanding. Neither client needs changes:
+under the new rule VBECURQ's original top-anchored arena
+configuration should light cap bit 9, because the
+reservation no longer depends on where the client placed
+the arena — the pool tail is below CURSOR_LIMIT regardless.
+
+Gate build (2026-11-30): feat/vbe-phase2-3 at ffdeaa4 —
+the cursor reservation amendment above plus the CRTC 0x39
+legacy-port fix — built on LAZYDOG in
+C:\Users\kevst\luna-gates\vbe-p23-amend (image
+ferric-dos-build:gate1, sha256 3cf83690…). Both legs exit
+0; guardrails green (386 purity, 3803 instructions; asm
+purity across the ferric-vbe and cbprobe sources; the
+read-only guardrail on sources and the built JLM). The
+amended v1.2 JLM is pinned as out/VBE-V12B.JLM (26,624 B,
+sha256
+acdd612f0a29b08b794b1620d7f3bf33296f028253aff1792631e1316d1d23f4);
+the previous build's pin (out/VBE-V12.JLM, 0418491c…) is
+kept untouched as its own evidence. Gate-built VBECURQ,
+VBESURF and VBECURQ2 are byte-identical to the sandbox pins
+(e6492dbd…, 4b9e00b1…, 6840f95a…), so either copy can ride
+the silicon package. Host suite at this commit: 68 green
+(abi 14, ferric-vbe 54). QEMU smokes against VBE-V12B.JLM:
+VBESURF 12/12; VBECURQ 11/11 and VBECURQ2 15/15 on their
+degrade paths (QEMU has no Trident, so the cursor bit
+stays clear and the sequences stay skipped, exactly as
+designed); the relaxed-gate VBEUPTST and VBESCRL2
+regressions both pass, so ops 7 and the OPER-ordering fix
+are unregressed under the amended driver. LAZYDOG C: free
+30,421,495,808 B before the stage, 30,324,903,936 B after.
+The silicon cursor re-run — VBECURQ's original package
+against VBE-V12B.JLM, where cap bit 9 should now light —
+is still outstanding and still gates any hardware claim
+for the cursor.
+
 ## Phase 4 — The layerable VBE core surface
 
 Per the VBE 3.0 spec (VESA Core Functions Standard, 1998): the
@@ -250,6 +526,16 @@ register-aware JLM *can* honestly add, cheapest first:
    latches it, the 3.0 scheduled-flip subfunctions (02/82).
    This is the single highest-value missing VBE function for
    games and for the SDK compositor.
+   Obligation inherited from the Phase 3 cursor amendment
+   (2026-11-30, Decision): while the driver holds the cursor
+   reservation at the flip-page pool's tail, SetDisplayStart
+   must refuse any display start that would expose the page
+   containing the reservation — the reserved page is excluded
+   from flip targets for as long as the reservation is held.
+   The reservation is safe today only because no operation
+   can display that page; this item is what changes that, so
+   the refusal is part of its definition of done, not a
+   follow-up.
 2. **4F06 Set/Get Logical Scan Line Length** — CRTC offset
    register; the prerequisite for virtual-screen panning with
    4F07. Pairs with the driver's existing pitch handling; the

@@ -26,6 +26,8 @@ echo "[ferric-vbe] 2/5 Partial-linking Rust object and verifying 386 purity..."
 ld -m elf_i386 -r --gc-sections -T crates/gate1-svc/jlm_merge.ld \
     -u vbe_jlm_init -u vbe_jlm_get_caps -u vbe_jlm_set_lfb \
     -u vbe_jlm_fill_rect -u vbe_jlm_bit_blt -u vbe_jlm_sync -u vbe_jlm_release_hw -u vbe_jlm_upload -u vbe_jlm_detach \
+    -u vbe_jlm_create_surface -u vbe_jlm_destroy_surface -u vbe_jlm_blit_surface -u vbe_jlm_upload_surface -u vbe_jlm_configure_arena \
+    -u vbe_jlm_cursor_acquire -u vbe_jlm_cursor_set_image -u vbe_jlm_cursor_set_colors -u vbe_jlm_cursor_move -u vbe_jlm_cursor_show -u vbe_jlm_cursor_hide -u vbe_jlm_cursor_release \
     "${LIB_A}" -o "${JLM_RUST_OBJ}"
 python3 scripts/check_386_purity.py --require-code "${JLM_RUST_OBJ}"
 

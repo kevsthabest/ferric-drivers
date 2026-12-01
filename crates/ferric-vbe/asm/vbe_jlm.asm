@@ -41,6 +41,18 @@ extern vbe_jlm_bit_blt
 extern vbe_jlm_sync
 extern vbe_jlm_release_hw
 extern vbe_jlm_upload
+extern vbe_jlm_create_surface
+extern vbe_jlm_destroy_surface
+extern vbe_jlm_blit_surface
+extern vbe_jlm_upload_surface
+extern vbe_jlm_configure_arena
+extern vbe_jlm_cursor_acquire
+extern vbe_jlm_cursor_set_image
+extern vbe_jlm_cursor_set_colors
+extern vbe_jlm_cursor_move
+extern vbe_jlm_cursor_show
+extern vbe_jlm_cursor_hide
+extern vbe_jlm_cursor_release
 extern vbe_jlm_detach
 
 section .data align=4
@@ -168,6 +180,30 @@ _v86_dispatch:
     je .release_hw
     cmp eax, 7
     je .upload
+    cmp eax, 8
+    je .create_surface
+    cmp eax, 9
+    je .destroy_surface
+    cmp eax, 10
+    je .blit_surface
+    cmp eax, 11
+    je .upload_surface
+    cmp eax, 12
+    je .configure_arena
+    cmp eax, 13
+    je .cursor_acquire
+    cmp eax, 14
+    je .cursor_set_image
+    cmp eax, 15
+    je .cursor_set_colors
+    cmp eax, 16
+    je .cursor_move
+    cmp eax, 17
+    je .cursor_show
+    cmp eax, 18
+    je .cursor_hide
+    cmp eax, 19
+    je .cursor_release
     mov word [ebp + CLIENT_EAX], 6          ; VBE_ERR_UNSUPPORTED
     mov dword [vbe_dispatch_busy], 0
     ret
@@ -263,6 +299,189 @@ _v86_dispatch:
     mov dword [vbe_dispatch_busy], 0
     ret
 
+.create_surface:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_create_surface
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.destroy_surface:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_destroy_surface
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.blit_surface:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_blit_surface
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.upload_surface:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_upload_surface
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.configure_arena:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_configure_arena
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.cursor_acquire:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_cursor_acquire
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.cursor_set_image:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_cursor_set_image
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.cursor_set_colors:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_cursor_set_colors
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.cursor_move:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 0
+    push eax
+    call vbe_jlm_cursor_move
+    add esp, 8
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.cursor_show:
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    call vbe_jlm_cursor_show
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.cursor_hide:
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    call vbe_jlm_cursor_hide
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.cursor_release:
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    call vbe_jlm_cursor_release
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
 .sync:
     mov edx, esp
     mov esp, vbe_r0_stack_top
@@ -313,6 +532,30 @@ _pm_dispatch:
     je .pm_release_hw
     cmp eax, 7
     je .pm_upload
+    cmp eax, 8
+    je .pm_create_surface
+    cmp eax, 9
+    je .pm_destroy_surface
+    cmp eax, 10
+    je .pm_blit_surface
+    cmp eax, 11
+    je .pm_upload_surface
+    cmp eax, 12
+    je .pm_configure_arena
+    cmp eax, 13
+    je .pm_cursor_acquire
+    cmp eax, 14
+    je .pm_cursor_set_image
+    cmp eax, 15
+    je .pm_cursor_set_colors
+    cmp eax, 16
+    je .pm_cursor_move
+    cmp eax, 17
+    je .pm_cursor_show
+    cmp eax, 18
+    je .pm_cursor_hide
+    cmp eax, 19
+    je .pm_cursor_release
     mov dword [ebp + CLIENT_EAX], 6         ; VBE_ERR_UNSUPPORTED
     mov dword [vbe_dispatch_busy], 0
     ret
@@ -388,6 +631,162 @@ _pm_dispatch:
     push eax
     call vbe_jlm_upload
     add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_create_surface:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_create_surface
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_destroy_surface:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_destroy_surface
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_blit_surface:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_blit_surface
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_upload_surface:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_upload_surface
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_configure_arena:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_configure_arena
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_cursor_acquire:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_cursor_acquire
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_cursor_set_image:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_cursor_set_image
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_cursor_set_colors:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_cursor_set_colors
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_cursor_move:
+    mov eax, [ebp + CLIENT_EDI]
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    push dword 1
+    push eax
+    call vbe_jlm_cursor_move
+    add esp, 8
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_cursor_show:
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    call vbe_jlm_cursor_show
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_cursor_hide:
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    call vbe_jlm_cursor_hide
+    pop esp
+    mov dword [ebp + CLIENT_EAX], eax
+    mov dword [vbe_dispatch_busy], 0
+    ret
+
+.pm_cursor_release:
+    mov edx, esp
+    mov esp, vbe_r0_stack_top
+    push edx
+    call vbe_jlm_cursor_release
     pop esp
     mov dword [ebp + CLIENT_EAX], eax
     mov dword [vbe_dispatch_busy], 0

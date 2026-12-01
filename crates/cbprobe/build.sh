@@ -12,7 +12,7 @@ OUT_DIR="${ROOT_DIR}/out"
 mkdir -p "${OUT_DIR}"
 
 echo "[cbprobe] Checking VBE client assembly purity..."
-python3 scripts/check_asm_purity.py crates/cbprobe/asm/vbectl.asm crates/cbprobe/asm/vbeprobe.asm crates/cbprobe/asm/vbediag.asm crates/cbprobe/asm/vbeuptst.asm crates/cbprobe/asm/vbescrl.asm crates/cbprobe/asm/vbescrl2.asm
+python3 scripts/check_asm_purity.py crates/cbprobe/asm/vbectl.asm crates/cbprobe/asm/vbeprobe.asm crates/cbprobe/asm/vbediag.asm crates/cbprobe/asm/vbeuptst.asm crates/cbprobe/asm/vbescrl.asm crates/cbprobe/asm/vbescrl2.asm crates/cbprobe/asm/vbecurp.asm crates/cbprobe/asm/vbecurp2.asm crates/cbprobe/asm/vbesurf.asm crates/cbprobe/asm/vbecurq.asm crates/cbprobe/asm/vbecurq2.asm
 
 echo "[cbprobe] Assembling CBPROBE.COM, CBINIT.COM, WPROBE.COM, WSCAN.COM, WCONN.COM, USBPROBE.COM, USBCP.COM, EXFAT.COM, NTFS.COM, FSLOAD.COM, XREDIR.COM, USBEJECT.COM, USBDRV.SYS, AUDPROBE.COM, MIXER.COM, PWRCTL.COM, VBEPROBE.COM, VBECTL.COM, and EHCPROBE.COM..."
 nasm -f bin -o "${OUT_DIR}/CBPROBE.COM" crates/cbprobe/asm/cbprobe.asm
@@ -80,6 +80,33 @@ sha256sum "${OUT_DIR}/VBESCRL.COM"
 # one FillRect, 32bpp) discriminating the downward-BitBlt silicon failure.
 nasm -f bin -o "${OUT_DIR}/VBESCRL2.COM" crates/cbprobe/asm/vbescrl2.asm
 sha256sum "${OUT_DIR}/VBESCRL2.COM"
+
+# Phase 3 hardware-cursor qualification probes: standalone PCI/MMIO
+# diagnostic, no VBE.JLM provider involved.
+nasm -f bin -o "${OUT_DIR}/VBECURP.COM" crates/cbprobe/asm/vbecurp.asm
+sha256sum "${OUT_DIR}/VBECURP.COM"
+
+# v2 of the cursor probes: v1's sections plus the CRTC 0x38-0x3A
+# data-readback section and the report-only 0x39 RMW simulation.
+nasm -f bin -o "${OUT_DIR}/VBECURP2.COM" crates/cbprobe/asm/vbecurp2.asm
+sha256sum "${OUT_DIR}/VBECURP2.COM"
+
+# Phase 2 surface-ops (8-12) dispatched-path proof; backend-agnostic.
+nasm -f bin -o "${OUT_DIR}/VBESURF.COM" crates/cbprobe/asm/vbesurf.asm
+sha256sum "${OUT_DIR}/VBESURF.COM"
+
+# Phase 3 cursor-ops (0x0D-0x13) dispatched-path audit; the full
+# sequence needs the Trident cap bit, so under QEMU it proves the
+# designed fail-closed refusal instead.
+nasm -f bin -o "${OUT_DIR}/VBECURQ.COM" crates/cbprobe/asm/vbecurq.asm
+sha256sum "${OUT_DIR}/VBECURQ.COM"
+
+# VBECURQ variant walking a ConfigureArena offset ladder (1-4 mode
+# pages, then the original top-derived region as control) to find
+# where the driver-owned cursor reservation fits below the 4 MiB
+# hardware limit; same cap-bit discipline and sequence as VBECURQ.
+nasm -f bin -o "${OUT_DIR}/VBECURQ2.COM" crates/cbprobe/asm/vbecurq2.asm
+sha256sum "${OUT_DIR}/VBECURQ2.COM"
 
 # Dedicated benchmark shares mode discovery and DPMI cleanup with VBECTL.
 nasm -DVBE_BENCH=1 -f bin -o "${OUT_DIR}/VBEBENCH.COM" crates/cbprobe/asm/vbectl.asm
