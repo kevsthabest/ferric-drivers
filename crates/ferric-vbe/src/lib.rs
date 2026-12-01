@@ -1313,6 +1313,30 @@ fn set_display_start_impl<B: CoreRegs>(
     if end > st.lfb_mapped_size {
         return VBE_ERR_INVALID_RECT;
     }
+    // The cursor-reservation obligation inherited from the Phase 3
+    // amendment: while the driver holds the cursor image region at
+    // the flip-pool tail, a start whose visible frame reaches the
+    // page containing that region would scan the cursor image out
+    // as picture data — and displaying that page is precisely what
+    // the reservation's placement assumes no operation will do
+    // (see reserve_scanout_tail). Refuse it here, in validation,
+    // so the refusal changes nothing, tracked start included. The
+    // page is the page-rounded frame, the accounting
+    // ConfigureArena reserves by; the span covers the region's
+    // whole extent in case it ever straddles a page boundary.
+    // Pitch adoption invalidates the arena, so a held reservation
+    // always pairs with the geometry it was placed under.
+    if let Some(region) = st.arena.reserved_region() {
+        let page = frame.saturating_add(4095) & !4095;
+        if page != 0 {
+            let region_end = region.offset.saturating_add(region.length);
+            let span_start = region.offset / page * page;
+            let span_end = region_end.saturating_sub(1) / page * page + page;
+            if req.offset < span_end && span_start < end {
+                return VBE_ERR_INVALID_RECT;
+            }
+        }
+    }
     // Sync the GE before programming, so a flip never races an
     // in-flight blit; then the WAIT form polls for retrace, with
     // no change made if retrace never comes.
@@ -2786,6 +2810,74 @@ mod tests {
             assert_eq!(set_display_start_impl(&mut st, &mut regs, &set(8192, VBE_DS_WAIT)), VBE_OK);
         }
         assert_eq!(st.display_start, 8192);
+    }
+
+    /// A Trident-probed state with a three-page flip pool: the
+    /// 64x48 fixture mode (frame 12288, already page-rounded) with
+    /// image_pages = 3, so ConfigureArena places the cursor
+    /// reservation at the pool tail, [35840, 36864), inside page 2
+    /// ([24576, 36864)). The arena takes the rest of the 64 KiB
+    /// mapping.
+    fn reservation_state() -> VbeState {
+        let mut st = surface_state();
+        st.pci = Some(trident_info());
+        let req = VbeConfigureArenaReq {
+            offscreen_offset: 3 * 256 * 48,
+            offscreen_size: 0x1_0000 - 3 * 256 * 48,
+            image_pages: 3,
+            reserved: 0,
+        };
+        assert_eq!(configure_arena_impl(&mut st, &req), VBE_OK);
+        let region = st.arena.reserved_region().expect("reservation held");
+        assert_eq!(region.offset, 35840);
+        assert_eq!(region.length, 1024);
+        st
+    }
+
+    #[test]
+    fn display_start_refuses_starts_exposing_the_cursor_reservation_page() {
+        let mut pio = CoreModelPio::new();
+        let set = |offset: u32| VbeSetDisplayStartReq { offset, flags: 0, reserved: 0 };
+        let mut st = reservation_state();
+        {
+            let mut regs = LegacyCoreRegs::new(&mut pio);
+            // Pages 0 and 1 never reach the reservation's page.
+            assert_eq!(set_display_start_impl(&mut st, &mut regs, &set(0)), VBE_OK);
+            assert_eq!(set_display_start_impl(&mut st, &mut regs, &set(12288)), VBE_OK);
+            // Boundary: the visible frame ends four bytes before
+            // page 2 begins — not exposure.
+            assert_eq!(set_display_start_impl(&mut st, &mut regs, &set(12284)), VBE_OK);
+            assert_eq!(st.display_start, 12284);
+        }
+        // A start whose frame straddles into page 2, and the
+        // reservation's page itself: both refused, and the refusal
+        // is pure validation — no register write, and the tracked
+        // start keeps its last accepted value.
+        let writes_before = pio.crtc_data_writes().len();
+        {
+            let mut regs = LegacyCoreRegs::new(&mut pio);
+            assert_eq!(
+                set_display_start_impl(&mut st, &mut regs, &set(16384)),
+                VBE_ERR_INVALID_RECT
+            );
+            assert_eq!(
+                set_display_start_impl(&mut st, &mut regs, &set(24576)),
+                VBE_ERR_INVALID_RECT
+            );
+        }
+        assert_eq!(pio.crtc_data_writes().len(), writes_before);
+        assert_eq!(st.display_start, 12284);
+        let mut get = VbeGetDisplayStartReq { offset: 0, pending_offset: 0, flip_pending: 0, reserved: 0 };
+        assert_eq!(get_display_start_impl(&st, &mut get), VBE_OK);
+        assert_eq!(get.offset, 12284);
+
+        // No reservation held (arena never configured): the same
+        // offsets are ordinary starts — the rule changes nothing.
+        let mut st = core_mode_state();
+        assert!(st.arena.reserved_region().is_none());
+        let mut regs = LegacyCoreRegs::new(&mut pio);
+        assert_eq!(set_display_start_impl(&mut st, &mut regs, &set(24576)), VBE_OK);
+        assert_eq!(st.display_start, 24576);
     }
 
     #[test]
