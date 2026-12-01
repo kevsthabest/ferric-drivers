@@ -1306,6 +1306,40 @@ pattern-fill, and line families their first real
 silicon contact. Receipts:
 `out/vbe-phase5-fix-gate-output.log` / `-result.txt`.
 
+**Silicon re-run and the pattern verdict (2026-12-01).**
+First re-run attempt invalid: the morning's v1.4 JLM was
+still resident, JLOAD refused the new file, and the log
+came back byte-identical to the failed run — caught by
+the hash, not by eye. After a one-time reboot the new
+build really loaded (`P5.LOG`: "loaded successfully")
+and the leg arbitrated (`VACC.LOG` `4e7f3a0c…`):
+**fills pixel-exact** (`rf_mm=0` — the reduced-ROP fix
+confirmed on the GE), **blits pixel-exact** (`rb_mm=0`,
+`patval=65535`), **lines exact** (`l_mm=0`, diagonal
+refused 4), refusals correct — and **pattern fill wrong
+in a new way**: `pf_mm=53`, `pt_mm=53` of 273, ops
+accepted. Transform analysis against the client's
+framebuffer-anchored model: columns, bit order, and the
+anchor are exact; the GE consumes the pattern rows
+bottom-up — rendered row at framebuffer y is ABI row
+(-y) mod 8, the one transform family matching 53
+exactly. Fix on this branch: `pattern_upload_dwords` in
+`trident_2d.rs` uploads the rows as [0, 7, 6, 5, 4, 3,
+2, 1], cancelling the reversal (host-tested against the
+leg's own pattern). Because a diagonal cannot separate
+row reversal from its look-alikes, the client gains a
+**pf2 case** — an asymmetric corner glyph (rows FE 02
+02 02 / 00 00 00 00) whose image moves under any
+reversal, transpose, or phase error; QEMU-validated
+against the software engine, new client pin
+`f0492fa6…`. Flips by the leg's evidence:
+`qual-rop3` and `qual-line` moved into `default`;
+`qual-pattern-fill` stays dark until the pf2 re-run
+lands clean. Host suite 99 green in both
+configurations. Remaining: one gate build (flips +
+pattern fix + pf2 client), `C:\VP5` re-stage, one
+console re-run.
+
 Package note: `P5.LOG` shows JLOAD reporting the v1.4
 JLM already loaded — RUNP4's load was still resident and
 both packages carry the identical gate build; benign.
