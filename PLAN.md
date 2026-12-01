@@ -1186,18 +1186,18 @@ differ from the pins in exactly one byte, the ABI
 immediate's low byte). Every temporary pin swap was
 restored and hash-verified afterwards.
 
-Silicon packages prepared but **not yet staged**: the
-staging drivers and manifests are in place on LAZYDOG
-(`frz-stage\vp4`, `frz-stage\vp5`, adapter `stage()` path),
-but AGENTD was not answering anywhere on the LAN when the
-stage ran (2026-12-01 ~11:20 AST), so no artifact has
-been transferred to the DynaBook yet. Pending, in order:
-stage `C:\VP4` (gate VBE.JLM, the four gate-built leg
-clients, RUNP4.BAT `a33cedb9…`) and `C:\VP5` (gate
-VBE.JLM, gate-built VBEACCQ.COM, RUNP5.BAT `1334058e…`,
-145 B) once the daemon is up; then the console window
-runs them. On a family's silicon pass its `qual-*`
-feature moves into `default`, as with Phase 4.
+Silicon packages **staged** (adapter `stage()` path,
+PUT + on-machine HASH per artifact, nothing executed, no
+reboot): `C:\VP4` (gate VBE.JLM `c721d83d…`, the four
+gate-built leg clients, RUNP4.BAT `a33cedb9…`) and
+`C:\VP5` (gate VBE.JLM, gate-built VBEACCQ.COM
+`0b28d234…`, RUNP5.BAT `1334058e…`, 145 B) — staging
+completed 2026-12-01 ~11:31 AST after a first attempt
+found AGENTD not answering on the LAN. The console
+window runs are the remainder: RUNP4.BAT and RUNP5.BAT,
+alongside the CRASHLOG package already at `C:\CL`. On a
+family's silicon pass its `qual-*` feature moves into
+`default`, as with Phase 4.
 
 ## Phase 6 — Landing order, docs, and the definition of "full service"
 
