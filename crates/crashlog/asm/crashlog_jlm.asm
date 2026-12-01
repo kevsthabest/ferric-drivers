@@ -243,6 +243,19 @@ record_fault:
     ; After pushad + pushfd, the saved EBP (the frame pointer) sits at
     ; [esp+12]: flags(4) + pushad EDI(4) + ESI(4) precede it.
     mov ebx, [esp + 12]
+    ; Normalise ES to the module data selector before any string op.
+    ; The record assembly uses rep stosd/movsb, which write through
+    ; ES, and the fault chain's entry state does not guarantee ES:
+    ; on the DynaBook the hook is entered (via the monitor's
+    ; interactive exception display) with an ES that makes the first
+    ; rep stosd fault, abandoning the hook mid-record — silicon leg 4
+    ; read back STAGE=01 with the busy flag still set, while the
+    ; DS-addressed milestone store beside it landed. DS is proven
+    ; correct at entry (every [label] access in the stub works), so
+    ; ES := DS covers every string op in this path.
+    push es
+    mov ax, ds
+    mov es, ax
     mov byte [last_stage], 1            ; milestone: entered
 
     mov edi, [dosbuf_linear]
@@ -374,6 +387,7 @@ record_fault:
     inc dword [next_seq]
     inc dword [written_count]
 .done:
+    pop es                      ; balances the entry ES normalisation
     popfd
     popad
     ret
