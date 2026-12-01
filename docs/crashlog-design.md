@@ -387,3 +387,17 @@ The JLM's own data segment is provably writable at fault time
 on the DOS buffer address and the frame pointer. Milestones
 11/12 split the window and the status block now reports
 dosbuf_linear for the next leg.
+
+## Silicon leg 4: convicted — the first string op
+
+The window-split build (gate `a1ede2e`, JLM `3bbba0f5…`, QEMU
+30/30 as the gate binary) read back `STAGE=01 BUSY=01
+DOSBUF=0000E3E0`. record_fault dies at its first string op:
+the `rep stosd` zeroing the record at the DOS buffer. All
+DS-addressed accesses at fault time work (the milestone and
+cur_fault stores land; dosbuf_linear itself reads back
+correctly). The string ops write through ES, whose entry state
+the chain does not guarantee — on this machine the hook is
+reached via the monitor's interactive exception display,
+unlike the QEMU roll-on path. Fix: record_fault saves ES and
+sets ES := DS on entry, restoring it at the single exit.
