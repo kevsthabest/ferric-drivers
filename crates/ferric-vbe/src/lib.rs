@@ -276,12 +276,13 @@ fn build_caps(st: &VbeState) -> VbeCaps {
         flags |= VBE_CAP_SURFACES;
     }
     // The cursor bit makes the same kind of promise, one level up:
-    // a Trident is probed, a mode is active, and the driver-owned
-    // cursor reservation is actually held in the configured arena.
-    // A latched fault suppresses it like the hardware 2D bit, since
-    // the cursor ops answer HW_TIMEOUT while it is latched.
+    // a Trident is probed, a mode is active, the arena is
+    // configured, and the driver-owned cursor reservation is
+    // actually held at the flip-page pool's tail. A latched fault
+    // suppresses it like the hardware 2D bit, since the cursor ops
+    // answer HW_TIMEOUT while it is latched.
     if st.pci.is_some() && st.mode.width != 0 && !st.hw_fault
-        && st.arena.reserved_region().is_some()
+        && st.arena.is_configured() && st.arena.reserved_region().is_some()
     {
         flags |= VBE_CAP_HW_CURSOR;
     }
@@ -600,12 +601,23 @@ fn configure_arena_impl(st: &mut VbeState, req: &VbeConfigureArenaReq) -> u32 {
         st.lfb_mapped_size,
     ) {
         Ok(()) => {
-            // Carve the driver-owned cursor reservation out of the
-            // fresh arena, before any client surface exists. If the
-            // region cannot hold it under the cursor limit the arena
-            // still serves surfaces; the cursor cap bit simply stays
-            // clear and CursorAcquire reports NOT_CONFIGURED.
-            let _ = st.arena.reserve_region(CURSOR_BYTES as u32, CURSOR_ALIGNMENT, CURSOR_LIMIT);
+            // Hold the driver-owned cursor reservation at the tail
+            // of the flip-page pool, before any client surface
+            // exists. It cannot come from the fresh arena itself:
+            // the arena starts after the last flip page, which for
+            // a mode whose pages fill the aperture is above the
+            // cursor limit, so an arena-sourced reservation could
+            // never land under it (proven on silicon: VCURQ2.LOG,
+            // PLAN.md Phase 3). If the pool cannot hold it under
+            // the limit the arena still serves surfaces; the cursor
+            // cap bit simply stays clear and CursorAcquire reports
+            // NOT_CONFIGURED.
+            let _ = st.arena.reserve_scanout_tail(
+                scanout_reserved,
+                CURSOR_BYTES as u32,
+                CURSOR_ALIGNMENT,
+                CURSOR_LIMIT,
+            );
             VBE_OK
         }
         Err(code) => code,
@@ -615,9 +627,10 @@ fn configure_arena_impl(st: &mut VbeState, req: &VbeConfigureArenaReq) -> u32 {
 /// End the held cursor session, if any: hide and restore the saved
 /// CRTC registers through the given bus. Every path that retires
 /// the mode or the arena funnels through here, and it always runs
-/// BEFORE the arena invalidation that returns the cursor's image
-/// region to the allocation pool — the hardware must never be left
-/// displaying an image whose backing a client surface now owns.
+/// BEFORE the arena invalidation that releases the cursor's image
+/// region — the hardware must never be left displaying an image
+/// whose backing the driver has stopped holding, because the next
+/// mode's scanout is free to reuse those bytes.
 fn teardown_cursor_with<B: CursorRegs>(st: &mut VbeState, bus: &mut B) {
     if let Some(mut session) = st.cursor.take() {
         session.teardown(bus);
@@ -848,8 +861,9 @@ pub unsafe extern "C" fn vbe_jlm_upload_surface(req_lin: u32, is_pm32: u32) -> u
 // ABI v1.2 hardware cursor ops (0x0D-0x13). The session is global
 // single-client state like everything else in this provider (see
 // the v1.1 note): no owner token, and its image backing is the
-// arena's reserved region, whose offset never crosses the ABI — a
-// client can neither address the region nor free it.
+// driver-owned reserved region at the flip-page pool's tail,
+// whose offset never crosses the ABI — a client can neither
+// address the region nor free it.
 // ---------------------------------------------------------------------
 
 /// Backing logic for op 0x0D (CursorAcquire).
@@ -1606,8 +1620,9 @@ mod tests {
 
     /// A configured surface state that also probed a Trident, so the
     /// whole cursor chain (probe + mode + configured arena +
-    /// reservation) is in place. The reserved region lands at the
-    /// arena start, 256*48 = 12288.
+    /// reservation) is in place. Scanout is one page of
+    /// 256*48 = 12288 bytes, so the reserved region is the flip
+    /// pool's tail, [12288 - 1024, 12288), just below the arena.
     fn cursor_state() -> VbeState {
         let mut st = configured_surface_state();
         st.pci = Some(trident_info());
@@ -1669,9 +1684,14 @@ mod tests {
         let st = cursor_state();
         assert_ne!(build_caps(&st).caps_flags & VBE_CAP_HW_CURSOR, 0);
 
-        // An arena configured entirely above the cursor limit still
-        // serves surfaces, but no reservation can be placed in it:
-        // the bit stays clear and acquire reports NOT_CONFIGURED.
+        // An arena configured entirely above the cursor limit —
+        // the top-anchored shape the silicon ladder exercised —
+        // still lights the bit: the reservation no longer comes
+        // from the arena, it is held at the flip-page pool's tail
+        // below scanout, so where the client put the arena cannot
+        // starve it. (An arena-sourced reservation left the bit
+        // clear in exactly this configuration on silicon;
+        // VCURQ2.LOG is the evidence, PLAN.md Phase 3.)
         let mut st = surface_state();
         st.pci = Some(trident_info());
         st.lfb_mapped_size = 0x80_0000;
@@ -1683,13 +1703,15 @@ mod tests {
         };
         assert_eq!(configure_arena_impl(&mut st, &high), VBE_OK);
         assert!(st.arena.is_configured());
-        assert_eq!(st.arena.reserved_region(), None);
-        assert_eq!(build_caps(&st).caps_flags & VBE_CAP_HW_CURSOR, 0);
+        let region = st.arena.reserved_region().unwrap();
+        assert_eq!(region.offset + region.length, 256 * 48);
+        assert_ne!(build_caps(&st).caps_flags & VBE_CAP_HW_CURSOR, 0);
         let mut regs = LegacyCursorRegs(&mut pio);
         assert_eq!(
             cursor_acquire_impl(&mut st, &mut regs, &mut fb, &acquire_req(), &image),
-            VBE_ERR_NOT_CONFIGURED
+            VBE_OK
         );
+        assert_eq!(cursor_release_impl(&mut st, &mut regs), VBE_OK);
     }
 
     #[test]
@@ -1705,7 +1727,7 @@ mod tests {
         let session = st.cursor.as_ref().unwrap();
         assert!(!session.is_visible());
         let offset = session.image_offset() as usize;
-        assert_eq!(offset, 256 * 48);
+        assert_eq!(offset, 256 * 48 - 1024);
         // The image landed in the reserved region, and the acquire
         // colours are in the model's stored slots.
         assert!(fb[offset..offset + 1024].iter().all(|v| *v == 0x42));
@@ -1816,7 +1838,7 @@ mod tests {
         let mut regs = LegacyCursorRegs(&mut pio);
         let mut fb = vec![0u8; 0x1_0000];
         assert_eq!(cursor_acquire_impl(&mut st, &mut regs, &mut fb, &acquire_req(), &[0x42; 1024]), VBE_OK);
-        assert_eq!(st.cursor.as_ref().unwrap().image_offset(), 256 * 48);
+        assert_eq!(st.cursor.as_ref().unwrap().image_offset(), 256 * 48 - 1024);
         let destroy = VbeDestroySurfaceReq { handle: small.handle };
         assert_eq!(destroy_surface_impl(&mut st, &destroy), VBE_OK);
         let destroy = VbeDestroySurfaceReq { handle: handles[0] };
@@ -1853,9 +1875,12 @@ mod tests {
         // have reused it in between.
         assert_eq!(st.arena.reserved_region().unwrap().offset, reserved_offset);
 
-        // Only arena teardown returns the region to the pool: after
-        // a raw reconfigure with no reservation step, first-fit
-        // hands the cursor's old offset to a client surface.
+        // Only arena teardown releases the claim on the region.
+        // The region itself was flip-pool space, never arena
+        // space, so after a raw reconfigure with no reservation
+        // step the first client surface lands at the arena start
+        // (the scanout end) — not at the cursor's old offset,
+        // which no client surface can ever be handed.
         st.arena.invalidate();
         assert_eq!(st.arena.reserved_region(), None);
         st.arena
@@ -1864,7 +1889,8 @@ mod tests {
         let mut req = create_req(16, 16);
         assert_eq!(create_surface_impl(&mut st, &mut req), VBE_OK);
         let surface = st.arena.get(SurfaceHandle::from_abi(req.handle)).unwrap();
-        assert_eq!(surface.offset, reserved_offset);
+        assert_eq!(surface.offset, 256 * 48);
+        assert_ne!(surface.offset, reserved_offset);
     }
 
     #[test]

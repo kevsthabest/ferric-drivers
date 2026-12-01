@@ -327,23 +327,34 @@ track visibility state the driver already owns (Decision,
   whole surface, and RELEASE stays available while a hardware
   fault is latched because it is the recovery path.
 - Cap rule: `VBE_CAP_HW_CURSOR` (1<<9) is set only when a Trident
-  is probed AND a mode is active AND the cursor reservation is
-  held in the configured arena AND no fault is latched — the same
-  configuration-state style as the Phase 2 surfaces bit.
+  is probed AND a mode is active AND the arena is configured AND
+  the cursor reservation is held at the flip-page pool's tail AND
+  no fault is latched — the same configuration-state style as the
+  Phase 2 surfaces bit.
 - Reservation model: the cursor image lives in a driver-owned
-  region of the Phase 2 arena — 1024 bytes, 1024-aligned, ending
-  below CURSOR_LIMIT (4 MiB − 4096), reserved by ConfigureArena
-  before any client surface exists, freed only at arena teardown.
-  Client surfaces can therefore never starve ACQUIRE (host test:
-  all 16 slots filled and the arena fragmented, acquire still
+  region at the tail of the flip-page pool — 1024 bytes,
+  1024-aligned, ending at the lower of the pool's end and
+  CURSOR_LIMIT (4 MiB − 4096), reserved by ConfigureArena before
+  any client surface exists, freed only at arena teardown. The
+  Phase 2 arena itself cannot source it: ConfigureArena
+  validates the arena start against the whole reserved
+  image-page set, so for a mode whose pages fill the aperture
+  the arena begins above CURSOR_LIMIT and holds no space under
+  it (amendment record at the end of this phase). Client
+  surfaces can therefore never starve ACQUIRE (host test: all
+  16 slots filled and the arena fragmented, acquire still
   succeeds). Protection is by non-disclosure (Decision,
   2026-11-30): the region's offset never crosses the ABI and
   there is no arena owner flag in this version, consistent with
   the Phase 2 no-owner-token ruling.
 - Lifecycle: SetLfb, ReleaseHw and detach tear the session down
   exactly as they invalidate surfaces — registers restored,
-  control register last, BEFORE the arena invalidation returns
-  the region to the allocation pool.
+  control register last, BEFORE the arena invalidation releases
+  the reservation. A re-ConfigureArena follows the same
+  discipline: validation first (a failed configure changes
+  nothing, session included), then the session's registers are
+  restored, then the arena is invalidated and the reservation
+  re-placed under the new geometry.
 - Wiring: the session runs over `LegacyCursorRegs` on the legacy
   CRTC ports; the MMIO path stays deleted. Host coverage is
   dispatch-level against the silicon-model register file (full
@@ -425,6 +436,44 @@ follows the RUNVQ idiom (RUNVQ2.BAT, uncommitted package
 material in out/): the client runs with output redirected to
 VCURQ2.LOG.
 
+Cursor reservation amendment (2026-11-30, Decision): the
+VBECURQ2 silicon run returned the ladder's strongest negative
+outcome — ConfigureArena refused (rc=3) at offsets of 1, 2, 3
+and 4 mode pages for mode 0x0114, and the control reproduced
+the VQ baseline exactly (VCURQ2.LOG, sha256 a78a17e0…). The
+scanout reservation (reserve through the last flip page,
+Phase 2 ruling 6) closes the low aperture, so an
+arena-sourced cursor reservation can never land below
+CURSOR_LIMIT for this mode: the two ruled design points
+collide, and no client configuration can satisfy both. The
+reservation's source therefore moves from the client arena
+to the tail of the flip-page pool:
+[ min(scanout_end, CURSOR_LIMIT) − 1024,
+min(scanout_end, CURSOR_LIMIT) ), computed at ConfigureArena
+time from the scanout_end the driver already derives. The
+ruled intent is preserved in full — driver-owned, reserved
+at ConfigureArena time, never disclosed across the ABI,
+starvation-proof — and the region cannot overlap the arena,
+whose start is at or after scanout_end by construction. A
+pool too small to hold the whole region under the limit
+fails closed exactly as before: no reservation, cap bit 9
+clear, NOT_CONFIGURED on acquire. Lifecycle is unchanged:
+the reservation is held from ConfigureArena until arena
+teardown, SetLfb, ReleaseHw or detach, and a live session's
+interaction with re-ConfigureArena follows the discipline
+recorded in the lifecycle bullet above (validate, restore,
+invalidate, re-place; a failed configure changes nothing).
+The pool tail is safe to hold because no operation in this
+driver can display it; Phase 4 inherits the obligation
+recorded there. No ABI change: still v1.2, cap bit 9
+unchanged in position and meaning. Host-side on
+feat/vbe-phase2-3 (suite: abi 14, ferric-vbe 53); the silicon
+re-run is still outstanding. Neither client needs changes:
+under the new rule VBECURQ's original top-anchored arena
+configuration should light cap bit 9, because the
+reservation no longer depends on where the client placed
+the arena — the pool tail is below CURSOR_LIMIT regardless.
+
 ## Phase 4 — The layerable VBE core surface
 
 Per the VBE 3.0 spec (VESA Core Functions Standard, 1998): the
@@ -439,6 +488,16 @@ register-aware JLM *can* honestly add, cheapest first:
    latches it, the 3.0 scheduled-flip subfunctions (02/82).
    This is the single highest-value missing VBE function for
    games and for the SDK compositor.
+   Obligation inherited from the Phase 3 cursor amendment
+   (2026-11-30, Decision): while the driver holds the cursor
+   reservation at the flip-page pool's tail, SetDisplayStart
+   must refuse any display start that would expose the page
+   containing the reservation — the reserved page is excluded
+   from flip targets for as long as the reservation is held.
+   The reservation is safe today only because no operation
+   can display that page; this item is what changes that, so
+   the refusal is part of its definition of done, not a
+   follow-up.
 2. **4F06 Set/Get Logical Scan Line Length** — CRTC offset
    register; the prerequisite for virtual-screen panning with
    4F07. Pairs with the driver's existing pitch handling; the
