@@ -1258,6 +1258,38 @@ or each times out independently — the client's call
 order against the GE command sequences decides it. No
 Phase 5 feature lit; cap bits 15/16/17 stay dark.
 
+**Phase 5 diagnosis and fix (same day).** The uniform
+timeout was one genuine wedge plus the provider's fault
+latch, proven by the mismatch arithmetic: `rf_mm` 960 =
+5 × 192 (the 0xF0 fill case pixel-correct, five cases
+never executed), `rb_mm` 768 = 6 × 128 (no blit
+executed), `patval` read back the client's staged
+destination word verbatim (the probe blit never ran),
+`pf_mm` 273 = the whole pattern rect. The one genuine
+event is the second fill case, **rop 0xCC (SRCCOPY) in
+SOLIDFILL**: in that draw mode the GE has no framebuffer
+source to feed an S-dependent truth table, and the
+command never retires. Everything after it — including
+the validation-only `rbad` probe, which the latched
+fault answers with HW_TIMEOUT before validation — never
+reached the engine. **The blit, pattern-fill, and line
+families were never actually exercised on silicon in
+this session; their verdicts remain open.**
+
+Fix (`56e20f6`): the ABI already defines a fill's source
+operand as the pattern (S := P), which is what the
+software engine computes. `rop3_fill_reduced` rewrites
+any byte into the S-independent byte computing the same
+function under that convention (0xCC → 0xF0, 0x66 →
+0x5A), and the GE fill path programs the reduced byte;
+blits keep the verbatim byte. Proven host-side by a
+256-byte property test against the scalar reference and
+pinned GE register sequences; host suite 98 green in
+both configurations. The VBEACCQ re-run against the
+next gate build (which also carries the Phase 4 feature
+flips, `c2aade7`) is the arbitrating silicon run for the
+fix and for the three untested families.
+
 Package note: `P5.LOG` shows JLOAD reporting the v1.4
 JLM already loaded — RUNP4's load was still resident and
 both packages carry the identical gate build; benign.
