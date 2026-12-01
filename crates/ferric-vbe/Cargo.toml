@@ -15,6 +15,16 @@ license.workspace = true
 # transfers to the shipped source unchanged. When a family's leg
 # passes on silicon, its feature moves into `default` in a
 # follow-up change; until then the shipped build stays dark.
+# Silicon-qualified families (Phase 4 legs, DynaBook,
+# 2026-12-01: VSTART.LOG / VSCAN.LOG / VPAL.LOG, all
+# failures=0 against the gate-built VBE-V14.JLM) advertise
+# their cap bits in the shipped build. qual-dac stays dark:
+# the leg proved the palette route and truthful write-back,
+# but the provider's DAC width is 6 by construction (the
+# live route's set_dac_width is a no-op), so there is no
+# 8-bit switch to advertise. qual-power stays dark: VBEPM
+# measured mask=0 on silicon — no states exist to advertise.
+default = ["qual-display-start", "qual-scanline", "qual-palette"]
 qual-display-start = []
 qual-scanline = []
 qual-dac = []
