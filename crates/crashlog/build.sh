@@ -77,7 +77,7 @@ for path in ("out/CRASHLOG.JLM", "out/CLTEST.JLM"):
 EOF
 
 # --- 4. DOS utilities (.COM) ---------------------------------------------------
-for name in crashset cltag cldprobe fltgen dpmflt; do
+for name in crashset cltag cldprobe cl25probe fltgen dpmflt; do
     nasm -f bin -o "out/$(echo "$name" | tr 'a-z' 'A-Z').COM" "asm/$name.asm"
 done
 nasm -f bin -o out/CLTCHK.COM tests/asm/cltchk.asm

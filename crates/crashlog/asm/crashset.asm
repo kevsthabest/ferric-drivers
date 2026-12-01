@@ -164,6 +164,11 @@ do_arm:
     ; --- BIOS addressing facts first -------------------------------------
     call probe_edd
     call probe_chs
+    mov byte [err_stage], '0'
+
+    ; --- Volume base discovery (INT 13h; see discover_volume) ------------
+    call discover_volume
+    jc .ioerr
     mov byte [err_stage], '1'
 
     ; --- BPB from the volume boot sector (logical sector 0 of C:) --------
@@ -366,20 +371,106 @@ probe_chs:
 
 ; -----------------------------------------------------------------------------
 ; read_logical: EAX = logical sector of C:, DI = buffer (512 B).
-; Uses the INT 25h packet form (DS:BX -> packet). Returns CF on error.
-; Clobbers AX and BX; the packet store happens before AX is reused.
+; Reads through the BIOS at vol_base + sector (read_bios_sector).
+; The DOS absolute-read services cannot carry this walk: on the
+; DynaBook's DOS 7.10 the INT 25h packet form fails (AX=0207h) and
+; INT 21h AX=7305h fails (AX=0057h) -- both proven by CL25PROBE on
+; silicon, 2026-12-01 -- while the classic INT 25h form cannot
+; address past logical sector 65535. vol_base is discovered once
+; (discover_volume) and cross-checked against the VBR's own
+; hidden-sectors field, so the translation cannot silently point
+; at the wrong volume. Returns CF on error. Clobbers AX.
 ; -----------------------------------------------------------------------------
 read_logical:
-    mov [int25_pkt], eax
-    mov word [int25_pkt + 4], 1
-    mov [int25_pkt + 6], di
-    mov ax, ds
-    mov [int25_pkt + 8], ax
-    mov bx, int25_pkt
-    mov al, 2                       ; drive C:
-    mov cx, 0xFFFF
-    int 0x25
-    pop dx                          ; INT 25h leaves flags on the stack
+    add eax, [vol_base]
+    jmp read_bios_sector
+
+; -----------------------------------------------------------------------------
+; bpb_plausible: SI = candidate volume boot sector. CF clear when the
+; BPB is sane enough to trust as a FAT VBR: 512 bytes/sector, a
+; nonzero power-of-two sectors/cluster, at least one FAT, and the
+; 55AAh signature. Clobbers AX.
+; -----------------------------------------------------------------------------
+bpb_plausible:
+    cmp word [si + 11], 512
+    jne .no
+    mov al, [si + 13]
+    test al, al
+    jz .no
+    mov ah, al
+    dec ah
+    and ah, al
+    jnz .no
+    cmp byte [si + 16], 0
+    je .no
+    cmp word [si + 510], 0xAA55
+    jne .no
+    clc
+    ret
+.no:
+    stc
+    ret
+
+; -----------------------------------------------------------------------------
+; discover_volume: find C:'s physical base LBA -> [vol_base].
+; LBA 0 is tried as a superfloppy VBR first (BPB-plausible with
+; hidden sectors 0 -- the QEMU harness image form). Otherwise the
+; MBR partition entries are scanned and each candidate's VBR must
+; be BPB-plausible AND state its own base in the hidden-sectors
+; field, equal to the entry's LBA start. CF set when no volume
+; qualifies. Prints the discovered base for the arm log.
+; -----------------------------------------------------------------------------
+discover_volume:
+    xor eax, eax
+    mov di, probe_buf
+    call read_bios_sector
+    jc .fail
+    mov si, probe_buf
+    call bpb_plausible
+    jc .scan
+    cmp dword [si + 28], 0
+    jne .scan
+    mov dword [vol_base], 0
+    jmp .found
+.scan:
+    mov cx, 4
+    mov si, probe_buf + 0x1BE
+.entry:
+    cmp byte [si + 4], 0
+    je .next
+    mov eax, [si + 8]
+    mov [cand_base], eax
+    push cx
+    push si
+    mov di, bpb_buf
+    call read_bios_sector
+    pop si
+    pop cx
+    jc .next
+    push si
+    mov si, bpb_buf
+    call bpb_plausible
+    pop si
+    jc .next
+    mov eax, [cand_base]
+    cmp eax, [bpb_buf + 28]
+    jne .next
+    mov [vol_base], eax
+    jmp .found
+.next:
+    add si, 16
+    loop .entry
+.fail:
+    stc
+    ret
+.found:
+    mov dx, msg_volbase
+    call print
+    mov eax, [vol_base]
+    call print_dec32
+    mov dx, msg_crlf
+    call print
+    clc
     ret
 
 ; read_bios_sector: EAX = absolute LBA, DI = buffer. EDD if available,
@@ -1036,6 +1127,7 @@ msg_armed:      db "CRASHSET: recorder armed, mode=$"
 msg_edd:        db "EDD", 13, 10, "$"
 msg_chs:        db "CHS", 13, 10, "$"
 msg_nextseq:    db "CRASHSET: next_seq=$"
+msg_volbase:    db "CRASHSET: volume base LBA $"
 msg_ioerr:      db "CRASHSET: disk I/O error at stage $"
 msg_badbpb:     db "CRASHSET: unexpected BPB (bytes/sector != 512)", 13, 10, "$"
 msg_badsize:    db "CRASHSET: CRASHLOG.BIN has wrong size (want 32768)", 13, 10, "$"
@@ -1047,8 +1139,10 @@ status_blk:     times 48 db 0
 cfg_blk:        times CFG_SIZE db 0
 cfg_lba:        times 64 dd 0
 cfg_chs:        times 64 dd 0
-int25_pkt:      times 16 db 0
+vol_base:       dd 0
+cand_base:      dd 0
 dap_blk:        times 16 db 0
+probe_buf:      times 512 db 0
 bpb_buf:        times 512 db 0
 dir_buf:        times 512 db 0
 fat_buf:        times 512 db 0

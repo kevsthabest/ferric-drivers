@@ -247,3 +247,40 @@ the 30/30 result stands for the local byte set, and the six utility
 artifacts the smoke also exercises are byte-identical between the
 two builds. The gate-built JLM's first silicon exercise is the
 CLDPROBE-first leg sequence in the test plan above.
+
+## Silicon leg 1 (2026-12-01): CRASHSET's DOS reads fail; re-based on INT 13h
+
+The leg ran the test plan's step 5 sequence on the DynaBook
+(`C:\CL\RUNCL.BAT`: CLDPROBE, JLOAD, CRASHSET, CLTAG, FLTGEN,
+reader). CLDPROBE had already answered EDD 2.1 present. The
+recorder JLM loaded, FLTGEN produced exactly its designed fault
+(exception 06 at the UD2, magic register state, JemmEx stock
+display), but **CRASHSET failed at stage 1** — its first
+`read_logical` — so the ring file was never created and nothing
+was recorded (reader: `C:\CRASHLOG.BIN not found`).
+
+Root cause, isolated on silicon by the new `CL25PROBE.COM`
+(crate asm, added to the build's utility set): CRASHSET's setup
+walk read the volume through the **INT 25h packet form**. On the
+machine's DOS 7.10 that call fails (`AX=0207h`); the DOS 7
+absolute-read alternative, INT 21h AX=7305h, also fails
+(`AX=0057h`). The classic INT 25h form works but addresses only
+logical sectors 0–65535, useless across a ~20 GB volume. INT 13h
+EDD reads work (CLDPROBE, and CL25PROBE's own AH=42h read).
+
+Fix: `read_logical` no longer uses any DOS disk service.
+`discover_volume` runs once at arm time (new stage 0): LBA 0 is
+tried as a superfloppy VBR (BPB-plausible, hidden sectors 0 —
+the QEMU harness form); otherwise the MBR entries are scanned
+and a candidate's VBR must be BPB-plausible **and** state its
+own base in the hidden-sectors field, equal to the entry's LBA
+start, before it is trusted as C:'s base. Every logical read
+then goes through the existing `read_bios_sector` (INT 13h EDD,
+CHS fallback) at base + sector — the same BIOS path the
+recorder itself uses at fault time. The discovered base is
+printed in the arm log (`CRASHSET: volume base LBA <n>`).
+
+The QEMU smoke re-passes 30/30 with the fixed CRASHSET (the
+harness image exercises the superfloppy path). A gate rebuild
+and the silicon re-run of the leg follow; the recorder JLM is
+unchanged by this fix.
