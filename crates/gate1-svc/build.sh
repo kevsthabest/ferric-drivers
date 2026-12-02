@@ -45,6 +45,7 @@ nasm -f bin -o "${STUB_BIN}" crates/gate1-svc/asm/svctest.asm
 nasm -f bin -o out/G1LIVE.COM crates/gate1-svc/asm/g1live.asm
 nasm -f bin -o out/NETINIT.COM crates/gate1-svc/asm/netinit.asm
 nasm -f bin -o out/NTEST.COM crates/gate1-svc/asm/ntest.asm
+nasm -f bin -o out/EEDUMP.COM crates/gate1-svc/asm/eedump.asm
 cat "${STUB_BIN}" "${CORE_BIN}" > "${COM_OUT}"
 
 echo "[gate1-svc] 5/6 Building relocatable PE32 JLM module out/FERRIC.DLL (NASM + wlink)..."
