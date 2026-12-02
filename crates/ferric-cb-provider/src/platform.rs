@@ -52,7 +52,11 @@ impl Hardware {
             a.is_ok()&&b.is_ok()
         }
     }
-    /// Both bridge and child must have memory decoding only in Gate C.
+    /// Gate C decode contract: the bridge runs memory + CardBus mastering
+    /// (command 6 — the ToPIC97 specification makes the bridge's Bus Master
+    /// bit the ability to drive forwarded accesses onto the CardBus), while
+    /// the child stays memory-only (command 2). The child's Bus Master bit
+    /// remains the DMA gate and is only moved by the dma_master service.
     pub fn memory_only(&self)->bool{
         let bridge=unsafe{read32(0,TOPIC95_PCI_DEV,self.slot,4)};
         let id=unsafe{read32(self.resources.sec_bus,0,0,0)};
@@ -60,7 +64,7 @@ impl Hardware {
         let sibling=unsafe{read32(self.resources.sec_bus,0,1,0)};
         let sibling_cmd=unsafe{read32(self.resources.sec_bus,0,1,4)};
         let sibling_ok=sibling==u32::MAX || (sibling==0xff96168c && sibling_cmd!=u32::MAX && sibling_cmd&7==0);
-        bridge&7==2 && id==0x001a168c && child&7==2 && sibling_ok
+        bridge&7==6 && id==0x001a168c && child&7==2 && sibling_ok
     }
     pub fn reassert_stage5(&mut self)->bool{
         let r=self.resources;

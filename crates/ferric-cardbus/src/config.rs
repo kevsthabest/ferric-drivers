@@ -111,18 +111,27 @@ impl Snapshot {
     }
 }
 /// C4.10c: reassert the same already claimed MEM0 window after socket power-up.
-/// Never enable I/O or bus mastering. The original Snapshot owns rollback.
+/// C4.12: the asserted command is 6, not 2. The ToPIC97 register specification
+/// defines bridge Command bit 2 (Bus Master) as "enable to act as a master on
+/// the PCI Bus and CardBus": with it clear, the bridge cannot drive a forwarded
+/// host memory read onto the CardBus at all, which is why child MMIO reads
+/// returned all-ones under command 2 while config cycles and the bridge's own
+/// socket BAR answered. This bit is not the DMA gate — that is the child's
+/// Bus Master bit plus descriptor programming, and the child stays
+/// memory-only here. Entry accepts 2 (fresh from open_socket) or 6 (Stage 5
+/// re-entry) so the reassert stays idempotent. The original Snapshot owns
+/// rollback.
 pub fn reassert_memory_window(io:&mut impl ConfigIo,r:SlotResources)->Result<(),Error>{
     if crate::slot_resources(0)!=Some(r)||io.read(0)!=0x06171179
-        ||io.read(8)!=0x06070032||io.read(4)&0xffff!=2
+        ||io.read(8)!=0x06070032||(io.read(4)&0xffff!=2 && io.read(4)&0xffff!=6)
         ||io.read(0x10)!=r.bar0_phys||io.read(0x18)&0xffffff!=0x020200
         ||io.read(0x3c)==u32::MAX||io.read(0x3c)&(u32::from(crate::CB_BRIDGE_CRST)<<16)!=0
         ||io.read(0x1c)!=r.mem0_base||io.read(0x20)!=r.mem0_limit
     {return Err(Error::Invalid);}
     io.write(0x1c,r.mem0_base);
     io.write(0x20,r.mem0_limit);
-    io.write(4,2);
-    if io.read(0x1c)!=r.mem0_base||io.read(0x20)!=r.mem0_limit||io.read(4)&0xffff!=2{return Err(Error::Readback);}
+    io.write(4,6);
+    if io.read(0x1c)!=r.mem0_base||io.read(0x20)!=r.mem0_limit||io.read(4)&0xffff!=6{return Err(Error::Readback);}
     Ok(())
 }
 /// C4.10b: only the known unassigned sibling function, never a live slot.
@@ -204,15 +213,19 @@ mod tests {
         m.release_fail=false;assert!(s.end(&mut m));assert!(!m.held);
     }
     #[test]
-    fn post_power_reassert_is_memory_only_and_restorable(){
+    fn post_power_reassert_enables_cardbus_forwarding_and_is_restorable(){
         let mut m=masked_fixture();let r=crate::slot_resources(0).unwrap();
         let s=Snapshot::capture_dynabook(&mut m,0).unwrap();
         s.stage(&mut m,r,0x32).unwrap();m.regs[1]=0x04900002;m.regs[15]&=!(u32::from(crate::CB_BRIDGE_CRST)<<16);
         let before=m.regs;
         reassert_memory_window(&mut m,r).unwrap();
-        assert_eq!(m.regs[1]&0xffff,2);assert_eq!(&m.regs[2..],&before[2..]);
+        assert_eq!(m.regs[1]&0xffff,6);assert_eq!(&m.regs[2..],&before[2..]);
         assert!(!m.bad_status_write);
-        m.regs[1]=6;let bad=m.regs;
+        // Idempotent at the asserted state (Stage 5 re-entry).
+        reassert_memory_window(&mut m,r).unwrap();
+        assert_eq!(m.regs[1]&0xffff,6);
+        // I/O decode is never part of the asserted state.
+        m.regs[1]=7;let bad=m.regs;
         assert_eq!(reassert_memory_window(&mut m,r),Err(Error::Invalid));assert_eq!(m.regs,bad);
         m.regs[1]=2;m.regs[7]=0;
         assert_eq!(reassert_memory_window(&mut m,r),Err(Error::Invalid));

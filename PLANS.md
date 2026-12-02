@@ -1,5 +1,11 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## C4.11 independent investigation — 2026-12-01
+
+Independent re-derivation (Luna) confirmed the permitted contrast space was exhausted — then a documentation review against the ToPIC97 Register Spec in ferric-dos docs/hardware found the answer the campaign lacked: the spec's bridge Command D2 definition makes the bridge's Bus Master bit the gate for acting as a master on the CardBus, so bridge command 2 (MEM only) cannot forward host memory reads to the card at all. That explains config-OK / socket-OK / child-all-ones with valid PTEs, and the Intel 21154 citation in the root-cause doc is the wrong reference for this silicon. Revised C4.11 candidate, pending the owner's ruling: bridge command 2→6 (child stays 2, no DMA, slot 0 only, snapshot-restored); spec prediction is SREV 0x78. Also resolved in the same review: socket-state D3 means "power supply balanced" on ToPIC (the 829/820 delta is not a fault signal), ExCA GBLCTL has no forwarding function (contrast withdrawn), the M1644 0x58 baseline bit is identified by the ALi M1541 sibling datasheet as the F4000–F7FFF shadow write enable (inference, labelled), and the AR5212 register datasheet is publicly available and vendor-confirms SREV answers in sleep mode. See handoff, 2026-12-01 sections.
+
+C4.12 update (2026-12-01, owner's "proceed"): the candidate is implemented — reassert_memory_window asserts bridge command 6 (idempotent entry 2 or 6), the provider's Gate C decode check expects bridge 6 / child 2, and the Gate C mastering rule in docs/wireless-qualification.md is corrected to match the specification. Coordinator order c412 follows; the physical verdict lands in the handoff when the run completes.
+
 ## C4.11 preactivation gate
 
 Run 46447590154 stopped before resident loads because host bridge 00:00.00/58 differed from the prior baseline. Read-only run 46448553760 observed 00003000 in six samples against reference 00001000. No interlock was created and no CardBus activation occurred. See handoff for artifacts and SHA-256.
