@@ -4,7 +4,8 @@
 ; client finds and uses it, no Ferric-only shortcuts in the path that
 ; matters:
 ;   1. scan vectors 60h-7Fh for the "PKT DRVR" signature,
-;   2. driver_info + the Ferric diagnostic (stage / I/O / IRQ / link),
+;   2. driver_info + the Ferric diagnostic (stage / I/O / IRQ / link /
+;      MAC source / EEPROM width / EEPROM checksum verdict),
 ;   3. get_address,
 ;   4. access_type (accept-all) with a two-phase receiver,
 ;   5. send an ARP request for the QEMU slirp gateway (10.0.2.2) and
@@ -89,6 +90,20 @@ start:
     mov ax, [diag_cx]
     mov al, ah
     shr al, 1
+    and ax, 1
+    call print_dec16
+    mov si, msg_width
+    call print_str
+    mov ax, [diag_cx]
+    mov al, ah
+    shr al, 2
+    and ax, 7
+    call print_dec16
+    mov si, msg_cksum
+    call print_str
+    mov ax, [diag_cx]
+    mov al, ah
+    shr al, 5
     and ax, 1
     call print_dec16
     mov si, msg_irqcnt
@@ -531,6 +546,8 @@ msg_io:      db ' io=$'
 msg_irq:     db ' irq=$'
 msg_link:    db ' link=$'
 msg_macsrc:  db ' macsrc=$'
+msg_width:   db ' width=$'
+msg_cksum:   db ' cksum=$'
 msg_irqcnt:  db ' irqcnt=$'
 msg_ver:     db 'NTEST: ver=$'
 msg_class:   db ' class=$'
