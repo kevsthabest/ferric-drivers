@@ -9,11 +9,11 @@ pub trait DmaPlatform {
     fn unlock(&mut self,linear:u32,len:u32)->bool;
     /// Prepare descriptor memory while mastering is disabled.
     fn initialize(&mut self,region:Region)->bool;
-    /// Enable child and bridge PCI mastering, with readback.
+    /// Enable child PCI mastering, with readback.
     fn enable_master(&mut self)->bool;
     /// Mask interrupts and stop all engines, with bounded polling.
     fn stop_engines(&mut self)->bool;
-    /// Disable child and bridge mastering, verify and drain outstanding DMA.
+    /// Disable child mastering, verify and drain outstanding DMA.
     fn isolate(&mut self)->bool;
 }
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]

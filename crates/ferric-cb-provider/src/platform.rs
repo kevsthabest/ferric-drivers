@@ -34,22 +34,19 @@ pub struct Hardware { slot:u8, resources:SlotResources, linear:u32, child:ChildL
 impl Hardware {
     pub fn new(slot:u8,resources:SlotResources)->Self{Self{slot,resources,linear:0,child:ChildLease::new(resources.sec_bus)}}
     pub fn mapped(&self)->u32{self.linear}
+    /// Gate D DMA gate: toggles only the child's Bus Master bit.
+    /// Under C4.12 the bridge stays at command 6 (MEM + CardBus mastering)
+    /// for the entire active session so host MMIO reads continue to forward
+    /// to the card; clearing bridge bit 2 here would break ATH5K probe,
+    /// shutdown SREV verification, and subsequent memory_only() checks.
     pub fn set_dma_master(&mut self,enable:bool)->bool{
         use ferric_cardbus::child::set_master;
         let mut child=ChildIo(self.resources.sec_bus);
         if enable {
-            if self.child.child().is_none()||child.read(0)!=0x001a168c{return false;}
-            if set_master(self,true).is_err(){return false;}
-            if set_master(&mut child,true).is_err(){
-                let _=set_master(&mut child,false);
-                let _=set_master(self,false);
-                return false;
-            }
-            true
+            if self.child.child().is_none()||self.read(4)&7!=6||child.read(0)!=0x001a168c{return false;}
+            set_master(&mut child,true).is_ok()
         }else{
-            let a=set_master(&mut child,false);
-            let b=set_master(self,false);
-            a.is_ok()&&b.is_ok()
+            set_master(&mut child,false).is_ok()
         }
     }
     /// Gate C decode contract: the bridge runs memory + CardBus mastering
@@ -169,13 +166,37 @@ impl Platform for Hardware {
         self.child.cleanup(&mut ChildIo(self.resources.sec_bus)).is_ok()
     }
     fn child_idle(&mut self)->bool{
-        // No consumer may be attached here. Refuse if the child still masters.
+        // No consumer may be attached here. Refuse if the child still masters
+        // or the bridge is absent / has I/O decode enabled. Bridge bit 2
+        // (CardBus mastering) is expected to be set under C4.12 (command 6)
+        // and is not the child DMA gate.
         let bridge=self.read(4);
-        if bridge==u32::MAX||bridge&4!=0{return false;}
         let cmd=unsafe{read32(self.resources.sec_bus,0,0,4)};
-        // If no child lease was acquired, absence is expected during
-        // power-on failure. A held child may not disappear silently.
-        (cmd==u32::MAX&&!self.child.is_held())||(cmd!=u32::MAX&&cmd&4==0)
+        child_idle_regs(bridge,cmd,self.child.is_held())
+    }
+}
+fn child_idle_regs(bridge:u32,child_cmd:u32,child_held:bool)->bool{
+    if bridge==u32::MAX||bridge&1!=0{return false;}
+    // If no child lease was acquired, absence is expected during
+    // power-on failure. A held child may not disappear silently.
+    (child_cmd==u32::MAX&&!child_held)||(child_cmd!=u32::MAX&&child_cmd&4==0)
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn child_idle_accepts_c412_bridge_command_6_with_memory_only_child(){
+        // C4.12 active state: bridge=6 (MEM+CardBus master), child=2 (MEM only).
+        assert!(child_idle_regs(0x0490_0006, 0x0290_0002, true));
+        // Pre-reassert / rollback state: bridge=2, no child held.
+        assert!(child_idle_regs(0x0490_0002, u32::MAX, false));
+        // Child still mastering must be refused.
+        assert!(!child_idle_regs(0x0490_0006, 0x0290_0006, true));
+        // Held child disappearing silently must be refused.
+        assert!(!child_idle_regs(0x0490_0006, u32::MAX, true));
+        // Bridge absent or I/O decode enabled must be refused.
+        assert!(!child_idle_regs(u32::MAX, 0x0290_0002, true));
+        assert!(!child_idle_regs(0x0490_0007, 0x0290_0002, true));
     }
 }
 #[cfg(target_arch="x86")]

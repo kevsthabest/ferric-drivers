@@ -64,9 +64,9 @@ pub(crate) fn run(io:&mut impl Io,hold:&mut u32,socket:u32)->[u32;WORDS]{
     if socket==0||*hold!=0{return r;}
     r[24]=io.version();
     if r[24]!=VMM_587{r[1]=9;return r;}
-    // Exact machine, existing owned socket, memory-only child and bridge.
+    // Exact machine, existing owned socket, bridge command 6 (C4.12), memory-only child.
     if io.cfg(0,0,0,0)!=0x164410b9||io.cfg(0,17,0,0)!=0x06171179||
-       io.cfg(0,17,0,8)!=0x06070032||io.cfg(0,17,0,4)&0xffff!=2||
+       io.cfg(0,17,0,8)!=0x06070032||io.cfg(0,17,0,4)&0xffff!=6||
        io.cfg(0,17,0,0x10)!=SOCKET||io.cfg(0,17,0,0x18)&0xffffff!=0x020200||
        io.cfg(0,17,0,0x1c)!=CHILD||io.cfg(0,17,0,0x20)!=0xf7dff000||
        io.cfg(2,0,0,0)!=0x001a168c||io.cfg(2,0,0,4)&0xffff!=2||
@@ -115,7 +115,7 @@ mod tests{
   fn pte(&mut self,l:u32)->u32{if self.bad_pte&&l==CHILD+0x4000{0}else{l|0x413}}
   fn cfg(&mut self,b:u8,d:u8,_:u8,o:u8)->u32{match(b,d,o){
    (0,0,0)=>0x164410b9,(0,17,0)=>0x06171179,(0,17,8)=>0x06070032,
-   (0,17,4)|(2,0,4)=>2,(0,17,0x10)=>SOCKET,(0,17,0x18)=>0x20200,
+   (0,17,4)=>6,(2,0,4)=>2,(0,17,0x10)=>SOCKET,(0,17,0x18)=>0x20200,
    (0,17,0x1c)=>CHILD,(0,17,0x20)=>0xf7dff000,(2,0,0)=>0x001a168c,
    (2,0,0x10)=>if self.wrong{0}else{CHILD},(2,0,0x48)=>0,
    (0,12,0)=>0x00351033,(0,12,4)=>6,(0,12,8)=>0x0c031041,
