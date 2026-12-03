@@ -36,6 +36,7 @@ TIMER_IRQ_VECTOR        equ 0x1C        ; V86 user timer tick (called 18.2 Hz by
 VMM_EXEC_INT            equ 24          ; VMM_Service Exec_Int (JLM.INC order: 24)
 VMM_PAGE_RESERVE        equ 0x27        ; VMM_Service _PageReserve (JLM.INC:120)
 VMM_PAGE_COMMIT_PHYS    equ 0x2A        ; VMM_Service _PageCommitPhys (JLM.INC:123)
+VMM_GET_DDB             equ 48          ; VMM_Service Get_DDB
 PR_SYSTEM               equ 0x80080000  ; _PageReserve system linear arena
 PC_MMIO_FLAGS           equ 0x40120000  ; PC_WRITEABLE | PC_CACHEDIS | PC_INCR
 CLIENT_EDI              equ 0
@@ -2140,6 +2141,15 @@ DllMain:
     mov eax, [esp + 8]                      ; dwReason
     cmp eax, DLL_PROCESS_ATTACH
     jne .check_detach
+    ; Standalone CARDBUS.JLM and the integrated core cannot both own
+    ; the same bridge. Refuse before resetting or installing hooks.
+    push edi
+    xor edi, edi
+    mov eax, 0xFD09
+    VMMCall VMM_GET_DDB
+    test ecx, ecx
+    pop edi
+    jnz .attach_conflict
     call gate1_svc_reset
     ; This PE is only ever loaded by JLOAD, so Jemm's VDMAD services are
     ; guaranteed present here; the standalone harness never runs DllMain.
@@ -2213,6 +2223,9 @@ DllMain:
     mov dword [mouse_irq_installed], 1
 .attach_done:
     mov eax, 1                              ; success -> keep JLM resident
+    ret 12
+.attach_conflict:
+    xor eax, eax
     ret 12
 .check_detach:
     cmp eax, DLL_PROCESS_DETACH
