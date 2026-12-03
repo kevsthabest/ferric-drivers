@@ -3,7 +3,7 @@
 ## Gate B follow-up: partial broker ownership
 
 - {completed} Fixed slot-zero authorization and the C4.12 memory-only child path are documented separately from DMA, based on the formal profile 8 result in issue #13.
-- {completed} Added host coverage of every bridge, bus, socket and window claim refusal, including each partial rollback failure. An incomplete claim must precede any PCI or socket access; failed rollback reports cleanup, retains unreleased claims and blocks restart until cleanup.
+- {completed} Added host coverage of every bridge, bus, socket and window claim refusal, including each partial rollback failure. All resource claims must succeed before any PCI or socket access. If a claim fails, startup stops before touching hardware. Failed rollback reports cleanup, retains unreleased claims and blocks restart until cleanup.
 - {open} Establish a reviewable engine-idle, isolation and outstanding-write drain contract before designing a separate DMA qualification. No DMA authorization, boot-profile change, device action or coordinator mutation in this slice.
 
 ## Profile 8 coordinator bundle (issue #13)
