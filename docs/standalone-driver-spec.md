@@ -1,6 +1,8 @@
 # Ferric Drivers: standalone module and hardware portability specification
 
-**Status:** Draft for review · **Scope:** Ferric Drivers first; FerricDOS integration follows only after a module qualifies.
+**Status:** Complete for implementation planning; awaiting repository review. **Scope:** Ferric Drivers first; FerricDOS integration follows only after a module qualifies.
+
+The [implementation baseline](standalone-driver-baseline.md) pins the current repository work, build entry points, review order, and engineering work still needed. This spec sets the target; it does not mark code drafts or hardware qualification complete.
 
 ## 1. Goal
 
@@ -53,6 +55,13 @@ Names and IDs are existing artifacts or draft allocations unless marked *propose
 2. **Keep board policy separate.** Put DynaBook-only assumptions such as CardBus apertures, southbridge IRQ routing, amplifier quirks, and reserved resources in explicitly matched profiles. A different machine may reuse the protocol code without inheriting those settings. Prefer firmware-assigned resources; do not copy BAR addresses, IRQs or voltages from the reference laptop.
 3. **Fail before writing when unsure.** Unknown revisions, missing dependencies, unavailable resources, occupied vectors, or unverifiable routing must yield a useful diagnostic instead of guessing. Experimental overrides are opt-in, tied to a reviewed board profile, and not part of a supported install.
 4. **Prove portability separately.** Publish evidence per module version, device revision, motherboard/BIOS, DOS/Jemm versions and tested features. Use distinct labels: **build tested**, **emulator verified**, **physical partial**, **physical verified**, **unsupported**. Promote a chipset family claim only after the applicable cases pass on at least two distinct physical systems or board designs. If only one was tested, name it.
+
+### Interface work that unlocks a no-core profile
+
+- **Block storage:** Inventory current FD01 consumers before changing discovery: exFAT, NTFS, filesystem detection, and the DOS USB block client. Keep the current six-service ABI available during migration. Define a new provider interface that enumerates devices, opens a selected medium, reports geometry and read-only capability, reads/writes/flushes, and reports media changes. Handles are scoped to an open device and a media generation, so removing or replacing a USB stick cannot redirect writes to a different disk. Do not use a global “first USB drive” as the new API. The legacy FD01 shim may select a single device explicitly for old clients; it is not required by the standalone path.
+- **Network:** Keep the Crynwr real-mode contract and the Ethernet module’s current INT 60h default. Define packet-owner selection before testing Ethernet and ATH5K together. First milestone: one active publisher with documented switch and teardown behavior. Multiple concurrent adapters and any DPMI support are separate acceptance items.
+- **Input:** Separate host/HID event production from the DOS mouse adapter. The adapter owns INT 33h and its supported DPMI callbacks. PS/2 and USB HID can feed it without installing two mouse owners; the no-USB fallback stays testable.
+- **Audio:** Keep setup, audio transport, and emulation separate. The current standalone setup intentionally excludes the integrated core at load time and remains resident once setup may have modified hardware. Do not claim live audio switching or take away the existing VSBHDA/Ferric fallback until a tested ownership and shutdown contract exists.
 
 ## 5. ABI, lifecycle and packaging
 
