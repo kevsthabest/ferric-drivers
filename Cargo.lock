@@ -7,6 +7,18 @@ name = "abi"
 version = "0.1.0"
 
 [[package]]
+name = "ferric-cardbus"
+version = "0.1.0"
+
+[[package]]
+name = "ferric-cb-provider"
+version = "0.1.0"
+dependencies = [
+ "ferric-cardbus",
+ "ferric-hw",
+]
+
+[[package]]
 name = "ferric-ehci"
 version = "0.1.0"
 
@@ -18,6 +30,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferric-hw"
+version = "0.1.0"
+
+[[package]]
 name = "ferric-ntfs"
 version = "0.1.0"
 dependencies = [
@@ -27,6 +43,13 @@ dependencies = [
 [[package]]
 name = "ferric-pmu"
 version = "0.1.0"
+
+[[package]]
+name = "ferric-res"
+version = "0.1.0"
+dependencies = [
+ "ferric-hw",
+]
 
 [[package]]
 name = "ferric-sd"
