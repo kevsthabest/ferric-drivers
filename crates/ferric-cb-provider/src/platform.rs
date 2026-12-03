@@ -47,7 +47,7 @@ impl Hardware {
         use ferric_cardbus::child::set_master;
         let mut child=ChildIo(self.resources.sec_bus);
         if enable {
-            if self.child.child().is_none()||self.read(4)&7!=6||child.read(0)!=0x001a168c{return false;}
+            if self.child.child().is_none()||!bridge_forwards_cardbus(self.read(4))||child.read(0)!=0x001a168c{return false;}
             set_master(&mut child,true).is_ok()
         }else{
             set_master(&mut child,false).is_ok()
@@ -65,7 +65,7 @@ impl Hardware {
         let sibling=unsafe{read32(self.resources.sec_bus,0,1,0)};
         let sibling_cmd=unsafe{read32(self.resources.sec_bus,0,1,4)};
         let sibling_ok=sibling==u32::MAX || (sibling==0xff96168c && sibling_cmd!=u32::MAX && sibling_cmd&7==0);
-        bridge&7==6 && id==0x001a168c && child&7==2 && sibling_ok
+        bridge_forwards_cardbus(bridge) && id==0x001a168c && child&7==2 && sibling_ok
     }
     pub fn reassert_stage5(&mut self)->bool{
         let r=self.resources;
@@ -141,8 +141,7 @@ impl Platform for Hardware {
     fn open_socket(&mut self,physical:u32)->bool{
         if self.linear!=0 || physical!=self.resources.bar0_phys{return false;}
         let cmd=self.read(4);if cmd==u32::MAX{return false;}
-        self.write(4,(cmd&0xfff8)|2);
-        if self.read(4)&7!=2{return false;}
+        if !set_socket_command(self,cmd,2){return false;}
         self.linear=unsafe{cb_map(physical,1)};
         self.linear!=0
     }
@@ -157,8 +156,7 @@ impl Platform for Hardware {
     }
     fn close_socket(&mut self)->bool{
         let cmd=self.read(4);if cmd==u32::MAX{return false;}
-        self.write(4,cmd&0xfff8);
-        if self.read(4)&7!=0{return false;}
+        if !set_socket_command(self,cmd,0){return false;}
         if self.linear!=0 {
             if unsafe{cb_unmap(self.linear)}==0{return false;}
             self.linear=0;
@@ -173,16 +171,25 @@ impl Platform for Hardware {
     }
     fn child_idle(&mut self)->bool{
         // No consumer may be attached here. Refuse if the child still masters
-        // or the bridge is absent / has I/O decode enabled. Bridge bit 2
-        // (CardBus mastering) is expected to be set under C4.12 (command 6)
-        // and is not the child DMA gate.
+        // or the bridge's memory window is no longer accessible. Bridge bit 2
+        // provides C4.12 forwarding (command 6); it is not the child DMA gate.
+        // Command 2 is valid on the rollback path before forwarding is enabled.
         let bridge=self.read(4);
         let cmd=unsafe{read32(self.resources.sec_bus,0,0,4)};
         child_idle_regs(bridge,cmd,self.child.is_held())
     }
 }
+fn set_socket_command(io:&mut impl ConfigIo,command_status:u32,command:u16)->bool{
+    // Offset 04h shares a dword with W1C PCI Status. Write zeros to the
+    // status half and preserve unrelated bits in the command half.
+    let next=(command_status as u16&!7)|command;
+    io.write(4,u32::from(next));
+    let got=io.read(4);
+    got!=u32::MAX && got&7==u32::from(command)
+}
+fn bridge_forwards_cardbus(bridge:u32)->bool{bridge&7==6}
 fn child_idle_regs(bridge:u32,child_cmd:u32,child_held:bool)->bool{
-    if bridge==u32::MAX||bridge&1!=0{return false;}
+    if !matches!(bridge&7,2|6){return false;}
     // If no child lease was acquired, absence is expected during
     // power-on failure. A held child may not disappear silently.
     (child_cmd==u32::MAX&&!child_held)||(child_cmd!=u32::MAX&&child_cmd&4==0)
@@ -190,6 +197,36 @@ fn child_idle_regs(bridge:u32,child_cmd:u32,child_held:bool)->bool{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn c412_forwarding_and_teardown_accept_only_their_documented_bridge_states(){
+        for bits in 0..8{
+            let bridge=0x0490_0000|bits;
+            assert_eq!(bridge_forwards_cardbus(bridge),bits==6,"command {bits}");
+            assert_eq!(child_idle_regs(bridge,0x0290_0002,true),matches!(bits,2|6),"command {bits}");
+        }
+        assert!(!bridge_forwards_cardbus(u32::MAX));
+    }
+
+    #[test]
+    fn socket_open_close_preserve_status_and_unrelated_command_bits(){
+        struct PciCommand(u32);
+        impl ConfigIo for PciCommand{
+            fn read(&mut self,offset:u8)->u32{assert_eq!(offset,4);self.0}
+            fn write(&mut self,offset:u8,value:u32){
+                assert_eq!(offset,4);
+                assert_eq!(value>>16,0,"must never echo W1C bits");
+                self.0=(self.0&!value&0xffff_0000)|(value&0xffff);
+            }
+        }
+        let mut bridge=PciCommand(0xf900_0140);
+        let start=bridge.0;
+        assert!(set_socket_command(&mut bridge,start,2));
+        assert_eq!(bridge.0,0xf900_0142);
+        let opened=bridge.0;
+        assert!(set_socket_command(&mut bridge,opened,0));
+        assert_eq!(bridge.0,start);
+    }
+
     #[test]
     fn child_idle_accepts_c412_bridge_command_6_with_memory_only_child(){
         // C4.12 active state: bridge=6 (MEM+CardBus master), child=2 (MEM only).

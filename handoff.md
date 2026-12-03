@@ -1,5 +1,13 @@
 # Ferric Drivers handoff
 
+## Luna review and C4.12 offline follow-up
+
+- {completed} Checked the PCI status concern on the actual PR head. The original `0xfff8` mask already zeroed bits 31:16. Socket open/close now share an explicit 16-bit command write, with a mock W1C test proving pending status survives both updates.
+- {completed} C4.12 bridge forwarding accepts command 6 only. Child-idle teardown accepts bridge command 6 in the active state or 2 during rollback, and retains resources on unexpected states. The tests cover all eight low-three-bit combinations and absent devices; the child DMA enable gate remains closed.
+- {completed} 325 serial workspace library tests and three timestamp tests passed. The standalone i386 build and purity/guardrail checks passed. New CARDBUS.JLM SHA-256: `e12b0c38784a174257753e626490081c409ac5b0f4d02fbed5dd479346fba8f8`.
+- {completed} The [repeatable QEMU/Jemm smoke](docs/cardbus-stage-i-integration.md#qemu-loader-smoke) passed missing-FRES, both load orders, unload/reload, and clean no-ToPIC refusal.
+- {open} Managed Yield IRQ delivery and retained-session detach still need a fixture that reaches those paths. {blocked} Physical profile 5 qualification stays parked. No DynaBook or AgentD action.
+
 ## CardBus review follow-up
 
 - Replaced uninterrupted power-wait polling with Jemm's monitor-managed Yield. A port/config access must finish before yielding; nested provider calls are rejected while a long operation owns the session. With the DOS caller's IF clear, these operations refuse. JLOAD unload refuses any retained session; use explicit CBSTOP for shutdown.
@@ -23,4 +31,4 @@ Standalone SHA-256 values from the two matching builds of the original port (bef
 | CBSTART.COM | `4aecf9901735c4c9aaa3604f7251c7998142c09d19cc0dad06db0c38a350173c` |
 | CBSTOP.COM | `f251c8b5d48c9fe6c447ad84c77bf4f0d01602d1f7bbe8a7f1f98485d3a087f8` |
 
-These are local build digests, not a pinned qualification artifact. Next: emulator load/unload and conflict tests with no physical device; then review the separate ATH5K client port. See [PLANS.md](PLANS.md).
+These are local build digests, not a pinned qualification artifact. Next: emulator load/unload and conflict tests with no physical device; then review the separate ATH5K client port. See the [Stage I CardBus integration plan](docs/cardbus-stage-i-integration.md).
