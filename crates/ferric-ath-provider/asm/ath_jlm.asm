@@ -143,6 +143,15 @@ ath_owned_pte:
     jz .bad
     shr eax,10
     mov eax,[eax+0xff800000]
+%ifdef GATE_D_CAPTURE
+    cmp dword [gd_active],0
+    je .plain
+    push ecx
+    mov ecx,[esp+8]
+    call gd_observe_pte
+    pop ecx
+.plain:
+%endif
     ret
 .bad:
     mov eax,0xffffffff
@@ -276,6 +285,10 @@ dispatch:
  je .positive_control
  cmp eax,0x12
  je .localize
+%ifdef GATE_D_CAPTURE
+ cmp eax,0x13
+ je .capture
+%endif
  cmp eax,0x20
  je .stub_info
  cmp eax,0x21
@@ -381,6 +394,11 @@ dispatch:
  add esp,4
  mov [ebp+28],eax
  jmp .done
+%ifdef GATE_D_CAPTURE
+.capture:
+ call gd_dispatch
+ jmp .done
+%endif
 .stub_info:
  mov word [ebp+CLIENT_EAX],stub_end-stub_start
  mov word [ebp+CLIENT_ECX],(stub_end-stub_start+15)/16
@@ -805,3 +823,7 @@ DllMain:
  pop ebx
  popfd
  ret 12
+
+%ifdef GATE_D_CAPTURE
+%include "crates/ferric-ath-provider/asm/gated_capture.inc"
+%endif
