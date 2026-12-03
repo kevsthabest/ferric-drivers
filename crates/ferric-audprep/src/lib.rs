@@ -50,6 +50,9 @@ extern "C" fn audprep_start() -> u32 {
     0
 }
 
+// A validated caller always receives a fully initialized diagnostic
+// snapshot. Return 1 means setup is not ready: the snapshot may reflect
+// a partial setup and must not be used to start DMA or enable audio.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn audprep_status(out: *mut hw::AudioInfo) -> u32 {
     let s = unsafe { &*STATE.0.get() };

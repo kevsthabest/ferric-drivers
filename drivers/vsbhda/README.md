@@ -75,6 +75,19 @@ Upstream documents Jemm 5.84+ with QPIEMU for real-mode traps and HDPMI32i
   hardware preparation code is shared with the integrated path; the
   standalone binary does not contain the Ferric playback implementation.
 
+### Standalone status contract
+
+Verb `0x0022` writes the full 40-byte diagnostic snapshot after the
+destination has passed validation. AX=0 means preparation is ready;
+AX=1 means the snapshot is diagnostic only (including any partial
+preparation state) and must not drive playback. A rejected destination
+is not written. ALI5451.DRV checks AX before using the result.
+
+When combining this branch with the CardBus slice (#7), reconcile
+`Cargo.toml` and `Cargo.lock` to keep both sets of workspace packages.
+The JLM loader guards are independently additive; verify both guards
+and rerun the full host suite and target builds on the combined tree.
+
 ### Offline smoke
 
 Build the bundle and run with the FreeDOS 1.4 Floppy Edition
