@@ -61,3 +61,13 @@ their sources in `src/m7101.rs` and `src/toshsd.rs`.
 The core's own diagnostic client is `SVCTEST.COM` (built by
 gate1-svc's build script); the per-driver `.COM` clients live in
 `crates/cbprobe` and are listed on each driver's page.
+
+## Modularization target
+
+Keep hardware-specific drivers out of the resident core. Preserve the
+DOS-facing dispatch, packet and mouse interfaces, and block-service
+contract while moving device ownership to independently loadable
+providers. Coordinate shared resources, interrupts and DMA at that
+boundary. Compatibility paths stay during migration; remove them only
+after separate provider tests cover load order, shutdown or reset, and
+the existing DOS clients on representative hardware.

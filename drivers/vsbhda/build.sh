@@ -7,12 +7,12 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-cp -R /jwasm "$work/jwasm"
+cp -R "${JWASM_SRC:-/jwasm}" "$work/jwasm"
 make -s -C "$work/jwasm" -f GccUnix.mak -j4
 asm=$(find "$work/jwasm" -type f -name jwasm | head -1)
-cp -R /vsbhda "$work/vsb"
+cp -R "${VSBHDA_SRC:-/vsbhda}" "$work/vsb"
 cd "$work/vsb"
-export WATCOM=/opt/watcom
+export WATCOM=${WATCOM:-/opt/watcom}
 export PATH="$WATCOM/binl64:$PATH"
 mkdir -p owdrv ow
 # The DOS startup objects use 32-bit tiny model and share the module's DS.
@@ -50,6 +50,6 @@ PYBUILD
 # Build the matching JLM in isolation from the default image outputs.
 mkdir "$work/ferric"
 (cd "$src/../.." && tar -cf - .cargo Cargo.toml Cargo.lock crates scripts targets rust-toolchain.toml) | tar -xf - -C "$work/ferric"
-(cd "$work/ferric" && sh crates/gate1-svc/build.sh)
-cp ow/VSBHDA.EXE ALI5451.DRV VSBPREP.COM "$work/ferric/out/FERRIC.JLM" /opt/freedos/jemm/QPIEMU.DLL "$out/"
+(cd "$work/ferric" && sh crates/ferric-audprep/build.sh && sh crates/gate1-svc/build.sh)
+cp ow/VSBHDA.EXE ALI5451.DRV VSBPREP.COM "$work/ferric/out/FERRIC.JLM" "$work/ferric/out/AUDPREP.JLM" "${QPIEMU_DLL:-/opt/freedos/jemm/QPIEMU.DLL}" "$out/"
 

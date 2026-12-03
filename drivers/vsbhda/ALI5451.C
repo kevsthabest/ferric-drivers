@@ -1,4 +1,4 @@
-/* External 32-bit VSBHDA backend for a Ferric-prepared ALi M5451. */
+/* External 32-bit VSBHDA backend for a Jemm-prepared ALi M5451. */
 #include <stddef.h>
 #include <stdint.h>
 #include <conio.h>
@@ -23,6 +23,7 @@ static int prepare_controller(struct ali_card *card)
 {
     __dpmi_regs lookup = {0}, call = {0}, status = {0};
     unsigned char *info;
+    const char *provider = "AUDPREP.JLM";
     if (!_linear_rmstack || _linear_rmstack > 0xffc00UL) {
         printf("ALI5451: no DOS transfer buffer\n");
         return 0;
@@ -37,12 +38,27 @@ static int prepare_controller(struct ali_card *card)
     lookup.x.cs = _linear_rmstack >> 4;
     lookup.x.ip = _linear_rmstack & 15;
     lookup.x.ax = 0x1684;
-    lookup.x.bx = 0xfd01;
-    if (__dpmi_simulate_real_mode_procedure_retf(&lookup) ||
-        !(lookup.x.es | lookup.x.di)) {
-        printf("ALI5451: FERRIC.JLM lookup failed\n");
+    lookup.x.bx = 0xfd0b;
+    if (__dpmi_simulate_real_mode_procedure_retf(&lookup)) {
+        printf("ALI5451: AUDPREP.JLM lookup failed\n");
         return 0;
     }
+    if (!(lookup.x.es | lookup.x.di)) {
+        __dpmi_regs fallback = {0};
+        fallback.x.cs = _linear_rmstack >> 4;
+        fallback.x.ip = _linear_rmstack & 15;
+        fallback.x.ax = 0x1684;
+        fallback.x.bx = 0xfd01;
+        if (__dpmi_simulate_real_mode_procedure_retf(&fallback) ||
+            !(fallback.x.es | fallback.x.di)) {
+            printf("ALI5451: load AUDPREP.JLM or FERRIC.JLM\n");
+            return 0;
+        }
+        lookup = fallback;
+        provider = "FERRIC.JLM";
+    }
+    printf("ALI5451: preparing via %s\n", provider);
+    /* Do not try a second provider after attempting hardware setup. */
     call.x.cs = lookup.x.es;
     call.x.ip = lookup.x.di;
     call.x.ax = 0x002b;
@@ -76,7 +92,6 @@ static int detect(struct audioout_info_s *aui)
 
     /* DOS stdout is available during detection, before going resident. */
     bOMode = 1;
-    printf("ALI5451: detecting via FERRIC.JLM\n");
     if (period > 65536 || period % 4 || !prepare_controller(card))
         return 0;
 

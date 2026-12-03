@@ -2137,6 +2137,20 @@ _int33_hookproc:
 ; JLOAD PE32 entry point: BOOL __stdcall DllMain(hModule, dwReason, pJLComm)
 global DllMain
 DllMain:
+    ; Check standalone audio ownership before the core's normal attach
+    ; path. In particular, do not touch resident state on refusal.
+    cmp dword [esp + 8], DLL_PROCESS_ATTACH
+    jne .main
+    push edi
+    xor edi, edi
+    mov eax, 0xFD0B
+    VMMCall 48
+    pop edi
+    test ecx, ecx
+    jz .main
+    xor eax, eax
+    ret 12
+.main:
     mov eax, [esp + 8]                      ; dwReason
     cmp eax, DLL_PROCESS_ATTACH
     jne .check_detach
