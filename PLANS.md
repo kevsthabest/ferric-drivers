@@ -251,3 +251,9 @@ localization and restoration. First harden the offline partial ownership
 path. Then specify how actual engine idle and outstanding writes would be
 observed independently before authorizing a DMA-capable candidate. No
 hardware run, DMA gate change, or boot-profile replacement in this slice.
+
+## Gate D: investigate a PCI read-completion witness
+
+Review the [candidate and evidence gaps](docs/cardbus-dma-read-witness.md)
+before designing a separate observational order. Keep engine-idle checks,
+child isolation and ordered host visibility distinct. DMA remains disabled.
