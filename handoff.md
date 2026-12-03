@@ -1,12 +1,18 @@
 # Ferric Drivers handoff
 
+## CardBus managed IRQ and unload fixture
+
+- {completed} Ran the QEMU/Jemm loader smoke with the [runtime fixture](docs/cardbus-stage-i-integration.md#interrupt-and-retained-session-fixture) three times. A real emulated PIT IRQ ran inside production `cb_yield`, nested dispatch was refused, and IF-clear entry was blocked. JLOAD refused detach while the synthetic session was retained and again after the simulated failed CBSTOP. Successful CBSTOP made unload possible.
+- {completed} Removing Yield or bypassing the detach guard in a scratch build made the smoke fail as expected. Production sources and production binaries are unchanged by the fixture; it is not a hardware release artifact.
+- {open} Kevin will handle physical testing separately. For C4.12, keep the approved Stage I artifact/order separate from PR #7 and verify the boot profile and independent network path before staging. No DynaBook, AgentD, or EEPROM action from this branch.
+
 ## Luna review and C4.12 offline follow-up
 
 - {completed} Checked the PCI status concern on the actual PR head. The original `0xfff8` mask already zeroed bits 31:16. Socket open/close now share an explicit 16-bit command write, with a mock W1C test proving pending status survives both updates.
 - {completed} C4.12 bridge forwarding accepts command 6 only. Child-idle teardown accepts bridge command 6 in the active state or 2 during rollback, and retains resources on unexpected states. The tests cover all eight low-three-bit combinations and absent devices; the child DMA enable gate remains closed.
 - {completed} 325 serial workspace library tests and three timestamp tests passed. The standalone i386 build and purity/guardrail checks passed. New CARDBUS.JLM SHA-256: `e12b0c38784a174257753e626490081c409ac5b0f4d02fbed5dd479346fba8f8`.
 - {completed} The [repeatable QEMU/Jemm smoke](docs/cardbus-stage-i-integration.md#qemu-loader-smoke) passed missing-FRES, both load orders, unload/reload, and clean no-ToPIC refusal.
-- {open} Managed Yield IRQ delivery and retained-session detach still need a fixture that reaches those paths. {blocked} Physical profile 5 qualification stays parked. No DynaBook or AgentD action.
+- At this point, managed IRQ and retained detach had not yet been exercised. Physical profile 5 qualification was parked; no DynaBook or AgentD action.
 
 ## CardBus review follow-up
 
