@@ -61,3 +61,6 @@ a record pass.
 A separately reviewed read-only collector or sufficiently complete
 existing capture is the next input. No hardware order, qualification
 flag, profile or driver runtime change is included here.
+
+The separate [diagnostic collector candidate](gate-d-capture.md)
+describes how to obtain a new record. The decoder remains offline.

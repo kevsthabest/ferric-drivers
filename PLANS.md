@@ -263,3 +263,8 @@ child isolation and ordered host visibility distinct. DMA remains disabled.
 Use the [offline decoder and evidence contract](docs/gate-d-mmio-evidence.md)
 to check the SREV page when a complete capture is available. Review any
 future collector separately; no live device, profile or DMA authorization.
+
+- Gate D: source-only [cache capture candidate](docs/gate-d-capture.md)
+  for independent review. Keep it separate from the normal driver
+  bundle, keep DMA disabled, and hold any profile-8 AgentD run until
+  the exact build and restoration plan are reviewed.

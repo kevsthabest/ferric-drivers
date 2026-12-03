@@ -36,3 +36,13 @@ jobs:
             out/ethernet-qemu/*.log
             out/ethernet-qemu/*.txt
           if-no-files-found: warn
+      - name: Build separate Gate D diagnostic candidate
+        run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/build-gate-d-capture.sh
+      - name: Upload Gate D diagnostic candidate separately
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-d-capture-${{ github.sha }}
+          path: |
+            out/gate-d/ATH5K.JLM
+            out/gate-d/GATEDMM.COM
+          if-no-files-found: error
