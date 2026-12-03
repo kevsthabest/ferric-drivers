@@ -18,13 +18,20 @@ reason to investigate this read. It is not simply readback of a CPU
 write to the device. The [Linux device-I/O guide](https://docs.kernel.org/driver-api/device-io.html)
 makes the same distinction for PCI I/O reads and warns about relaxed
 accessors. Neither source establishes that a given DOS volatile load
-is an ordered bus transaction on this hardware.
+is an ordered bus transaction on this hardware. Conventional PCI/CardBus
+has no PCIe Relaxed Ordering attribute for this completion; compliance in
+the active bridge mode is still an assumption. If the M1644 uses a delayed
+transaction for this access, verify the ordering of its delayed read
+completion as well as its posted-write policy. Advertised support for
+delayed transactions does not identify how this read is actually handled.
 
 For the proposed path, the read result must not overtake pre-existing
 writes at either the CardBus bridge or the host bridge. The required
 endpoint is **CPU-visible coherent memory for the owned DMA range**:
 no older write may appear after the witness and overwrite reused memory.
-That is not a claim about the exact cycle a DRAM cell changes. A write
+This is the specific candidate left open by the [shutdown contract](cardbus-dma-shutdown.md),
+which excludes ordinary CPU-write readback as proof by itself. That is
+not a claim about the exact cycle a DRAM cell changes. A write
 still inside the device, a write accepted after the relevant read
 completion, or an unobserved transfer on a bypass path is outside this
 argument.
@@ -44,6 +51,34 @@ fail-closed but cannot say whether only the child disable succeeded.
 The proposed witness would need a distinct observation, not a timer or
 a renamed version of that bool.
 
+## Offline mapping audit and platform identity
+
+The [fixed resident BAR path](https://github.com/kevsthabest/ferric-drivers/blob/5be0e4f25df97a82c54272ef10c8f313f17bb0e9/crates/ferric-ath-provider/src/lib.rs#L62-L95)
+maps the full child BAR for ordinary access; the diagnostic can also
+map the SREV page separately. The [shared mapping stub](https://github.com/kevsthabest/ferric-drivers/blob/5be0e4f25df97a82c54272ef10c8f313f17bb0e9/crates/ferric-ath-provider/asm/ath_jlm.asm#L75-L106)
+uses Jemm's system page reservation and physical commit, passing
+`PC_MMIO_FLAGS=0x40120000`. Historical [C4.10d MAPLOCAL evidence](../handoff.md#c410d-completed--c411-research-gate)
+includes full-window and separate SREV-page entries `F7D04417` and
+`F7D04617`: both target physical frame `F7D04000`, with PCD set and
+PWT and PAT clear. These observations support the intended mapping
+but do not prove the Pentium III's effective memory type. The
+[Intel system programming manual](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-3a-part-1-manual.pdf#page=429)
+requires interpreting page flags with PAT and MTRRs. The existing
+records cannot replace a capture of the effective type and proof that the
+candidate access traverses the endpoint. C4.10d was a failed-forwarding
+case even with those valid entries; C4.12 was a working, DMA-free control.
+
+Any future qualification applies to the named hardware revisions,
+firmware and active settings together. Record the BIOS version and
+relevant setup state, Jemm version, effective BAR mapping, and the
+known bridge/host ordering controls or other independently verified
+evidence of the policy. Pin identified control fields against a reviewed
+baseline; do not substitute an unrelated known register or a guessed
+field. BIOS/setup drift invalidates the qualification until those
+conditions are re-established. [Linux's ToPIC quirk](https://github.com/torvalds/linux/blob/v6.12/drivers/pcmcia/topic.h#L123-L151)
+disables write buffers on early ToPIC95 for a different failure; it
+does not establish or change the ToPIC100 rules.
+
 ## What to review before considering an experiment
 
 1. Audit the actual Jemm/PTE, PAT (where present) and MTRR mapping
@@ -51,9 +86,12 @@ a renamed version of that bool.
    owned AR2413 BAR, and happen **after** submissions and callbacks have
    stopped, RX/TX idle has been verified, and child bus mastering has
    been observed off. Preserve the powered socket, mapped child BAR and
-   bridge forwarding for the observation. A bridge-local read, a
-   configuration/command read alone, an IRQ, an abort response, or a
-   cached SREV value is not this witness.
+   bridge forwarding for the observation. On the pinned card require the
+   same fresh read to return live SREV `0x78` along the confirmed endpoint
+   path. Any other value, all-ones/abort, or a stale result fails. The
+   expected value is an identity/path check, not evidence of DMA drain.
+   A bridge-local read, configuration/command read alone, or IRQ does
+   not stand in for the endpoint read.
 2. Review exact ToPIC100 behavior and the M1644 host path under the
    captured BIOS setting. If documents are unavailable, assess a
    measurement that distinguishes CardBus acceptance, upstream PCI
@@ -66,8 +104,12 @@ a renamed version of that bool.
 3. Design negative controls offline first: no known transfer, stale or
    wrong-path read, invalid identity or read, any accepted write visible
    only after the proposed witness, and loss of visibility at either
-   observation point. An unchanged canary or a clean run in which no
-   write was outstanding is not a positive result. Test the lease
+   observation point. The old non-forwarding result can exercise
+   wrong-path rejection using existing captures or offline models; it
+   cannot show that the witness detects a late write. Do not create a
+   broken-forwarding state with DMA possibly outstanding. An unchanged
+   canary or a clean run in which no write was outstanding is not a
+   positive result. Test the lease
    verdict with an ordering model if useful, but do not substitute
    simulation or QEMU for silicon evidence.
 4. Only after review and separate authorization could an isolated
@@ -76,7 +118,7 @@ a renamed version of that bool.
    An initial observational result must not automatically authorize
    ordinary unlock, repeat attempts, or a normal-profile deployment.
 
-**Next deliverable:** review the mapping audit and locate a ToPIC100/M1644
-ordering source or confirm whether a suitable two-boundary observation
-is feasible. No DMA enable, boot-time change, hardware order or runtime
+**Next deliverable:** verify effective mapping attributes and locate a
+ToPIC100/M1644 ordering source or confirm whether a suitable
+host-visible observation is feasible. No DMA enable, boot-time change, hardware order or runtime
 code change is part of this note.

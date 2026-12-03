@@ -3,6 +3,7 @@
 ## Gate D: read-completion candidate
 
 - {completed} Researched conventional PCI ordering and the M1644 product brief. A fresh endpoint BAR read after verified isolation is a candidate for ordering earlier upstream writes, not a qualified drain. See the [evidence and review plan](docs/cardbus-dma-read-witness.md).
+- {completed} Source audit traced Jemm physical commit and verified historical SREV frame/PTE flags. Effective PAT/MTRR type, active host ordering policy and host-visible completion are not established by those samples.
 - {open} Check the DOS mapping's effective memory type, exact ToPIC100 forwarding and M1644 coherency, or establish an independent observation of both boundaries. No hardware, DMA gate, coordinator, or boot-profile change.
 
 ## Gate B follow-up: partial broker ownership
