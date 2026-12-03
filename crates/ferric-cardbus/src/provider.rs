@@ -1,6 +1,6 @@
 //! Transaction coordinator. Platform implements verified resource audit,
 //! mapping and child quiescence. A failed rollback pins the lease.
-use crate::{SlotResources, config::{ConfigIo, Snapshot}, lifecycle::{Broker, Lease}, power::{self, SocketIo}, resources::Range};
+use crate::{SlotResources, config::{ConfigIo, Snapshot}, lifecycle::{self, Broker, Lease}, power::{self, SocketIo}, resources::Range};
 pub trait Platform: Broker + ConfigIo + SocketIo {
     /// Map socket and enable bridge memory decode, never child bus mastering.
     fn open_socket(&mut self, physical: u32) -> bool;
@@ -52,7 +52,12 @@ impl Session {
         self.trace=StartTrace::EMPTY;
         self.trace.phase=1; // resource acquisition
         if self.lease.is_held() { return Err(Error::Busy); }
-        self.lease.acquire(io).map_err(|_|Error::Resources)?;
+        // A refusal with a failed rollback still owns resources. Report
+        // cleanup, not an ordinary contention failure.
+        self.lease.acquire(io).map_err(|e| match e {
+            lifecycle::Error::Rollback => Error::Cleanup,
+            _ => Error::Resources,
+        })?;
         let result=self.start_claimed(io,self.resources,rev);
         match result {
             Ok(s)=>{self.ready=true;Ok(s)}
@@ -130,39 +135,88 @@ impl Session {
 mod tests{
  use super::*;
  use crate::{lifecycle::Claim, CB_CBCARD,CB_3VCARD,CB_PWRCYCLE};
- struct Mock{cfg:[u32;64],claims:u8,ctrl:u32,reset:bool,mapped:bool,child:bool,fail_open:bool,fail_child:bool,fail_close:bool,valid_socket:bool}
+ struct Mock{cfg:[u32;64],claims:u8,ctrl:u32,reset:bool,mapped:bool,child:bool,fail_open:bool,fail_child:bool,fail_close:bool,valid_socket:bool,
+  claim_limit:u8, fail_release_at:Option<u8>, hardware_calls:usize,
+  held_order:[Option<Claim>;4],
+ }
  impl Broker for Mock{
-  fn claim(&mut self,_:Claim)->bool{self.claims+=1;true}
-  fn release(&mut self,_:Claim)->bool{assert!(!self.mapped&&!self.child);self.claims-=1;true}
+  fn claim(&mut self,claim:Claim)->bool{
+   if self.claims==self.claim_limit{return false;}
+   self.held_order[usize::from(self.claims)]=Some(claim);self.claims+=1;true
+  }
+  fn release(&mut self,claim:Claim)->bool{
+   assert!(!self.mapped&&!self.child);
+   if self.fail_release_at==Some(self.claims){return false;}
+   self.claims-=1;
+   assert_eq!(self.held_order[usize::from(self.claims)].take(),Some(claim),
+       "claims must be released in reverse order");
+   true
+  }
  }
  impl ConfigIo for Mock{
-  fn read(&mut self,o:u8)->u32{self.cfg[o as usize/4]}
-  fn write(&mut self,o:u8,v:u32){self.cfg[o as usize/4]=v;}
+  fn read(&mut self,o:u8)->u32{self.hardware_calls+=1;self.cfg[o as usize/4]}
+  fn write(&mut self,o:u8,v:u32){self.hardware_calls+=1;self.cfg[o as usize/4]=v;}
  }
  impl SocketIo for Mock{
-  fn state(&mut self)->u32{CB_CBCARD|CB_3VCARD|CB_PWRCYCLE}
-  fn control(&mut self)->u32{self.ctrl}
-  fn set_control(&mut self,v:u32){self.ctrl=v;}
-  fn set_reset(&mut self,v:bool)->bool{self.reset=v;true}
-  fn mask_events(&mut self){}
-  fn clear_events(&mut self){}
-  fn disable_exca_power(&mut self){}
-  fn force(&mut self,_:u32){}
-  fn delay_ms(&mut self,_:u32)->bool{true}
+  fn state(&mut self)->u32{self.hardware_calls+=1;CB_CBCARD|CB_3VCARD|CB_PWRCYCLE}
+  fn control(&mut self)->u32{self.hardware_calls+=1;self.ctrl}
+  fn set_control(&mut self,v:u32){self.hardware_calls+=1;self.ctrl=v;}
+  fn set_reset(&mut self,v:bool)->bool{self.hardware_calls+=1;self.reset=v;true}
+  fn mask_events(&mut self){self.hardware_calls+=1;}
+  fn clear_events(&mut self){self.hardware_calls+=1;}
+  fn disable_exca_power(&mut self){self.hardware_calls+=1;}
+  fn force(&mut self,_:u32){self.hardware_calls+=1;}
+  fn delay_ms(&mut self,_:u32)->bool{self.hardware_calls+=1;true}
  }
  impl Platform for Mock{
-  fn open_socket(&mut self,_:u32)->bool{assert_eq!(self.claims,4);self.mapped=true;!self.fail_open}
-  fn validate_socket(&mut self)->bool{self.valid_socket}
-  fn close_socket(&mut self)->bool{if self.fail_close{return false;}self.mapped=false;true}
-  fn child_idle(&mut self)->bool{true}
-  fn prepare_child(&mut self)->bool{self.child=true;!self.fail_child}
-  fn release_child(&mut self)->bool{self.child=false;true}
+  fn open_socket(&mut self,_:u32)->bool{self.hardware_calls+=1;assert_eq!(self.claims,4);self.mapped=true;!self.fail_open}
+  fn validate_socket(&mut self)->bool{self.hardware_calls+=1;self.valid_socket}
+  fn close_socket(&mut self)->bool{self.hardware_calls+=1;if self.fail_close{return false;}self.mapped=false;true}
+  fn child_idle(&mut self)->bool{self.hardware_calls+=1;true}
+  fn prepare_child(&mut self)->bool{self.hardware_calls+=1;self.child=true;!self.fail_child}
+  fn release_child(&mut self)->bool{self.hardware_calls+=1;self.child=false;true}
+  fn isolate_sibling(&mut self)->bool{self.hardware_calls+=1;true}
+  fn restore_sibling(&mut self)->bool{self.hardware_calls+=1;true}
+  fn reassert_memory_after_power(&mut self)->bool{self.hardware_calls+=1;true}
  }
  fn fixture()->Mock{
-  let mut m=Mock{cfg:[0;64],claims:0,ctrl:0,reset:false,mapped:false,child:false,fail_open:false,fail_child:false,fail_close:false,valid_socket:true};
+  let mut m=Mock{cfg:[0;64],claims:0,ctrl:0,reset:false,mapped:false,child:false,fail_open:false,fail_child:false,fail_close:false,valid_socket:true,
+   claim_limit:u8::MAX,fail_release_at:None,hardware_calls:0,held_order:[None;4]};
   m.cfg[0]=0x06171179;m.cfg[1]=7;m.cfg[2]=0x06070032;m.cfg[6]=0x00030300;m.cfg[15]=0x1ff;m
  }
  fn session()->Session{Session::new(0,crate::slot_resources(0).unwrap(),&[],&[]).unwrap()}
+ #[test]fn every_broker_contention_stops_before_hardware_access(){
+  for failed_claim in 0..4 {
+   let mut m=fixture();let mut s=session();m.claim_limit=failed_claim;
+   assert_eq!(s.start(&mut m,0x32),Err(Error::Resources));
+   assert_eq!(s.start_trace().phase,1);
+   assert_eq!(m.hardware_calls,0);
+   assert!(m.held_order.iter().all(Option::is_none));
+   assert_eq!(m.claims,0);
+   assert!(!s.is_ready()&&!s.is_held());
+  }
+ }
+ #[test]fn failed_claim_rollback_retains_only_unreleased_claims(){
+  for failed_claim in 1..4 {
+   for retained in 1..=failed_claim {
+    let mut m=fixture();let mut s=session();
+    m.claim_limit=failed_claim;m.fail_release_at=Some(retained);
+    assert_eq!(s.start(&mut m,0x32),Err(Error::Cleanup));
+    assert_eq!(s.start_trace().phase,1);
+    assert_eq!(m.claims,retained);
+    assert_eq!(m.held_order.iter().flatten().count(),usize::from(retained));
+    assert!(s.is_held()&&!s.is_ready());
+    assert_eq!(s.attach(0xfd0a),Err(Error::Consumer));
+    assert_eq!(s.start(&mut m,0x32),Err(Error::Busy));
+    m.fail_release_at=None;
+    s.stop(&mut m).unwrap();
+    assert!(m.held_order.iter().all(Option::is_none));
+    assert_eq!(m.claims,0);
+    assert_eq!(m.hardware_calls,0);
+    assert!(!s.is_held());
+   }
+  }
+ }
  #[test]fn successful_session_and_consumer_pin(){
   let mut m=fixture();let initial=m.cfg;let mut s=session();
   assert!(s.start(&mut m,0x32).is_ok());assert!(m.mapped&&m.child);
