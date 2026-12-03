@@ -93,8 +93,8 @@ data[pe_off : pe_off + 4] = b"PX\x00\x00"
 open(sys.argv[2], "wb").write(data)
 PY
 
-echo "[gate1-svc] 6/6 Verifying read-only guardrail on crates/gate1-svc..."
-python3 scripts/check_readonly.py crates/gate1-svc
+echo "[gate1-svc] 6/6 Verifying read-only guardrail on the core and its shared PMU source..."
+python3 scripts/check_readonly.py crates/gate1-svc crates/ferric-pmu/src/m7101.rs
 python3 scripts/check_readonly.py --disasm "${CORE_ELF}"
 python3 scripts/check_readonly.py --disasm "${JLM_DLL}"
 
