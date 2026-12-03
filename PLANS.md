@@ -235,3 +235,12 @@ the read-only `FD01CHK.COM` utility. Verify the original eight qualification
 files against the prior hashes and test both probe results in FreeDOS/Jemm
 before handing off provenance. The coordinator repin and physical run are
 separate; do not reuse the non-repeatable prior artifact.
+
+## After formal C4.12: resource rollback and DMA evidence
+
+The fixed profile 8 run completed on the exact source artifact pinned in
+issue #13. Keep its result scoped to slot-zero activation, register
+localization and restoration. First harden the offline partial ownership
+path. Then specify how actual engine idle and outstanding writes would be
+observed independently before authorizing a DMA-capable candidate. No
+hardware run, DMA gate change, or boot-profile replacement in this slice.
