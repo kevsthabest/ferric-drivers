@@ -13,7 +13,7 @@ A DOS user with a supported controller should be able to install just the driver
 - Each hardware driver has its own build, install instructions, compatibility list, and tests. An optional feature can be omitted without disabling the underlying controller.
 - Applications keep using the DOS interfaces they already know: packet driver, block device, mouse, and audio interfaces as applicable.
 - The first supported configuration may be one machine or board. Broader support requires evidence from additional hardware, not just matching PCI IDs.
-- Kevin’s working DynaBook boot profile remains untouched. A new no-core profile is a separate, reversible option. Existing bundled paths stay available during migration.
+- The owner’s working DynaBook boot profile remains untouched. A new no-core profile is a separate, reversible option. Existing bundled paths stay available during migration.
 
 This is not a promise to support every revision of a chipset, every DOS kernel, or every competing memory manager. The initial runtime is FreeDOS or a separately verified compatible DOS, JemmEx/Jemm386 with JLOAD, and HDPMI32i only where the module or client requires it.
 
