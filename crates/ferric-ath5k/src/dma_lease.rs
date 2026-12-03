@@ -67,16 +67,16 @@ impl Lease{
 #[cfg(test)]
 mod tests{
     use super::*;
-    struct Mock{lock:bool,master:bool,fail_enable:bool,fail_stop:bool,fail_isolate:bool,fail_unlock:bool,initialized:bool,fail_initialize:bool}
+    struct Mock{lock:bool,master:bool,fail_enable:bool,fail_stop:bool,fail_isolate:bool,fail_unlock:bool,initialized:bool,fail_initialize:bool,fail_drain:bool,unlock_calls:u8}
     impl DmaPlatform for Mock{
         fn lock(&mut self,_:u32,_:u32)->Option<u32>{assert!(!self.master);self.lock=true;Some(0x40000)}
-        fn unlock(&mut self,_:u32,_:u32)->bool{assert!(!self.master);if self.fail_unlock{return false;}self.lock=false;true}
+        fn unlock(&mut self,_:u32,_:u32)->bool{self.unlock_calls+=1;assert!(!self.master);if self.fail_unlock{return false;}self.lock=false;true}
         fn initialize(&mut self,_:Region)->bool{assert!(self.lock&&!self.master);self.initialized=true;!self.fail_initialize}
         fn enable_master(&mut self)->bool{assert!(self.initialized&&self.lock);self.master=true;!self.fail_enable}
         fn stop_engines(&mut self)->bool{!self.fail_stop}
-        fn isolate(&mut self)->bool{if self.fail_isolate{return false;}self.master=false;true}
+        fn isolate(&mut self)->bool{if self.fail_isolate{return false;}self.master=false;!self.fail_drain}
     }
-    fn mock()->Mock{Mock{lock:false,master:false,fail_enable:false,fail_stop:false,fail_isolate:false,fail_unlock:false,initialized:false,fail_initialize:false}}
+    fn mock()->Mock{Mock{lock:false,master:false,fail_enable:false,fail_stop:false,fail_isolate:false,fail_unlock:false,initialized:false,fail_initialize:false,fail_drain:false,unlock_calls:0}}
     #[test]fn normal_and_duplicate_start(){let mut m=mock();let mut l=Lease::new();assert!(l.start(&mut m,0x20000).is_ok());assert_eq!(l.start(&mut m,0x30000),Err(Error::Busy));assert!(!l.can_unload());l.shutdown(&mut m).unwrap();assert!(l.can_unload()&&!m.lock);}
     #[test]fn failed_stop_and_isolation_keep_lock(){let mut m=mock();let mut l=Lease::new();l.start(&mut m,0x20000).unwrap();m.fail_stop=true;assert_eq!(l.shutdown(&mut m),Err(Error::Cleanup));assert!(m.lock&&!l.can_unload());m.fail_stop=false;m.fail_isolate=true;assert!(l.shutdown(&mut m).is_err());assert!(m.lock);m.fail_isolate=false;l.shutdown(&mut m).unwrap();}
     #[test]fn uncertain_enable_and_unlock_retry(){let mut m=mock();m.fail_enable=true;m.fail_unlock=true;let mut l=Lease::new();assert_eq!(l.start(&mut m,0x20000),Err(Error::Cleanup));assert_eq!(l.state(),State::Isolated);assert!(m.lock&&!m.master);m.fail_unlock=false;l.shutdown(&mut m).unwrap();assert!(l.can_unload());}
@@ -86,6 +86,27 @@ mod tests{
         assert_eq!(l.start(&mut m,0x20000),Err(Error::Cleanup));
         assert!(m.lock&&!l.can_unload());m.fail_stop=false;
         l.shutdown(&mut m).unwrap();assert!(!m.lock);
+    }
+    #[test]fn unproven_drain_blocks_start_before_lock(){
+        let mut m=mock();let mut l=Lease::new();m.fail_drain=true;
+        assert_eq!(l.start(&mut m,0x20000),Err(Error::Cleanup));
+        assert!(l.can_unload()&&!m.lock&&!m.initialized);
+        assert_eq!(m.unlock_calls,0);
+    }
+    #[test]fn master_off_without_drain_retains_the_same_lock(){
+        let mut m=mock();let mut l=Lease::new();
+        let region=l.start(&mut m,0x20000).unwrap();
+        m.fail_drain=true;
+        assert_eq!(l.shutdown(&mut m),Err(Error::Cleanup));
+        assert!(!m.master&&m.lock&&!l.can_unload());
+        assert_eq!(l.state(),State::PossiblyActive);
+        assert_eq!(l.region().map(|r|(r.linear,r.physical)),Some((region.linear,region.physical)));
+        assert_eq!(m.unlock_calls,0);
+        assert_eq!(l.start(&mut m,0x30000),Err(Error::Busy));
+        m.fail_drain=false;
+        l.shutdown(&mut m).unwrap();
+        assert!(l.can_unload()&&!m.lock);
+        assert_eq!(m.unlock_calls,1);
     }
     #[test]fn invalid_dos_range(){let mut m=mock();let mut l=Lease::new();assert_eq!(l.start(&mut m,0xff000),Err(Error::Invalid));assert!(!m.lock);}
 }

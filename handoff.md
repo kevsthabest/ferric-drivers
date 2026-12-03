@@ -405,3 +405,9 @@ Getting the machine to profile 5 failed twice, and the physical run is PARKED at
 - Staged on the machine, harmless leftovers: C:\32000V17\ (CHGBIOSA + image), C:\GRUB.EXE, C:\1353D17.IMA, C:\MENU.LST.
 - Machine identity from the underside label (owner's photo, 2026-12-01): DynaBook SS 2000M DS75P/2, model no. PP20M75P2F3Q (P750 12TX 256M 20 L: Pentium III-M 750, 12.1in XGA, 256 MB, 20 GB), serial 99914279, DC 15 V 3.0 A, Made in Japan. First hunts for a 2000M BIOS package (web search + Wayback CDX on "pp20m") found nothing; Toshiba Japan indexed downloads by document ID, not model string.
 - 2000M BIOS hunt (background dig, 2026-12-02): NEGATIVE. The dynabook.com assistpc download tree was enumerated in full (1,867 modify/ URLs; 7,674 served files in the makeula corpus) — the SS 2000M's XP drivers are present, but no BIOS file for the model in any version; CDX filter for "2000M" across the whole download prefix returns zero. archive.org and EN/JP web searches likewise empty. Likely Toshiba Japan never published a post-1.20 BIOS for the SS 2000M publicly. One unrecoverable lead: modify/fdss/ss2000fd.exe existed (referenced by an archived EULA) but the binary has no Wayback capture and is 404 live; its index snapshot is web.archive.org/web/20021003005004/http://dynabook.com/assistpc/download/modify/fdss/index_j.htm.
+
+## Gate D offline evidence follow-up
+
+- {completed} Drafted the [shutdown evidence contract](docs/cardbus-dma-shutdown.md) and added host-only cases for unproven drain before start and after child mastering clears. 305 serial library tests pass on this checkout.
+- {open} Check TX pending frames and all potentially active queues in the offline engine model. Find a revision-specific witness for endpoint-to-host write completion; no qualified witness yet.
+- The resident DMA gate, profile 8, coordinator and DynaBook were not changed.
