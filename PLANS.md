@@ -1,5 +1,12 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## Gate D: offline shutdown evidence
+
+Separate [engine idle, isolation and posted-write completion](docs/cardbus-dma-shutdown.md).
+Keep DMA disabled until a revision-specific completion witness is
+reviewed. No physical test order is authorized by this plan.
+
+
 ## C4.11 independent investigation — 2026-12-01
 
 Independent re-derivation (Luna) confirmed the permitted contrast space was exhausted — then a documentation review against the ToPIC97 Register Spec in ferric-dos docs/hardware found the answer the campaign lacked: the spec's bridge Command D2 definition makes the bridge's Bus Master bit the gate for acting as a master on the CardBus, so bridge command 2 (MEM only) cannot forward host memory reads to the card at all. That explains config-OK / socket-OK / child-all-ones with valid PTEs, and the Intel 21154 citation in the root-cause doc is the wrong reference for this silicon. Revised C4.11 candidate, pending the owner's ruling: bridge command 2→6 (child stays 2, no DMA, slot 0 only, snapshot-restored); spec prediction is SREV 0x78. Also resolved in the same review: socket-state D3 means "power supply balanced" on ToPIC (the 829/820 delta is not a fault signal), ExCA GBLCTL has no forwarding function (contrast withdrawn), the M1644 0x58 baseline bit is identified by the ALi M1541 sibling datasheet as the F4000–F7FFF shadow write enable (inference, labelled), and the AR5212 register datasheet is publicly available and vendor-confirms SREV answers in sleep mode. See handoff, 2026-12-01 sections.
