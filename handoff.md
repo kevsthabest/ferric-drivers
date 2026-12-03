@@ -1,5 +1,10 @@
 # Ferric Drivers — living handoff
 
+## Gate D: saved BAR cache evidence
+
+- {completed} Added a [host-only cache-evidence decoder](docs/gate-d-mmio-evidence.md) for the pin's SREV page, with tests that reject PTE-only history, write-combining overrides, invalid ranges and unsafe or unsupported mappings.
+- {open} A separately reviewed read-only capture design or sufficiently complete existing capture must provide the CPU register inputs. Effective UC is not proof of bridge ordering. No physical run, profile change or DMA enable.
+
 ## Gate D: read-completion candidate
 
 - {completed} Researched conventional PCI ordering and the M1644 product brief. A fresh endpoint BAR read after verified isolation is a candidate for ordering earlier upstream writes, not a qualified drain. See the [evidence and review plan](docs/cardbus-dma-read-witness.md).
