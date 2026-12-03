@@ -147,7 +147,16 @@ pub extern "C" fn cb_reassert_stage5()->u32{
     let Some(a)=slots()[0].as_mut()else{return 5;};
     if !a.session.is_ready()||a.session.consumer_is(0xfd0a)||a.recovery_attempted{return 2;}
     a.recovery_attempted=true;
-    if a.hw.reassert_stage5(){0}else{7}
+    if a.hw.reassert_stage5(){0}else{
+        a.session.invalidate();
+        7
+    }
+}
+// Called by the serialized JLOAD detach path. Hardware shutdown must
+// have completed via CBSTOP before the loader can remove this module.
+#[unsafe(no_mangle)]
+pub extern "C" fn cb_can_unload()->u32 {
+    u32::from(slots().iter().all(Option::is_none))
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn cb_shutdown()->u32 {

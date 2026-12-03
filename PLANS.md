@@ -22,6 +22,6 @@ cargo +nightly-2026-11-20 test --offline --locked \
 
 ## Remaining acceptance
 
-1. In a disposable emulator image, verify missing FRES refusal, mutual exclusion with the integrated core in either load order, and reverse unload. On an emulator without the target CardBus bridge, verify clean no-device refusal; don't turn that into a bridge hardware pass.
+1. In a disposable emulator image, verify missing FRES refusal, mutual exclusion with the integrated core in either load order, and reverse unload. Check that a live or retained provider refuses JLOAD detach until an explicit CBSTOP completes, and verify Jemm's managed Yield and reentry refusal independently of physical bridge qualification. On an emulator without the target CardBus bridge, verify clean no-device refusal; don't turn that into a bridge hardware pass.
 2. Review and port ATH5K separately after the CardBus ABI and cleanup boundary is accepted.
 3. Physical qualification is separate and not authorized by these software results. A future approved run needs a confirmed boot profile, pinned build/artifact, and the controller's reviewed rollback and evidence gates.

@@ -20,6 +20,8 @@ unsafe extern "C" {
     fn cb_unclaim(kind:u32,a:u32,b:u32)->u32;
     fn cb_map(phys:u32,pages:u32)->u32;
     fn cb_unmap(linear:u32)->u32;
+    #[cfg(target_arch="x86")]
+    fn cb_yield();
 }
 #[cfg(test)]
 unsafe fn cb_claim(_:u32,_:u32,_:u32)->u32{1}
@@ -29,6 +31,8 @@ unsafe fn cb_unclaim(_:u32,_:u32,_:u32)->u32{1}
 unsafe fn cb_map(_:u32,_:u32)->u32{0}
 #[cfg(test)]
 unsafe fn cb_unmap(_:u32)->u32{0}
+#[cfg(all(test,target_arch="x86"))]
+unsafe fn cb_yield() {}
 
 pub struct Hardware { slot:u8, resources:SlotResources, linear:u32, child:ChildLease }
 impl Hardware {
@@ -109,8 +113,10 @@ impl SocketIo for Hardware {
         self.write(0x3c,if asserted{v|mask}else{v&!mask});
         let got=self.read(0x3c);got!=u32::MAX && (got&mask!=0)==asserted
     }
-    fn mask_events(&mut self){self.w32(4,0)}
-    fn clear_events(&mut self){self.w32(0,u32::MAX)}
+    fn event_mask(&mut self)->u32{self.r32(4)}
+    fn set_event_mask(&mut self,value:u32){self.w32(4,value&0x0f)}
+    // ToPIC97 §13.1 defines D3:D0 as the W1C event bits.
+    fn clear_events(&mut self){self.w32(0,0x0f)}
     fn disable_exca_power(&mut self){for o in [0x802,0x816]{self.w8(o,0)}}
     fn force(&mut self,v:u32){self.w32(0xc,v)}
     fn delay_ms(&mut self,ms:u32)->bool{delay(ms)}
@@ -205,9 +211,16 @@ fn delay(ms:u32)->bool{
     // deltas at the mode-3 reload boundary; undercount is safe.
     fn sample()->u16{let lo:u8;let hi:u8;unsafe{core::arch::asm!("out 0x43, al","in al, 0x40",inout("al") 0u8=>lo,options(nomem,nostack));core::arch::asm!("in al, 0x40",out("al") hi,options(nomem,nostack));}u16::from(lo)|(u16::from(hi)<<8)}
     let target=ms.saturating_mul(2387);let mut elapsed=0u32;let mut prev=sample();
+    let mut last_yield=0;
     for _ in 0..ms.saturating_mul(200_000).max(200_000){
         let now=sample();let delta=prev.wrapping_sub(now);
         if delta<0x8000{elapsed=elapsed.saturating_add(u32::from(delta));}
+        // Open a Jemm-managed IRQ window approximately every millisecond.
+        // Do not yield with a PCI config transaction or PIT latch half read.
+        if elapsed-last_yield>=2387 {
+            unsafe{cb_yield();}
+            last_yield=elapsed;
+        }
         if elapsed>=target{return true;}prev=now;
     }
     false

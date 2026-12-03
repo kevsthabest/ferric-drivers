@@ -1,5 +1,12 @@
 # Ferric Drivers handoff
 
+## CardBus review follow-up
+
+- Replaced uninterrupted power-wait polling with Jemm's monitor-managed Yield. A port/config access must finish before yielding; nested provider calls are rejected while a long operation owns the session. With the DOS caller's IF clear, these operations refuse. JLOAD unload refuses any retained session; use explicit CBSTOP for shutdown.
+- A powered or unreadable socket is rejected without socket writes. The transaction saves and readback-checks the ToPIC event mask and restores it before unmapping; failed restore keeps resources reserved. Clear only the defined W1C event bits.
+- Failed reassertion marks the session unready but doesn't drop leases. It must clean up before it can accept a consumer again.
+- Verified offline: 323 serial workspace library tests; i386 target modules and 386/asm purity checks. Both standalone rebuilds matched; current CARDBUS.JLM SHA-256 is `7db31acf6e641a1b2c8d883f691185852059a137e1a59421c640f618d4be92fd`. No Jemm runtime IRQ, emulator load/unload, or silicon test in this pass. C4.12 stays parked.
+
 ## Stage I: FRES + CardBus integration slice
 
 - Base: current Drivers main `48ee94852c887ce827f42476c5a439b091d9f3b8`. Source: Stage I `bb6aab58a8a7b93ae9e09897f2091a19c402f2c1`.
@@ -7,7 +14,7 @@
 - Offline verification: 57 focused Rust tests; 320 full workspace library tests with one test thread; three timestamp tests. Built both standalone JLMs, both COM clients, and integrated FERRIC. The 386 / assembly purity and existing read-only guardrail checks passed. Rebuilding the standalone slice produced four byte-identical artifacts. The parallel whole-workspace run had one failure in an unchanged OHCI/gameport test; the serial run passed.
 - No QEMU load/unload run and no DynaBook or AgentD action. C4.12 remains parked: the maintainer reported the profile 5 EEPROM issue again. This branch is not a new hardware order.
 
-Final standalone SHA-256 values from the two matching builds:
+Standalone SHA-256 values from the two matching builds of the original port (before review fixes):
 
 | Artifact | SHA-256 |
 | --- | --- |
