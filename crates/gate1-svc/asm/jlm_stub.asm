@@ -2150,6 +2150,14 @@ DllMain:
     test ecx, ecx
     pop edi
     jnz .attach_conflict
+    ; The standalone packet provider also owns the NIC/packet bridge.
+    push edi
+    xor edi, edi
+    mov eax, 0xFD08
+    VMMCall VMM_GET_DDB
+    test ecx, ecx
+    pop edi
+    jnz .attach_conflict
     call gate1_svc_reset
     ; This PE is only ever loaded by JLOAD, so Jemm's VDMAD services are
     ; guaranteed present here; the standalone harness never runs DllMain.

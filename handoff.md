@@ -44,3 +44,24 @@ Standalone SHA-256 values from the two matching builds of the original port (bef
 | CBSTOP.COM | `f251c8b5d48c9fe6c447ad84c77bf4f0d01602d1f7bbe8a7f1f98485d3a087f8` |
 
 These are local build digests, not a pinned qualification artifact. Next: emulator load/unload and conflict tests with no physical device; then review the separate ATH5K client port. See the [Stage I CardBus integration plan](docs/cardbus-stage-i-integration.md).
+
+## Standalone Ethernet integration slice
+
+- {completed} Ported Stage I Ethernet from `bb6aab58a8a7b93ae9e09897f2091a19c402f2c1`
+  onto the existing FRES/CardBus slice. The integrated Ethernet implementation
+  and default boot profiles are unchanged. The integrated core and FD08 now
+  refuse either overlapping load order.
+- {completed} 344 serial Rust library tests; i386 builds, purity and
+  guardrails; and two byte-identical builds of the four standalone files.
+  `I8255X.JLM` SHA-256:
+  `d2606cb0858ec227157e8122aa0f564d2894e1f6e1d49194305508234f0c32fa`.
+- {completed} Isolated FreeDOS/QEMU/Jemm smoke: real virtual ARP exchange,
+  unload and reinstall, missing FRES/NIC, integrated mutual exclusion,
+  and a shared FRES broker that stays loaded until both standalone
+  providers are removed. No physical CardBus bridge was exercised.
+- {open} Review before porting to FerricDOS. Physical Ethernet, shared IRQ
+  with audio and C4.12 remain separate. No changes to the live DynaBook
+  or its working profile. See [build and test notes](docs/drivers/ethernet.md#standalone-intel-8255x-provider-opt-in)
+  and the [no-core migration plan](docs/no-core-migration.md).
+
+- {completed} Review closeout: the full serial host runner passed 344 library test executions on the Ethernet stack. ETHINIT documents quarantine and the required reboot.
