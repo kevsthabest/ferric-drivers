@@ -27,6 +27,9 @@ pub mod ath5k_initvals;
 pub mod cardbus;
 pub mod ehci;
 pub mod fat_ro;
+// Share the standalone PMU's driver source but retain this crate's port
+// I/O and PIT-backed delay adapter for the integrated compatibility path.
+#[path = "../../ferric-pmu/src/m7101.rs"]
 pub mod m7101;
 pub mod ohci;
 pub mod sb_opl;

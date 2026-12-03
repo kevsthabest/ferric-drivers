@@ -50,11 +50,12 @@ core, because they share its interrupt, DMA, and client plumbing.
 ## Hosted drivers
 
 Ethernet, Wi-Fi, USB (OHCI and the EHCI seam), and audio all live
-in the core; see their own pages. The core also carries smaller
-resident pieces that have no page of their own — an ALi M7101
-power-management unit driver (verbs `0x0039`–`0x003B`) and a
-Toshiba TC6371AF SD-slot reader (verbs `0x003C`–`0x003E`) — with
-their sources in `src/m7101.rs` and `src/toshsd.rs`.
+in the core; see their own pages. The ALi M7101 and Toshiba TC6371AF
+also have [standalone PMU](pmu.md) and [standalone SD](sd.md) modules.
+The core retains its own verb entry points for existing clients:
+`0x0039`–`0x003B` compile the shared PMU source from
+`crates/ferric-pmu/src/m7101.rs`, while `0x003C`–`0x003E`
+still use the integrated SD implementation in `src/toshsd.rs`.
 
 ## Clients
 
