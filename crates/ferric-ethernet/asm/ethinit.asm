@@ -1,4 +1,4 @@
-; NETINIT.COM - install the Ferric packet driver (Gate 2 step 2.3).
+; ETHINIT.COM - install the Ferric packet driver (Gate 2 step 2.3).
 ;
 ; The DOS-facing half of the install lives here, in plain V86 DOS
 ; code: arena allocations, the INT 60h vector write, and staying
@@ -15,10 +15,11 @@
 ;   API AX=0007h  record incumbent INT 60h vector (BX off, CX seg)
 ;   API AX=0006h  bring the NIC up (BX DMA seg, CX stub seg)
 ;                 -> AX 0 ok / 3 failed / 4 already installed
+;                    / 5 quarantined: retain DOS/DMA blocks; reboot
 ; The two allocated blocks and this loader all stay resident: the
 ; exit is INT 21h AH=31h, under which DOS frees none of the blocks
 ; owned by this PSP. Status: 0 installed, 1 no NIC, 2 alloc failed,
-; 3 bring-up failed, 4 already installed, 9 no JLM.
+; 3 bring-up failed, 4 already installed, 5 quarantined, 9 no JLM.
 
 cpu 386
 bits 16

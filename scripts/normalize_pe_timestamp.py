@@ -23,10 +23,6 @@ def normalize_pe_timestamp(data: bytes, timestamp: int) -> bytes:
     return bytes(result)
 
 
-def normalize_file(path: Path, timestamp: int) -> None:
-    path.write_bytes(normalize_pe_timestamp(path.read_bytes(), timestamp))
-
-
 def main(argv: list[str]) -> int:
     if not argv:
         print("usage: normalize_pe_timestamp.py FILE...", file=sys.stderr)
@@ -34,8 +30,14 @@ def main(argv: list[str]) -> int:
     raw_timestamp = os.environ.get("SOURCE_DATE_EPOCH", "0")
     try:
         timestamp = int(raw_timestamp, 10)
+        # An invalid input must not leave an earlier artifact rewritten.
+        # A failure during the subsequent writes is still an I/O error.
+        pending = []
         for name in argv:
-            normalize_file(Path(name), timestamp)
+            path = Path(name)
+            pending.append((path, normalize_pe_timestamp(path.read_bytes(), timestamp)))
+        for path, data in pending:
+            path.write_bytes(data)
     except (OSError, ValueError) as exc:
         print(f"normalize_pe_timestamp: {exc}", file=sys.stderr)
         return 1

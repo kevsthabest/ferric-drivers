@@ -7,6 +7,7 @@ use core::cell::UnsafeCell;
 use ferric_hw::ownership::{ClaimError, ClaimTable, Resource};
 
 const VERSION: u32 = 0x0001_0000;
+const FRES_DDB_ID: u16 = 0xFD07;
 const CLIENTS: usize = 16;
 const CLAIMS: usize = 64;
 const INVALID: u32 = 1;
@@ -24,7 +25,8 @@ impl Broker {
         Self { clients: [0; CLIENTS], claims: ClaimTable::new() }
     }
     fn register(&mut self, owner: u16) -> u32 {
-        if owner == 0 || owner == 0xFD07 { return INVALID; }
+        // FRES serves clients; it cannot reserve resources as its own client.
+        if owner == 0 || owner == FRES_DDB_ID { return INVALID; }
         if self.clients.contains(&owner) { return BUSY; }
         let Some(slot) = self.clients.iter_mut().find(|s| **s == 0) else { return FULL; };
         *slot = owner;

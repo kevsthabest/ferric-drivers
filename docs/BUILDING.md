@@ -31,20 +31,21 @@ of the builds above.
 
 ## Host tests
 
-Run the `abi` and `ferric-vbe` host test suites with:
+Run the full workspace's host library tests with:
 
 ```sh
 sh scripts/run-host-tests.sh
 ```
 
-A plain `cargo test` in this tree does not work: `.cargo/config.toml`
-pins every Cargo invocation to the custom i386 target and its
-build-std `core`, leaving no host `std`/`test` crates. The script
-copies the two crates into a temporary workspace outside the tree,
-generates a minimal workspace manifest there, and runs
-`cargo test -p abi -p ferric-vbe` with the toolchain channel pinned
-in `rust-toolchain.toml`. The temporary workspace is removed on
-exit. This runs host unit tests only; it does not produce a JLM.
+The script runs Cargo from a scratch directory so the repository's
+custom i386 build settings do not apply. It uses the original workspace
+manifest and lockfile with the Rust toolchain pinned in
+`rust-toolchain.toml`. Tests run serially because some OHCI tests share
+simulated controller state. The scratch build is cleaned up on exit;
+the script does not produce DOS binaries.
+
+Count the sum of the per-crate results as **test executions**. If two
+crates compile the same shared test module, its tests run once per crate.
 
 ## Loading and using the built modules on DOS
 

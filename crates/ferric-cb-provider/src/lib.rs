@@ -10,8 +10,11 @@ use ferric_cardbus::provider::{Session,StartTrace};
 use core::cell::UnsafeCell;
 struct Active { session:Session, hw:Hardware, recovery_attempted:bool }
 struct Slots(UnsafeCell<[Option<Active>;2]>);
+// Single-core ring-0: the JLM wrappers reject nested entry, including
+// while a long operation yields. No Rust references cross an ABI return.
 unsafe impl Sync for Slots {}
 static SLOTS:Slots=Slots(UnsafeCell::new([None,None]));
+// Only call under that entry guard, without an outstanding slot borrow.
 fn slots()->&'static mut [Option<Active>;2]{unsafe{&mut *SLOTS.0.get()}}
 #[cfg(not(test))]
 #[panic_handler]
