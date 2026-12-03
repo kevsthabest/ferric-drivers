@@ -17,8 +17,10 @@ the hardware evidence in the
 - **`drivers/vsbhda/`** — standalone 32-bit external backend
   (`ALI5451.C` -> `ALI5451.DRV` / `ALIDET.DRV`) for upstream
   [VSBHDA](https://github.com/Baron-von-Riedesel/VSBHDA) v2.1. Calls
-  `FERRIC.JLM` verb `0x002B` during detection to bring up the ALi
-  M5451 codec, amplifier, and PCI IRQ 11 route, then hands voice 0
+  standalone `AUDPREP.JLM` (DDB `0xFD0B`) during detection, or uses
+  the legacy `FERRIC.JLM` verb `0x002B` when the standalone provider
+  is absent. The provider brings up the codec, amplifier, and PCI IRQ
+  11 route, then hands voice 0
   DMA and AC'97 mixer control directly to VSBHDA (supporting SB16,
   48 kHz mixing, OPL3 FM, and MPU-401 TinySoundFont `.SF2` playback).
   See [`drivers/vsbhda/README.md`](../../drivers/vsbhda/README.md) for
