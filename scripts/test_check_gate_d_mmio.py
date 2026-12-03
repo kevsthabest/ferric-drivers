@@ -62,6 +62,23 @@ class GateDCacheEvidence(unittest.TestCase):
         with self.assertRaisesRegex(Refusal, "MTRR=WC, PAT=UC-"):
             audit(data)
 
+    def test_pat_wc_refused_under_uc_and_wb_mtrrs(self):
+        for kind, name in [(0, "UC"), (6, "WB")]:
+            with self.subTest(mtrr=name):
+                data = sample()
+                data["pat"] = "0x0007040600010406"  # PAT[2]=WC
+                data["mtrr_def_type"] = hex64(0x800 | kind)
+                with self.assertRaisesRegex(Refusal, f"MTRR={name}, PAT=WC$"):
+                    audit(data)
+
+    def test_wc_mtrr_with_pat_uc_is_out_of_scope(self):
+        data = sample()
+        data["pat"] = "0x0007040600000406"  # PAT[2]=UC
+        data["variable_mtrrs"] = [pair(0xF7D00000, 0x10000, 1)]
+        # Intel defines effective UC here, but this decoder does not qualify it.
+        with self.assertRaisesRegex(Refusal, "MTRR=WC, PAT=UC$"):
+            audit(data)
+
     def test_pcd_does_not_override_programmed_pat(self):
         data = sample()
         data["pat"] = "0x0007040600060406"  # PAT[2]=WB
