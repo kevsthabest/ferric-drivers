@@ -1,6 +1,8 @@
 ; Opt-in diagnostic only. Included by the alternate ATH5K build, never
 ; the baseline JLM. The client supplies only a bounded output buffer.
 %define GD_BYTES 204
+%define GD_PAGE_DIR 0xf8001000
+%define GD_PTE_BASE 0xff800000
 section .data
 align 4
 gd_capture: times GD_BYTES db 0
@@ -73,6 +75,9 @@ gd_dispatch:
     mov [gd_capture+32],eax
     test eax,0x20
     jnz .refuse
+
+    call gd_check_directory
+    jne .refuse
 
     mov ecx,0xfe
     rdmsr
@@ -157,8 +162,12 @@ gd_observe_pte:
     mov edx,[gd_seen]
     cmp edx,2
     jae .overflow
+    push eax
+    call gd_check_directory
+    pop eax
+    jne .overflow
     shr ecx,22
-    mov ecx,[0xf8001000+ecx*4]
+    mov ecx,[GD_PAGE_DIR+ecx*4]
     mov [gd_capture+188+edx*8],ecx
     mov [gd_capture+192+edx*8],eax
     inc dword [gd_seen]
@@ -166,5 +175,21 @@ gd_observe_pte:
     ret
 .overflow:
     mov dword [gd_seen],3
+    ret
+; Only called with the pinned Jemm aperture and present non-PAE paging.
+; JLoad InitMapPage maps the system-space page table in that aperture.
+; Compare the alias's present PTE to the *current* directory physical
+; frame (CR3) before dereferencing the directory. A refusal during a
+; temporary mapping poisons the report but leaves cleanup to MAPLOCAL.
+; Clobbers EAX and sets ZF; preserves ECX and EDX for the observation.
+gd_check_directory:
+    mov eax,cr3
+    and eax,0xfffff000
+    or eax,1
+    push edx
+    mov edx,[GD_PTE_BASE+(GD_PAGE_DIR >> 10)]
+    and edx,0xfffff001
+    cmp edx,eax
+    pop edx
     ret
 cpu 386

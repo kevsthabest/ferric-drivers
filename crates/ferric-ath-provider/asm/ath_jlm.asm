@@ -146,8 +146,10 @@ ath_owned_pte:
 %ifdef GATE_D_CAPTURE
     cmp dword [gd_active],0
     je .plain
-    mov ecx,[esp+4]
+    push ecx
+    mov ecx,[esp+8]
     call gd_observe_pte
+    pop ecx
 .plain:
 %endif
     ret

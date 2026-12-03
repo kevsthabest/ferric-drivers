@@ -6,7 +6,10 @@ coordinator order. No part of this candidate enables or qualifies DMA.
 The ordinary ATH5K.JLM and MAPLOCAL.COM don't gain a capture command.
 CI builds an alternate ATH5K.JLM and GATEDMM.COM in an isolated
 `gate-d-capture-<commit>` artifact. Don't install the alternate on
-normal boot media or substitute it into an existing test order.
+normal boot media or substitute it into an existing test order. The
+diagnostic build verifies that the normal stub code and data sections
+still match the pre-collector baseline; intentional baseline changes
+need a separately reviewed pin update.
 
 The alternate command checks CPUID availability, name, signature and
 feature bits before sampling live CR0, CR4 and a fixed MSR allowlist.
@@ -18,7 +21,11 @@ collector reuses the existing slot-zero C4.12 MAPLOCAL path in the
 temporary mapping is released, not retrospectively after MAPLOCAL.
 The [pinned Jemm source](https://github.com/Baron-von-Riedesel/Jemm/blob/89cd461f539120cbb4c37f677987e64823930cc7/Include/JSYSTEM.INC)
 defines the `F8001000h` page-directory alias used for the PDE. The same
-version's JLoad maps PTEs at `FF800000h`. No DOS caller can choose a
+version's JLoad maps PTEs at `FF800000h`. Before touching the alias,
+the collector checks its PTE is present and points to the current CR3
+frame, both before localization and at each PDE read. This still relies
+on the pinned Jemm PTE aperture, not on an independent page-table walk.
+No DOS caller can choose a
 register, PCI target, or page-table address.
 
 The collector issues no device writes or control-register/MSR writes.

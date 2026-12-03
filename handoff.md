@@ -439,3 +439,8 @@ Getting the machine to profile 5 failed twice, and the physical run is PARKED at
   default stub text/data match the previous build, and 21 Python tests
   pass. Target linking, QEMU coverage of the normal build and physical
   collector behavior are not local results.
+- {completed} PR #19 review follow-up: check the Jemm page-directory
+  alias against the active CR3 frame before dereferencing it, preserve
+  ECX around the diagnostic hook, and enforce the ordinary stub's
+  pre-collector section hashes in the diagnostic build. New CI pins
+  supersede the original candidate only after the follow-up checks pass.

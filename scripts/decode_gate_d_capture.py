@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert one complete diagnostic log to PR #18's saved evidence schema."""
+"""Convert a complete log; use check_gate_d_mmio.py to judge the evidence."""
 import argparse
 import json
 from pathlib import Path
