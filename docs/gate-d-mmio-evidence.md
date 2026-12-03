@@ -43,10 +43,11 @@ the decoder resolves matching variable ranges (or the default) and
 selects the actual PAT entry from the page flags. It supports only the
 UC/UC− PAT entries and UC/WB physical MTRR combinations that resolve to
 effective UC, using the low four PAT slots of the observed mapping.
-Other combinations can be valid generally, but are not qualified here.
-For example, PCD set with PAT selecting UC− and a WC variable range
-still gives WC. An undefined overlap or an incomplete dump cannot
-produce a pass.
+The decoder still validates the encodings in all eight PAT slots.
+It refuses a selected WC entry even when the physical type is UC or WB.
+It also refuses a physical WC range with either PAT UC− (effective WC)
+or PAT UC (effective UC, but outside this decoder's scope).
+An undefined overlap or an incomplete dump cannot produce a pass.
 
 The tests use synthetic CPU-register values; only the example PTEs
 come from the historical mapping report. That report did not include
