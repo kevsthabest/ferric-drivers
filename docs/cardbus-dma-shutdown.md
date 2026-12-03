@@ -16,9 +16,11 @@ with the child memory-only. It did not exercise a device-initiated write.
 Engine idle and isolation are necessary; neither proves completion at
 host memory. The pinned Linux [ath5k TX stop implementation](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/ath/ath5k/dma.c#L188-L253)
 checks pending frames separately from the queue enable bit. Ferric's
-[engine helper](../crates/ferric-ath5k/src/engine.rs) currently checks RX
-enable and TX queue-0 enable, but does not read the pending count. This
-is a concrete offline gap; the upstream sequence is comparison material,
+[shared engine helper](../crates/ferric-ath5k/src/engine.rs) reads the
+[QCU status registers](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/ath/ath5k/reg.h)
+and requires valid TX-disabled and zero-pending observations. Ferric
+owns Q0 only; unexpected activity on Q1–Q9 fails the check without
+clearing descriptors. The upstream sequence is comparison material,
 not a platform drain guarantee. The Linux [device-I/O documentation](https://www.kernel.org/doc/html/latest/driver-api/device-io.html)
 describes readback for posted writes *to* a device. That does not by
 itself establish completion for transactions *from* this card.
@@ -36,8 +38,10 @@ keeps `DRAIN_QUALIFIED` false; its timer is not qualifying evidence.
 Keep the DMA allocation locked, the mapping available where validated,
 and the CardBus consumer and broker claims pinned when any step fails.
 No restart, unmap, detach, force-unload, buffer reuse or auto-retry after
-an uncertain stop. Report the first failed phase and whether child
-isolation could be confirmed. Any recovery is explicit and separate.
+an uncertain stop. Report the first failed phase. Report child isolation
+separately only when evidence exists: production `isolate()` returns a
+single combined child-isolation and drain verdict. Any recovery is
+explicit and separate.
 The physical stop policy is still a design input, not a change to the
 existing C4.12 coordinator order.
 
@@ -50,10 +54,11 @@ readback. These tests prove software lifetime handling only.
 
 ## Next acceptance work, in order
 
-1. Extend the offline engine model to cover TX disabled with pending
-   frames, unexpected active queues, stuck RX, and invalid MMIO. Never
-   clear descriptors before a valid idle observation. This is an engine
-   check, not a substitute for transport completion.
+1. Offline engine regressions cover TX disabled with pending frames,
+   unexpected active queues, stuck RX, and invalid MMIO. They verify
+   that the shared TX helper does not clear descriptors before valid
+   engine-idle evidence. This does not qualify silicon behavior or
+   substitute for transport completion.
 2. Find a documented completion witness or a feasible independent
    instrumentation method and review its blind spots. A CardBus-side
    trace alone cannot see writes buffered on the host side; a memory

@@ -414,6 +414,7 @@ Getting the machine to profile 5 failed twice, and the physical run is PARKED at
 
 ## Gate D offline evidence follow-up
 
-- {completed} Drafted the [shutdown evidence contract](docs/cardbus-dma-shutdown.md) and added host-only cases for unproven drain before start and after child mastering clears. 305 serial library tests pass on this checkout.
-- {open} Check TX pending frames and all potentially active queues in the offline engine model. Find a revision-specific witness for endpoint-to-host write completion; no qualified witness yet.
+- {completed} Drafted the [shutdown evidence contract](docs/cardbus-dma-shutdown.md) and added host-only cases for unproven drain before start and after child mastering clears. Luna's combined review of #14 and #15 recorded 307 passing host tests.
+- {completed} Shared ATH5K engine now checks the Q0 pending count, refuses unexpected sibling queue activity and keeps the TX pointer on unproven idle. A pending frame also blocks the transport from rewriting the DMA buffer. Host simulation only; standalone and legacy callers of the shared helper are affected, but separate legacy teardown code is not qualified by this change.
+- {open} Source review, target build and QEMU CI for this slice. Then find a revision-specific witness for endpoint-to-host write completion; no qualified witness yet.
 - The resident DMA gate, profile 8, coordinator and DynaBook were not changed.

@@ -3,9 +3,9 @@
 ## Gate D: offline shutdown evidence
 
 Separate [engine idle, isolation and posted-write completion](docs/cardbus-dma-shutdown.md).
+Shared ATH5K engine checks now distinguish TX disabled from TX empty.
 Keep DMA disabled until a revision-specific completion witness is
 reviewed. No physical test order is authorized by this plan.
-
 
 ## C4.11 independent investigation — 2026-12-01
 

@@ -232,9 +232,9 @@ impl<T:TransportIo> LinkIo for Transport<'_,T>{
 #[cfg(test)]
 mod tests{
     use super::*;
-    struct Mock{dma:[u32;4096],busy:bool,tx_copy:u32}
+    struct Mock{dma:[u32;4096],busy:bool,pending:u32,tx_copy:u32}
     impl RegisterIo for Mock{
-        fn read(&mut self,o:usize)->u32{if o==0x840&&self.busy{1}else{0}}
+        fn read(&mut self,o:usize)->u32{match o{0x0840 if self.busy=>1,0x0a00=>self.pending,_=>0}}
         fn write(&mut self,o:usize,v:u32){if o==0x840&&v==1{self.dma[(TX_DESC_OFF+24)/4]=1;self.dma[(TX_DESC_OFF+28)/4]=1;}}
         fn delay_ms(&mut self,_:u32)->bool{true}
     }
@@ -245,12 +245,19 @@ mod tests{
     }
     impl TransportIo for Mock{fn copy_tx(&mut self,_:usize,_:&[u8])->bool{self.tx_copy+=1;true}}
     #[test]fn busy_queue_never_touches_descriptor(){
-        let mut m=Mock{dma:[0;4096],busy:true,tx_copy:0};
+        let mut m=Mock{dma:[0;4096],busy:true,pending:0,tx_copy:0};
         let mut t=Transport{io:&mut m,region:Region::new(0x20000,0x40000).unwrap(),sta:[2;6],ap:[4;6],rx_index:0};
         assert!(!t.transmit(&[1;60],0x1b));assert_eq!(m.tx_copy,0);
     }
+    #[test]fn disabled_queue_with_pending_frames_cannot_reuse_dma_storage(){
+        let mut m=Mock{dma:[0xfeed;4096],busy:false,pending:1,tx_copy:0};
+        let mut t=Transport{io:&mut m,region:Region::new(0x20000,0x40000).unwrap(),sta:[2;6],ap:[4;6],rx_index:0};
+        assert!(!t.transmit(&[1;60],0x1b));
+        assert_eq!(m.tx_copy,0);
+        assert_eq!(m.dma[(TX_DESC_OFF+4)/4],0xfeed);
+    }
     #[test]fn transmit_completion(){
-        let mut m=Mock{dma:[0;4096],busy:false,tx_copy:0};
+        let mut m=Mock{dma:[0;4096],busy:false,pending:0,tx_copy:0};
         let mut t=Transport{io:&mut m,region:Region::new(0x20000,0x40000).unwrap(),sta:[2;6],ap:[4;6],rx_index:0};
         assert!(t.transmit(&[1;60],0x1b));assert_eq!(m.tx_copy,1);assert_eq!(m.dma[(TX_DESC_OFF+4)/4],0x43800);
     }
