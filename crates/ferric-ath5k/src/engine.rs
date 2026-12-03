@@ -1,6 +1,6 @@
-//! Bounded DMA engine control. Never clear a TX descriptor pointer until
-//! the queue is observed disabled. These are engine indications, not a
-//! substitute for disabling PCI bus mastering before freeing DMA memory.
+//! Bounded AR2413 DMA engine control. A disabled TX queue can still
+//! have frames pending. Engine idle does not prove that device writes
+//! already accepted by the bridge or host have completed.
 use crate::registers::RegisterIo;
 const AR5K_CR: usize = 0x0008;
 const AR5K_CR_RXE: u32 = 0x0000_0004;
@@ -8,54 +8,293 @@ const AR5K_CR_RXD: u32 = 0x0000_0020;
 const AR5K_QCU_TXE: usize = 0x0840;
 const AR5K_QCU_TXD: usize = 0x0880;
 const AR5K_QUEUE_TXDP_0: usize = 0x0800;
-#[derive(Clone,Copy,Debug,Eq,PartialEq)]
-pub enum StopError { Absent, Timeout, Timer }
-fn wait_clear(io:&mut impl RegisterIo,reg:usize,mask:u32,limit:u32)->Result<(),StopError>{
+// AR5212-family QCU status registers, one dword per queue.
+const AR5K_QCU_STS_BASE: usize = 0x0a00;
+const AR5K_QCU_STS_FRMPENDCNT: u32 = 0x3;
+const TX_QUEUE_COUNT: usize = 10;
+const TX_QUEUE_MASK: u32 = (1 << TX_QUEUE_COUNT) - 1;
+const TX_QUEUE_0: u32 = 1;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StopError {
+    Absent,
+    Timeout,
+    Timer,
+    UnexpectedQueue,
+    DisableHeld,
+}
+
+fn read_valid(io: &mut impl RegisterIo, reg: usize) -> Result<u32, StopError> {
+    match io.read(reg) {
+        u32::MAX => Err(StopError::Absent),
+        v => Ok(v),
+    }
+}
+
+fn wait_clear(io: &mut impl RegisterIo, reg: usize, mask: u32, limit: u32) -> Result<(), StopError> {
     for _ in 0..limit {
-        let v=io.read(reg);
-        if v==u32::MAX{return Err(StopError::Absent);}
-        if v&mask==0{return Ok(());}
-        if !io.delay_ms(1){return Err(StopError::Timer);}
+        if read_valid(io, reg)? & mask == 0 {
+            return Ok(());
+        }
+        if !io.delay_ms(1) {
+            return Err(StopError::Timer);
+        }
     }
     Err(StopError::Timeout)
 }
-pub fn stop_rx(io:&mut impl RegisterIo)->Result<(),StopError>{
-    if io.read(AR5K_CR)==u32::MAX{return Err(StopError::Absent);}
-    io.write(AR5K_CR,AR5K_CR_RXD);
-    wait_clear(io,AR5K_CR,AR5K_CR_RXE,50)
+
+pub fn stop_rx(io: &mut impl RegisterIo) -> Result<(), StopError> {
+    read_valid(io, AR5K_CR)?;
+    io.write(AR5K_CR, AR5K_CR_RXD);
+    wait_clear(io, AR5K_CR, AR5K_CR_RXE, 50)
 }
-pub fn wait_tx_idle(io:&mut impl RegisterIo)->Result<(),StopError>{
-    wait_clear(io,AR5K_QCU_TXE,1,10)
+
+fn queue0_only(bits: u32) -> Result<(), StopError> {
+    if bits & (TX_QUEUE_MASK & !TX_QUEUE_0) != 0 {
+        Err(StopError::UnexpectedQueue)
+    } else {
+        Ok(())
+    }
 }
-pub fn stop_tx(io:&mut impl RegisterIo)->Result<(),StopError>{
-    if io.read(AR5K_QCU_TXE)==u32::MAX{return Err(StopError::Absent);}
-    io.write(AR5K_QCU_TXD,1);
-    wait_clear(io,AR5K_QCU_TXE,1,20)?;
-    io.write(AR5K_QUEUE_TXDP_0,0);
-    io.write(AR5K_QCU_TXD,0);
+
+fn wait_tx_empty(io: &mut impl RegisterIo, limit: u32) -> Result<(), StopError> {
+    for _ in 0..limit {
+        let enabled = read_valid(io, AR5K_QCU_TXE)?;
+        queue0_only(enabled)?;
+        if enabled & TX_QUEUE_0 == 0 {
+            let pending = read_valid(io, AR5K_QCU_STS_BASE)? & AR5K_QCU_STS_FRMPENDCNT;
+            for q in 1..TX_QUEUE_COUNT {
+                let status = read_valid(io, AR5K_QCU_STS_BASE + 4 * q)?;
+                if status & AR5K_QCU_STS_FRMPENDCNT != 0 {
+                    return Err(StopError::UnexpectedQueue);
+                }
+            }
+            // Require the enable bits to still be clear after the status scan.
+            let enabled_after = read_valid(io, AR5K_QCU_TXE)?;
+            queue0_only(enabled_after)?;
+            if pending == 0 && enabled_after & TX_QUEUE_0 == 0 {
+                return Ok(());
+            }
+        }
+        if !io.delay_ms(1) {
+            return Err(StopError::Timer);
+        }
+    }
+    Err(StopError::Timeout)
+}
+
+/// Before replacing a descriptor or reusing its buffer, also refuse a
+/// disable request retained by an earlier failed stop. Retry stop explicitly.
+pub fn wait_tx_idle(io: &mut impl RegisterIo) -> Result<(), StopError> {
+    let disabled = read_valid(io, AR5K_QCU_TXD)?;
+    queue0_only(disabled)?;
+    if disabled & TX_QUEUE_0 != 0 {
+        return Err(StopError::DisableHeld);
+    }
+    wait_tx_empty(io, 10)
+}
+
+pub fn stop_tx(io: &mut impl RegisterIo) -> Result<(), StopError> {
+    // Ferric only owns Q0. Do not overwrite another queue's disable bits.
+    queue0_only(read_valid(io, AR5K_QCU_TXE)?)?;
+    queue0_only(read_valid(io, AR5K_QCU_TXD)?)?;
+    io.write(AR5K_QCU_TXD, TX_QUEUE_0);
+    wait_tx_empty(io, 20)?;
+    io.write(AR5K_QUEUE_TXDP_0, 0);
+    io.write(AR5K_QCU_TXD, 0);
     Ok(())
 }
-pub fn stop_all(io:&mut impl RegisterIo)->Result<(),StopError>{
-    let rx=stop_rx(io);
-    let tx=stop_tx(io);
+
+pub fn stop_all(io: &mut impl RegisterIo) -> Result<(), StopError> {
+    let rx = stop_rx(io);
+    let tx = stop_tx(io);
     rx.and(tx)
 }
+
 #[cfg(test)]
-mod tests{
+mod tests {
     use super::*;
-    struct Mock{rx:u32,tx:u32,ptr:u32,disabled:u32,stuck:bool,timer:bool}
-    impl RegisterIo for Mock{
-        fn read(&mut self,o:usize)->u32{match o{AR5K_CR=>self.rx,AR5K_QCU_TXE=>self.tx,_=>0}}
-        fn write(&mut self,o:usize,v:u32){match o{
-            AR5K_CR=>if !self.stuck{self.rx=0},
-            AR5K_QCU_TXD=>{self.disabled=v;if v==1&&!self.stuck{self.tx=0;}},
-            AR5K_QUEUE_TXDP_0=>{assert_eq!(self.tx,0);self.ptr=v;},_=>{}}}
-        fn delay_ms(&mut self,_:u32)->bool{self.timer}
+
+    const ORIGINAL_PTR: u32 = 0x12340;
+    struct Mock {
+        rx: u32,
+        tx: u32,
+        statuses: [u32; TX_QUEUE_COUNT],
+        ptr: u32,
+        disabled: u32,
+        stuck_rx: bool,
+        stuck_tx: bool,
+        delay_ok: bool,
+        empty_after_ms: Option<u32>,
+        reenable_on_last_status: bool,
+        elapsed: u32,
+        tx_writes: u32,
     }
-    fn fixture()->Mock{Mock{rx:4,tx:1,ptr:0x12340,disabled:0,stuck:false,timer:true}}
-    #[test]fn stop_both(){let mut m=fixture();assert_eq!(stop_all(&mut m),Ok(()));assert_eq!((m.rx,m.tx,m.ptr,m.disabled),(0,0,0,0));}
-    #[test]fn stuck_queue_keeps_descriptor(){let mut m=fixture();m.stuck=true;assert_eq!(stop_tx(&mut m),Err(StopError::Timeout));assert_eq!(m.ptr,0x12340);assert_eq!(m.disabled,1);}
-    #[test]fn absent_and_timer(){let mut m=fixture();m.tx=u32::MAX;assert_eq!(stop_tx(&mut m),Err(StopError::Absent));m.tx=1;m.stuck=true;m.timer=false;assert_eq!(stop_all(&mut m),Err(StopError::Timer));}
+
+    impl RegisterIo for Mock {
+        fn read(&mut self, o: usize) -> u32 {
+            match o {
+                AR5K_CR => self.rx,
+                AR5K_QCU_TXE => self.tx,
+                AR5K_QCU_TXD => self.disabled,
+                o if (AR5K_QCU_STS_BASE..AR5K_QCU_STS_BASE + TX_QUEUE_COUNT * 4).contains(&o) => {
+                    let q = (o - AR5K_QCU_STS_BASE) / 4;
+                    if q == TX_QUEUE_COUNT - 1 && self.reenable_on_last_status {
+                        self.tx = TX_QUEUE_0;
+                    }
+                    self.statuses[q]
+                }
+                _ => panic!("unexpected MMIO read {o:x}"),
+            }
+        }
+
+        fn write(&mut self, o: usize, v: u32) {
+            match o {
+                AR5K_CR => {
+                    assert_eq!(v, AR5K_CR_RXD);
+                    if !self.stuck_rx {
+                        self.rx = 0;
+                    }
+                }
+                AR5K_QCU_TXD => {
+                    self.tx_writes += 1;
+                    self.disabled = v;
+                    if v == TX_QUEUE_0 && !self.stuck_tx {
+                        self.tx &= !TX_QUEUE_0;
+                    }
+                }
+                AR5K_QUEUE_TXDP_0 => {
+                    self.tx_writes += 1;
+                    assert_eq!(self.tx, 0);
+                    assert!(self.statuses.iter().all(|v| v & AR5K_QCU_STS_FRMPENDCNT == 0));
+                    assert_eq!(self.disabled, TX_QUEUE_0);
+                    self.ptr = v;
+                }
+                _ => panic!("unexpected MMIO write {o:x}"),
+            }
+        }
+
+        fn delay_ms(&mut self, ms: u32) -> bool {
+            if !self.delay_ok {
+                return false;
+            }
+            self.elapsed += ms;
+            if self.empty_after_ms == Some(self.elapsed) {
+                self.statuses[0] = 0;
+            }
+            true
+        }
+    }
+
+    fn fixture() -> Mock {
+        Mock {
+            rx: AR5K_CR_RXE,
+            tx: TX_QUEUE_0,
+            statuses: [0; TX_QUEUE_COUNT],
+            ptr: ORIGINAL_PTR,
+            disabled: 0,
+            stuck_rx: false,
+            stuck_tx: false,
+            delay_ok: true,
+            empty_after_ms: None,
+            reenable_on_last_status: false,
+            elapsed: 0,
+            tx_writes: 0,
+        }
+    }
+
+    #[test]
+    fn stop_both() {
+        let mut m = fixture();
+        // Other QCU status fields are not the pending count.
+        m.statuses[0] = 0x0000_ff00;
+        assert_eq!(stop_all(&mut m), Ok(()));
+        assert_eq!((m.rx, m.tx, m.ptr, m.disabled), (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn stuck_queue_keeps_descriptor() {
+        let mut m = fixture();
+        m.stuck_tx = true;
+        assert_eq!(stop_tx(&mut m), Err(StopError::Timeout));
+        assert_eq!((m.ptr, m.disabled), (ORIGINAL_PTR, TX_QUEUE_0));
+    }
+
+    #[test]
+    fn disabled_with_pending_retains_descriptor_and_inhibits_reuse() {
+        let mut m = fixture();
+        m.statuses[0] = 1;
+        assert_eq!(stop_tx(&mut m), Err(StopError::Timeout));
+        assert_eq!((m.tx, m.ptr, m.disabled), (0, ORIGINAL_PTR, TX_QUEUE_0));
+        assert_eq!(m.tx_writes, 1);
+        m.statuses[0] = 0;
+        assert_eq!(wait_tx_idle(&mut m), Err(StopError::DisableHeld));
+        assert_eq!(stop_tx(&mut m), Ok(()));
+        assert_eq!(wait_tx_idle(&mut m), Ok(()));
+    }
+
+    #[test]
+    fn delayed_empty_is_observed_before_releasing_descriptor() {
+        let mut m = fixture();
+        m.statuses[0] = 2;
+        m.empty_after_ms = Some(3);
+        assert_eq!(stop_tx(&mut m), Ok(()));
+        assert_eq!((m.elapsed, m.ptr, m.disabled), (3, 0, 0));
+    }
+
+    #[test]
+    fn unexpected_queue_is_never_disarmed_or_cleared() {
+        for q in 1..TX_QUEUE_COUNT {
+            let mut m = fixture();
+            m.tx |= 1 << q;
+            assert_eq!(stop_tx(&mut m), Err(StopError::UnexpectedQueue));
+            assert_eq!(m.tx_writes, 0);
+
+            let mut m = fixture();
+            m.disabled = 1 << q;
+            assert_eq!(stop_tx(&mut m), Err(StopError::UnexpectedQueue));
+            assert_eq!((m.tx_writes, m.disabled), (0, 1 << q));
+
+            let mut m = fixture();
+            m.statuses[q] = 1;
+            assert_eq!(stop_tx(&mut m), Err(StopError::UnexpectedQueue));
+            assert_eq!((m.ptr, m.tx_writes), (ORIGINAL_PTR, 1));
+        }
+    }
+
+    #[test]
+    fn queue_that_reenables_during_status_scan_is_not_idle() {
+        let mut m = fixture();
+        m.reenable_on_last_status = true;
+        assert_eq!(stop_tx(&mut m), Err(StopError::Timeout));
+        assert_eq!((m.ptr, m.disabled), (ORIGINAL_PTR, TX_QUEUE_0));
+    }
+
+    #[test]
+    fn absent_and_timer() {
+        for q in 0..TX_QUEUE_COUNT {
+            let mut m = fixture();
+            m.statuses[q] = u32::MAX;
+            assert_eq!(stop_tx(&mut m), Err(StopError::Absent));
+            assert_eq!((m.ptr, m.disabled), (ORIGINAL_PTR, TX_QUEUE_0));
+        }
+        let mut m = fixture();
+        m.tx = u32::MAX;
+        assert_eq!(stop_tx(&mut m), Err(StopError::Absent));
+        m.tx = TX_QUEUE_0;
+        m.statuses[0] = 1;
+        m.delay_ok = false;
+        assert_eq!(stop_tx(&mut m), Err(StopError::Timer));
+        assert_eq!((m.ptr, m.disabled), (ORIGINAL_PTR, TX_QUEUE_0));
+    }
+
+    #[test]
+    fn stuck_rx_prevents_combined_success_even_with_idle_tx() {
+        let mut m = fixture();
+        m.stuck_rx = true;
+        assert_eq!(stop_all(&mut m), Err(StopError::Timeout));
+        assert_eq!((m.rx, m.tx), (AR5K_CR_RXE, 0));
+    }
 }
 
 /// Disable interrupt generation and verify the global mask.
