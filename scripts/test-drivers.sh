@@ -7,7 +7,7 @@ case "${1:-}" in
     ""|--host-only) ;;
     *) echo "Usage: $0 [--host-only]" >&2; exit 2 ;;
 esac
-python3 -m unittest scripts.test_normalize_pe_timestamp
+python3 -m unittest scripts.test_normalize_pe_timestamp scripts.test_check_gate_d_mmio
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 test_crate() {

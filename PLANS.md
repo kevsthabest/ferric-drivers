@@ -257,3 +257,9 @@ hardware run, DMA gate change, or boot-profile replacement in this slice.
 Review the [candidate and evidence gaps](docs/cardbus-dma-read-witness.md)
 before designing a separate observational order. Keep engine-idle checks,
 child isolation and ordered host visibility distinct. DMA remains disabled.
+
+## Gate D: classify saved MMIO cache evidence
+
+Use the [offline decoder and evidence contract](docs/gate-d-mmio-evidence.md)
+to check the SREV page when a complete capture is available. Review any
+future collector separately; no live device, profile or DMA authorization.
