@@ -1,10 +1,16 @@
 # Ferric Drivers handoff
 
+## Review closeout
+
+- {completed} The full serial host runner passed 325 library test executions on the CardBus slice; four timestamp tests passed, including no rewrite when a later input is invalid.
+- {open} Stage I issue [#12](https://github.com/kevsthabest/ferric-drivers/issues/12) is a separate physical follow-up. The tested `d456efe` localization code demands bridge command 2 after CBSTART established 6. Stage I `bb6aab5` corrects that predicate; it has not been qualified on hardware. CBSTOP status 7 still needs a failed-step trace; retain resources on error and do not force-detach. No hardware changes or run authorized here.
+
+
 ## CardBus managed IRQ and unload fixture
 
 - {completed} Ran the QEMU/Jemm loader smoke with the [runtime fixture](docs/cardbus-stage-i-integration.md#interrupt-and-retained-session-fixture) three times. A real emulated PIT IRQ ran inside production `cb_yield`, nested dispatch was refused, and IF-clear entry was blocked. JLOAD refused detach while the synthetic session was retained and again after the simulated failed CBSTOP. Successful CBSTOP made unload possible.
 - {completed} Removing Yield or bypassing the detach guard in a scratch build made the smoke fail as expected. Production sources and production binaries are unchanged by the fixture; it is not a hardware release artifact.
-- {open} Kevin will handle physical testing separately. For C4.12, keep the approved Stage I artifact/order separate from PR #7 and verify the boot profile and independent network path before staging. No DynaBook, AgentD, or EEPROM action from this branch.
+- {open} The owner handles physical testing separately. For C4.12, keep the approved Stage I artifact/order separate from PR #7 and verify the boot profile and independent network path before staging. No DynaBook, AgentD, or EEPROM action from this branch.
 
 ## Luna review and C4.12 offline follow-up
 

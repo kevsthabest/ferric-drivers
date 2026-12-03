@@ -1,7 +1,12 @@
+import io
 import struct
+import tempfile
 import unittest
+from contextlib import redirect_stderr
+from pathlib import Path
+from unittest.mock import patch
 
-from scripts.normalize_pe_timestamp import normalize_pe_timestamp
+from scripts.normalize_pe_timestamp import main, normalize_pe_timestamp
 
 
 class NormalizePeTimestampTests(unittest.TestCase):
@@ -30,6 +35,25 @@ class NormalizePeTimestampTests(unittest.TestCase):
     def test_rejects_out_of_range_timestamp(self) -> None:
         with self.assertRaisesRegex(ValueError, "outside the PE COFF field"):
             normalize_pe_timestamp(self.fixture(0), 0x1_0000_0000)
+
+    def test_invalid_second_input_does_not_rewrite_first(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            valid = Path(tmp) / "valid.jlm"
+            invalid = Path(tmp) / "invalid.jlm"
+            original = self.fixture(0x12345678)
+            valid.write_bytes(original)
+            invalid.write_bytes(b"invalid")
+            with patch.dict("os.environ", {"SOURCE_DATE_EPOCH": "0"}):
+                with redirect_stderr(io.StringIO()):
+                    self.assertEqual(main([str(valid), str(invalid)]), 1)
+                self.assertEqual(valid.read_bytes(), original)
+                self.assertEqual(invalid.read_bytes(), b"invalid")
+
+                other = Path(tmp) / "other.jlm"
+                other.write_bytes(self.fixture(0x11223344))
+                self.assertEqual(main([str(valid), str(other)]), 0)
+                self.assertEqual(valid.read_bytes(), self.fixture(0))
+                self.assertEqual(other.read_bytes(), self.fixture(0))
 
 
 if __name__ == "__main__":
