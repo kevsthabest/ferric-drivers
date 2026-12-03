@@ -77,6 +77,31 @@ def main():
     base, output = map(Path, sys.argv[1:])
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    run(base, output, "fd01-preflight", [
+        "FD01CHK > COM1",
+        "IF ERRORLEVEL 1 GOTO BAD",
+        "JLOAD FRES.JLM > COM1",
+        "IF ERRORLEVEL 1 GOTO BAD",
+        "FD01CHK > COM1",
+        "IF ERRORLEVEL 1 GOTO BAD",
+        "JLOAD FERRIC.JLM > COM1",
+        "IF ERRORLEVEL 1 GOTO BAD",
+        "FD01CHK > COM1",
+        "IF ERRORLEVEL 2 GOTO BAD",
+        "IF NOT ERRORLEVEL 1 GOTO BAD",
+        "JLOAD CARDBUS.JLM > COM1",
+        "IF NOT ERRORLEVEL 1 GOTO BAD",
+        "ECHO FD01-EXIT-CODES-PASS > COM1",
+        "GOTO DONE",
+        ":BAD",
+        "ECHO FD01-EXIT-CODES-FAIL > COM1",
+        ":DONE",
+    ], False, lambda s: [
+        ("core absent before JLOAD and with FRES alone", s.count("FD01CHK: resident=0") == 2),
+        ("real integrated core detected", s.count("FD01CHK: resident=1") == 1),
+        ("CardBus load guard", "'CARDBUS.JLM' failed to load." in s),
+        ("probe exit codes", "FD01-EXIT-CODES-PASS" in s and "FD01-EXIT-CODES-FAIL" not in s),
+    ])
     run(base, output, "ethernet", [
         "JLOAD FRES.JLM",
         "JLOAD I8255X.JLM",

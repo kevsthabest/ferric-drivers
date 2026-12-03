@@ -227,3 +227,11 @@ C4.10a physical run 46336402923 green, job141577626464, controller f044f4d2b3150
 - 2026-12-01 late: option 6 (Ferric-wired AGENTD) built and installed; C4.12 adapter support for profile 6 committed locally in dynabook-agentd (aa0f91e, unpushed). All three profile-6 boots hang in NETINIT with both the instrumented core and the 11-25 core — instrumentation acquitted. C4.12 run parked pending the 82550 config/EEPROM diagnosis (PXE error cleared by a battery pull; PCIEVID still shows Detected Parity Error + dropped BAR bits on 00:0A.00). Next evidence: EEPROM dump + checksum probe; idle-device config re-read.
 - 2026-12-01 night: EEDUMP built and run in both available contexts — V86/EXEC read is bit-doubled (sandbox artifact), idle standalone read is all-FFFF (EEPROM interface needs driver init). PCIEVID idle re-read confirms the 00:0A.00 config anomaly (DPE bit + BAR high bits) is not driver contention. Next: surface ee_cksum/ee_width via the Ferric diagnostic call + NTEST, run under a manual option-3 JLOAD of a main-tree core.
 - 2026-12-01 night, later: NTEST prints ee width/cksum from the diagnostic; the audio-line core does not populate those bits (width=0 with macsrc=1). EEPROM contents ruled valid by the battery-pull argument (PXE healed with no bits changed). C4.12 remains parked on the NETINIT/config-path fault; next angles: BIOS defaults reset, watched NETINIT with the audio-line core.
+
+## C4.12 profile 8 bundle follow-up
+
+Use a fresh source artifact from the `bb6aab5` driver source and add only
+the read-only `FD01CHK.COM` utility. Verify the original eight qualification
+files against the prior hashes and test both probe results in FreeDOS/Jemm
+before handing off provenance. The coordinator repin and physical run are
+separate; do not reuse the non-repeatable prior artifact.

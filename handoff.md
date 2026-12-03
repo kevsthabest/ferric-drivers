@@ -1,5 +1,11 @@
 # Ferric Drivers — living handoff
 
+## Profile 8 coordinator bundle (issue #13)
+
+- {completed} Source delta from `bb6aab5`: add `FD01CHK.COM` and its build/runtime checks. No driver implementation changes.
+- FD01CHK uses the DOS-visible Jemm lookup for `FD01`, which FERRIC registers as its V86 API. It never calls that API. Expect exactly `FD01CHK: resident=0` and exit 0 when absent, or `FD01CHK: resident=1` and exit 1 when present. No module load, I/O port access, or configuration writes.
+- {open} Source CI and artifact verification precede the separately reviewed coordinator repin. Profile 8 has a separate wired control path. No hardware or coordinator changes in this source commit.
+
 ## C4.11 hardware preflight stopped
 
 AgentD run 46447590154 stopped at PCIPRE before resident loads or CardBus activation. Eight staged binary hashes and the boot profile passed. Host bridge 00:00.00 offset 58 was 00003000 against qualified reference 00001000, an unapproved XOR 00002000. Evidence artifact 15393275319 has SHA-256 b4b21c6227e4c1eb362d4072e2394f49fa40d72d3161f034d05194772e68955b. No physical interlock was created.

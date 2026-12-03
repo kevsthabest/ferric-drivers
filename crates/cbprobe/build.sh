@@ -13,6 +13,7 @@ mkdir -p "${OUT_DIR}"
 
 echo "[cbprobe] Assembling CBPROBE.COM, CBINIT.COM, WPROBE.COM, WSCAN.COM, WCONN.COM, USBPROBE.COM, USBCP.COM, EXFAT.COM, NTFS.COM, FSLOAD.COM, XREDIR.COM, USBEJECT.COM, USBDRV.SYS, AUDPROBE.COM, MIXER.COM, PWRCTL.COM, VBEPROBE.COM, VBECTL.COM, and EHCPROBE.COM..."
 nasm -f bin -o "${OUT_DIR}/CBPROBE.COM" crates/cbprobe/asm/cbprobe.asm
+nasm -f bin -o "${OUT_DIR}/FD01CHK.COM" crates/cbprobe/asm/fd01chk.asm
 nasm -f bin -o "${OUT_DIR}/CBINIT.COM" crates/cbprobe/asm/cbinit.asm
 nasm -f bin -o "${OUT_DIR}/WPROBE.COM" crates/cbprobe/asm/wprobe.asm
 nasm -f bin -o "${OUT_DIR}/WSCAN.COM" crates/cbprobe/asm/wscan.asm
