@@ -45,7 +45,9 @@ Produces `out/PMU.JLM` (386-pure, zero storage writes).
   byte-identical at source level; both build paths now use the standalone
   copy. Kept the existing DDBs, verbs, boot profiles, and timing adapters.
   The integrated build explicitly scans the relocated PMU source.
-- {completed} 263 serial Rust library tests passed. Both i386 JLM builds,
+- {completed} `sh scripts/run-host-tests.sh` reported 263 passing Rust library
+  test executions. The 260 source tests include three in `m7101.rs`
+  that run in both `ferric-pmu` and `gate1-svc`. Both i386 JLM builds,
   instruction purity and read-only guardrails passed. In an isolated
   FreeDOS 1.4 / Jemm 5.86 guest without an M7101 controller,
   `PWRCTL BATTERY` reported the expected no-device response both with just
