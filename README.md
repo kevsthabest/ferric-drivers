@@ -11,6 +11,10 @@ resident core module hosts several drivers, and a few satellite
 modules plug into the core. Each driver set has its own section under
 [`docs/drivers/`](docs/drivers/).
 
+For planned standalone modules and hardware support criteria, see the
+[driver modularization spec](docs/standalone-driver-spec.md) and its
+[pinned implementation baseline](docs/standalone-driver-baseline.md).
+
 ## Prerequisites
 
 - **FreeDOS** (or a compatible DOS) as the host system.
