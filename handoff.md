@@ -440,3 +440,8 @@ Getting the machine to profile 5 failed twice, and the physical run is PARKED at
 
 - {completed} Brocolli: combined the #24 survey reader and #32 USB decoder on a separate integration branch. Full host suite and two CLI cases passed: data interleaved between network and completion events, and trailing bytes refused before printing a summary. No production branch or hardware change.
 - {open} CI and a separately authorized adapter capture. Until capture, final USB event padding is intentionally unspecified and refused, not stripped by guessing.
+
+## DWA-130 E1 offline USB transmit
+
+- {completed} Brocolli: [encode non-aggregated legacy station TX](docs/drivers/dwa130-e1-tx.md) using the existing Wi-Fi frame helper and exact-reference best-effort route checks. 349 Rust and 17 Python host tests passed. Boundary regression caught deliberately bypassing the refusal; change reverted.
+- {open} Target CI, then verify a real descriptor profile and packet-boundary behavior under separate bench authorization. Protected and aggregated TX, live USB backend and hardware testing are not part of this change.

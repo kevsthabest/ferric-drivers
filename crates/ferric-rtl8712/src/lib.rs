@@ -7,4 +7,5 @@ pub mod firmware;
 pub mod rx;
 pub mod survey;
 pub mod transport;
+pub mod tx;
 pub mod usb;

@@ -81,7 +81,7 @@ Status: ACTIVE (2026-11-27). Owner-approved direction: develop drivers here firs
 | I.7 | Public release packaging and independent host qualification | Planned |
 | I.8 | Opt-in Ferric DOS integration, then remove superseded bundled code | Deferred |
 
-DWA-130 E1: the [offline USB RX decoder](docs/drivers/dwa130-e1-rx.md) separates data records and firmware events. A real USB provider and captured frames are still required before Wi-Fi traffic qualification.
+DWA-130 E1: the [offline USB RX decoder](docs/drivers/dwa130-e1-rx.md) separates data records and firmware events. A real USB provider and captured frames are still required before Wi-Fi traffic qualification. The [offline transmit encoder](docs/drivers/dwa130-e1-tx.md) consumes existing Wi-Fi frames and refuses unqualified layouts, protection modes and exact packet-boundary sizes.
 
 ## Architecture and invariants
 - Prefer static shared libraries for pure helpers, resident shared service only for global ownership or cross-module state. A simple driver must not need a full OS runtime.
