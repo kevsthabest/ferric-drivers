@@ -1,5 +1,7 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+- Standalone Wi-Fi: share packet transmit admission and DOS statistics after PR #29; reuse them in DWA once its USB provider exists. No changes to either hardware path or qualification gates.
+
 ## Gate D: offline shutdown evidence
 
 Separate [engine idle, isolation and posted-write completion](docs/cardbus-dma-shutdown.md).

@@ -49,3 +49,20 @@ Host tests compare the accepted/refused boundary cases to the old standalone
 calculation, verify partial overlap and adjacent bytes for both protected
 ranges, and refuse malformed range lengths without unchecked addition.
 No integrated or physical driver changes are implied.
+
+### Standalone transmit and statistics
+
+The Ethernet transmit policy and the seven Crynwr statistics words also live
+in `ferric-packet`. A provider supplies a buffer validator and a submission
+callback. The shared code never dereferences DOS addresses. ATH5K still owns
+its link check, DOS memory exclusions, register ABI, DMA/queue handling, and
+submission path. An eventual DWA provider can use the same policy with its
+own buffer and USB lifecycle.
+
+The order is observable and intentionally unchanged: invalid DOS spans return
+`CANT_SEND` without counting a transmit error; once the span is valid, a frame
+outside 14–1514 bytes or a provider refusal counts one error. Only provider
+acceptance counts outbound packets and bytes. Acceptance is not proof of
+delivery. Receive counters still count completed copies or drops exactly at
+the previous boundary. The seven little-endian 32-bit DOS words, including the
+formerly unused inbound error slot, keep their original order and wrapping.

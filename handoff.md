@@ -1,5 +1,10 @@
 # Ferric Drivers — living handoff
 
+## Standalone packet-driver transmit policy
+
+- {completed} Brocolli: shared pure transmit admission and Crynwr counters on top of PR #29; 326 Rust and 17 Python host tests passed. The regression caught intentionally counting an invalid DOS pointer as a transmit error; mutation reverted. No hardware or coordinator changes.
+- {open} Build the exact draft in target CI; later reuse the contract with a DWA USB provider. No integrated image or DMA changes.
+
 ## Gate D: saved BAR cache evidence
 
 - {completed} Added a [host-only cache-evidence decoder](docs/gate-d-mmio-evidence.md) for the pin's SREV page, with tests that reject PTE-only history, write-combining overrides, invalid ranges and unsafe or unsupported mappings.
