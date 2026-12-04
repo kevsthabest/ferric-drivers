@@ -265,3 +265,11 @@ child isolation and ordered host visibility distinct. DMA remains disabled.
 Use the [offline decoder and evidence contract](docs/gate-d-mmio-evidence.md)
 to check the SREV page when a complete capture is available. Review any
 future collector separately; no live device, profile or DMA authorization.
+
+## DWA-130 E1: next physical evidence
+
+Obtain two independent, standard-descriptor-only captures of the actual
+E1 and [replay them offline](docs/drivers/dwa130-e1-descriptor-capture.md).
+Require agreement before reviewing route roles and the separately scoped
+firmware-ready step. Do not draw conclusions about EEPROM/eFuse or RF from
+descriptors, and keep the integrated ATH5K transfer undisturbed.

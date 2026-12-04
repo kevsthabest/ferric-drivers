@@ -440,3 +440,9 @@ Getting the machine to profile 5 failed twice, and the physical run is PARKED at
 
 - {completed} Brocolli: combined the #24 survey reader and #32 USB decoder on a separate integration branch. Full host suite and two CLI cases passed: data interleaved between network and completion events, and trailing bytes refused before printing a summary. No production branch or hardware change.
 - {open} CI and a separately authorized adapter capture. Until capture, final USB event padding is intentionally unspecified and refused, not stripped by guessing.
+
+## DWA-130 E1 descriptor-only capture
+
+- {completed} Brocolli: [capture and offline comparison](docs/drivers/dwa130-e1-descriptor-capture.md) on top of #33; independently parse two saved captures and refuse any byte or speed difference. CLI regressions use synthetic descriptors only.
+- {completed} Two physical, standard-descriptor-only E1 captures after a same-port replug on a Windows bench agreed and passed the offline replay at `e9dac8746ba5`. No Windows WLAN function driver bound and no DynaBook changes. The [observed profile](docs/drivers/dwa130-e1-descriptor-capture.md#observed-e1-profile-2026-12-04) matches four-pipe reference addresses and packet sizes, not endpoint-role or RF qualification.
+- {open} Review USB provider readiness and the separately scoped firmware-ready test. No firmware upload, scan, packet-driver publication, or boot-profile change in this slice.
