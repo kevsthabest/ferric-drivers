@@ -58,6 +58,29 @@ or buffer use, then release; otherwise retain the lease and refuse unload.
 Never reset a shared controller to recover the adapter while unrelated
 devices are active.
 
+## Reuse-first implementation rule
+
+There is one Ferric Wi-Fi stack, with separate radio and bus adapters.
+Before adding code, trace the corresponding path in ATH5K and prefer
+extracting or extending the smallest hardware-neutral component. Reuse does
+not mean loading `ATH5K.JLM`, CardBus, or `FERRIC.JLM` for USB Wi-Fi.
+
+| Share across drivers | Keep private to the device |
+|---|---|
+| Use the existing [`wifi-core`][wifi-core] WPA2-Personal handshake, EAPOL handling, key derivation, MIC verification and key unwrap wherever host-side exchange is required. Confirm which bytes the radio delivers, and wrap them at the backend seam; do not clone the supplicant or crypto. | Realtek firmware framing and commands, scan/join events, key slot programming, and chip-specific TX/RX. Keep ATH5K management frames, radio tuning, key-cache programming, and CardBus teardown on the Atheros side. |
+| Extract a thin shared DOS packet facade from the [standalone ATH5K packet API][ath-packet]. Reuse handle registration, EtherType filtering, packet conventions and callback/client lifecycle after checking the ABI against the existing Ferric frontend. Inject backend send/receive/status and memory ownership policy. | Jemm stub relocation and interrupt ownership, backend memory exclusions, hardware-specific transfer lengths, and DMA/USB retirement. Never bypass either backend's checks to make one facade fit. |
+| Share the client interface and test contract: scan, join, status, disconnect; reject an occupied packet vector; verify wrong-key refusal, fresh DHCP, and checksum-verified transfer through each backend. Reuse the existing tools when their backend discovery is separable. | Raw management or data frame translation only where necessary. If Realtek supplies Ethernet frames, don't put them back through the ATH5K raw-802.11 path. |
+
+Extract in two steps: first pin the existing behavior with tests and move
+only hardware-independent code; then add the DWA adapter and rerun the same
+behavior tests against both. If the existing path needs improvement, fix it
+once in the shared component. Keep the deployed ATH5K path and its current
+qualification unchanged until the extraction and compatibility tests are
+reviewed separately. No new resident Wi-Fi core, DDB/verb renumbering, or new
+packet-driver stack is required to begin. Prefer a shared library compiled
+into each driver to a mandatory extra resident module unless measured needs
+justify a common resident service.
+
 ## Firmware, provenance, and WPA2
 
 Use the pinned Linux driver as a behavior reference. Review provenance
@@ -109,3 +132,5 @@ standalone release candidate passes and integration is separately reviewed.
 [loader]: https://github.com/torvalds/linux/blob/v6.12/drivers/staging/rtl8712/hal_init.c
 [whence]: https://gitlab.com/kernel-firmware/linux-firmware/-/blob/main/WHENCE
 [stage]: ../../PLANS.md
+[wifi-core]: ../../crates/wifi-core/src/lib.rs
+[ath-packet]: ../../crates/ferric-ath-provider/src/packet_api.rs
