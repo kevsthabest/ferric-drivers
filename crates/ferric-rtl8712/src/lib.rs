@@ -5,5 +5,6 @@
 
 pub mod firmware;
 pub mod rx;
+pub mod survey;
 pub mod transport;
 pub mod usb;

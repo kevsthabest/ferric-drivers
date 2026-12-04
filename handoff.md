@@ -435,3 +435,8 @@ Getting the machine to profile 5 failed twice, and the physical run is PARKED at
 
 - {completed} Brocolli: [offline receive record decoder](docs/drivers/dwa130-e1-rx.md) on #23's baseline. The complete aggregate is bounded before exposing a record; firmware events stay out of the data path. Host checks: 336 Rust and 17 Python. Event-routing regression caught an intentionally removed guard; mutation reverted.
 - {open} Target and QEMU CI, then integrate with the separately drafted offline event path and validate against a live capture only when hardware work resumes. No hardware or coordinator changes.
+
+## DWA-130 E1 USB survey replay
+
+- {completed} Brocolli: combined the #24 survey reader and #32 USB decoder on a separate integration branch. Full host suite and two CLI cases passed: data interleaved between network and completion events, and trailing bytes refused before printing a summary. No production branch or hardware change.
+- {open} CI and a separately authorized adapter capture. Until capture, final USB event padding is intentionally unspecified and refused, not stripped by guessing.

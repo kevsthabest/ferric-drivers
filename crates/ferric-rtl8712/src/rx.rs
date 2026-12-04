@@ -33,6 +33,42 @@ pub struct Aggregate<'a> {
     remaining: u8,
 }
 
+/// Device-level dispatch. The firmware area is only length-bounded here;
+/// the C2H consumer still must validate every inner event.
+#[derive(Debug)]
+pub enum Transfer<'a> {
+    Data(Aggregate<'a>),
+    FirmwareEvents(&'a [u8]),
+}
+
+impl<'a> Transfer<'a> {
+    pub fn parse(bytes: &'a [u8]) -> Result<Self, Error> {
+        check_transfer_size(bytes)?;
+        if !is_event(bytes) {
+            return Aggregate::parse(bytes).map(Self::Data);
+        }
+        let start = payload_start(word(bytes, 0));
+        let area = bytes.get(start..).ok_or(Error::Truncated)?;
+        // The upstream event routine advances using the inner headers,
+        // not the outer low-14-bit data length. Do not guess a pad length.
+        if area.len() < 8 {
+            return Err(Error::Truncated);
+        }
+        Ok(Self::FirmwareEvents(area))
+    }
+}
+
+fn check_transfer_size(bytes: &[u8]) -> Result<(), Error> {
+    if !(DESC..=MAX_USB_RX_BYTES).contains(&bytes.len()) {
+        return Err(Error::TransferSize);
+    }
+    Ok(())
+}
+
+fn payload_start(descriptor: u32) -> usize {
+    DESC + 8 * ((descriptor >> 16) & 0xf) as usize
+}
+
 fn word(bytes: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
 }
@@ -53,7 +89,7 @@ fn split_record(bytes: &[u8], final_record: bool) -> Result<(Record<'_>, &[u8]),
     if payload_len == 0 {
         return Err(Error::EmptyRecord);
     }
-    let payload_at = DESC + 8 * ((descriptor >> 16) & 0xf) as usize;
+    let payload_at = payload_start(descriptor);
     let end = payload_at + payload_len;
     let aligned = end.next_multiple_of(ALIGNMENT);
     if end > bytes.len() {
@@ -87,9 +123,7 @@ impl<'a> Aggregate<'a> {
     /// Check the *entire* declared transfer before exposing any frame.
     /// A whole-transfer firmware event is explicitly routed elsewhere.
     pub fn parse(bytes: &'a [u8]) -> Result<Self, Error> {
-        if !(DESC..=MAX_USB_RX_BYTES).contains(&bytes.len()) {
-            return Err(Error::TransferSize);
-        }
+        check_transfer_size(bytes)?;
         if is_event(bytes) {
             return Err(Error::FirmwareEvent);
         }
