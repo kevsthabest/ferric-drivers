@@ -1,11 +1,11 @@
 //! Standalone packet API; no Intel hardware dependencies.
 //! All calls serialized by the Jemm bridge; callbacks run outside Rust.
 use core::cell::UnsafeCell;
-use ferric_packet::{Error as FilterError, Receivers};
+use ferric_packet::{Error as FilterError, Receivers, receive::{Destination, ReceiveCycle, Reply, Request}};
 use crate::{ath_send_internal,ath_receive_internal,state};
 const EDI:usize=0;const ESI:usize=1;const EBX:usize=4;const EDX:usize=5;const ECX:usize=6;const EAX:usize=7;const FLAGS:usize=12;const ES:usize=15;const DS:usize=16;
-struct Packet{regs:Receivers<4>,mode:u16,frame:[u8;1600],phase:u8,handle:usize,len:usize,dest:u32,stats:[u32;7]}
-impl Packet{const fn new()->Self{Self{regs:Receivers::new(),mode:3,frame:[0;1600],phase:0,handle:0,len:0,dest:0,stats:[0;7]}}}
+struct Packet{regs:Receivers<4>,mode:u16,frame:[u8;1600],cycle:ReceiveCycle,stats:[u32;7]}
+impl Packet{const fn new()->Self{Self{regs:Receivers::new(),mode:3,frame:[0;1600],cycle:ReceiveCycle::new(),stats:[0;7]}}}
 struct Cell(UnsafeCell<Packet>);unsafe impl Sync for Cell{}
 static PACKET:Cell=Cell(UnsafeCell::new(Packet::new()));
 #[cfg(not(test))]
@@ -29,7 +29,7 @@ fn error(c:&mut [u32;19],code:u32){c[EDX]=(c[EDX]&!0xff00)|(code<<8);c[FLAGS]|=1
 fn copy_out(dst:u32,src:&[u8]){for (i,b) in src.iter().enumerate(){unsafe{core::ptr::write_volatile((dst as usize+i)as *mut u8,*b)}}}
 fn active(p:&Packet,h:usize)->bool{p.regs.receiver(h).is_some()}
 #[unsafe(no_mangle)]
-pub extern "C" fn ath_packet_busy()->u32{u32::from(packet().phase!=0||packet().regs.busy())}
+pub extern "C" fn ath_packet_busy()->u32{u32::from(packet().cycle.active_handle().is_some()||packet().regs.busy())}
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_packet_ready()->u32{u32::from(state().link.is_some())}
 #[unsafe(no_mangle)]
@@ -57,7 +57,7 @@ pub unsafe extern "C" fn ath_packet_api(client:*mut u32)->u32{
             }
         }
         3=>{
-            let in_flight=(p.phase!=0).then_some(p.handle+1);
+            let in_flight=p.cycle.active_handle();
             match p.regs.release(h,in_flight){
                 Ok(())=>{},
                 Err(FilterError::ReceiverBusy)=>error(c,13),
@@ -81,29 +81,49 @@ pub unsafe extern "C" fn ath_packet_api(client:*mut u32)->u32{
     }
     1
 }
+fn upcall_words(request:Request,dest:Option<Destination>)->[u32;8]{
+    let (stage,seg,off)=match dest{Some(d)=>(1,u32::from(d.segment),u32::from(d.offset)),None=>(0,0,0)};
+    [request.receiver.receiver,stage,request.length as u32,request.receiver.handle as u32,seg,off,0,0]
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ath_upcall_next(out:*mut u32)->u32{
     let p=packet();let o=unsafe{&mut *out.cast::<[u32;8]>()};
-    if p.phase==2{let Some(receiver)=p.regs.receiver(p.handle+1)else{return 0;};*o=[receiver,1,p.len as u32,(p.handle+1)as u32,p.dest>>16,p.dest&65535,0,0];return 1;}
-    if p.phase!=0||state().link.is_none(){return 0;}
+    if let Some(done)=p.cycle.completion(){
+        *o=upcall_words(done.request,Some(done.destination));
+        return 1;
+    }
+    if p.cycle.active_handle().is_some()||state().link.is_none(){return 0;}
     let n=unsafe{ath_receive_internal(p.frame.as_mut_ptr(),1600)}as usize;
     if !(14..=1514).contains(&n){return 0;}
-    if let Some(target)=p.regs.route(p.mode,&p.frame[..n]){p.handle=target.handle-1;p.len=n;p.phase=1;*o=[target.receiver,0,n as u32,target.handle as u32,0,0,0,0];1}
-    else{p.stats[6]=p.stats[6].wrapping_add(1);0}
+    if let Some(request)=p.regs.route(p.mode,&p.frame[..n]).and_then(|target|p.cycle.start(target,n)){
+        *o=upcall_words(request,None);
+        1
+    }else{p.stats[6]=p.stats[6].wrapping_add(1);0}
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ath_upcall_after(out:*const u32){
     let p=packet();let o=unsafe{&*out.cast::<[u32;8]>()};
-    if p.phase==1{
-        if let Some(l)=linear(o[4],o[5],p.len){
-            copy_out(l,&p.frame[..p.len]);p.dest=((o[4]&65535)<<16)|(o[5]&65535);p.phase=2;
-            p.stats[0]=p.stats[0].wrapping_add(1);p.stats[2]=p.stats[2].wrapping_add(p.len as u32);
-        }else{p.stats[6]=p.stats[6].wrapping_add(1);p.phase=0;}
-    }else if p.phase==2{p.phase=0;}
+    let frame=&p.frame;
+    match p.cycle.reply(Destination{segment:o[4] as u16,offset:o[5] as u16},|dest,len|{
+        let Some(l)=linear(u32::from(dest.segment),u32::from(dest.offset),len)else{return false;};
+        copy_out(l,&frame[..len]);
+        true
+    }){
+        Reply::Copied(len)=>{
+            p.stats[0]=p.stats[0].wrapping_add(1);p.stats[2]=p.stats[2].wrapping_add(len as u32);
+        },
+        Reply::Dropped=>p.stats[6]=p.stats[6].wrapping_add(1),
+        Reply::Finished|Reply::NoPending=>{},
+    }
 }
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn bridge_keeps_the_legacy_callback_word_order(){
+        let request=Request{receiver:ferric_packet::Delivery{handle:2,receiver:0x12345678},length:60};
+        assert_eq!(upcall_words(request,None),[0x12345678,0,60,2,0,0,0,0]);
+        assert_eq!(upcall_words(request,Some(Destination{segment:0x7654,offset:0x3210})),[0x12345678,1,60,2,0x7654,0x3210,0,0]);
+    }
     #[test]fn buffer_limits(){assert_eq!(linear(0,0,6),None);assert_eq!(linear(0xa000,0,6),None);assert_eq!(linear(0x1000,0xffff,2),None);assert_eq!(linear(0x1000,0,6),Some(0x10000));}
     #[test]fn handle_bounds(){let mut p=Packet::new();assert!(!active(&p,0));assert!(!active(&p,5));assert_eq!(p.regs.register(None,1),Ok(1));assert!(active(&p,1));}
 }
