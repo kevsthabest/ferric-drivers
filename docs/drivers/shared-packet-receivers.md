@@ -23,3 +23,13 @@ conflicts, handle lifetime, and receive mode. No test on physical hardware.
 {open} Add DWA as the second consumer when its packet data path exists.
 Compare the remaining packet API behavior before extracting other parts;
 do not implement a second facade or relax either backend's resource guards.
+
+## Receive callback lifecycle
+
+The follow-up also shares the existing Crynwr two-stage receive callback:
+ask the client for a buffer, validate and copy once, then notify the client.
+The registration stays busy through both stages. A rejected destination
+never receives the second callback. The standalone ATH5K shim still packs
+the same DOS callback words, validates the far pointer against its own
+memory exclusions, performs the copy, updates statistics and invokes Jemm.
+The shared state never touches DOS memory. DWA is not yet a consumer.
