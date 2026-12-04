@@ -1,13 +1,11 @@
 //! Standalone packet API; no Intel hardware dependencies.
 //! All calls serialized by the Jemm bridge; callbacks run outside Rust.
 use core::cell::UnsafeCell;
+use ferric_packet::{Error as FilterError, Receivers};
 use crate::{ath_send_internal,ath_receive_internal,state};
 const EDI:usize=0;const ESI:usize=1;const EBX:usize=4;const EDX:usize=5;const ECX:usize=6;const EAX:usize=7;const FLAGS:usize=12;const ES:usize=15;const DS:usize=16;
-#[derive(Clone,Copy)]
-struct Registration{active:bool,filter:Option<u16>,receiver:u32}
-const EMPTY:Registration=Registration{active:false,filter:None,receiver:0};
-struct Packet{regs:[Registration;4],mode:u16,frame:[u8;1600],phase:u8,handle:usize,len:usize,dest:u32,stats:[u32;7]}
-impl Packet{const fn new()->Self{Self{regs:[EMPTY;4],mode:3,frame:[0;1600],phase:0,handle:0,len:0,dest:0,stats:[0;7]}}}
+struct Packet{regs:Receivers<4>,mode:u16,frame:[u8;1600],phase:u8,handle:usize,len:usize,dest:u32,stats:[u32;7]}
+impl Packet{const fn new()->Self{Self{regs:Receivers::new(),mode:3,frame:[0;1600],phase:0,handle:0,len:0,dest:0,stats:[0;7]}}}
 struct Cell(UnsafeCell<Packet>);unsafe impl Sync for Cell{}
 static PACKET:Cell=Cell(UnsafeCell::new(Packet::new()));
 #[cfg(not(test))]
@@ -29,9 +27,9 @@ fn linear(seg:u32,off:u32,len:usize)->Option<u32>{
 fn word(c:&mut [u32;19],i:usize,v:u32){c[i]=(c[i]&0xffff0000)|(v&0xffff);}
 fn error(c:&mut [u32;19],code:u32){c[EDX]=(c[EDX]&!0xff00)|(code<<8);c[FLAGS]|=1;}
 fn copy_out(dst:u32,src:&[u8]){for (i,b) in src.iter().enumerate(){unsafe{core::ptr::write_volatile((dst as usize+i)as *mut u8,*b)}}}
-fn active(p:&Packet,h:usize)->bool{h>=1&&h<=4&&p.regs[h-1].active}
+fn active(p:&Packet,h:usize)->bool{p.regs.receiver(h).is_some()}
 #[unsafe(no_mangle)]
-pub extern "C" fn ath_packet_busy()->u32{u32::from(packet().phase!=0||packet().regs.iter().any(|r|r.active))}
+pub extern "C" fn ath_packet_busy()->u32{u32::from(packet().phase!=0||packet().regs.busy())}
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_packet_ready()->u32{u32::from(state().link.is_some())}
 #[unsafe(no_mangle)]
@@ -51,11 +49,21 @@ pub unsafe extern "C" fn ath_packet_api(client:*mut u32)->u32{
                 Some(u16::from_be_bytes([unsafe{core::ptr::read_volatile(l as *const u8)},unsafe{core::ptr::read_volatile((l+1)as *const u8)}]))
             },_=>{error(c,5);return 1;}};
             if linear(c[ES],c[EDI],1).is_none(){error(c,5);return 1;}
-            if p.regs.iter().any(|r|r.active&&(r.filter==filter||r.filter.is_none()||filter.is_none())){error(c,10);return 1;}
-            let Some(i)=p.regs.iter().position(|r|!r.active)else{error(c,9);return 1;};
-            p.regs[i]=Registration{active:true,filter,receiver:((c[ES]&65535)<<16)|(c[EDI]&65535)};word(c,EAX,(i+1)as u32);
+            let receiver=((c[ES]&65535)<<16)|(c[EDI]&65535);
+            match p.regs.register(filter,receiver){
+                Ok(handle)=>word(c,EAX,handle as u32),
+                Err(FilterError::Conflict)=>{error(c,10);return 1;},
+                Err(_)=>{error(c,9);return 1;},
+            }
         }
-        3=>{if !active(p,h){error(c,1);}else if p.phase!=0&&p.handle==h-1{error(c,13);}else{p.regs[h-1]=EMPTY;}}
+        3=>{
+            let in_flight=(p.phase!=0).then_some(p.handle+1);
+            match p.regs.release(h,in_flight){
+                Ok(())=>{},
+                Err(FilterError::ReceiverBusy)=>error(c,13),
+                Err(_)=>error(c,1),
+            }
+        }
         4=>{
             let len=(c[ECX]&65535)as usize;
             let Some(l)=linear(c[DS],c[ESI],len)else{error(c,12);return 1;};
@@ -76,14 +84,11 @@ pub unsafe extern "C" fn ath_packet_api(client:*mut u32)->u32{
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ath_upcall_next(out:*mut u32)->u32{
     let p=packet();let o=unsafe{&mut *out.cast::<[u32;8]>()};
-    if p.phase==2{let r=p.regs[p.handle];*o=[r.receiver,1,p.len as u32,(p.handle+1)as u32,p.dest>>16,p.dest&65535,0,0];return 1;}
+    if p.phase==2{let Some(receiver)=p.regs.receiver(p.handle+1)else{return 0;};*o=[receiver,1,p.len as u32,(p.handle+1)as u32,p.dest>>16,p.dest&65535,0,0];return 1;}
     if p.phase!=0||state().link.is_none(){return 0;}
     let n=unsafe{ath_receive_internal(p.frame.as_mut_ptr(),1600)}as usize;
     if !(14..=1514).contains(&n){return 0;}
-    let et=u16::from_be_bytes([p.frame[12],p.frame[13]]);
-    let allow=p.mode!=1&&(p.mode!=2||p.frame[0]&1==0)&&(p.frame[0]&1==0||p.frame[..6]==[255;6]);
-    let target=p.regs.iter().position(|r|r.active&&(r.filter.is_none()||r.filter==Some(et)));
-    if let Some(h)=target.filter(|_|allow){p.handle=h;p.len=n;p.phase=1;*o=[p.regs[h].receiver,0,n as u32,(h+1)as u32,0,0,0,0];1}
+    if let Some(target)=p.regs.route(p.mode,&p.frame[..n]){p.handle=target.handle-1;p.len=n;p.phase=1;*o=[target.receiver,0,n as u32,target.handle as u32,0,0,0,0];1}
     else{p.stats[6]=p.stats[6].wrapping_add(1);0}
 }
 #[unsafe(no_mangle)]
@@ -100,7 +105,7 @@ pub unsafe extern "C" fn ath_upcall_after(out:*const u32){
 mod tests{
     use super::*;
     #[test]fn buffer_limits(){assert_eq!(linear(0,0,6),None);assert_eq!(linear(0xa000,0,6),None);assert_eq!(linear(0x1000,0xffff,2),None);assert_eq!(linear(0x1000,0,6),Some(0x10000));}
-    #[test]fn handle_bounds(){let mut p=Packet::new();assert!(!active(&p,0));assert!(!active(&p,5));p.regs[0].active=true;assert!(active(&p,1));}
+    #[test]fn handle_bounds(){let mut p=Packet::new();assert!(!active(&p,0));assert!(!active(&p,5));assert_eq!(p.regs.register(None,1),Ok(1));assert!(active(&p,1));}
 }
 
 #[unsafe(no_mangle)]

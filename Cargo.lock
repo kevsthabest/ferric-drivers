@@ -13,6 +13,7 @@ dependencies = [
  "ferric-ath5k",
  "ferric-cardbus",
  "ferric-hw",
+ "ferric-packet",
 ]
 
 [[package]]
@@ -69,6 +70,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferric-packet"
+version = "0.1.0"
+
+[[package]]
 name = "ferric-pmu"
 version = "0.1.0"
 dependencies = [
@@ -100,9 +105,9 @@ dependencies = [
 name = "gate1-svc"
 version = "0.1.0"
 dependencies = [
+ "abi",
  "ferric-ath5k",
  "ferric-cardbus",
- "abi",
  "ferric-ehci",
  "ferric-hw",
  "ferric-i8255x",
