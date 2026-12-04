@@ -1,5 +1,10 @@
 # Ferric Drivers — living handoff
 
+## Shared standalone packet service
+
+- {completed} Brocolli: connected ATH5K to the common packet lifecycle on top of PR #30. Local host checks: 329 Rust and 17 Python; fake transport covered link loss mid-callback, release ordering and refusal to repoll hardware.
+- {open} Target build and QEMU in CI. No hardware, integrated image, DMA or controller change.
+
 ## Standalone packet-driver transmit policy
 
 - {completed} Brocolli: shared pure transmit admission and Crynwr counters on top of PR #29; 326 Rust and 17 Python host tests passed. The regression caught intentionally counting an invalid DOS pointer as a transmit error; mutation reverted. No hardware or coordinator changes.

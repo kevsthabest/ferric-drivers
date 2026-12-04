@@ -6,6 +6,7 @@
 
 pub mod dos_buffer;
 pub mod receive;
+pub mod service;
 mod stats;
 pub mod transmit;
 

@@ -1,5 +1,6 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+- Standalone Wi-Fi: the shared packet service owns callback sequencing and receive buffer lifetime while ATH5K retains its DOS and hardware boundary. DWA can reuse it after providing verified Ethernet frames.
 - Standalone Wi-Fi: share packet transmit admission and DOS statistics after PR #29; reuse them in DWA once its USB provider exists. No changes to either hardware path or qualification gates.
 
 ## Gate D: offline shutdown evidence
