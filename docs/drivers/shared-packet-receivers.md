@@ -33,3 +33,19 @@ never receives the second callback. The standalone ATH5K shim still packs
 the same DOS callback words, validates the far pointer against its own
 memory exclusions, performs the copy, updates statistics and invokes Jemm.
 The shared state never touches DOS memory. DWA is not yet a consumer.
+
+## DOS client buffer bounds
+
+Use shared checked span arithmetic for DOS packet requests and receive
+callbacks. Keep the existing conventional-memory limits and segment-wrap
+rule and compare end-exclusive protected ranges, so adjacent bytes remain
+valid. Standalone ATH5K still supplies its own DMA allocation and callback
+stub exclusions, and retains every raw read, write and copy at the shim.
+The shared helper verifies address geometry only; it does not attest to
+DOS ownership, Jemm mappings, or DMA safety. Keep the DWA USB provider's
+own protected ranges when it later adopts this helper.
+
+Host tests compare the accepted/refused boundary cases to the old standalone
+calculation, verify partial overlap and adjacent bytes for both protected
+ranges, and refuse malformed range lengths without unchecked addition.
+No integrated or physical driver changes are implied.
