@@ -1,5 +1,10 @@
 # Ferric Drivers — living handoff
 
+## Gate D: relocated PCI evidence
+
+- {completed} Brocolli documented the aperture decode, archived-range comparison, and [what qualifies as current resource evidence](docs/gate-d-relocated-pci-evidence.md).
+- {blocked} The relocated layout lacks a matching evaluated firmware reservation map. No new dispatch, fixture change, or DMA enable. The existing runtime guards remain intact.
+
 ## Gate D: saved BAR cache evidence
 
 - {completed} Added a [host-only cache-evidence decoder](docs/gate-d-mmio-evidence.md) for the pin's SREV page, with tests that reject PTE-only history, write-combining overrides, invalid ranges and unsafe or unsupported mappings.
