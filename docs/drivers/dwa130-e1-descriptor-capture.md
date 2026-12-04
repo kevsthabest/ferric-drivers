@@ -1,6 +1,7 @@
 # DWA-130 E1: descriptor-only capture and replay
 
-**Status:** host replay ready; physical descriptors not yet collected.
+**Status:** descriptor capture and offline replay passed for one physical E1.
+Firmware and radio operations remain untested.
 This preflight is separate from the active ATH5K transfer and does not need
 the DynaBook. Capture only the USB standard device and configuration
 descriptor bytes on an isolated host where no WLAN function driver binds.
@@ -60,3 +61,30 @@ provider or retirement checks to get past a capture refusal.
 [linux-id]: https://github.com/torvalds/linux/blob/v6.12/drivers/staging/rtl8712/usb_intf.c#L89-L111
 [dlink]: https://support.dlink.com/resource/products/DWA-130/REVE/
 [fcc]: https://fccid.io/KA2WA130E1
+
+## Observed E1 profile, 2026-12-04
+
+The same physical adapter was captured twice on a Windows 11 bench, with
+an owner-confirmed physical replug in the same port and no WLAN function
+driver bound. The 18-byte device and 46-byte configuration descriptors
+matched byte for byte. Offline `inspect usb-compare` at `e9dac8746ba5`
+accepted the pair:
+
+| Field | Observed |
+|---|---|
+| USB identity / release | `07d1:3300` / `bcdDevice 0x0200` |
+| Speed / configuration / interface | High / 1 / 0 (vendor-specific subclass and protocol `ff/ff`) |
+| Bulk IN | `83`, 512-byte max packet |
+| Bulk OUT | `04`, `06`, `0d`, 512-byte max packet each |
+| Device descriptor SHA-256 | `d9de49178367a094bfd26c0666d4cbe90eff3f73e92b5c07c370cff05927ce46` |
+| Configuration descriptor SHA-256 | `c764d80b555d4ce0f44f67046037119c29d61f9aaa4d7124e15403eb03020869` |
+
+This matches the endpoint addresses and sizes in the four-pipe TX reference
+profile. It does not prove that endpoint `06` carries best-effort TX on this
+unit. No firmware was loaded, no radio operation was attempted, and no
+DynaBook state was changed. Raw dumps and host topology are not published.
+
+Next: use this profile during review of the USB provider and a separate
+firmware-ready test. Pin the artifact and blob, require a bounded positive
+ready indication, and fail without publishing a packet driver if readiness or
+cleanup is uncertain. Review passive survey separately after that gate.

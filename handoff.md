@@ -444,4 +444,5 @@ Getting the machine to profile 5 failed twice, and the physical run is PARKED at
 ## DWA-130 E1 descriptor-only capture
 
 - {completed} Brocolli: [capture and offline comparison](docs/drivers/dwa130-e1-descriptor-capture.md) on top of #33; independently parse two saved captures and refuse any byte or speed difference. CLI regressions use synthetic descriptors only.
-- {open} Actual E1 descriptor pair pending. Prefer an isolated bench off the DynaBook; do not interrupt the ATH5K test or upload firmware. No hardware run, controller artifact, or boot/profile change for this slice.
+- {completed} Two physical, standard-descriptor-only E1 captures after a same-port replug on a Windows bench agreed and passed the offline replay at `e9dac8746ba5`. No Windows WLAN function driver bound and no DynaBook changes. The [observed profile](docs/drivers/dwa130-e1-descriptor-capture.md#observed-e1-profile-2026-12-04) matches four-pipe reference addresses and packet sizes, not endpoint-role or RF qualification.
+- {open} Review USB provider readiness and the separately scoped firmware-ready test. No firmware upload, scan, packet-driver publication, or boot-profile change in this slice.
