@@ -4,5 +4,6 @@
 #![forbid(unsafe_code)]
 
 pub mod firmware;
+pub mod rx;
 pub mod transport;
 pub mod usb;
