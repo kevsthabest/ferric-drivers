@@ -23,7 +23,7 @@ build_lib() {
     shift 2
     rustc --crate-type rlib --edition 2024 --crate-name "$name" "$path" "$@" -o "$tmp/lib$name.rlib"
 }
-for crate in abi ferric-hw wifi-core ferric-ehci ferric-i8255x ferric-cardbus; do
+for crate in abi ferric-hw wifi-core ferric-ehci ferric-i8255x ferric-cardbus ferric-packet; do
     name="$(printf '%s' "$crate" | tr '-' '_')"
     path="crates/$crate/src/lib.rs"
     build_lib "$name" "$path"
@@ -42,7 +42,8 @@ done
 test_crate ferric_ath_provider crates/ferric-ath-provider/src/lib.rs \
     -L "dependency=$tmp" --extern "ferric_ath5k=$tmp/libferric_ath5k.rlib" \
     --extern "ferric_cardbus=$tmp/libferric_cardbus.rlib" \
-    --extern "ferric_hw=$tmp/libferric_hw.rlib"
+    --extern "ferric_hw=$tmp/libferric_hw.rlib" \
+    --extern "ferric_packet=$tmp/libferric_packet.rlib"
 test_crate ferric_cb_provider crates/ferric-cb-provider/src/lib.rs \
     --extern "ferric_hw=$tmp/libferric_hw.rlib" \
     --extern "ferric_cardbus=$tmp/libferric_cardbus.rlib"

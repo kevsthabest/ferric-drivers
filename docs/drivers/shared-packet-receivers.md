@@ -1,0 +1,25 @@
+# Shared DOS packet receiver policy
+
+The first shared packet-driver slice extracts receiver registration, release
+and frame routing from standalone ATH5K into `ferric-packet`. The DWA-130 E1
+backend can use the same library when ready. This is not a new stack or a
+mandatory resident module. The current integrated Ferric-DOS driver is
+unchanged and is not being replaced during a hardware run.
+
+- Keep the existing one-based external handles, wildcard/exact filter
+  conflict priority, and the guard against releasing the active callback.
+- Preserve legacy modes 1–3 (disabled, individual-only, or individual plus
+  broadcast). Keep the existing Ethernet frame size bounds, on-wire
+  EtherType comparison and rejection of non-broadcast multicast.
+- Keep raw Jemm callback invocation, far-pointer and DMA/stub exclusions,
+  incumbent packet-vector policy, link state, and statistics in the
+  resident provider. This library doesn't dereference client memory or
+  change a DDB ID or API verb.
+
+{completed} Standalone ATH5K draft uses the first shared library slice in
+place of its inline table and filter policy. Host coverage verifies filter
+conflicts, handle lifetime, and receive mode. No test on physical hardware.
+
+{open} Add DWA as the second consumer when its packet data path exists.
+Compare the remaining packet API behavior before extracting other parts;
+do not implement a second facade or relax either backend's resource guards.
