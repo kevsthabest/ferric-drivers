@@ -30,7 +30,8 @@ for crate in abi ferric-hw wifi-core ferric-ehci ferric-i8255x ferric-cardbus; d
     test_crate "$name" "$path"
 done
 build_lib ferric_rtl8712 crates/ferric-rtl8712/src/lib.rs --extern "wifi_core=$tmp/libwifi_core.rlib"
-test_crate ferric_rtl8712 crates/ferric-rtl8712/src/lib.rs --extern "wifi_core=$tmp/libwifi_core.rlib"
+test_crate ferric_rtl8712 crates/ferric-rtl8712/src/lib.rs \
+    --extern "wifi_core=$tmp/libwifi_core.rlib" --extern "ferric_ehci=$tmp/libferric_ehci.rlib"
 build_lib ferric_ath5k crates/ferric-ath5k/src/lib.rs --extern "wifi_core=$tmp/libwifi_core.rlib"
 test_crate ferric_ath5k crates/ferric-ath5k/src/lib.rs --extern "wifi_core=$tmp/libwifi_core.rlib"
 for crate in ferric-exfat ferric-ntfs ferric-vbe; do

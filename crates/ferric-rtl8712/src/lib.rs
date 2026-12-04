@@ -9,3 +9,6 @@ pub mod survey;
 pub mod transport;
 pub mod tx;
 pub mod usb;
+
+#[cfg(test)]
+mod tx_session_tests;

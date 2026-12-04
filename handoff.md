@@ -445,3 +445,8 @@ Getting the machine to profile 5 failed twice, and the physical run is PARKED at
 
 - {completed} Brocolli: [encode non-aggregated legacy station TX](docs/drivers/dwa130-e1-tx.md) using the existing Wi-Fi frame helper and exact-reference best-effort route checks. 349 Rust and 17 Python host tests passed. Boundary regression caught deliberately bypassing the refusal; change reverted.
 - {open} Target CI, then verify a real descriptor profile and packet-boundary behavior under separate bench authorization. Protected and aggregated TX, live USB backend and hardware testing are not part of this change.
+
+## DWA-130 E1 USB transmit session
+
+- {completed} Brocolli: combined #34 with #27 on a separate integration branch and linked the baseline encoder to the existing session. [Host integration](docs/drivers/dwa130-e1-tx-session.md) exercised the real EHCI planner and retirement gate using virtual observations and leases. 362 Rust + 17 Python passed. No original drafts, production branches or hardware changed.
+- {open} CI, then real provider allocation/publication wiring and an independently authorized adapter-capture window. No live USB or RF qualification yet.
