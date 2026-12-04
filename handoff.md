@@ -430,3 +430,8 @@ Getting the machine to profile 5 failed twice, and the physical run is PARKED at
 - {completed} Shared ATH5K engine now checks the Q0 pending count, refuses unexpected sibling queue activity and keeps the TX pointer on unproven idle. A pending frame also blocks the transport from rewriting the DMA buffer. Host simulation only; standalone and legacy callers of the shared helper are affected, but separate legacy teardown code is not qualified by this change.
 - {open} Source review, target build and QEMU CI for this slice. Then find a revision-specific witness for endpoint-to-host write completion; no qualified witness yet.
 - The resident DMA gate, profile 8, coordinator and DynaBook were not changed.
+
+## DWA-130 E1 USB receive records
+
+- {completed} Brocolli: [offline receive record decoder](docs/drivers/dwa130-e1-rx.md) on #23's baseline. The complete aggregate is bounded before exposing a record; firmware events stay out of the data path. Host checks: 336 Rust and 17 Python. Event-routing regression caught an intentionally removed guard; mutation reverted.
+- {open} Target and QEMU CI, then integrate with the separately drafted offline event path and validate against a live capture only when hardware work resumes. No hardware or coordinator changes.
