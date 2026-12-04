@@ -1,7 +1,8 @@
 //! Standalone packet API; no Intel hardware dependencies.
 //! All calls serialized by the Jemm bridge; callbacks run outside Rust.
 use core::cell::UnsafeCell;
-use ferric_packet::{Error as FilterError, Receivers, receive::{Destination, ReceiveCycle, Reply, Request}};
+use ferric_ath5k::dma::WIFI_DMA_SIZE;
+use ferric_packet::{Error as FilterError, Receivers, dos_buffer::{LinearSpan, client_span}, receive::{Destination, ReceiveCycle, Reply, Request}};
 use crate::{ath_send_internal,ath_receive_internal,state};
 const EDI:usize=0;const ESI:usize=1;const EBX:usize=4;const EDX:usize=5;const ECX:usize=6;const EAX:usize=7;const FLAGS:usize=12;const ES:usize=15;const DS:usize=16;
 struct Packet{regs:Receivers<4>,mode:u16,frame:[u8;1600],cycle:ReceiveCycle,stats:[u32;7]}
@@ -13,16 +14,20 @@ unsafe extern "C"{fn ath_packet_stub_segment()->u32;}
 #[cfg(test)]
 unsafe fn ath_packet_stub_segment()->u32{0}
 fn packet()->&'static mut Packet{unsafe{&mut *PACKET.0.get()}}
-fn linear(seg:u32,off:u32,len:usize)->Option<u32>{
-    let o=off&0xffff;let l=((seg&0xffff)<<4)+o;
-    if l<0x500||len==0||o as usize+len>0x10000||l as usize+len>0xa0000{return None;}
-    // Reject any overlap with the device-owned DMA allocation.
-    if let Some(r)=state().dma.region(){
-        if l<r.linear+16384&&r.linear<l+len as u32{return None;}
+fn checked_client(seg:u16,off:u16,len:usize,dma_base:Option<u32>,stub_seg:u32)->Option<u32>{
+    let span=client_span(seg,off,len,&[])?;
+    if let Some(base)=dma_base{
+        // Fail closed if a provider reports an impossible protected range.
+        if span.overlaps(LinearSpan::new(base,WIFI_DMA_SIZE)?){return None;}
     }
-    let stub=unsafe{ath_packet_stub_segment()}<<4;
-    if stub!=0&&l<stub+512&&stub<l+len as u32{return None;}
-    Some(l)
+    if stub_seg!=0{
+        let base=u32::from(u16::try_from(stub_seg).ok()?)<<4;
+        if span.overlaps(LinearSpan::new(base,512)?){return None;}
+    }
+    Some(span.base())
+}
+fn linear(seg:u32,off:u32,len:usize)->Option<u32>{
+    checked_client(seg as u16,off as u16,len,state().dma.region().map(|r|r.linear),unsafe{ath_packet_stub_segment()})
 }
 fn word(c:&mut [u32;19],i:usize,v:u32){c[i]=(c[i]&0xffff0000)|(v&0xffff);}
 fn error(c:&mut [u32;19],code:u32){c[EDX]=(c[EDX]&!0xff00)|(code<<8);c[FLAGS]|=1;}
@@ -123,6 +128,14 @@ mod tests{
         let request=Request{receiver:ferric_packet::Delivery{handle:2,receiver:0x12345678},length:60};
         assert_eq!(upcall_words(request,None),[0x12345678,0,60,2,0,0,0,0]);
         assert_eq!(upcall_words(request,Some(Destination{segment:0x7654,offset:0x3210})),[0x12345678,1,60,2,0x7654,0x3210,0,0]);
+    }
+    #[test]fn client_range_preserves_provider_exclusions(){
+        assert_eq!(checked_client(0x1000,0x3fff,2,Some(0x10000),0),None);
+        assert_eq!(checked_client(0x1000,0x4000,2,Some(0x10000),0),Some(0x14000));
+        assert_eq!(checked_client(0x2000,511,2,None,0x2000),None);
+        assert_eq!(checked_client(0x2000,512,2,None,0x2000),Some(0x20200));
+        assert_eq!(checked_client(0x1000,0,2,Some(u32::MAX-4),0),None);
+        assert_eq!(checked_client(0x1000,0,2,None,0x10000),None);
     }
     #[test]fn buffer_limits(){assert_eq!(linear(0,0,6),None);assert_eq!(linear(0xa000,0,6),None);assert_eq!(linear(0x1000,0xffff,2),None);assert_eq!(linear(0x1000,0,6),Some(0x10000));}
     #[test]fn handle_bounds(){let mut p=Packet::new();assert!(!active(&p,0));assert!(!active(&p,5));assert_eq!(p.regs.register(None,1),Ok(1));assert!(active(&p,1));}

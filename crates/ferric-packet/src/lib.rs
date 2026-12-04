@@ -4,6 +4,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod dos_buffer;
 pub mod receive;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
