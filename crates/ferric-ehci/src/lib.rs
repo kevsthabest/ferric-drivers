@@ -21,6 +21,7 @@
 pub mod bulk;
 pub mod caps;
 pub mod control;
+pub mod provider_arena;
 pub mod queue;
 pub mod regs;
 pub mod retire;
