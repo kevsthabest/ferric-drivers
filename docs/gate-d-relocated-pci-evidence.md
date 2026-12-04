@@ -16,3 +16,25 @@ Status: offline analysis only. Do not change the Gate D fixture, CardBus authori
 4. A host-side pass does not override the independent pinned CardBus authorization or the ATH5K NEC positive-control check. Any later production proposal must preserve the fixed CardBus/child targets; validate the live NEC BAR and the qualified controller identity before mapping it; and use the same reviewed constraints in coordinator and provider. Cache evidence remains distinct from DMA drain proof.
 
 Until the matching evidence exists, leave all runtime gates and the normal boot profile unchanged.
+
+## Offline checker prototype
+
+Run `python3 scripts/check_gate_d_resources.py REPORT.json`. Its only success
+output is `consistent-only`; refusal is a nonzero exit. Run the isolated
+tests with `python3 -m unittest discover -s scripts -p test_check_gate_d_resources.py -v`.
+
+The normalized JSON schema has version `1`, a `pci` object containing
+`context`, `agp_bar0`, `agp_bc` and the named `bars`, and a `firmware`
+object containing `context`, `source` (exactly `evaluated-pnp0c01`),
+and a nonempty list of `reserved` objects with `base` and `length`.
+Addresses and lengths are integers. Each context carries the exact
+platform tag `ss2000m-ds75p2-bios120`, profile `8`, a boot identifier
+and a lowercase SHA-256 string for the PCI snapshot. See the tests for
+synthetic examples.
+
+Identical context metadata is a consistency check, not proof that somebody
+did not copy it. The script neither reads raw captures nor authenticates
+their provenance or validates unchanged bridge routing. It uses historical
+endpoint sizes, the known graphics range, and fixed CardBus allocations.
+It does not qualify a live boot, change a pin, or authorize mapping or
+loading a driver; there is intentionally no integration into AgentD or CI.
