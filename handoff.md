@@ -2,6 +2,8 @@
 
 ## Gate D: relocated PCI evidence
 
+- {completed} Brocolli implemented an offline consistency checker on a draft branch; nine synthetic and CLI tests pass. No runtime or workflow integration.
+
 - {completed} Brocolli documented the aperture decode, archived-range comparison, and [what qualifies as current resource evidence](docs/gate-d-relocated-pci-evidence.md).
 - {blocked} The relocated layout lacks a matching evaluated firmware reservation map. No new dispatch, fixture change, or DMA enable. The existing runtime guards remain intact.
 
