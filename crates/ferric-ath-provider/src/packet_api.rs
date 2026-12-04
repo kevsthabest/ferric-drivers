@@ -3,10 +3,11 @@
 use core::cell::UnsafeCell;
 use ferric_ath5k::dma::WIFI_DMA_SIZE;
 use ferric_packet::{Error as FilterError, Receivers, dos_buffer::{LinearSpan, client_span}, receive::{Destination, ReceiveCycle, Reply, Request}};
+use ferric_packet::{PacketStats, transmit::{self, Outcome}};
 use crate::{ath_send_internal,ath_receive_internal,state};
 const EDI:usize=0;const ESI:usize=1;const EBX:usize=4;const EDX:usize=5;const ECX:usize=6;const EAX:usize=7;const FLAGS:usize=12;const ES:usize=15;const DS:usize=16;
-struct Packet{regs:Receivers<4>,mode:u16,frame:[u8;1600],cycle:ReceiveCycle,stats:[u32;7]}
-impl Packet{const fn new()->Self{Self{regs:Receivers::new(),mode:3,frame:[0;1600],cycle:ReceiveCycle::new(),stats:[0;7]}}}
+struct Packet{regs:Receivers<4>,mode:u16,frame:[u8;1600],cycle:ReceiveCycle,stats:PacketStats}
+impl Packet{const fn new()->Self{Self{regs:Receivers::new(),mode:3,frame:[0;1600],cycle:ReceiveCycle::new(),stats:PacketStats::new()}}}
 struct Cell(UnsafeCell<Packet>);unsafe impl Sync for Cell{}
 static PACKET:Cell=Cell(UnsafeCell::new(Packet::new()));
 #[cfg(not(test))]
@@ -71,9 +72,13 @@ pub unsafe extern "C" fn ath_packet_api(client:*mut u32)->u32{
         }
         4=>{
             let len=(c[ECX]&65535)as usize;
-            let Some(l)=linear(c[DS],c[ESI],len)else{error(c,12);return 1;};
-            if !(14..=1514).contains(&len)||unsafe{ath_send_internal(l as *const u8,len as u32)}!=0{p.stats[5]=p.stats[5].wrapping_add(1);error(c,12);}
-            else{p.stats[1]=p.stats[1].wrapping_add(1);p.stats[3]=p.stats[3].wrapping_add(len as u32);}
+            let outcome=transmit::submit(
+                &mut p.stats,
+                len,
+                |n|linear(c[DS],c[ESI],n),
+                |l,n|unsafe{ath_send_internal(l as *const u8,n as u32)==0},
+            );
+            if outcome!=Outcome::Accepted{error(c,12);}
         }
         5=>error(c,7),
         6=>{if h!=0&&!active(p,h){error(c,1);return 1;}if c[ECX]&65535<6{error(c,9);return 1;}let Some(l)=linear(c[ES],c[EDI],6)else{error(c,9);return 1;};copy_out(l,&state().info.mac);word(c,ECX,6);}
@@ -81,7 +86,7 @@ pub unsafe extern "C" fn ath_packet_api(client:*mut u32)->u32{
         0x0a=>{let Some(l)=linear(c[DS],c[ESI],14)else{error(c,9);return 1;};copy_out(l,&[1,1,14,6,0xdc,5,0,0,8,0,1,0,0x60,0]);}
         0x14=>{if !active(p,h){error(c,1);}else if !(1..=3).contains(&(c[ECX]&65535)){error(c,8);}else{p.mode=(c[ECX]&65535)as u16;}}
         0x15=>{if !active(p,h){error(c,1);}else{word(c,EAX,u32::from(p.mode));}}
-        0x18=>{if !active(p,h){error(c,1);return 1;}let Some(l)=linear(c[DS],c[ESI],28)else{error(c,9);return 1;};for(i,v)in p.stats.iter().enumerate(){copy_out(l+(i*4)as u32,&v.to_le_bytes());}}
+        0x18=>{if !active(p,h){error(c,1);return 1;}let Some(l)=linear(c[DS],c[ESI],PacketStats::BYTE_COUNT)else{error(c,9);return 1;};for(i,v)in p.stats.words().iter().enumerate(){copy_out(l+(i*4)as u32,&v.to_le_bytes());}}
         _=>error(c,11)
     }
     1
@@ -103,7 +108,7 @@ pub unsafe extern "C" fn ath_upcall_next(out:*mut u32)->u32{
     if let Some(request)=p.regs.route(p.mode,&p.frame[..n]).and_then(|target|p.cycle.start(target,n)){
         *o=upcall_words(request,None);
         1
-    }else{p.stats[6]=p.stats[6].wrapping_add(1);0}
+    }else{p.stats.record_rx_drop();0}
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ath_upcall_after(out:*const u32){
@@ -115,9 +120,9 @@ pub unsafe extern "C" fn ath_upcall_after(out:*const u32){
         true
     }){
         Reply::Copied(len)=>{
-            p.stats[0]=p.stats[0].wrapping_add(1);p.stats[2]=p.stats[2].wrapping_add(len as u32);
+            p.stats.record_rx(len as u32);
         },
-        Reply::Dropped=>p.stats[6]=p.stats[6].wrapping_add(1),
+        Reply::Dropped=>p.stats.record_rx_drop(),
         Reply::Finished|Reply::NoPending=>{},
     }
 }

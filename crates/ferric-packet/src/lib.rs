@@ -1,4 +1,4 @@
-//! Hardware-independent receiver table from the standalone ATH5K packet driver.
+//! Hardware-independent packet-driver policy from standalone ATH5K.
 //! Drivers still own the DOS interrupt, address validation, callbacks, frame
 //! buffers, and DMA or USB policy. The shared core never dereferences a pointer.
 #![no_std]
@@ -6,6 +6,10 @@
 
 pub mod dos_buffer;
 pub mod receive;
+mod stats;
+pub mod transmit;
+
+pub use stats::PacketStats;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
