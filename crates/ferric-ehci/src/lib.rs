@@ -18,7 +18,9 @@
 #![cfg_attr(not(test), no_std)]
 #![deny(warnings)]
 
+pub mod bulk;
 pub mod caps;
+pub mod control;
 pub mod queue;
 pub mod regs;
 pub mod routing;

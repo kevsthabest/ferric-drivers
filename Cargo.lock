@@ -83,6 +83,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferric-rtl8712"
+version = "0.1.0"
+
+[[package]]
 name = "ferric-sd"
 version = "0.1.0"
 dependencies = [
@@ -100,9 +104,9 @@ dependencies = [
 name = "gate1-svc"
 version = "0.1.0"
 dependencies = [
+ "abi",
  "ferric-ath5k",
  "ferric-cardbus",
- "abi",
  "ferric-ehci",
  "ferric-hw",
  "ferric-i8255x",

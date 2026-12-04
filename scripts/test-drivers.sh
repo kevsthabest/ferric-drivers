@@ -23,7 +23,7 @@ build_lib() {
     shift 2
     rustc --crate-type rlib --edition 2024 --crate-name "$name" "$path" "$@" -o "$tmp/lib$name.rlib"
 }
-for crate in abi ferric-hw wifi-core ferric-ehci ferric-i8255x ferric-cardbus; do
+for crate in abi ferric-hw wifi-core ferric-ehci ferric-i8255x ferric-cardbus ferric-rtl8712; do
     name="$(printf '%s' "$crate" | tr '-' '_')"
     path="crates/$crate/src/lib.rs"
     build_lib "$name" "$path"
