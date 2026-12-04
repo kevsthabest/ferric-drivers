@@ -66,3 +66,13 @@ acceptance counts outbound packets and bytes. Acceptance is not proof of
 delivery. Receive counters still count completed copies or drops exactly at
 the previous boundary. The seven little-endian 32-bit DOS words, including the
 formerly unused inbound error slot, keep their original order and wrapping.
+
+### Shared packet service
+
+The common service owns the receiver table, receive mode, counters and one
+frame buffer. While a DOS callback owns that frame it will not poll hardware;
+a successfully copied frame still gets its completion callback if the link
+has dropped. The in-flight handle stays pinned through completion. Releasing
+another handle is allowed, and releasing the old handle when the callback is
+finished does not require an active link. The resident shim still owns Crynwr
+registers, link readiness, DOS memory validation and the device I/O.
