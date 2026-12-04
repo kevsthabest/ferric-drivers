@@ -3,7 +3,10 @@
 
 use core::num::NonZeroU32;
 
-use crate::usb::{Endpoint, Profile};
+use crate::{
+    tx,
+    usb::{Endpoint, Profile},
+};
 
 pub const MAX_BULK: usize = crate::firmware::RECORD_PAYLOAD + crate::firmware::RECORD_HEADER;
 pub const TIMEOUT_MS: u16 = 1000;
@@ -31,6 +34,12 @@ pub enum Error {
     Stall,
     Fault,
     NotQuiescent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TxError {
+    Framing(tx::Error),
+    Transport(Error),
 }
 
 /// The provider must validate the entire lease on each call and serialize
@@ -181,6 +190,28 @@ impl<'a, P: Provider> Session<'a, P> {
         }
         let result = self.provider.bulk_write(self.lease, ep, data, TIMEOUT_MS);
         self.complete(result, data.len(), false).map(|_| ())
+    }
+
+    /// Send one baseline MPDU as one bulk OUT request, using scratch that
+    /// never becomes controller-owned. The provider must copy it into its
+    /// own storage and prove retirement before reusing its storage.
+    /// Success means complete USB delivery, not an 802.11 acknowledgement.
+    pub fn transmit_legacy(
+        &mut self,
+        mpdu: &[u8],
+        mac_id: u8,
+        rate: tx::Rate,
+        scratch: &mut [u8],
+    ) -> Result<(), TxError> {
+        self.active().map_err(TxError::Transport)?;
+        let route = tx::BestEffortOut::from_profile(&self.profile).map_err(TxError::Framing)?;
+        let required = tx::record_len(mpdu.len()).map_err(TxError::Framing)?;
+        if required > MAX_BULK.min(self.lease.max_bulk_out) {
+            return Err(TxError::Transport(Error::InvalidLength));
+        }
+        let n = tx::encode(scratch, mpdu, route, mac_id, rate).map_err(TxError::Framing)?;
+        self.bulk_write_exact(route.endpoint().address, &scratch[..n])
+            .map_err(TxError::Transport)
     }
 
     pub fn stop(&mut self) -> Result<(), Error> {

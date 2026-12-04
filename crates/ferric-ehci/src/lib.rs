@@ -21,8 +21,10 @@
 pub mod bulk;
 pub mod caps;
 pub mod control;
+pub mod provider_arena;
 pub mod queue;
 pub mod regs;
+pub mod retire;
 pub mod routing;
 
 // No panic handler here, deliberately: this is a library crate (the

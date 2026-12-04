@@ -41,6 +41,11 @@ impl BestEffortOut {
         observed
             .match_capture(expected)
             .map_err(|_| Error::ProfileMismatch)?;
+        Self::from_profile(observed)
+    }
+
+    /// For callers, such as a live Session, that already checked the pin.
+    pub(crate) fn from_profile(observed: &Profile) -> Result<Self, Error> {
         let endpoints = observed.config.endpoints();
         // Start with the Linux reference 4- and 6-pipe maps. Do not infer a
         // FIFO assignment from endpoint count or direction alone.
@@ -81,6 +86,13 @@ fn validate_endpoint(speed: Speed, endpoint: Endpoint) -> Result<(), Error> {
     }
 }
 
+pub(crate) fn record_len(mpdu_len: usize) -> Result<usize, Error> {
+    if !(MIN_MPDU..=MAX_MPDU).contains(&mpdu_len) {
+        return Err(Error::FrameLength);
+    }
+    Ok(DESCRIPTOR_BYTES + mpdu_len)
+}
+
 /// Wrap one already-formed, FCS-free legacy To-DS data frame. The caller
 /// supplies the firmware MAC ID and a matched-profile best-effort
 /// bulk OUT endpoint. This does not verify station association or physical endpoint
@@ -96,9 +108,7 @@ pub fn encode(
     if mac_id > 31 {
         return Err(Error::MacId);
     }
-    if !(MIN_MPDU..=MAX_MPDU).contains(&mpdu.len()) {
-        return Err(Error::FrameLength);
-    }
+    let used = record_len(mpdu.len())?;
     let (header, header_len) = parse_header(mpdu).ok_or(Error::UnsupportedFrame)?;
     // Keep to the ordinary To-DS header used by wifi-core. Unknown protocol
     // versions and additional control flags require separate qualification.
@@ -116,7 +126,6 @@ pub fn encode(
     {
         return Err(Error::UnsupportedFrame);
     }
-    let used = DESCRIPTOR_BYTES + mpdu.len();
     // The reference selects a special offset and eight extra bytes at this
     // length. Wait for a transfer capture rather than guessing their placement.
     if used.is_multiple_of(usize::from(route.endpoint.max_packet)) {
