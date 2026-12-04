@@ -1,5 +1,5 @@
 //! Host-side inspection of saved USB descriptors or a local firmware file.
-use ferric_rtl8712::{firmware, usb};
+use ferric_rtl8712::{firmware, rx, survey, usb};
 use std::{
     env,
     fs::File,
@@ -27,7 +27,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let speed = match speed.as_str() {
                 "full" => usb::Speed::Full,
                 "high" => usb::Speed::High,
-                _ => return Err("USB speed must be full or high".into()),
+        _ => return Err("USB speed must be full or high".into()),
             };
             let d = read(device, 18).map_err(|e| e.to_string())?;
             let c = read(config, u16::MAX.into()).map_err(|e| e.to_string())?;
@@ -47,7 +47,26 @@ fn run(args: &[String]) -> Result<(), String> {
                 b.len(), image.version, image.private.len(), image.imem.len(), image.sram.len(), image.dmem.len());
             println!("Container structure only; verify the pinned SHA-256 separately.");
         }
-        _ => return Err("usage: inspect usb <full|high> <device.bin> <config.bin> | inspect firmware <blob.bin>".into()),
+        [mode, first, paths @ ..] if matches!(mode.as_str(), "survey" | "survey-usb") && !paths.is_empty() => {
+            let seq = first.parse::<u8>().map_err(|_| "expected decimal C2H sequence")?;
+            let mut capture = survey::Collector::new(seq).map_err(|e| format!("survey: {e:?}"))?;
+            let raw_usb = mode == "survey-usb";
+            for path in paths {
+                let limit = if raw_usb { rx::MAX_USB_RX_BYTES } else { 65_536 };
+                let b = read(path, limit).map_err(|e| e.to_string())?;
+                if raw_usb {
+                    capture.push_usb(&b).map_err(|e| format!("USB survey: {e:?}"))?;
+                } else {
+                    capture.push_area(&b).map_err(|e| format!("survey: {e:?}"))?;
+                }
+            }
+            let stats = capture.finish().map_err(|e| format!("survey: {e:?}"))?;
+            println!("observed={} firmware_reported={} infrastructure={} channel_mask={:#06x} count_match={}",
+                stats.observed_networks, stats.reported_networks, stats.infrastructure,
+                stats.channels, u32::try_from(stats.observed_networks).ok() == Some(stats.reported_networks));
+            println!("Decoded firmware events only; no device or RF validation.");
+        }
+        _ => return Err("usage: inspect usb <full|high> <device.bin> <config.bin> | inspect firmware <blob.bin> | inspect survey <first-sequence> <c2h.bin> [more-c2h.bin ...] | inspect survey-usb <first-sequence> <transfer.bin> [more-transfer.bin ...]".into()),
     }
     Ok(())
 }
