@@ -85,6 +85,9 @@ dependencies = [
 [[package]]
 name = "ferric-rtl8712"
 version = "0.1.0"
+dependencies = [
+ "wifi-core",
+]
 
 [[package]]
 name = "ferric-sd"
