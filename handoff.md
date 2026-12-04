@@ -440,3 +440,8 @@ Getting the machine to profile 5 failed twice, and the physical run is PARKED at
 
 - {completed} Brocolli: combined the #24 survey reader and #32 USB decoder on a separate integration branch. Full host suite and two CLI cases passed: data interleaved between network and completion events, and trailing bytes refused before printing a summary. No production branch or hardware change.
 - {open} CI and a separately authorized adapter capture. Until capture, final USB event padding is intentionally unspecified and refused, not stripped by guessing.
+
+## DWA-130 E1 descriptor-only capture
+
+- {completed} Brocolli: [capture and offline comparison](docs/drivers/dwa130-e1-descriptor-capture.md) on top of #33; independently parse two saved captures and refuse any byte or speed difference. CLI regressions use synthetic descriptors only.
+- {open} Actual E1 descriptor pair pending. Prefer an isolated bench off the DynaBook; do not interrupt the ATH5K test or upload firmware. No hardware run, controller artifact, or boot/profile change for this slice.

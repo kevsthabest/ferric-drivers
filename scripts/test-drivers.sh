@@ -29,6 +29,9 @@ for crate in abi ferric-hw wifi-core ferric-ehci ferric-i8255x ferric-cardbus fe
     build_lib "$name" "$path"
     test_crate "$name" "$path"
 done
+rustc --edition 2024 crates/ferric-rtl8712/examples/inspect.rs \
+    --extern "ferric_rtl8712=$tmp/libferric_rtl8712.rlib" -o "$tmp/inspect"
+python3 scripts/test_inspect_usb.py "$tmp/inspect"
 build_lib ferric_ath5k crates/ferric-ath5k/src/lib.rs --extern "wifi_core=$tmp/libwifi_core.rlib"
 test_crate ferric_ath5k crates/ferric-ath5k/src/lib.rs --extern "wifi_core=$tmp/libwifi_core.rlib"
 for crate in ferric-exfat ferric-ntfs ferric-vbe; do
