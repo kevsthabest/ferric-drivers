@@ -2,7 +2,7 @@
 
 ## Standalone DMA transfer-only test
 
-[Proposed quarantine and acceptance plan](docs/cardbus-dma-functional-test.md). Runtime DMA remains disabled. Review a separate artifact and coordinator path before implementation or hardware contact; a transfer pass never qualifies release.
+[Reviewed transfer-only scope and updated acceptance plan](docs/cardbus-dma-functional-test.md). Host verifier started (25 Python tests, including eight synthetic map regressions). Next: isolated DOS resident and wireless peer fixture, private coordinator with expected-pending-recovery state, and pinned independent review. Runtime DMA remains disabled. No physical order exists; a transfer pass never qualifies release.
 
 ## Gate D: offline shutdown evidence
 

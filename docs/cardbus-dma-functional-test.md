@@ -26,8 +26,13 @@ cannot establish the missing hardware drain guarantee.
 2. Prove the allocation stays locked and exclusively owned for the entire test
    boot. Use only a dedicated predeclared region for all test descriptors and
    payload buffers. Prove the exact extent, descriptor targets, and guards
-   before allowing device bus mastering. DOS process termination or transport
-   loss must not free any of it. No software buffer check supplies an IOMMU or
+   before allowing device bus mastering. Split this into two actions: prepare and
+   report with mastering off and no engine start, then independently validate
+   the report on the host against the pinned order. Only the coordinator may
+   request a separate start, bound to the same boot and a single-use run token.
+   A report mismatch, stale token, changed map, or ambiguous preparation cannot
+   authorize start. DOS process termination or transport loss must not free
+   any of it. No software buffer check supplies an IOMMU or
    protects arbitrary memory from a malfunctioning device.
 3. The test build must not expose normal detach/unload/restart or an unlock
    path after any attempt to enable mastering. Every stop path, including a
@@ -35,14 +40,36 @@ cannot establish the missing hardware drain guarantee.
    resource claims. Where hardware still responds, stop submissions, verify
    engine idle and read back child bus-master disabled; that isn't proof of
    completion and doesn't release ownership. Test the retention behavior on
-   success, late/failed stop, malformed read, and lost control connection.
+   success, late/failed stop, malformed read, and lost control connection. After
+   any transport timeout or loss issue no further target commands and do not
+   reconnect. Record stop as unverifiable and leave ownership and the interlock
+   retained; do not manufacture a successful stop from an earlier checkpoint.
 4. Use a disposable standalone boot with a verified wired control session and
    an operator at the console, no resident Ferric core or other test running,
    and working volumes protected from test writes. Validate the reboot/recovery
-   baseline and how evidence survives a hardlock; no automatic reboot, profile
-   edit, forced unload, or interlock reset. Confirm that the data path can be
-   exercised without installing a second stack on the control packet-driver
-   interrupt. A distinct test peer/harness must supply route evidence.
+   baseline; no automatic reboot, profile edit, forced unload, or interlock
+   reset. Use a bounded internal fixture with no packet-driver registration or
+   second network stack on the control interrupt. A distinct wireless peer
+   supplies route evidence; the wired control channel is never the data path.
+5. Write versioned, monotonically numbered checkpoints before and after each
+   potentially blocking operation, including submissions and stop. Flush to
+   isolated sacrificial media, demonstrated durable in rehearsal, and retain
+   records on the host as received. Neither DOS RAM nor a pending command's
+   output counts as durable evidence. Missing, truncated or out-of-order
+   records cannot satisfy a pass. Recover prior-boot evidence only after the
+   owner confirms a cold restart and the coordinator verifies freshness and
+   baseline. Do not write to working volumes.
+
+## Offline preparation verifier
+
+The [host-only verifier](../scripts/check_dma_fixture_map.py) tests synthetic
+reports against independently supplied order pins and expected boot/run
+identifiers. It checks the exact reported allocation, protected boundaries,
+and descriptor links and payload extents. It does not capture descriptor
+bytes, establish physical residency, attest a real lock or mastering state,
+or mint a hardware start token. The DOS producer and test adapter must still
+derive the snapshot from actual allocation/lock state and descriptor bytes,
+check the guards before/after, and prevent changes between approval and start.
 
 ## Proposed bounded measurement, after independent review
 
@@ -61,7 +88,11 @@ payloads on this hardware in this one session. No throughput claim, no
 evidence that the final posted write drained before release, and no normal
 unload, hot removal, or standalone DMA qualification. The coordinator may
 not treat the test session as restored just because its last command
-succeeded. After evidence collection, the owner performs the separately
+succeeded. The private coordinator must record a distinct
+`completed_expected_pending_recovery` outcome only for a verified transfer and
+verified stop, with the artifact consumed, claims retained, and the durable
+interlock still active. It never reports `cleanup_verified` for this outcome.
+An uncertain stop is not an expected successful ending. After evidence collection, the owner performs the separately
 reviewed cold recovery; the coordinator verifies a fresh boot and baseline
 before another hardware action. If containment, control, or recovery cannot
 be demonstrated first, do not dispatch.

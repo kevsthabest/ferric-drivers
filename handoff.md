@@ -2,10 +2,9 @@
 
 ## Standalone DMA transfer-only test
 
-- {claimed} Brocolli: document the one-shot functional experiment and its containment prerequisites. No resident, coordinator, PXE, or hardware changes.
-
-- {completed} [Transfer-only test plan](docs/cardbus-dma-functional-test.md); reviewed current production gate and coordinator instructions. No compatible executable order or candidate identified.
-- {open} Review test-only ownership, bounded wired-controlled measurement and owner recovery before implementing a private adapter. No hardware run.
+- {completed} Adapted the [transfer-only plan](docs/cardbus-dma-functional-test.md) to the independent review: separate prepare/start, no commands on a lost session, durable checkpoints, and no packet-driver registration.
+- {completed} Host-only map verifier and eight synthetic regressions; all 25 Python tests passed. No runtime or hardware access.
+- {open} Test-only DOS resident and peer fixture, private coordinator and recovery, and reviewed artifact pins are still required before a physical attempt. Production DMA remains disabled.
 
 ## Gate D: saved BAR cache evidence
 
