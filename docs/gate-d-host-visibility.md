@@ -10,13 +10,22 @@ buffering anywhere on the path.
 
 ## What the model checks
 
-`python3 scripts/model_gate_d_visibility.py -v` evaluates all six placements of
-two independently visible synthetic writes relative to the endpoint-read
-checkpoint. A fresh trial token must be absent before the trial, the endpoint
-identity at the checkpoint must be valid, and both token words must be visible
-at the checkpoint. Eventual arrival does not repair a failed checkpoint.
-Controls cover late and partial visibility, stale data, invalid identity,
-misordered evidence, and a later change. No result qualifies DMA.
+`python3 scripts/model_gate_d_visibility.py -v` evaluates all 12 valid schedules of two synthetic writes, an endpoint-read
+completion and a later CPU sample. Each trial must start from a known prior
+value. Unexpected words, regressions and inconsistent ordering are invalid,
+not just slow. The modeled results are:
+
+- **OBSERVED:** An independent observation at read completion already saw
+  both words, and the later samples corroborate that observation.
+- **INDETERMINATE:** Both words are visible by the CPU sample, but either
+  completion evidence is missing or one/both words arrived during the gap.
+- **INCOMPLETE:** One or both words were still missing at the CPU sample.
+  Eventual arrival cannot change this outcome.
+- **INVALID:** Bad identity, unknown prior, unexpected content, or evidence
+  that contradicts the modeled order.
+
+The independent observation is a synthetic input, not something a normal DOS
+CPU sample provides. No result qualifies DMA.
 
 ## What a bench proposal must establish separately
 
@@ -32,7 +41,7 @@ misordered evidence, and a later change. No result qualifies DMA.
   between those points and look timely. A physical proposal must bound that
   gap with independently correlated evidence, or report only “visible by
   CPU sample,” not “ordered at read completion.” Visibility is not the same
-  as physical DRAM persistence. The offline checkpoint is idealized.
+  as physical DRAM persistence. The modeled completion snapshot represents independent truth and is not a substitute for physical instrumentation.
 - Keep buffers reserved until a separately approved teardown contract says
   they are safe to release. Timeout or ambiguous state retains ownership and
   the interlock. No automatic retry, release, or alternate success path.
