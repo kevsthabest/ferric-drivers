@@ -5,6 +5,7 @@
 //! locks, checkpoints and hardware; this module cannot enable or stop DMA.
 
 pub mod buffers;
+pub mod transfer;
 #[cfg(any(test, all(target_arch = "x86", target_os = "none", feature = "jemm-fixture")))]
 mod pte;
 #[cfg(any(test, all(target_arch = "x86", target_os = "none", feature = "jemm-fixture")))]

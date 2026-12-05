@@ -48,6 +48,13 @@ with DMA off. The artifact was consumed. The interlock stays held pending
 verified cold recovery; the report notes that the formal fixed-adapter
 review is still outstanding. Do not dispatch or repeat this order.
 
+The offline one-shot transfer runner now checks the preparation and writes
+ordered checkpoints around mastering, RX arming, TX submission and stop.
+Fake-platform tests verify failure stops further operations, replay refusal
+and bounded waits even if the clock stalls. This is not a DOS binary:
+the real shared-engine, retained-page, timer and durable-storage backends
+still have to be connected and exercised before building a target package.
+
 For the next test, finish and exercise the separate transfer-only package
 offline, including refusal before device activation when prerequisites
 or evidence logging are missing. Require a new pinned CI artifact, reviewed

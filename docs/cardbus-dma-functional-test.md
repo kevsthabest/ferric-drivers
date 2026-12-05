@@ -92,6 +92,19 @@ validate the interface and topology independently. The real Linux wireless
 binding and AP forwarding of the experimental EtherType are untested; the
 host suite uses fake sockets only.
 
+The [offline transfer runner](../fixtures/ath5k-dma/transfer.rs) connects these
+session checks to an abstract platform. It consumes the one-shot token,
+rechecks preparation, durably records authorization before a mastering
+attempt, arms RX before TX submission, and requires a validated retaining
+stop plus the final durable checkpoint before reporting local completion.
+It checks elapsed time around operations and during polling, with a
+separate call budget if the clock stalls. The in-memory fake tests order
+and refusal, not actual durability or hardware behavior. Any fault ends
+platform calls; the real backend must bound each individual operation
+and needs a separately reviewed responsive-error recovery path. A local
+success is still pending cold recovery and requires independent peer
+evidence; there is no release path.
+
 Still to connect: the separately named DOS resident that owns the region for
 the whole boot, verifies the actual descriptor snapshot and guards, writes
 durable checkpoints, and feeds these state transitions from the actual
