@@ -38,6 +38,21 @@ jobs:
             out/cardbus-prep/CBSTOP.COM
             out/cardbus-prep/PCIEVID.COM
           if-no-files-found: error
+      - name: Build and exercise isolated memory-only DOS package
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh fixtures/ath5k-dma-resident/build.sh
+          docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-vcpi-owner-qemu.sh out/dma-memory-rehearsal --target-package
+          sha256sum -c /tmp/driver-default.sha256
+      - name: Upload memory-only rehearsal package
+        uses: actions/upload-artifact@v4
+        with:
+          name: dma-memory-rehearsal-${{ github.sha }}
+          path: |
+            out/dma-memory-rehearsal/VCPIOWN.COM
+            out/dma-memory-rehearsal/MEMRUN.COM
+            out/dma-memory-rehearsal/MEMREH.JLM
+            out/dma-memory-rehearsal/SHA256SUMS
+          if-no-files-found: error
       - name: Upload driver binaries and runtime logs
         if: always()
         uses: actions/upload-artifact@v4

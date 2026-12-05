@@ -56,8 +56,13 @@ org 0x100
     loop .send
 
     ; Host responds with the verified owner frame in little-endian order.
+%ifdef TARGET_PACKAGE
+    mov di,request
+    mov cx,24
+%else
     mov di,pin
     mov cx,4
+%endif
 .rx:
     mov dx,0x3fd
 .rx_ready:
@@ -69,6 +74,29 @@ org 0x100
     mov [di],al
     inc di
     loop .rx
+
+%ifdef TARGET_PACKAGE
+    ; Test transport only: drop the host-created request in the VM DOS
+    ; scratch directory; run the unchanged physical client separately.
+    mov dx,req_name
+    xor cx,cx
+    mov ah,0x5b
+    int 0x21
+    jc fail
+    mov bx,ax
+    mov cx,24
+    mov dx,request
+    mov ah,0x40
+    int 0x21
+    jc fail
+    cmp ax,24
+    jne fail
+    mov ah,0x3e
+    int 0x21
+    jc fail
+    mov ax,0x4c00
+    int 0x21
+%endif
 
     mov ax,0x1684
     mov bx,0xfd0b
@@ -160,3 +188,6 @@ owner db 'VCPI.RSV',0
 observations db 'MEMOBS.BIN',0
 observation_bytes times 24 db 0
 owner_buf times 128 db 0
+
+request times 24 db 0
+req_name db "MEMREQ.BIN",0

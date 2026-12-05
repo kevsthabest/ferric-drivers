@@ -2,7 +2,7 @@
 
 ## Standalone DMA transfer-only test
 
-- {claimed} Brocolli: target DOS memory rehearsal client, evidence gate, and coordinator contract; no target staging or dispatch.
+- {review} Brocolli: exact DOS package (VCPIOWN.COM, MEMREH.JLM, MEMRUN.COM) passed full file-fed QEMU readback with stock Jemm. 340 Rust + 52 Python host tests passed; replay and unload refused. Source CI publishes a separate pinned package. Private coordinator workflow/order and approved disposable wired boot remain pending. No DynaBook contact, staging, mastering, or DMA.
 
 - {review} Brocolli: pre-bind correction on stock Jemm v5.87 passed full 4 KiB QEMU readback. Exact non-present seed 0206→0202; observed both PTEs 00152663 and translations 00152000 (VM only). Replay and detach refused. 340 Rust + 47 Python passed and i386 purity passed. No device access, mastering, DMA, DynaBook or order. Independent review and target-specific coordinator evidence next.
 

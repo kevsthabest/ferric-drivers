@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 from check_jemm_fixture_binding import read_boot_owner, validate_boot_binding
+from memreh_evidence import make_request, validate_result
 
 
 def get_file(image, name):
@@ -20,7 +21,7 @@ def get_file(image, name):
         return target.read_bytes()
 
 
-def main(qemu, image, boot, expect_stock_refusal=False):
+def main(qemu, image, boot, expect_stock_refusal=False, target_package=False):
     with subprocess.Popen(
         [qemu, "-machine", "pc,accel=tcg", "-m", "32", "-boot", "a",
          "-drive", f"file={image},format=raw,if=floppy", "-nic", "none",
@@ -48,7 +49,11 @@ def main(qemu, image, boot, expect_stock_refusal=False):
             digest = hashlib.sha256(data).hexdigest()
             reservation = read_boot_owner(expected_boot=boot, owner_bytes=data,
                                           trusted_owner_sha256=digest)
-            vm.stdin.write(struct.pack("<I", reservation["base"]))
+            if target_package:
+                request = make_request(expected_boot=boot, owner_bytes=data, trusted_owner_sha256=digest)
+            else:
+                request = struct.pack("<I", reservation["base"])
+            vm.stdin.write(request)
             vm.stdin.flush()
             status = vm.wait(timeout=15)
             if status != 33:
@@ -81,6 +86,14 @@ def main(qemu, image, boot, expect_stock_refusal=False):
     if b"failed to unload" not in get_file(image, "UNLOAD.LOG").lower():
         raise RuntimeError("JLOAD did not confirm detach refusal")
     raw = get_file(image, "MEMOBS.BIN")
+    if target_package:
+        if get_file(image, "MEMREQ.BIN") != request:
+            raise RuntimeError("DOS request differs from host bytes")
+        before, after = validate_result(expected_boot=boot, owner_bytes=data,
+                                         trusted_owner_sha256=digest, result_bytes=raw,
+                                         trusted_result_sha256=hashlib.sha256(raw).hexdigest())
+        print(f"QEMU target package: full-page readback PASS; before {before}; after {after}; replay and detach refused.")
+        return
     before, after = (
         dict(boot_id=boot, linear=lin, pte=pte, translated=frame)
         for lin, pte, frame in struct.iter_unpack("<III", raw)
@@ -95,5 +108,7 @@ if __name__ == "__main__":
     parser.add_argument("qemu")
     parser.add_argument("image")
     parser.add_argument("boot")
-    parser.add_argument("--expect-stock-refusal", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--expect-stock-refusal", action="store_true")
+    modes.add_argument("--target-package", action="store_true")
     main(**vars(parser.parse_args()))

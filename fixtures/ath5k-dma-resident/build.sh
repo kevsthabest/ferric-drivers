@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../.."
 src=fixtures/ath5k-dma-resident
 out="${1:-out/dma-memory-rehearsal}"
 mkdir -p "$out"
+nasm -f bin fixtures/ath5k-page-owner/vcpiown.asm -o "$out/VCPIOWN.COM"
+nasm -f bin "$src/dos-client.asm" -o "$out/MEMRUN.COM"
 cargo build --locked --release --manifest-path "$src/Cargo.toml" \
     --target "$PWD/targets/i386-unknown-none.json" --target-dir "$out/target" \
     -Z build-std=core -Z json-target-spec
@@ -46,3 +48,5 @@ data[pe:pe+4] = b"PX\0\0"
 (p / "MEMREH.JLM").write_bytes(data)
 PY
 python3 scripts/normalize_pe_timestamp.py "$out/MEMREH.JLM"
+
+(cd "$out" && sha256sum MEMREH.JLM MEMRUN.COM VCPIOWN.COM > SHA256SUMS)

@@ -249,9 +249,10 @@ Build the opt-in module with `sh fixtures/ath5k-dma-resident/build.sh`
 and run `sh scripts/test-vcpi-owner-qemu.sh out/dma-memory-rehearsal`.
 `--expect-stock-refusal` is reserved for the **uncorrected** resident from
 `ea676b7`, not the current build. The QEMU client is not a target client.
-Hardware still needs a dedicated reviewed coordinator adapter, an
-independent owner receipt and digest from the same boot, protected durable
-evidence, and explicit owner authorization. No physical run is implied.
+The separate target DOS client and binary protocol passed the QEMU
+`--target-package` smoke. See the [coordinator contract](memory-rehearsal-coordinator.md)
+for the fixed adapter, approved disposable boot and private evidence
+still required. No physical run is implied.
 
 ## Preparation-only checkpoint
 

@@ -104,12 +104,22 @@ PY
 if [ "${1:-}" != "" ]; then
     cp "$tmp/base.img" "$tmp/memory.img"
     mcopy -i "$tmp/memory.img" "$tmp/JLOAD.EXE" "$1/MEMREH.JLM" ::/
-    nasm -f bin fixtures/ath5k-dma-resident/qemu-client.asm -o "$tmp/QMEMREH.COM"
+    if [ "${2:-}" = --target-package ]; then
+        nasm -D TARGET_PACKAGE -f bin fixtures/ath5k-dma-resident/qemu-client.asm -o "$tmp/QMEMREH.COM"
+        mcopy -i "$tmp/memory.img" "$1/MEMRUN.COM" ::/
+    else
+        nasm -f bin fixtures/ath5k-dma-resident/qemu-client.asm -o "$tmp/QMEMREH.COM"
+    fi
     printf 'DEVICE=JEMMEX.EXE NOEMS D=64\r\nFILES=20\r\nBUFFERS=10\r\nSHELL=COMMAND.COM /P\r\n' > "$tmp/CONFIG.SYS"
     boot="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
     {
         printf '@ECHO OFF\r\nVCPIOWN %s\r\nIF ERRORLEVEL 1 GOTO FAIL\r\n' "$boot"
         printf 'JLOAD MEMREH.JLM >LOAD.LOG\r\nIF ERRORLEVEL 1 GOTO FAIL\r\nQMEMREH >RUN.LOG\r\n'
+        if [ "${2:-}" = --target-package ]; then
+            printf 'IF ERRORLEVEL 1 GOTO FAIL\r\nMEMRUN\r\nIF ERRORLEVEL 1 GOTO FAIL\r\n'
+            printf 'MEMRUN\r\nIF ERRORLEVEL 23 GOTO FAIL\r\nIF NOT ERRORLEVEL 22 GOTO FAIL\r\n'
+            printf 'JLOAD -u MEMREH.JLM >UNLOAD.LOG\r\nECHO PASS>RESULT.TXT\r\nGOTO END\r\n'
+        fi
         printf 'IF ERRORLEVEL 7 GOTO FAIL\r\nIF ERRORLEVEL 6 GOTO BINDFAIL\r\nIF ERRORLEVEL 1 GOTO FAIL\r\nJLOAD -u MEMREH.JLM >UNLOAD.LOG\r\nECHO PASS>RESULT.TXT\r\nGOTO END\r\n'
         printf ':BINDFAIL\r\nECHO BINDFAIL>RESULT.TXT\r\nGOTO END\r\n'
         printf ':FAIL\r\nECHO FAIL>RESULT.TXT\r\n:END\r\nEXITVM\r\n'
@@ -117,8 +127,8 @@ if [ "${1:-}" != "" ]; then
     mcopy -i "$tmp/memory.img" "$tmp/CONFIG.SYS" "$tmp/AUTOEXEC.BAT" "$tmp/QMEMREH.COM" ::/
     # With stock Jemm, the optional fourth argument to the host checker
     # makes the known failure an explicit regression, not a mapping pass.
-    if [ "${2:-}" = --expect-stock-refusal ]; then
-        set -- --expect-stock-refusal
+    if [ "${2:-}" = --expect-stock-refusal ] || [ "${2:-}" = --target-package ]; then
+        set -- "$2"
     elif [ "$#" -eq 1 ]; then
         set --
     else

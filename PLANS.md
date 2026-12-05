@@ -39,8 +39,10 @@ and verify the trusted owner-first evidence path before any hardware run.
 The separate MEMREH resident now passes the 4 KiB no-mastering QEMU
 readback with stock Jemm v5.87. It tightens only its exact non-present
 reserved entry, and the supervisor and physical-address checks remain
-in force. Replay and detach were refused. Next: independent review and a
-target-specific evidence adapter and order, before any physical rehearsal.
+in force. Replay and detach were refused. The target DOS client and binary owner-first evidence gate also passed QEMU.
+[Private coordinator contract](docs/memory-rehearsal-coordinator.md): fixed
+adapter, successful source CI pins, reviewed order and approved disposable
+wired boot remain before any physical rehearsal.
 
 ## Gate D: offline shutdown evidence
 
