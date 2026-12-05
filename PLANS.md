@@ -4,6 +4,11 @@
 
 [Reviewed transfer-only scope and updated acceptance plan](docs/cardbus-dma-functional-test.md). Host verifier started (25 Python tests, including eight synthetic map regressions). The offline DOS session core and Linux peer are implemented. Next: integrate a separate DOS resident and durable evidence, review the draft coordinator state and wire it into the fixed adapter, then pin the artifact and order. Runtime DMA remains disabled. No physical order exists; a transfer pass never qualifies release.
 
+The read-only PXE preflight passed on the DynaBook. Next physical evidence must
+come from a fresh pinned preparation-only candidate under the wired
+coordinator profile, not that PXE boot or a replay of Gate D. The offline
+PCI readback verifier does not issue commands or authorize a transfer.
+
 ## Gate D: offline shutdown evidence
 
 Separate [engine idle, isolation and posted-write completion](docs/cardbus-dma-shutdown.md).

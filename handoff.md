@@ -5,6 +5,9 @@
 - {completed} Adapted the [transfer-only plan](docs/cardbus-dma-functional-test.md) to the independent review: separate prepare/start, no commands on a lost session, durable checkpoints, and no packet-driver registration.
 - {completed} Host-only map verifier and eight synthetic regressions; all 25 Python tests passed. No runtime or hardware access.
 - {completed} Offline DOS-side state core and Linux peer with a fixed packet and independent endpoint receipts; no hardware access.
+- {completed} Owner photo confirms the physical PXE preflight reached A:. ToPIC visible, AR2413 absent on the no-driver boot, no DMA. Historical memory-only qualification already established endpoint enumeration.
+- {completed} Added a host check for fresh candidate PCI preparation evidence (37 Python tests passed; six new). It does not establish engine, residency or restoration.
+- {open} Luna asked for a fresh prepare-only coordinator leg. No reuse of consumed artifacts or change to the live menu.
 - {open} Wire the core into a separate DOS resident, implement durable logging and reviewed coordinator integration, and pin the resulting artifact and order. The peer has not run against a real radio. Production DMA remains disabled.
 
 ## Gate D: saved BAR cache evidence

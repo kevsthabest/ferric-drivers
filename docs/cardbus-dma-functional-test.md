@@ -104,6 +104,29 @@ not only between state transitions. The resident and adapter must prove
 these constraints with fakes and target build gates before any physical run.
 No shipping build targets or production source are changed by this slice.
 
+## Preparation-only checkpoint
+
+The read-only PXE preflight reached FreeDOS on the target and the BIOS saw
+the ToPIC bridge, but did not enumerate the AR2413. It did not power the
+socket, start a driver or run DMA. It is not the wired coordinator profile
+and cannot serve as its PCI baseline. The archived
+[standalone C1–C3 result](wireless-qualification.md#physical-c1c3-pass-c4-diagnostic-follow-up-2026-11-29)
+already observed the powered AR2413 with the bridge and child command both
+`0002` (memory decode only). Do not repeat that earlier experiment just to
+establish feasibility or reuse the consumed Gate D artifact.
+
+The fresh test candidate must stop at a distinct prepare-only checkpoint
+before attempting transfer. After the reviewed profile, firmware and matched
+baseline checks, capture its active PCI state while the endpoint is visible
+and before any engine start. The [offline saved-capture verifier](../scripts/check_cardbus_prepared.py)
+checks the pinned slot-zero path, bridge and endpoint identity, exact
+memory-only commands and disabled sibling decode. It rejects missing,
+duplicate or malformed evidence. It checks neither the write history nor
+engine state, physical locks, DMA safety, or cleanup; the adapter must verify
+those separately, restore against its own preflight capture, and retain the
+interlock if restoration is uncertain. There is no live or reusable command
+order in this document.
+
 ## Proposed bounded measurement, after independent review
 
 Use the known matched PCI baseline, check it again immediately before hardware
