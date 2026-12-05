@@ -4,6 +4,9 @@
 
 - {claimed} Brocolli: document the one-shot functional experiment and its containment prerequisites. No resident, coordinator, PXE, or hardware changes.
 
+- {completed} [Transfer-only test plan](docs/cardbus-dma-functional-test.md); reviewed current production gate and coordinator instructions. No compatible executable order or candidate identified.
+- {open} Review test-only ownership, bounded wired-controlled measurement and owner recovery before implementing a private adapter. No hardware run.
+
 ## Gate D: saved BAR cache evidence
 
 - {completed} Added a [host-only cache-evidence decoder](docs/gate-d-mmio-evidence.md) for the pin's SREV page, with tests that reject PTE-only history, write-combining overrides, invalid ranges and unsafe or unsupported mappings.
