@@ -30,6 +30,12 @@ prove its exclusive, retained reservation; the VCPI ceiling and E820 do not
 prove it. Next: design that owner and its evidence for a disposable boot,
 then rehearse with mastering still disabled.
 
+Source-only boot owner and rehearsal binding now use the allocator-owned
+VCPI page with a separate same-boot receipt. The coordinator must pin the
+owner and bind the address from that receipt, not preselect an address or
+trust the fixture. Next: prove the Jemm loader ABI and whole-boot lifetime,
+build the two distinct residents, and exercise the receipt path offline.
+
 ## Gate D: offline shutdown evidence
 
 Separate [engine idle, isolation and posted-write completion](docs/cardbus-dma-shutdown.md).

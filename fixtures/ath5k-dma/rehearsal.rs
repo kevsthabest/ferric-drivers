@@ -105,11 +105,11 @@ pub mod target {
         /// reservation attempt. Do not use the same boot for a later transfer.
         ///
         /// # Safety
-        /// All contracts of WritablePage::reserve_once apply. An independently
-        /// approved physical address, exact Jemm and resident lifetime must
+        /// All contracts of WritablePage::bind_owned_once apply. An independently
+        /// authenticated boot-owner frame, exact Jemm and resident lifetime must
         /// be established externally. This function makes no PCI observations.
-        pub unsafe fn prepare(pinned_physical: u32) -> Result<Self, Error> {
-            let mut page = unsafe { WritablePage::reserve_once(pinned_physical) }
+        pub unsafe fn prepare(owner_physical: u32) -> Result<Self, Error> {
+            let mut page = unsafe { WritablePage::bind_owned_once(owner_physical) }
                 .map_err(Error::Page)?;
             let layout = page.layout();
             initialize(layout, |i, byte| page.write(i, byte)).map_err(Error::Page)?;

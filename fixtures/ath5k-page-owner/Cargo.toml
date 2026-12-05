@@ -1,0 +1,13 @@
+[package]
+name = "ath5k-page-owner"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "owner.rs"
+
+[features]
+jemm-owner = []
+
+[workspace]

@@ -24,6 +24,7 @@ build_lib() {
     rustc --crate-type rlib --edition 2024 --crate-name "$name" "$path" "$@" -o "$tmp/lib$name.rlib"
 }
 test_crate ath5k_dma_fixture fixtures/ath5k-dma/session.rs
+test_crate ath5k_page_owner fixtures/ath5k-page-owner/owner.rs
 for crate in abi ferric-hw wifi-core ferric-ehci ferric-i8255x ferric-cardbus; do
     name="$(printf '%s' "$crate" | tr '-' '_')"
     path="crates/$crate/src/lib.rs"

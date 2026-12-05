@@ -2,7 +2,7 @@
 
 ## Standalone DMA transfer-only test
 
-- {claimed} Brocolli: separate VCPI page owner source, boot-selected independent pin checks, and no-mastering rehearsal mapping. Offline only; no hardware order.
+- {review} Brocolli: isolated one-shot VCPI owner and no-mastering rehearsal mapping source. Both opt-in i386 libraries compile; host tests check no retry and reject a self-reported replacement address. The coordinator must collect the authenticated same-boot receipt before the fixture is loaded. Loader/lifetime and durable evidence remain open. No target access, hardware order, or dispatch.
 
 - {review} Brocolli: official Jemm v5.87 binaries match both archived Profile 8 preflight pins; four relevant source blobs match v5.87pre1. Added an offline checker for a separately authenticated same-boot reservation, PTE, and translation; all 42 Python tests pass. Mapping is not reservation. No target frame chosen, no resident mapping, order, or hardware action.
 

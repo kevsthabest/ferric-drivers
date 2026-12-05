@@ -121,8 +121,8 @@ The backend has no free, decommit, unlock, stop or master-enable operation;
 a failed allocation or verification cannot yield a second reservation.
 
 The page has disjoint RX/TX descriptor and payload slots and deterministic
-guards covering all gaps. The expected physical page must be supplied by a
-reviewed order before reservation; never learn or repin it from a report.
+guards covering all gaps. The test order must authenticate a separate boot-owner reservation before
+the rehearsal runs; the fixture may never supply or replace that address.
 Boundary arithmetic, descriptor targets, lengths, guards, and all slot bytes
 are checked before sealing. In the general buffer API, TX words 2, 4 and 5
 are compared to the caller's expected words, not independently decoded as
@@ -163,14 +163,9 @@ the rehearsal page or immediately switch the same boot to a transfer fixture.
 
 The framed `DMA_MEMORY_REHEARSAL v1` diagnostic is deliberately **not** a
 prepared-map report. It asserts no live master state, allocation lifetime,
-boot identity or durability. The resident still needs a trusted preflight,
-an independently approved physical extent, and a durable sink on disposable
-media before any laptop rehearsal. A fixed Jemm virtual commit does not let
-this wrapper select its physical backing. An address observed from one boot
-is not an independent pin or a promise for the next. Either prove a
-deterministic allocator/address contract for the exact Jemm build or supply a
-separately reserved, independently identified region; do not relax the
-address comparison to get a positive result.
+boot identity or durability. The resident still needs trusted preflight, the boot-owner receipt, and a
+durable sink on disposable media before any laptop rehearsal. No address
+observed from a prior boot can stand in for this boot’s receipt.
 
 ### Jemm 5.87 provenance and explicit physical mapping
 
@@ -192,25 +187,35 @@ case), not an ownership record. E820 usable RAM and a ceiling alone are
 not proof of a reservation. Do not guess an address above the reported
 ceiling or write through a mapping without a separate owner.
 
-For the current fixed-address order, a disposable boot must reserve one
-aligned page before normal allocation begins, exclude it from every
-allocator that could claim it, and keep it reserved for the whole boot.
-Require evidence from that boot-time owner of the exact extent and
-boot identity, independent of the fixture. Only then may a reviewed
-resident bind that page and read back the PTE and translation before
-and after the memory rehearsal. If such a carve-out is unavailable, an
-independently held and locked XMS allocation is a possible alternative;
-it would require separate review of the same-boot address-pinning
-contract, not weakening this order or learning the address from the
-fixture. Neither reservation route exists on the target today.
+The chosen design is a [separate boot-owner library](../fixtures/ath5k-page-owner/owner.rs)
+that calls slot 4 of the pinned Jemm VCPI table exactly once. Jemm allocates
+one page and marks it used in its pool before returning it. The owner never
+calls DE05, exposes no free or retry entry, and formats a separate record
+with coordinator boot identity, physical address and size. It has no
+dependency on the fixture, and the rehearsal has no dependency on the owner
+crate. The physical address is **chosen at boot**, not fixed beforehand.
+The order must instead pin the exact owner binary, the protocol and the
+independent collection path. Record and verify the owner's receipt **before**
+running the rehearsal. Neither bytes nor checksum from the fixture can pin
+the expected address.
 
-[The offline binding checker](../scripts/check_jemm_fixture_binding.py)
-compares an already authenticated reservation with the order and two
-same-boot PTE/VDMAD observations. It verifies the exact v5.87 flags for
-a writable supervisor page with no cache override requested, allowing
-only accessed/dirty drift. It cannot authenticate evidence, establish the
-paging mode/effective cache type, prove exclusive ownership, or start DMA.
-No collector, mapping call, early reservation, or dispatch was added.
+The source-only rehearsal now maps that independently held frame through
+`_PageCommitPhys`; it checks the exact v5.87 PTE and VDMAD address before
+writing, and both around readback. It does not fall back to a fresh
+`_PageCommit` allocation. The [offline binding checker](../scripts/check_jemm_fixture_binding.py)
+checks the externally trusted owner digest and same-boot receipt, then
+compares two observations against that address; it rejects both a changed
+receipt and a fixture that reports a different but internally consistent
+address. It does not itself authenticate the observation channel or prove
+effective cache type. Successful mapping does not qualify DMA.
+
+Both isolated libraries compile for the pinned freestanding i386 target.
+Neither defines a loadable JLM entry. Still required: a loader that obtains
+the VCPI table from the pinned Jemm ABI rather than a user-supplied pointer,
+two distinct loadable residents, proof of their no-unload/whole-boot
+lifetime, a coordinator adapter that collects the independent owner receipt
+first, and durable raw PTE/translation observations. Verify those in a
+disposable no-mastering rehearsal before drafting any DMA transfer order.
 
 ## Preparation-only checkpoint
 
