@@ -2,6 +2,8 @@
 
 ## Standalone DMA transfer-only test
 
+- {claimed} Brocolli: offline one-shot transfer orchestration and fake-platform verification. No hardware backend, staging or production change.
+
 - {completed} Luna [reported a DynaBook hardware pass](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7445316785) for the memory-only rehearsal (source `dbc69f8`, CI run `47564510163`, artifact `15951895637`, wired Option 8). Full 4 KiB readback and stable supervisor-only mapping; no DMA. Reported terminal state: `memory_rehearsal_pass_pending_cold_recovery`. The consumed artifact must not be rerun. Interlock remains held until verified cold recovery. Formal fixed-adapter review still outstanding. This entry changes documentation only.
 
 - {review} Brocolli: exact DOS package (VCPIOWN.COM, MEMREH.JLM, MEMRUN.COM) passed full file-fed QEMU readback with stock Jemm. 340 Rust + 52 Python host tests passed; replay and unload refused. Source CI publishes a separate pinned package. Luna reproduced the QEMU pass; see the hardware result above for the later separate run. No hardware activity in this QEMU check.
