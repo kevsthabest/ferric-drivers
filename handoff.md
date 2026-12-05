@@ -2,13 +2,13 @@
 
 ## Standalone DMA transfer-only test
 
-- {claimed} Brocolli: reconcile the reported hardware rehearsal and next transfer prerequisites in this handoff and PLANS.md. Documentation only; no staging, target access, dispatch, or interlock changes.
+- {completed} Luna [reported a DynaBook hardware pass](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7445316785) for the memory-only rehearsal (source `dbc69f8`, CI run `47564510163`, artifact `15951895637`, wired Option 8). Full 4 KiB readback and stable supervisor-only mapping; no DMA. Reported terminal state: `memory_rehearsal_pass_pending_cold_recovery`. The consumed artifact must not be rerun. Interlock remains held until verified cold recovery. Formal fixed-adapter review still outstanding. This entry changes documentation only.
 
-- {review} Brocolli: exact DOS package (VCPIOWN.COM, MEMREH.JLM, MEMRUN.COM) passed full file-fed QEMU readback with stock Jemm. 340 Rust + 52 Python host tests passed; replay and unload refused. Source CI publishes a separate pinned package. Private coordinator workflow/order and approved disposable wired boot remain pending. No DynaBook contact, staging, mastering, or DMA.
+- {review} Brocolli: exact DOS package (VCPIOWN.COM, MEMREH.JLM, MEMRUN.COM) passed full file-fed QEMU readback with stock Jemm. 340 Rust + 52 Python host tests passed; replay and unload refused. Source CI publishes a separate pinned package. Luna reproduced the QEMU pass; see the hardware result above for the later separate run. No hardware activity in this QEMU check.
 
 - {review} Brocolli: pre-bind correction on stock Jemm v5.87 passed full 4 KiB QEMU readback. Exact non-present seed 0206→0202; observed both PTEs 00152663 and translations 00152000 (VM only). Replay and detach refused. 340 Rust + 47 Python passed and i386 purity passed. No device access, mastering, DMA, DynaBook or order. Independent review and target-specific coordinator evidence next.
 
-- {blocked} Brocolli: MEMREH.JLM builds and loads in pinned QEMU. The independently selected frame was 0x00152000; the actual PTE was 0x00152607, not 0x00152603. Stock Jemm preserved the U/S bit on _PageCommitPhys, so the module refused at entry before writing to the mapped page. No full readback, DMA, target hardware or order. Do not widen the guard. Next: review a test-only Jemm change or another supported supervisor-only mapping primitive.
+- {completed} Historical refusal, superseded by the pre-bind correction in `25bf125`: MEMREH.JLM builds and loads in pinned QEMU. The independently selected frame was 0x00152000; the actual PTE was 0x00152607, not 0x00152603. Stock Jemm preserved the U/S bit on _PageCommitPhys, so the module refused at entry before writing to the mapped page. No full readback, DMA, target hardware or order. The subsequent pre-bind fix kept the guard exact; do not widen it.
 
 - {review} Brocolli: VCPIOWN.COM uses public VCPI and passed the isolated pinned FreeDOS/Jemm v5.87 QEMU owner smoke. One 4 KiB frame at 0x00152000 in that VM only; zero nonce, already-used receipt, and no-VCPI refused. Rust 338 + Python 47 host tests passed. No mapping, mastering, DMA or DynaBook run. Still needs a loadable memory rehearsal resident and coordinator evidence path.
 
