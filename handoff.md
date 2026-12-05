@@ -1,5 +1,9 @@
 # Ferric Drivers — living handoff
 
+## BSD CardBus lifecycle cross-check
+
+- {claimed} Brocolli: annotate the attach/IRQ/teardown comparison and test child-refusal ownership in `ferric-cardbus`; no runtime changes.
+
 ## Gate D: saved BAR cache evidence
 
 - {completed} Added a [host-only cache-evidence decoder](docs/gate-d-mmio-evidence.md) for the pin's SREV page, with tests that reject PTE-only history, write-combining overrides, invalid ranges and unsafe or unsupported mappings.
