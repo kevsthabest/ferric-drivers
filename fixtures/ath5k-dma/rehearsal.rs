@@ -89,7 +89,7 @@ impl Snapshot {
 #[cfg(all(target_arch = "x86", target_os = "none", feature = "jemm-fixture"))]
 pub mod target {
     use super::*;
-    use crate::jemm_page::{self, SealedPage, WritablePage};
+    use crate::jemm_page::{self, Observation, SealedPage, WritablePage};
 
     #[derive(Debug)]
     pub enum Error {
@@ -126,10 +126,16 @@ pub mod target {
         /// The Jemm mapping must remain valid and no other writer may access
         /// this page for the duration of all reads.
         pub unsafe fn readback(&self) -> Result<Snapshot, Error> {
-            self.0.verify_translation().map_err(Error::Page)?;
+            unsafe { self.observed_readback() }.map(|(snapshot, _)| snapshot)
+        }
+
+        /// # Safety
+        /// Same retained mapping and exclusive no-writer contract as readback.
+        pub unsafe fn observed_readback(&self) -> Result<(Snapshot, [Observation; 2]), Error> {
+            let before = self.0.observe().map_err(Error::Page)?;
             let snapshot = verify(self.0.layout(), |i| self.0.read(i)).map_err(Error::Snapshot)?;
-            self.0.verify_translation().map_err(Error::Page)?;
-            Ok(snapshot)
+            let after = self.0.observe().map_err(Error::Page)?;
+            Ok((snapshot, [before, after]))
         }
     }
 }

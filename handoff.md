@@ -2,7 +2,7 @@
 
 ## Standalone DMA transfer-only test
 
-- {claimed} Brocolli: separate DOS memory rehearsal resident, owner-first evidence and QEMU smoke; no physical run.
+- {blocked} Brocolli: MEMREH.JLM builds and loads in pinned QEMU. The independently selected frame was 0x00152000; the actual PTE was 0x00152607, not 0x00152603. Stock Jemm preserved the U/S bit on _PageCommitPhys, so the module refused at entry before writing to the mapped page. No full readback, DMA, target hardware or order. Do not widen the guard. Next: review a test-only Jemm change or another supported supervisor-only mapping primitive.
 
 - {review} Brocolli: VCPIOWN.COM uses public VCPI and passed the isolated pinned FreeDOS/Jemm v5.87 QEMU owner smoke. One 4 KiB frame at 0x00152000 in that VM only; zero nonce, already-used receipt, and no-VCPI refused. Rust 338 + Python 47 host tests passed. No mapping, mastering, DMA or DynaBook run. Still needs a loadable memory rehearsal resident and coordinator evidence path.
 

@@ -218,10 +218,29 @@ invalid nonce, second invocation and a boot without VCPI. It has no NIC or
 driver fixture. The lab smoke passed: the Jemm-enabled boot recorded one
 4 KiB allocation at `0x00152000` (VM observation, not a target pin); replay
 and invalid nonce were refused, and missing VCPI emitted no usable receipt.
-The memory rehearsal library is still not a loadable JLM
-and the smoke does not exercise its mapping. A separate rehearsal resident,
-trusted receipt collection and durable raw PTE/translation observations
-are still needed before a physical run. No hardware order is authorized.
+The optional second stage now loads `MEMREH.JLM` in the disposable VM.
+The dedicated emulator client relays the separate boot owner's receipt to
+the host; only after verification does the host send the same boot's
+address to the rehearsal. It has no NIC, CardBus or transfer code.
+
+**Stock Jemm v5.87 result: refusal before test writes.** For the VM-only
+frame `0x00152000`, the expected supervisor PTE was `0x00152603`;
+the observed entry was `0x00152607`. The
+[reservation code](https://github.com/Baron-von-Riedesel/Jemm/blob/v5.87/Tools/JLOAD/VMM.ASM#L1534-L1541)
+sets the user bit even on a system reservation, and
+[`_PageCommitPhys`](https://github.com/Baron-von-Riedesel/Jemm/blob/v5.87/Tools/JLOAD/VMM.ASM#L1740-L1750)
+preserves that low flag byte before OR'ing the requested flags. Omitting
+`PC_USER` does not clear it. The resident checks the actual PTE before
+writing to the page, and the exact supervisor-only guard remains in place.
+Do not infer an unload, full-page readback or DMA result from this refusal.
+
+To reproduce the known **refusal**, build the opt-in module with
+`sh fixtures/ath5k-dma-resident/build.sh` and run
+`sh scripts/test-vcpi-owner-qemu.sh out/dma-memory-rehearsal --expect-stock-refusal`.
+Without the final flag the mapping smoke requires a real full-page
+success and will stop on the stock PTE. Next: review a supported
+supervisor-only mapping or a separately pinned test-only Jemm fix before
+running a full readback. No hardware order is authorized.
 
 ## Preparation-only checkpoint
 

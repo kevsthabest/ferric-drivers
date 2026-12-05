@@ -5,7 +5,11 @@ cd "$(dirname "$0")/.."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 fetch() {
-    curl -fsSL --max-time 30 --retry 2 "$1" -o "$tmp/$2"
+    if [ -n "${VCPI_INPUT_DIR:-}" ] && [ -f "$VCPI_INPUT_DIR/$2" ]; then
+        cp "$VCPI_INPUT_DIR/$2" "$tmp/$2"
+    else
+        curl -fsSL --max-time 30 --retry 2 "$1" -o "$tmp/$2"
+    fi
     printf '%s  %s\n' "$3" "$tmp/$2" | sha256sum -c -
 }
 fetch https://github.com/FDOS/kernel/releases/download/ke2046/ke2046_386f32.zip kernel.zip 9305ba9140c6ab0287612b5898c250756c6c6953204c3bda802b39ef853d372c
@@ -22,6 +26,7 @@ for archive, suffix, out in [
     ("source.zip", "boot/magic.mac", "magic.mac"),
     ("command.zip", "plainedt/command.com", "COMMAND.COM"),
     ("jemm.zip", "jemmex.exe", "JEMMEX.EXE"),
+    ("jemm.zip", "jload.exe", "JLOAD.EXE"),
 ]:
     with zipfile.ZipFile(root / archive) as z:
         names = [n for n in z.namelist() if n.lower() == suffix]
@@ -93,3 +98,32 @@ print(f"QEMU Jemm v5.87: reserved 4096 bytes at {owner['base']:#010x}.")
 print("Both boots: malformed nonce and replay refused; missing VCPI emitted no receipt.")
 print("Owner stage only: no mapping, bus mastering, DMA or target hardware.")
 PY
+
+# Optional memory-only rehearsal. Host must see the fresh owner receipt before
+# returning an address, in the SAME boot. No physical configuration is used.
+if [ "${1:-}" != "" ]; then
+    cp "$tmp/base.img" "$tmp/memory.img"
+    mcopy -i "$tmp/memory.img" "$tmp/JLOAD.EXE" "$1/MEMREH.JLM" ::/
+    nasm -f bin fixtures/ath5k-dma-resident/qemu-client.asm -o "$tmp/QMEMREH.COM"
+    printf 'DEVICE=JEMMEX.EXE NOEMS D=64\r\nFILES=20\r\nBUFFERS=10\r\nSHELL=COMMAND.COM /P\r\n' > "$tmp/CONFIG.SYS"
+    boot="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+    {
+        printf '@ECHO OFF\r\nVCPIOWN %s\r\nIF ERRORLEVEL 1 GOTO FAIL\r\n' "$boot"
+        printf 'JLOAD MEMREH.JLM >LOAD.LOG\r\nIF ERRORLEVEL 1 GOTO FAIL\r\nQMEMREH >RUN.LOG\r\n'
+        printf 'IF ERRORLEVEL 7 GOTO FAIL\r\nIF ERRORLEVEL 6 GOTO BINDFAIL\r\nIF ERRORLEVEL 1 GOTO FAIL\r\nECHO PASS>RESULT.TXT\r\nGOTO END\r\n'
+        printf ':BINDFAIL\r\nECHO BINDFAIL>RESULT.TXT\r\nGOTO END\r\n'
+        printf ':FAIL\r\nECHO FAIL>RESULT.TXT\r\n:END\r\nEXITVM\r\n'
+    } > "$tmp/AUTOEXEC.BAT"
+    mcopy -i "$tmp/memory.img" "$tmp/CONFIG.SYS" "$tmp/AUTOEXEC.BAT" "$tmp/QMEMREH.COM" ::/
+    # With stock Jemm, the optional fourth argument to the host checker
+    # makes the known failure an explicit regression, not a mapping pass.
+    if [ "${2:-}" = --expect-stock-refusal ]; then
+        set -- --expect-stock-refusal
+    elif [ "$#" -eq 1 ]; then
+        set --
+    else
+        echo "Usage: $0 [built-module-directory [--expect-stock-refusal]]" >&2
+        exit 2
+    fi
+    python3 scripts/check_memreh_qemu.py "${QEMU_SYSTEM_I386:-qemu-system-i386}" "$tmp/memory.img" "$boot" "$@"
+fi

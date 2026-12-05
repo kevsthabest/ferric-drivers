@@ -1,4 +1,4 @@
-//! Target-only Jemm fixed page candidate. Not linked to any JLM yet.
+//! Target-only Jemm fixed-page mapping for the isolated rehearsal.
 //! VDMAD here verifies physical translation, not ownership or page retention.
 //! Ownership instead depends on the separate DOS VCPI reservation, retained
 //! for the whole boot. No decommit, PageFree, unlock, device I/O or engine entry point.
@@ -17,7 +17,7 @@ pub enum Error {
     Reserve,
     Commit,
     Translation,
-    Binding,
+    Binding(u32),
     Offset,
     Evidence(buffers::Error),
 }
@@ -66,8 +66,9 @@ impl WritablePage {
                 return Err(Error::Commit);
             }
             // Nothing touches the mapped frame until both readbacks agree.
-            if !valid_binding(linear, physical) {
-                return Err(Error::Binding);
+            let pte = read_pte(linear);
+            if pte & !0x60 != (physical | 0x603) {
+                return Err(Error::Binding(pte));
             }
             let translated = translate(linear).filter(|&addr| addr == physical)
                 .ok_or(Error::Translation)?;
@@ -98,6 +99,13 @@ impl WritablePage {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct Observation {
+    pub linear: u32,
+    pub pte: u32,
+    pub translated: u32,
+}
+
 impl SealedPage {
     pub(crate) fn layout(&self) -> Layout { self.layout }
 
@@ -106,14 +114,19 @@ impl SealedPage {
         Some(unsafe { ptr::read_volatile((self.linear as usize + offset) as *const u8) })
     }
 
+    pub(crate) fn observe(&self) -> Result<Observation, Error> {
+        let physical = self.layout.bus_base();
+        let pte = unsafe { read_pte(self.linear) };
+        if pte & !0x60 != (physical | 0x603) {
+            return Err(Error::Binding(pte));
+        }
+        let translated = unsafe { translate(self.linear) }
+            .filter(|&addr| addr == physical).ok_or(Error::Translation)?;
+        Ok(Observation { linear: self.linear, pte, translated })
+    }
+
     pub(crate) fn verify_translation(&self) -> Result<(), Error> {
-        if !unsafe { valid_binding(self.linear, self.layout.bus_base()) } {
-            return Err(Error::Binding);
-        }
-        if unsafe { translate(self.linear) } != Some(self.layout.bus_base()) {
-            return Err(Error::Translation);
-        }
-        Ok(())
+        self.observe().map(|_| ())
     }
 
     /// Call again before a separately authorized start while engines are still
@@ -184,9 +197,8 @@ unsafe fn bind_fixed(linear_page: u32, physical_page: u32) -> bool {
     result != 0
 }
 
-unsafe fn valid_binding(linear: u32, physical: u32) -> bool {
-    // Jemm v5.87 non-PAE recursive PTE region. Preserve begin-block (0x200)
-    // and require mapped (0x400), present + writable with only A/D drift.
+// Jemm v5.87 non-PAE recursive PTE region.
+unsafe fn read_pte(linear: u32) -> u32 {
     let pte = 0xff80_0000u32 + ((linear >> 12) << 2);
-    unsafe { ptr::read_volatile(pte as *const u32) & !0x60 == (physical | 0x603) }
+    unsafe { ptr::read_volatile(pte as *const u32) }
 }

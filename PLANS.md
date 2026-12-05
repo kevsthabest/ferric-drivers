@@ -36,6 +36,11 @@ fixture allocation path are removed. The boot owner and the memory
 rehearsal are distinct. Next: build and test a loadable rehearsal resident
 and verify the trusted owner-first evidence path before any hardware run.
 
+The separate MEMREH resident now builds and loads in QEMU. First mapping
+test refused stock Jemm's inherited user-access PTE bit before test writes.
+Next: independently review a supported supervisor-only mapping or a
+test-only Jemm correction; do not weaken the guard or dispatch on hardware.
+
 ## Gate D: offline shutdown evidence
 
 Separate [engine idle, isolation and posted-write completion](docs/cardbus-dma-shutdown.md).
