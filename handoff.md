@@ -2,6 +2,8 @@
 
 ## Standalone DMA transfer-only test
 
+- {claimed} Brocolli: offline no-mastering memory rehearsal, independent descriptor snapshot checks and evidence boundary. No JLM load, device I/O, order or dispatch.
+
 - {review} Brocolli: one-page fixture preparation backend and guard/descriptor snapshots. Local i386 source-library build passed; 331 Rust and 37 Python tests passed. VDMAD verifies translation only; no hardware calls exercised. Still needs resident lifetime proof with matched Jemm, map and durable evidence integration, and a separately pinned no-mastering rehearsal. No production or coordinator change.
 - {completed} Adapted the [transfer-only plan](docs/cardbus-dma-functional-test.md) to the independent review: separate prepare/start, no commands on a lost session, durable checkpoints, and no packet-driver registration.
 - {completed} Host-only map verifier and eight synthetic regressions; all 25 Python tests passed. No runtime or hardware access.
