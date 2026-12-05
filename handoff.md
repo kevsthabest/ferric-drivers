@@ -2,6 +2,7 @@
 
 ## Standalone DMA transfer-only test
 
+- {claimed} Brocolli: standalone transfer preparation, locked-buffer contract and descriptor readback only (`fixtures/ath5k-dma`, test script and plan). Owner approved continuing after CBPREP hardware pass. No production enable, coordinator order, daemon access or hardware run.
 - {completed} Adapted the [transfer-only plan](docs/cardbus-dma-functional-test.md) to the independent review: separate prepare/start, no commands on a lost session, durable checkpoints, and no packet-driver registration.
 - {completed} Host-only map verifier and eight synthetic regressions; all 25 Python tests passed. No runtime or hardware access.
 - {completed} Offline DOS-side state core and Linux peer with a fixed packet and independent endpoint receipts; no hardware access.
