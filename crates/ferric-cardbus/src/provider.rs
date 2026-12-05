@@ -136,6 +136,7 @@ mod tests{
  use super::*;
  use crate::{lifecycle::Claim, CB_CBCARD,CB_3VCARD,CB_PWRCYCLE};
  struct Mock{cfg:[u32;64],claims:u8,ctrl:u32,reset:bool,mapped:bool,child:bool,fail_open:bool,fail_child:bool,fail_close:bool,valid_socket:bool,
+  child_busy:bool,fail_release_child:bool,child_releases:u32,
   claim_limit:u8, fail_release_at:Option<u8>, hardware_calls:usize,
   held_order:[Option<Claim>;4],
  }
@@ -172,15 +173,20 @@ mod tests{
   fn open_socket(&mut self,_:u32)->bool{self.hardware_calls+=1;assert_eq!(self.claims,4);self.mapped=true;!self.fail_open}
   fn validate_socket(&mut self)->bool{self.hardware_calls+=1;self.valid_socket}
   fn close_socket(&mut self)->bool{self.hardware_calls+=1;if self.fail_close{return false;}self.mapped=false;true}
-  fn child_idle(&mut self)->bool{self.hardware_calls+=1;true}
+  fn child_idle(&mut self)->bool{self.hardware_calls+=1;!self.child_busy}
   fn prepare_child(&mut self)->bool{self.hardware_calls+=1;self.child=true;!self.fail_child}
-  fn release_child(&mut self)->bool{self.hardware_calls+=1;self.child=false;true}
+  fn release_child(&mut self)->bool{
+    self.hardware_calls+=1;self.child_releases+=1;
+    if self.fail_release_child{return false;}
+    self.child=false;true
+   }
   fn isolate_sibling(&mut self)->bool{self.hardware_calls+=1;true}
   fn restore_sibling(&mut self)->bool{self.hardware_calls+=1;true}
   fn reassert_memory_after_power(&mut self)->bool{self.hardware_calls+=1;true}
  }
  fn fixture()->Mock{
   let mut m=Mock{cfg:[0;64],claims:0,ctrl:0,reset:false,mapped:false,child:false,fail_open:false,fail_child:false,fail_close:false,valid_socket:true,
+   child_busy:false,fail_release_child:false,child_releases:0,
    claim_limit:u8::MAX,fail_release_at:None,hardware_calls:0,held_order:[None;4]};
   m.cfg[0]=0x06171179;m.cfg[1]=7;m.cfg[2]=0x06070032;m.cfg[6]=0x00030300;m.cfg[15]=0x1ff;m
  }
@@ -221,9 +227,38 @@ mod tests{
   let mut m=fixture();let initial=m.cfg;let mut s=session();
   assert!(s.start(&mut m,0x32).is_ok());assert!(m.mapped&&m.child);
   assert_eq!(s.start_trace().phase,7);assert_eq!(s.start_trace().timing&0xffff,0xa808);
-  s.attach(0xfd0a).unwrap();assert_eq!(s.stop(&mut m),Err(Error::Consumer));
+  s.attach(0xfd0a).unwrap();
+  let calls=m.hardware_calls;
+  assert_eq!(s.stop(&mut m),Err(Error::Consumer));
+  assert_eq!(m.hardware_calls,calls);
+  assert_eq!(m.child_releases,0);
+  assert!(s.consumer_is(0xfd0a)&&m.child&&m.mapped);
+  assert_eq!(m.claims,4);
   s.detach(0xfd0a).unwrap();s.stop(&mut m).unwrap();
   assert_eq!(m.cfg,initial);assert_eq!(m.claims,0);assert!(!s.is_held());
+ }
+ #[test]fn child_cleanup_refusal_pins_power_mapping_and_claims(){
+  for child_busy in [false,true]{
+   let mut m=fixture();let initial=m.cfg;let mut s=session();
+   s.start(&mut m,0x32).unwrap();
+   let active=m.cfg;let power=m.ctrl;
+   m.child_busy=child_busy;m.fail_release_child=!child_busy;
+   assert_eq!(s.stop(&mut m),Err(Error::Cleanup));
+   assert!(s.is_held()&&!s.is_ready()&&m.child&&m.mapped);
+   assert_eq!(m.cfg,active);
+   assert_eq!(m.ctrl,power);
+   assert_eq!(m.claims,4);
+   assert_eq!(m.child_releases,if child_busy{0}else{1});
+   assert_eq!(s.attach(0xfd0a),Err(Error::Consumer));
+   assert_eq!(s.start(&mut m,0x32),Err(Error::Busy));
+
+   // Only an explicit cleanup, after the refusal is resolved, may close it.
+   m.child_busy=false;m.fail_release_child=false;
+   s.stop(&mut m).unwrap();
+   assert_eq!(m.cfg,initial);
+   assert_eq!(m.claims,0);
+   assert!(!s.is_held()&&!m.child&&!m.mapped);
+  }
  }
  #[test]fn partial_map_and_child_failures_restore(){
   for child in [false,true]{

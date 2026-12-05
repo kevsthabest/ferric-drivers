@@ -1,5 +1,9 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## BSD CardBus lifecycle cross-check
+
+[Reference comparison](docs/cardbus-bsd-lifecycle.md) and host regressions keep the consumer, power, mapping and claims intact on child-refusal paths. This does not change shutdown behavior or qualify DMA. Next: review test coverage; keep posting unchanged and DMA disabled.
+
 ## Gate D: offline shutdown evidence
 
 Separate [engine idle, isolation and posted-write completion](docs/cardbus-dma-shutdown.md).
