@@ -1,5 +1,9 @@
 # Ferric Drivers — living handoff
 
+## Standalone DMA transfer-only test
+
+- {claimed} Brocolli: document the one-shot functional experiment and its containment prerequisites. No resident, coordinator, PXE, or hardware changes.
+
 ## Gate D: saved BAR cache evidence
 
 - {completed} Added a [host-only cache-evidence decoder](docs/gate-d-mmio-evidence.md) for the pin's SREV page, with tests that reject PTE-only history, write-combining overrides, invalid ranges and unsafe or unsupported mappings.
