@@ -6,6 +6,8 @@
 
 pub mod buffers;
 #[cfg(any(test, all(target_arch = "x86", target_os = "none", feature = "jemm-fixture")))]
+mod pte;
+#[cfg(any(test, all(target_arch = "x86", target_os = "none", feature = "jemm-fixture")))]
 pub mod rehearsal;
 
 #[cfg(all(target_arch = "x86", target_os = "none", feature = "jemm-fixture"))]

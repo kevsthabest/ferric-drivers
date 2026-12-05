@@ -36,10 +36,11 @@ fixture allocation path are removed. The boot owner and the memory
 rehearsal are distinct. Next: build and test a loadable rehearsal resident
 and verify the trusted owner-first evidence path before any hardware run.
 
-The separate MEMREH resident now builds and loads in QEMU. First mapping
-test refused stock Jemm's inherited user-access PTE bit before test writes.
-Next: independently review a supported supervisor-only mapping or a
-test-only Jemm correction; do not weaken the guard or dispatch on hardware.
+The separate MEMREH resident now passes the 4 KiB no-mastering QEMU
+readback with stock Jemm v5.87. It tightens only its exact non-present
+reserved entry, and the supervisor and physical-address checks remain
+in force. Replay and detach were refused. Next: independent review and a
+target-specific evidence adapter and order, before any physical rehearsal.
 
 ## Gate D: offline shutdown evidence
 

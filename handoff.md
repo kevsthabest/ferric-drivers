@@ -2,7 +2,7 @@
 
 ## Standalone DMA transfer-only test
 
-- {claimed} Brocolli: pre-bind permission correction and full QEMU rehearsal with stock Jemm. No target run.
+- {review} Brocolli: pre-bind correction on stock Jemm v5.87 passed full 4 KiB QEMU readback. Exact non-present seed 0206→0202; observed both PTEs 00152663 and translations 00152000 (VM only). Replay and detach refused. 340 Rust + 47 Python passed and i386 purity passed. No device access, mastering, DMA, DynaBook or order. Independent review and target-specific coordinator evidence next.
 
 - {blocked} Brocolli: MEMREH.JLM builds and loads in pinned QEMU. The independently selected frame was 0x00152000; the actual PTE was 0x00152607, not 0x00152603. Stock Jemm preserved the U/S bit on _PageCommitPhys, so the module refused at entry before writing to the mapped page. No full readback, DMA, target hardware or order. Do not widen the guard. Next: review a test-only Jemm change or another supported supervisor-only mapping primitive.
 

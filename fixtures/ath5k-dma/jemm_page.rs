@@ -5,6 +5,7 @@
 
 use core::{cell::UnsafeCell, ptr};
 use crate::buffers::{self, Descriptor, Layout, PAGE_BYTES};
+use crate::pte;
 
 struct Attempted(UnsafeCell<bool>);
 // Access is serialized by the unsafe resident-only entry contract.
@@ -59,8 +60,17 @@ impl WritablePage {
             }
             ptr::write_volatile(marker, true);
             let linear = reserve();
-            if !valid_base(linear) {
-                return Err(Error::Reserve);
+            let slot = pte::system_slot(linear).ok_or(Error::Reserve)? as *mut u32;
+            // Jemm seeds even the PR_SYSTEM reservation with USER set.
+            // Tighten this exact fresh, non-present reservation *before*
+            // PageCommitPhys preserves its low flag byte. Do not edit a live
+            // translation. IRQs and other actors are excluded by the caller.
+            let reserved = ptr::read_volatile(slot);
+            let tightened = pte::tighten_reserved(reserved).ok_or(Error::Binding(reserved))?;
+            ptr::write_volatile(slot, tightened);
+            let checked = ptr::read_volatile(slot);
+            if checked != tightened {
+                return Err(Error::Binding(checked));
             }
             if !bind_fixed(linear >> 12, physical >> 12) {
                 return Err(Error::Commit);

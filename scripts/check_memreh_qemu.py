@@ -78,6 +78,8 @@ def main(qemu, image, boot, expect_stock_refusal=False):
         raise RuntimeError("owner receipt changed")
     if expect_stock_refusal:
         raise RuntimeError("unexpected pass in stock-Jemm refusal regression")
+    if b"failed to unload" not in get_file(image, "UNLOAD.LOG").lower():
+        raise RuntimeError("JLOAD did not confirm detach refusal")
     raw = get_file(image, "MEMOBS.BIN")
     before, after = (
         dict(boot_id=boot, linear=lin, pte=pte, translated=frame)
@@ -85,7 +87,7 @@ def main(qemu, image, boot, expect_stock_refusal=False):
     )
     validate_boot_binding(expected_boot=boot, owner_bytes=data, trusted_owner_sha256=digest,
                           before=before, after=after)
-    print(f"QEMU MEMREH: full-page readback PASS; before {before}; after {after}; replay refused.")
+    print(f"QEMU MEMREH: full-page readback PASS; before {before}; after {after}; replay and detach refused.")
 
 
 if __name__ == "__main__":

@@ -223,24 +223,35 @@ The dedicated emulator client relays the separate boot owner's receipt to
 the host; only after verification does the host send the same boot's
 address to the rehearsal. It has no NIC, CardBus or transfer code.
 
-**Stock Jemm v5.87 result: refusal before test writes.** For the VM-only
-frame `0x00152000`, the expected supervisor PTE was `0x00152603`;
-the observed entry was `0x00152607`. The
-[reservation code](https://github.com/Baron-von-Riedesel/Jemm/blob/v5.87/Tools/JLOAD/VMM.ASM#L1534-L1541)
-sets the user bit even on a system reservation, and
+**Historical refusal, without pre-bind correction:** the VM observed
+`0x00152607` for its frame `0x00152000`, rather than `0x00152603`.
+The [reservation code](https://github.com/Baron-von-Riedesel/Jemm/blob/v5.87/Tools/JLOAD/VMM.ASM#L1534-L1541)
+seeds the USER bit, and
 [`_PageCommitPhys`](https://github.com/Baron-von-Riedesel/Jemm/blob/v5.87/Tools/JLOAD/VMM.ASM#L1740-L1750)
-preserves that low flag byte before OR'ing the requested flags. Omitting
-`PC_USER` does not clear it. The resident checks the actual PTE before
-writing to the page, and the exact supervisor-only guard remains in place.
-Do not infer an unload, full-page readback or DMA result from this refusal.
+preserves that byte. The uncorrected resident refused before test writes.
 
-To reproduce the known **refusal**, build the opt-in module with
-`sh fixtures/ath5k-dma-resident/build.sh` and run
-`sh scripts/test-vcpi-owner-qemu.sh out/dma-memory-rehearsal --expect-stock-refusal`.
-Without the final flag the mapping smoke requires a real full-page
-success and will stop on the stock PTE. Next: review a supported
-supervisor-only mapping or a separately pinned test-only Jemm fix before
-running a full readback. No hardware order is authorized.
+**QEMU pass with unmodified stock Jemm v5.87:** the new resident changes
+exactly `0x206` to `0x202` on its freshly reserved, aligned, non-present
+system PTE. Any other starting value is rejected before writing to the PTE.
+It reads the change back before binding the independently reserved frame
+and still checks exact supervisor-only flags and VDMAD translation before
+touching the frame. There is no transient present user mapping. This is a
+direct PTE operation limited to the pinned allocator contract, not a general
+VMM API or a live permission change.
+
+In the owner-first QEMU run, MEMREH read back the complete 4 KiB test page;
+both snapshots showed `0x00152663` (supervisor, with accessed/dirty set)
+and translated to the owner's frame `0x00152000`. A second rehearsal call
+and JLOAD detach were refused. The VM address is **not** a hardware pin.
+There was no NIC, CardBus access, bus mastering, or DMA.
+
+Build the opt-in module with `sh fixtures/ath5k-dma-resident/build.sh`
+and run `sh scripts/test-vcpi-owner-qemu.sh out/dma-memory-rehearsal`.
+`--expect-stock-refusal` is reserved for the **uncorrected** resident from
+`ea676b7`, not the current build. The QEMU client is not a target client.
+Hardware still needs a dedicated reviewed coordinator adapter, an
+independent owner receipt and digest from the same boot, protected durable
+evidence, and explicit owner authorization. No physical run is implied.
 
 ## Preparation-only checkpoint
 
