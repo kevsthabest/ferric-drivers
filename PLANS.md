@@ -2,7 +2,7 @@
 
 ## Standalone DMA transfer-only test
 
-[Reviewed transfer-only scope and updated acceptance plan](docs/cardbus-dma-functional-test.md). Host verifier started (25 Python tests, including eight synthetic map regressions). Next: isolated DOS resident and wireless peer fixture, private coordinator with expected-pending-recovery state, and pinned independent review. Runtime DMA remains disabled. No physical order exists; a transfer pass never qualifies release.
+[Reviewed transfer-only scope and updated acceptance plan](docs/cardbus-dma-functional-test.md). Host verifier started (25 Python tests, including eight synthetic map regressions). The offline DOS session core and Linux peer are implemented. Next: integrate a separate DOS resident and durable evidence, review the draft coordinator state and wire it into the fixed adapter, then pin the artifact and order. Runtime DMA remains disabled. No physical order exists; a transfer pass never qualifies release.
 
 ## Gate D: offline shutdown evidence
 

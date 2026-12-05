@@ -71,6 +71,39 @@ or mint a hardware start token. The DOS producer and test adapter must still
 derive the snapshot from actual allocation/lock state and descriptor bytes,
 check the guards before/after, and prevent changes between approval and start.
 
+## Offline fixture implementation
+
+The [test-only DOS-side state core](../fixtures/ath5k-dma/session.rs) is
+`no_std`, with no allocator, device I/O, normal driver registration or unlock
+path. It consumes the private start token before the first mastering attempt,
+allows one TX and one verified RX, and refuses stale state, replay, late
+progress and a bad stop. Its success means pending recovery, never released.
+The public wire run ID is distinct from the private start token; the token
+must never go over the radio.
+
+The [Linux peer](../scripts/ath5k_dma_peer.py) accepts one fixed Ethernet
+payload on an explicitly pinned, distinct wireless interface and sends one
+fixed reply. It binds the interface, pins both unicast MACs, enforces a time
+and receive budget, validates the exact run ID and payload, and compares both
+endpoint SHA-256 receipts. A short send, invalid test frame, missing reply or
+different receipt cannot pass. This is a lab protocol, not cryptographic
+authentication; use a controlled fixture network. An approved adapter must
+validate the interface and topology independently. The real Linux wireless
+binding and AP forwarding of the experimental EtherType are untested; the
+host suite uses fake sockets only.
+
+Still to connect: the separately named DOS resident that owns the region for
+the whole boot, verifies the actual descriptor snapshot and guards, writes
+durable checkpoints, and feeds these state transitions from the actual
+shared ATH5K engine. Reuse descriptor formatting, RX decoding, and engine
+checks, not the production lease startup/shutdown shortcut. Arm the pinned
+RX buffer before submitting TX: the peer replies immediately and its frame can
+arrive before software observes TX completion. A receive completion is not
+allowed to expand the predeclared fixture budget. Check time while polling,
+not only between state transitions. The resident and adapter must prove
+these constraints with fakes and target build gates before any physical run.
+No shipping build targets or production source are changed by this slice.
+
 ## Proposed bounded measurement, after independent review
 
 Use the known matched PCI baseline, check it again immediately before hardware
