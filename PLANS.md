@@ -7,7 +7,7 @@
 The read-only PXE preflight passed on the DynaBook. Next physical evidence must
 come from a fresh pinned preparation-only candidate under the wired
 coordinator profile, not that PXE boot or a replay of Gate D. The offline
-PCI readback verifier does not issue commands or authorize a transfer.
+PCI readback verifier does not issue commands or authorize a transfer. The opt-in DOS CBPREP build supports this checkpoint; private order integration and physical validation are open.
 
 ## Gate D: offline shutdown evidence
 

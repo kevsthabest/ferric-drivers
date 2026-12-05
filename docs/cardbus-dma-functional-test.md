@@ -127,6 +127,28 @@ those separately, restore against its own preflight capture, and retain the
 interlock if restoration is uncertain. There is no live or reusable command
 order in this document.
 
+### Separate DOS preparation candidate
+
+The opt-in `crates/ferric-cb-provider/build.sh --prepare-only` build produces
+`CBPREP.JLM`, `CBSTART.COM`, `CBSTOP.COM`, and `PCIEVID.COM` under
+`out/cardbus-prep`, outside the normal artifact and boot image. The variant
+keeps the broker/rollback path but replaces the post-power forwarding
+reassert with a read-only window and command check. It does not use the
+C4.12 command-6 path to get a positive response. CardBus config-space
+enumeration is allowed; child MMIO, driver attachment, engine start, and
+operational bus mastering are not. On cleanup only, the existing snapshot
+code may restore the original firmware command word **after** the socket is
+off and its assigned windows are removed. The saved raw PCI report is this
+candidate's evidence; it is not the future locked DMA allocation report.
+
+CBPREP uses the same provider ID (FD09) so the checked clients can reach it.
+Treat it as a mutually exclusive substitute in the test-only session, never
+load it alongside CARDBUS, ATH5K, or FERRIC. A failure to enumerate with that
+bridge policy is a useful stop result, not authorization to revert the
+safety constraint. The private coordinator still needs fresh file pins, an
+exact profile/baseline and independently reviewed staging and cleanup.
+This build cannot exercise the transfer path.
+
 ## Proposed bounded measurement, after independent review
 
 Use the known matched PCI baseline, check it again immediately before hardware

@@ -23,6 +23,21 @@ jobs:
         run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-drivers.sh
       - name: Standalone Ethernet and wireless gate QEMU smoke tests
         run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-ethernet-qemu.sh
+      - name: Build separate CardBus prepare-only package
+        run: |
+          sha256sum out/*.JLM out/*.COM > /tmp/driver-default.sha256
+          docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh crates/ferric-cb-provider/build.sh --prepare-only
+          sha256sum -c /tmp/driver-default.sha256
+      - name: Upload CardBus prepare-only package
+        uses: actions/upload-artifact@v4
+        with:
+          name: cardbus-prepare-only-${{ github.sha }}
+          path: |
+            out/cardbus-prep/CBPREP.JLM
+            out/cardbus-prep/CBSTART.COM
+            out/cardbus-prep/CBSTOP.COM
+            out/cardbus-prep/PCIEVID.COM
+          if-no-files-found: error
       - name: Upload driver binaries and runtime logs
         if: always()
         uses: actions/upload-artifact@v4

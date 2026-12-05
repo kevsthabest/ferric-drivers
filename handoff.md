@@ -7,6 +7,7 @@
 - {completed} Offline DOS-side state core and Linux peer with a fixed packet and independent endpoint receipts; no hardware access.
 - {completed} Owner photo confirms the physical PXE preflight reached A:. ToPIC visible, AR2413 absent on the no-driver boot, no DMA. Historical memory-only qualification already established endpoint enumeration.
 - {completed} Added a host check for fresh candidate PCI preparation evidence (37 Python tests passed; six new). It does not establish engine, residency or restoration.
+- {completed} Added separate CBPREP DOS provider and package build. It checks the configured lane without the C4.12 bridge-master reassert and refuses consumers/master requests. Local target build passed, with 326 Rust and 37 Python host tests. Normal CARDBUS/CBSTART/CBSTOP were byte-identical to the preceding revision after PE timestamp normalization. Local CBPREP.JLM SHA-256: `76f4d00f68678ed8ef43111b4f6a9eadc935e8930ca30a361aa84a55221af993`. No live test or release change.
 - {open} Luna asked for a fresh prepare-only coordinator leg. No reuse of consumed artifacts or change to the live menu.
 - {open} Wire the core into a separate DOS resident, implement durable logging and reviewed coordinator integration, and pin the resulting artifact and order. The peer has not run against a real radio. Production DMA remains disabled.
 

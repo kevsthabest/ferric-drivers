@@ -47,6 +47,10 @@ test_crate ferric_ath_provider crates/ferric-ath-provider/src/lib.rs \
 test_crate ferric_cb_provider crates/ferric-cb-provider/src/lib.rs \
     --extern "ferric_hw=$tmp/libferric_hw.rlib" \
     --extern "ferric_cardbus=$tmp/libferric_cardbus.rlib"
+test_crate ferric_cb_prepare crates/ferric-cb-provider/src/lib.rs \
+    --cfg 'feature="prepare-only"' \
+    --extern "ferric_hw=$tmp/libferric_hw.rlib" \
+    --extern "ferric_cardbus=$tmp/libferric_cardbus.rlib"
 test_crate ferric_ethernet crates/ferric-ethernet/src/lib.rs \
     --cfg 'feature="ethernet-only"' \
     --extern "ferric_hw=$tmp/libferric_hw.rlib" \
