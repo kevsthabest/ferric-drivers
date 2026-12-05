@@ -1,8 +1,7 @@
 #![no_std]
 
-//! Independent test-boot owner. No fixture dependency, mapping, deallocation,
-//! JLM entry point, or hardware access. Only the trusted loader may provide
-//! the boot identity and VCPI allocator binding.
+//! Host-only specification model for the disposable DOS reservation stage.
+//! The actual 16-bit .COM uses Jemm’s public V86 interrupt, not this model.
 use core::fmt::{self, Write};
 
 const PAGE: u32 = 4096;
@@ -15,7 +14,7 @@ pub enum Error {
     InvalidFrame,
 }
 
-#[cfg(any(test, all(feature = "jemm-owner", target_arch = "x86", target_os = "none")))]
+#[cfg(test)]
 struct OneShot(bool);
 
 #[derive(Debug, Eq, PartialEq)]
@@ -24,7 +23,7 @@ pub struct Reservation {
     frame: u32,
 }
 
-#[cfg(any(test, all(feature = "jemm-owner", target_arch = "x86", target_os = "none")))]
+#[cfg(test)]
 impl OneShot {
     fn reserve(&mut self, boot: [u8; 16], allocate: impl FnOnce() -> Result<u32, u8>)
         -> Result<Reservation, Error>
@@ -55,62 +54,6 @@ impl Reservation {
             write!(sink, "{byte:02x}")?;
         }
         writeln!(sink, "\",\"base\":{},\"size\":{PAGE}}}", self.frame)
-    }
-}
-
-#[cfg(all(feature = "jemm-owner", target_arch = "x86", target_os = "none"))]
-pub mod jemm {
-    use super::*;
-    use core::{cell::UnsafeCell, ptr::NonNull};
-
-    struct Serialized(UnsafeCell<OneShot>);
-    // The trusted loader serializes entry and forbids interrupts/unload.
-    unsafe impl Sync for Serialized {}
-    static OWNER: Serialized = Serialized(UnsafeCell::new(OneShot(false)));
-
-    /// Retain the page in JemmEx's VCPI pool for this boot. No release is
-    /// issued even if the output record is lost or cannot be written.
-    ///
-    /// # Safety
-    /// Run once under a trusted non-unloadable ring-0 owner in a disposable
-    /// Jemm v5.87 boot, before the fixture. Serialize entry outside IRQs.
-    /// The loader must establish DS/ES/SS flat and matching Jemm context and
-    /// supply the validated near-code pointer from slot 4 of Jemm's VCPI
-    /// table, never from an order, report, command line or hardcoded address.
-    /// The per-boot identity must originate with the coordinator. No driver or
-    /// other authority may free the allocation before the boot ends.
-    pub unsafe fn reserve_boot_page(boot: [u8; 16], de04_entry: NonNull<()>)
-        -> Result<Reservation, Error>
-    {
-        unsafe { (&mut *OWNER.0.get()).reserve(boot, || allocate(de04_entry)) }
-    }
-
-    unsafe fn allocate(entry: NonNull<()>) -> Result<u32, u8> {
-        let status: u32;
-        let frame: u32;
-        // Match JLOAD AllocPage: this is a near call into its VCPI table,
-        // not a V86 interrupt in protected mode. AH is the service status.
-        unsafe {
-            core::arch::asm!(
-                "push ebx",
-                "push esi",
-                "push edi",
-                "push ebp",
-                "cld",
-                "call {entry:e}",
-                "cld",
-                "pop ebp",
-                "pop edi",
-                "pop esi",
-                "pop ebx",
-                entry = in(reg) entry.as_ptr(),
-                lateout("eax") status,
-                lateout("edx") frame,
-                clobber_abi("C"),
-            );
-        }
-        let ah = (status >> 8) as u8;
-        if ah == 0 { Ok(frame) } else { Err(ah) }
     }
 }
 

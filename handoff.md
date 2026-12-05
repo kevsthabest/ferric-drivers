@@ -2,7 +2,7 @@
 
 ## Standalone DMA transfer-only test
 
-- {claimed} Brocolli: DOS public-VCPI boot owner and emulator smoke only; no DynaBook or DMA run.
+- {review} Brocolli: VCPIOWN.COM uses public VCPI and passed the isolated pinned FreeDOS/Jemm v5.87 QEMU owner smoke. One 4 KiB frame at 0x00152000 in that VM only; zero nonce, already-used receipt, and no-VCPI refused. Rust 338 + Python 47 host tests passed. No mapping, mastering, DMA or DynaBook run. Still needs a loadable memory rehearsal resident and coordinator evidence path.
 
 - {review} Brocolli: isolated one-shot VCPI owner and no-mastering rehearsal mapping source. Both opt-in i386 libraries compile; host tests check no retry and reject a self-reported replacement address. The coordinator must collect the authenticated same-boot receipt before the fixture is loaded. Loader/lifetime and durable evidence remain open. No target access, hardware order, or dispatch.
 

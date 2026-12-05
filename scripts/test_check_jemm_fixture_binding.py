@@ -41,6 +41,12 @@ class BindingTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.validate(after={**AFTER, **change})
 
+    def test_refuses_all_zero_nonce_even_on_direct_entry(self):
+        zero = "0" * 32
+        with self.assertRaisesRegex(ValueError, "boot"):
+            self.validate(expected_boot=zero, reservation={**RESERVATION, "boot_id": zero},
+                          before={**BEFORE, "boot_id": zero}, after={**AFTER, "boot_id": zero})
+
     def test_refuses_non_numeric_unaligned_and_out_of_range_pins(self):
         for base in (False, 0, BASE + 1, 1 << 32, str(BASE)):
             with self.subTest(base=base), self.assertRaises(ValueError):

@@ -7,7 +7,4 @@ publish = false
 [lib]
 path = "owner.rs"
 
-[features]
-jemm-owner = []
-
 [workspace]

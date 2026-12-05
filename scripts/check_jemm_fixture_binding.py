@@ -25,7 +25,8 @@ def _page(value, field):
 
 
 def _nonce(value):
-    if type(value) is not str or re.fullmatch("[0-9a-f]{32}", value) is None:
+    if (type(value) is not str or re.fullmatch("[0-9a-f]{32}", value) is None
+            or value == "0" * 32):
         raise ValueError("invalid boot identity")
     return value
 
@@ -78,8 +79,6 @@ def read_boot_owner(*, expected_boot, owner_bytes, trusted_owner_sha256):
     from a fixture observation. This validates only received evidence.
     """
     boot = _nonce(expected_boot)
-    if boot == "0" * 32:
-        raise ValueError("invalid boot identity")
     if type(trusted_owner_sha256) is not str or not re.fullmatch("[0-9a-f]{64}", trusted_owner_sha256):
         raise ValueError("invalid trusted owner digest")
     if type(owner_bytes) is not bytes or not 1 <= len(owner_bytes) <= 128:

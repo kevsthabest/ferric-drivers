@@ -187,17 +187,20 @@ case), not an ownership record. E820 usable RAM and a ceiling alone are
 not proof of a reservation. Do not guess an address above the reported
 ceiling or write through a mapping without a separate owner.
 
-The chosen design is a [separate boot-owner library](../fixtures/ath5k-page-owner/owner.rs)
-that calls slot 4 of the pinned Jemm VCPI table exactly once. Jemm allocates
-one page and marks it used in its pool before returning it. The owner never
-calls DE05, exposes no free or retry entry, and formats a separate record
-with coordinator boot identity, physical address and size. It has no
-dependency on the fixture, and the rehearsal has no dependency on the owner
-crate. The physical address is **chosen at boot**, not fixed beforehand.
-The order must instead pin the exact owner binary, the protocol and the
-independent collection path. Record and verify the owner's receipt **before**
-running the rehearsal. Neither bytes nor checksum from the fixture can pin
-the expected address.
+The owner is now [VCPIOWN.COM](../fixtures/ath5k-page-owner/vcpiown.asm),
+a separate DOS boot stage. It uses Jemm's public V86 VCPI interface, not
+the private VMM table pointer (the pinned JLM ABI does not expose that
+pointer). It creates its receipt with fail-if-exists before requesting
+one frame. Jemm marks the frame used in the pool; no DE05 is issued when
+the program exits. Run it only once per disposable boot in fixed scratch
+space; never delete the marker or accept a partial receipt to retry a
+failed run. The host-only Rust owner model exercises the expected
+one-shot contract; it is not linked to this DOS program.
+
+The address is chosen at boot. The reviewed coordinator must pin the owner
+binary and collection path, and collect a complete receipt with the exact
+fresh boot nonce before running a fixture. Neither bytes nor checksum
+from the fixture can pin the expected address.
 
 The source-only rehearsal now maps that independently held frame through
 `_PageCommitPhys`; it checks the exact v5.87 PTE and VDMAD address before
@@ -209,13 +212,16 @@ receipt and a fixture that reports a different but internally consistent
 address. It does not itself authenticate the observation channel or prove
 effective cache type. Successful mapping does not qualify DMA.
 
-Both isolated libraries compile for the pinned freestanding i386 target.
-Neither defines a loadable JLM entry. Still required: a loader that obtains
-the VCPI table from the pinned Jemm ABI rather than a user-supplied pointer,
-two distinct loadable residents, proof of their no-unload/whole-boot
-lifetime, a coordinator adapter that collects the independent owner receipt
-first, and durable raw PTE/translation observations. Verify those in a
-disposable no-mastering rehearsal before drafting any DMA transfer order.
+[The isolated QEMU smoke](../scripts/test-vcpi-owner-qemu.sh) boots pinned
+FreeDOS and Jemm v5.87 from a disposable floppy and exercises the good path,
+invalid nonce, second invocation and a boot without VCPI. It has no NIC or
+driver fixture. The lab smoke passed: the Jemm-enabled boot recorded one
+4 KiB allocation at `0x00152000` (VM observation, not a target pin); replay
+and invalid nonce were refused, and missing VCPI emitted no usable receipt.
+The memory rehearsal library is still not a loadable JLM
+and the smoke does not exercise its mapping. A separate rehearsal resident,
+trusted receipt collection and durable raw PTE/translation observations
+are still needed before a physical run. No hardware order is authorized.
 
 ## Preparation-only checkpoint
 

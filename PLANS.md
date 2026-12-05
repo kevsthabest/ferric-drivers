@@ -30,11 +30,11 @@ prove its exclusive, retained reservation; the VCPI ceiling and E820 do not
 prove it. Next: design that owner and its evidence for a disposable boot,
 then rehearse with mastering still disabled.
 
-Source-only boot owner and rehearsal binding now use the allocator-owned
-VCPI page with a separate same-boot receipt. The coordinator must pin the
-owner and bind the address from that receipt, not preselect an address or
-trust the fixture. Next: prove the Jemm loader ABI and whole-boot lifetime,
-build the two distinct residents, and exercise the receipt path offline.
+The boot owner now assembles as a separate DOS program using the public
+VCPI interrupt; the private VMM-pointer implementation and duplicate
+fixture allocation path are removed. The boot owner and the memory
+rehearsal are distinct. Next: build and test a loadable rehearsal resident
+and verify the trusted owner-first evidence path before any hardware run.
 
 ## Gate D: offline shutdown evidence
 

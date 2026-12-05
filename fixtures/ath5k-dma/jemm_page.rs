@@ -1,7 +1,7 @@
 //! Target-only Jemm fixed page candidate. Not linked to any JLM yet.
 //! VDMAD here verifies physical translation, not ownership or page retention.
-//! Ownership instead depends on the VMM fixed commit and whole-boot resident
-//! lifetime. No decommit, PageFree, unlock, device I/O or engine entry point.
+//! Ownership instead depends on the separate DOS VCPI reservation, retained
+//! for the whole boot. No decommit, PageFree, unlock, device I/O or engine entry point.
 
 use core::{cell::UnsafeCell, ptr};
 use crate::buffers::{self, Descriptor, Layout, PAGE_BYTES};
@@ -25,13 +25,11 @@ pub enum Error {
 pub struct WritablePage {
     linear: u32,
     layout: Layout,
-    bound: bool,
 }
 
 pub struct SealedPage {
     linear: u32,
     layout: Layout,
-    bound: bool,
     expected_tx: [u32; 8],
     tx_len: usize,
 }
@@ -42,39 +40,6 @@ fn valid_base(base: u32) -> bool {
 }
 
 impl WritablePage {
-    /// Reserve and back one fixed supervisor page for this boot, even if a later
-    /// check fails. This does not access any device. Invalid input refuses before
-    /// using the reservation; a failed/ambiguous reservation attempt is terminal.
-    ///
-    /// # Safety
-    /// Call only from a trusted, non-unloadable ring-0 JLM on the reviewed Jemm
-    /// build with matching VMM/VDMAD service implementations. Serialize calls
-    /// outside interrupts, and establish that the lane cannot master and no
-    /// engine can write the page during initialization or preparation readback.
-    /// The physical pin must come from the reviewed order, not from this call.
-    pub unsafe fn reserve_once(pinned_physical: u32) -> Result<Self, Error> {
-        if !valid_base(pinned_physical) {
-            return Err(Error::Evidence(buffers::Error::Address));
-        }
-        unsafe {
-            let marker = ATTEMPTED.0.get();
-            if ptr::read_volatile(marker) {
-                return Err(Error::AlreadyAttempted);
-            }
-            ptr::write_volatile(marker, true);
-            let linear = reserve();
-            if !valid_base(linear) {
-                return Err(Error::Reserve);
-            }
-            if !commit_fixed(linear >> 12) {
-                return Err(Error::Commit);
-            }
-            let physical = translate(linear).ok_or(Error::Translation)?;
-            let layout = Layout::new(physical, pinned_physical).map_err(Error::Evidence)?;
-            Ok(Self { linear, layout, bound: false })
-        }
-    }
-
     /// Bind a page already held by the separate boot owner, not by this fixture.
     ///
     /// # Safety
@@ -107,7 +72,7 @@ impl WritablePage {
             let translated = translate(linear).filter(|&addr| addr == physical)
                 .ok_or(Error::Translation)?;
             let layout = Layout::new(translated, physical).map_err(Error::Evidence)?;
-            Ok(Self { linear, layout, bound: true })
+            Ok(Self { linear, layout })
         }
     }
 
@@ -127,7 +92,7 @@ impl WritablePage {
     pub fn seal(self, expected_tx: [u32; 8], tx_len: usize)
         -> Result<(SealedPage, [Descriptor; 2]), Error>
     {
-        let page = SealedPage { linear: self.linear, layout: self.layout, bound: self.bound, expected_tx, tx_len };
+        let page = SealedPage { linear: self.linear, layout: self.layout, expected_tx, tx_len };
         let snapshot = page.verify_before_start()?;
         Ok((page, snapshot))
     }
@@ -142,7 +107,7 @@ impl SealedPage {
     }
 
     pub(crate) fn verify_translation(&self) -> Result<(), Error> {
-        if self.bound && !unsafe { valid_binding(self.linear, self.layout.bus_base()) } {
+        if !unsafe { valid_binding(self.linear, self.layout.bus_base()) } {
             return Err(Error::Binding);
         }
         if unsafe { translate(self.linear) } != Some(self.layout.bus_base()) {
@@ -178,24 +143,6 @@ unsafe fn reserve() -> u32 {
         );
     }
     linear
-}
-
-unsafe fn commit_fixed(page: u32) -> bool {
-    let result: u32;
-    unsafe {
-        core::arch::asm!(
-            "push 0x00020088", // PC_WRITEABLE | PC_LOCKED | PC_FIXED, not PC_USER
-            "push 0",           // pagerdata
-            "push 3",           // PD_FIXEDZERO
-            "push 1",
-            "push eax",
-            "int 0x20",
-            ".word 0x28, 1",   // VMM _PageCommit
-            "add esp, 20",
-            inlateout("eax") page => result, lateout("ecx") _, lateout("edx") _,
-        );
-    }
-    result != 0
 }
 
 unsafe fn translate(linear: u32) -> Option<u32> {
