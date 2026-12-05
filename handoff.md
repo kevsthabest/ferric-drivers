@@ -3,6 +3,8 @@
 ## BSD CardBus lifecycle cross-check
 
 - {claimed} Brocolli: annotate the attach/IRQ/teardown comparison and test child-refusal ownership in `ferric-cardbus`; no runtime changes.
+- {completed} [BSD comparison](docs/cardbus-bsd-lifecycle.md) and fail-closed regressions verified on the pinned Rust nightly: 314 Rust and 17 Python host tests passed.
+- {released} Ready for offline review; no controller run, posting change or DMA enablement.
 
 ## Gate D: saved BAR cache evidence
 
