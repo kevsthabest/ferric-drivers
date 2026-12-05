@@ -40,9 +40,20 @@ The separate MEMREH resident now passes the 4 KiB no-mastering QEMU
 readback with stock Jemm v5.87. It tightens only its exact non-present
 reserved entry, and the supervisor and physical-address checks remain
 in force. Replay and detach were refused. The target DOS client and binary owner-first evidence gate also passed QEMU.
-[Private coordinator contract](docs/memory-rehearsal-coordinator.md): fixed
-adapter, successful source CI pins, reviewed order and approved disposable
-wired boot remain before any physical rehearsal.
+[Memory rehearsal coordinator contract](docs/memory-rehearsal-coordinator.md).
+[Source CI run 47564510163](https://github.com/kevsthabest/ferric-drivers/actions/runs/47564510163)
+published artifact 15951895637. Luna [reported a hardware memory-only pass](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7445316785)
+on wired Option 8: full-page readback and stable supervisor-only mapping,
+with DMA off. The artifact was consumed. The interlock stays held pending
+verified cold recovery; the report notes that the formal fixed-adapter
+review is still outstanding. Do not dispatch or repeat this order.
+
+For the next test, finish and exercise the separate transfer-only package
+offline, including refusal before device activation when prerequisites
+or evidence logging are missing. Require a new pinned CI artifact, reviewed
+fixed adapter and order, and verified recovery before any hardware dispatch.
+Do not reuse the memory rehearsal artifact or its physical page address.
+Keep production DMA disabled; a successful transfer is not drain qualification.
 
 ## Gate D: offline shutdown evidence
 
