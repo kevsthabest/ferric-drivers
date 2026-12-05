@@ -2,6 +2,8 @@
 
 ## Standalone DMA transfer-only test
 
+- {claimed} Brocolli: host-only Jemm provenance and independent physical reservation evidence; no resident mapping, order, or hardware actions.
+
 - {review} Brocolli: source-only no-mastering rehearsal initializes and verifies the full page and produces a framed diagnostic separate from the transfer gate. Pinned i386 build and 335 Rust + 37 Python host tests passed; regressions detect one-byte changes anywhere, short reads and output errors. No resident binary, device I/O, coordinator order or dispatch. Actual Jemm provenance, independently reserved physical extent, lifetime, and durable sink remain open.
 
 - {review} Brocolli: one-page fixture preparation backend and guard/descriptor snapshots. Local i386 source-library build passed; 331 Rust and 37 Python tests passed. VDMAD verifies translation only; no hardware calls exercised. Still needs resident lifetime proof with matched Jemm, map and durable evidence integration, and a separately pinned no-mastering rehearsal. No production or coordinator change.
