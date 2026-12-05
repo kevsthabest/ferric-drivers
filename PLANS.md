@@ -23,6 +23,13 @@ gate. Next: independently establish the physical region and Jemm provenance,
 verify the resident and durable sink, and review the DOS session and peer
 before integrating either into a real transfer path.
 
+Exact Jemm v5.87 release binaries match the captured PCI-only preflight.
+The offline explicit-mapping PTE and translation checker is ready for review.
+Do not map or write a candidate frame until a separate boot-time owner can
+prove its exclusive, retained reservation; the VCPI ceiling and E820 do not
+prove it. Next: design that owner and its evidence for a disposable boot,
+then rehearse with mastering still disabled.
+
 ## Gate D: offline shutdown evidence
 
 Separate [engine idle, isolation and posted-write completion](docs/cardbus-dma-shutdown.md).

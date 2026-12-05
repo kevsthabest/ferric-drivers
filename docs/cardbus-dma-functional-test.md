@@ -172,6 +172,46 @@ deterministic allocator/address contract for the exact Jemm build or supply a
 separately reserved, independently identified region; do not relax the
 address comparison to get a positive result.
 
+### Jemm 5.87 provenance and explicit physical mapping
+
+The [official v5.87 binary archive](https://github.com/Baron-von-Riedesel/Jemm/releases/download/v5.87/JemmB_v587.zip)
+was verified offline against the controller's pinned archive SHA-256.
+Both JEMMEX.EXE and JLOAD.EXE exactly match the individual hashes recorded for
+the successful PCI-only run. The relevant VMM, VDMAD, VCPI and JLM include
+blobs are identical at the final v5.87 tag and the previously reviewed
+v5.87pre1 commit. This is provenance for that captured baseline, not evidence
+of which binaries are loaded in a new boot; repeat the binary and profile
+checks before any new run.
+
+[The release VMM source](https://github.com/Baron-von-Riedesel/Jemm/blob/v5.87/Tools/JLOAD/VMM.ASM#L1698-L1763)
+shows that `_PageCommitPhys` installs PTEs for a specified frame and sets
+the mapped marker. It does **not** allocate the frame or exclude it from
+other owners. [VCPI DE02](https://github.com/Baron-von-Riedesel/Jemm/blob/v5.87/src/VCPI.ASM#L148-L168)
+reports a ceiling derived from runtime state (with an EMX compatibility
+case), not an ownership record. E820 usable RAM and a ceiling alone are
+not proof of a reservation. Do not guess an address above the reported
+ceiling or write through a mapping without a separate owner.
+
+For the current fixed-address order, a disposable boot must reserve one
+aligned page before normal allocation begins, exclude it from every
+allocator that could claim it, and keep it reserved for the whole boot.
+Require evidence from that boot-time owner of the exact extent and
+boot identity, independent of the fixture. Only then may a reviewed
+resident bind that page and read back the PTE and translation before
+and after the memory rehearsal. If such a carve-out is unavailable, an
+independently held and locked XMS allocation is a possible alternative;
+it would require separate review of the same-boot address-pinning
+contract, not weakening this order or learning the address from the
+fixture. Neither reservation route exists on the target today.
+
+[The offline binding checker](../scripts/check_jemm_fixture_binding.py)
+compares an already authenticated reservation with the order and two
+same-boot PTE/VDMAD observations. It verifies the exact v5.87 flags for
+a writable supervisor page with no cache override requested, allowing
+only accessed/dirty drift. It cannot authenticate evidence, establish the
+paging mode/effective cache type, prove exclusive ownership, or start DMA.
+No collector, mapping call, early reservation, or dispatch was added.
+
 ## Preparation-only checkpoint
 
 The read-only PXE preflight reached FreeDOS on the target and the BIOS saw
