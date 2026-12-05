@@ -1,5 +1,19 @@
 # Ferric Drivers — living handoff
 
+## Standalone DMA transfer-only test
+
+- {review} Brocolli: source-only no-mastering rehearsal initializes and verifies the full page and produces a framed diagnostic separate from the transfer gate. Pinned i386 build and 335 Rust + 37 Python host tests passed; regressions detect one-byte changes anywhere, short reads and output errors. No resident binary, device I/O, coordinator order or dispatch. Actual Jemm provenance, independently reserved physical extent, lifetime, and durable sink remain open.
+
+- {review} Brocolli: one-page fixture preparation backend and guard/descriptor snapshots. Local i386 source-library build passed; 331 Rust and 37 Python tests passed. VDMAD verifies translation only; no hardware calls exercised. Still needs resident lifetime proof with matched Jemm, map and durable evidence integration, and a separately pinned no-mastering rehearsal. No production or coordinator change.
+- {completed} Adapted the [transfer-only plan](docs/cardbus-dma-functional-test.md) to the independent review: separate prepare/start, no commands on a lost session, durable checkpoints, and no packet-driver registration.
+- {completed} Host-only map verifier and eight synthetic regressions; all 25 Python tests passed. No runtime or hardware access.
+- {completed} Offline DOS-side state core and Linux peer with a fixed packet and independent endpoint receipts; no hardware access.
+- {completed} Owner photo confirms the physical PXE preflight reached A:. ToPIC visible, AR2413 absent on the no-driver boot, no DMA. Historical memory-only qualification already established endpoint enumeration.
+- {completed} Added a host check for fresh candidate PCI preparation evidence (37 Python tests passed; six new). It does not establish engine, residency or restoration.
+- {completed} Added separate CBPREP DOS provider and package build. It checks the configured lane without the C4.12 bridge-master reassert and refuses consumers/master requests. Local target build passed, with 326 Rust and 37 Python host tests. Normal CARDBUS/CBSTART/CBSTOP were byte-identical to the preceding revision after PE timestamp normalization. Local CBPREP.JLM SHA-256: `76f4d00f68678ed8ef43111b4f6a9eadc935e8930ca30a361aa84a55221af993`. No live test or release change.
+- {completed} Wired Profile 8 preparation-only run [47554040755](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7443242775): bridge and child command `0002`, restoration verified, interlock cleared, artifact consumed. No DMA buffers, engine start, or transfer.
+- {open} Wire the core into a separate DOS resident, implement durable logging and reviewed coordinator integration, and pin the resulting artifact and order. The peer has not run against a real radio. Production DMA remains disabled.
+
 ## Gate D: saved BAR cache evidence
 
 - {completed} Added a [host-only cache-evidence decoder](docs/gate-d-mmio-evidence.md) for the pin's SREV page, with tests that reject PTE-only history, write-combining overrides, invalid ranges and unsafe or unsupported mappings.

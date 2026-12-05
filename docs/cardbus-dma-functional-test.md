@@ -1,0 +1,251 @@
+# Standalone AR2413: quarantined functional test plan
+
+**Design for review, not an executable order. No adapter, artifact, or hardware
+run is approved by this document.** The goal is to see whether the standalone
+driver can transfer data using DMA, not to certify safe unload. Ordinary
+`ATH5K.JLM` and `DRAIN_QUALIFIED` stay unchanged.
+
+## Current stop point
+
+The production [resident adapter](../crates/ferric-ath-provider/src/dma_platform.rs)
+uses the same drain gate to refuse startup and mastering. Turning that flag on
+would also let a short delay stand in for a real drain in the production
+teardown path. Do not change it for this experiment. The previous Profile 8
+[Gate D collector](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7427391617)
+was read-only mapping evidence. It is not the binary or order for a DMA transfer.
+[The host-visibility model](https://github.com/kevsthabest/ferric-drivers/pull/37)
+cannot establish the missing hardware drain guarantee.
+
+## Before building or dispatching
+
+1. Review a **separate, unmistakably test-only artifact and private one-shot
+   order**. It must be distinct from shipping binaries and never appear in a
+   default boot, release bundle, or general install path. Require artifact,
+   constituent-file and controller pins, and offline negative tests for attempts
+   to start the build in a normal profile or a second time.
+2. Prove the allocation stays locked and exclusively owned for the entire test
+   boot. Use only a dedicated predeclared region for all test descriptors and
+   payload buffers. Prove the exact extent, descriptor targets, and guards
+   before allowing device bus mastering. Split this into two actions: prepare and
+   report with mastering off and no engine start, then independently validate
+   the report on the host against the pinned order. Only the coordinator may
+   request a separate start, bound to the same boot and a single-use run token.
+   A report mismatch, stale token, changed map, or ambiguous preparation cannot
+   authorize start. DOS process termination or transport loss must not free
+   any of it. No software buffer check supplies an IOMMU or
+   protects arbitrary memory from a malfunctioning device.
+3. The test build must not expose normal detach/unload/restart or an unlock
+   path after any attempt to enable mastering. Every stop path, including a
+   timeout, can report a verdict but retains the region, linked mappings and
+   resource claims. Where hardware still responds, stop submissions, verify
+   engine idle and read back child bus-master disabled; that isn't proof of
+   completion and doesn't release ownership. Test the retention behavior on
+   success, late/failed stop, malformed read, and lost control connection. After
+   any transport timeout or loss issue no further target commands and do not
+   reconnect. Record stop as unverifiable and leave ownership and the interlock
+   retained; do not manufacture a successful stop from an earlier checkpoint.
+4. Use a disposable standalone boot with a verified wired control session and
+   an operator at the console, no resident Ferric core or other test running,
+   and working volumes protected from test writes. Validate the reboot/recovery
+   baseline; no automatic reboot, profile edit, forced unload, or interlock
+   reset. Use a bounded internal fixture with no packet-driver registration or
+   second network stack on the control interrupt. A distinct wireless peer
+   supplies route evidence; the wired control channel is never the data path.
+5. Write versioned, monotonically numbered checkpoints before and after each
+   potentially blocking operation, including submissions and stop. Flush to
+   isolated sacrificial media, demonstrated durable in rehearsal, and retain
+   records on the host as received. Neither DOS RAM nor a pending command's
+   output counts as durable evidence. Missing, truncated or out-of-order
+   records cannot satisfy a pass. Recover prior-boot evidence only after the
+   owner confirms a cold restart and the coordinator verifies freshness and
+   baseline. Do not write to working volumes.
+
+## Offline preparation verifier
+
+The [host-only verifier](../scripts/check_dma_fixture_map.py) tests synthetic
+reports against independently supplied order pins and expected boot/run
+identifiers. It checks the exact reported allocation, protected boundaries,
+and descriptor links and payload extents. It does not capture descriptor
+bytes, establish physical residency, attest a real lock or mastering state,
+or mint a hardware start token. The DOS producer and test adapter must still
+derive the snapshot from actual allocation/lock state and descriptor bytes,
+check the guards before/after, and prevent changes between approval and start.
+
+## Offline fixture implementation
+
+The [test-only DOS-side state core](../fixtures/ath5k-dma/session.rs) is
+`no_std`, with no allocator, device I/O, normal driver registration or unlock
+path. It consumes the private start token before the first mastering attempt,
+allows one TX and one verified RX, and refuses stale state, replay, late
+progress and a bad stop. Its success means pending recovery, never released.
+The public wire run ID is distinct from the private start token; the token
+must never go over the radio.
+
+The [Linux peer](../scripts/ath5k_dma_peer.py) accepts one fixed Ethernet
+payload on an explicitly pinned, distinct wireless interface and sends one
+fixed reply. It binds the interface, pins both unicast MACs, enforces a time
+and receive budget, validates the exact run ID and payload, and compares both
+endpoint SHA-256 receipts. A short send, invalid test frame, missing reply or
+different receipt cannot pass. This is a lab protocol, not cryptographic
+authentication; use a controlled fixture network. An approved adapter must
+validate the interface and topology independently. The real Linux wireless
+binding and AP forwarding of the experimental EtherType are untested; the
+host suite uses fake sockets only.
+
+Still to connect: the separately named DOS resident that owns the region for
+the whole boot, verifies the actual descriptor snapshot and guards, writes
+durable checkpoints, and feeds these state transitions from the actual
+shared ATH5K engine. Reuse descriptor formatting, RX decoding, and engine
+checks, not the production lease startup/shutdown shortcut. Arm the pinned
+RX buffer before submitting TX: the peer replies immediately and its frame can
+arrive before software observes TX completion. A receive completion is not
+allowed to expand the predeclared fixture budget. Check time while polling,
+not only between state transitions. The resident and adapter must prove
+these constraints with fakes and target build gates before any physical run.
+No shipping build targets or production source are changed by this slice.
+
+## One-shot buffer preparation source
+
+The isolated [fixture crate](../fixtures/ath5k-dma/Cargo.toml) now has a
+source-only memory backend behind `jemm-fixture` for the freestanding
+i386 target. It has no JLM entry point, coordinator order, or production
+build dependency. It reserves and commits one fixed supervisor page, then
+uses VDMAD **only to verify translation**. The pinned Jemm implementation
+of [VDMAD](https://github.com/Baron-von-Riedesel/Jemm/blob/e96bb6bb80cbdc3e6585544db79a6b133a5566dd/Tools/JLOAD/VDMAD.ASM#L66-L133)
+walks page-table entries; its successful return alone is not an ownership
+or pin guarantee. The allocation path is
+[Jemm VMM reserve/fixed commit](https://github.com/Baron-von-Riedesel/Jemm/blob/e96bb6bb80cbdc3e6585544db79a6b133a5566dd/Tools/JLOAD/VMM.ASM#L1430-L1651).
+Verify that this source corresponds to the actual staged Jemm binaries
+before relying on it. Keep the future resident loaded until cold recovery.
+The backend has no free, decommit, unlock, stop or master-enable operation;
+a failed allocation or verification cannot yield a second reservation.
+
+The page has disjoint RX/TX descriptor and payload slots and deterministic
+guards covering all gaps. The expected physical page must be supplied by a
+reviewed order before reservation; never learn or repin it from a report.
+Boundary arithmetic, descriptor targets, lengths, guards, and all slot bytes
+are checked before sealing. In the general buffer API, TX words 2, 4 and 5
+are compared to the caller's expected words, not independently decoded as
+valid TX controls. The memory-only rehearsal below supplies its own fixed
+zero values for those words; transfer descriptors will need a separate
+semantic check.
+The sealed view cannot write through the fixture API. It can recheck
+address translation and readback immediately before a future start. That
+check does not authenticate the report, approve the one-shot token, check
+on-air framing, or establish host write drain. The single-descriptor
+geometry is still unqualified on silicon.
+
+Host test: `sh scripts/test-drivers.sh --host-only`. To compile only the
+opt-in i386 library from the repository root, use the pinned toolchain:
+
+```sh
+CARGO_TARGET_DIR=/tmp/ferric-ath5k-fixture \
+  cargo build --release --manifest-path fixtures/ath5k-dma/Cargo.toml \
+  --features jemm-fixture --target "$PWD/targets/i386-unknown-none.json" \
+  -Z build-std=core -Z json-target-spec
+```
+
+**Still required:** resident lifetime and platform-provenance integration,
+an independently pinned physical extent and emitted map, durable evidence
+before token consumption, and a no-mastering mapping/containment rehearsal.
+The transfer engine, fixed coordinator order and actual radio exchange
+remain separate; do not load or dispatch this source-only slice.
+
+### Memory-only rehearsal source
+
+The [rehearsal wrapper](../fixtures/ath5k-dma/rehearsal.rs) initializes all
+4096 bytes with fixed, non-transmit test contents, seals the page, and checks
+both payload areas, descriptors and guards with translation checks before
+and after readback. The host regression flips each byte independently and
+requires rejection. No PCI operations, engine path, token, or DOS entry point
+are linked. The wrapper takes the boot's one reservation attempt; never reuse
+the rehearsal page or immediately switch the same boot to a transfer fixture.
+
+The framed `DMA_MEMORY_REHEARSAL v1` diagnostic is deliberately **not** a
+prepared-map report. It asserts no live master state, allocation lifetime,
+boot identity or durability. The resident still needs a trusted preflight,
+an independently approved physical extent, and a durable sink on disposable
+media before any laptop rehearsal. A fixed Jemm virtual commit does not let
+this wrapper select its physical backing. An address observed from one boot
+is not an independent pin or a promise for the next. Either prove a
+deterministic allocator/address contract for the exact Jemm build or supply a
+separately reserved, independently identified region; do not relax the
+address comparison to get a positive result.
+
+## Preparation-only checkpoint
+
+The read-only PXE preflight reached FreeDOS on the target and the BIOS saw
+the ToPIC bridge, but did not enumerate the AR2413. It did not power the
+socket, start a driver or run DMA. It is not the wired coordinator profile
+and cannot serve as its PCI baseline. The archived
+[standalone C1–C3 result](wireless-qualification.md#physical-c1c3-pass-c4-diagnostic-follow-up-2026-11-29)
+already observed the powered AR2413 with the bridge and child command both
+`0002` (memory decode only). Do not repeat that earlier experiment just to
+establish feasibility or reuse the consumed Gate D artifact.
+
+The fresh test candidate must stop at a distinct prepare-only checkpoint
+before attempting transfer. After the reviewed profile, firmware and matched
+baseline checks, capture its active PCI state while the endpoint is visible
+and before any engine start. The [offline saved-capture verifier](../scripts/check_cardbus_prepared.py)
+checks the pinned slot-zero path, bridge and endpoint identity, exact
+memory-only commands and disabled sibling decode. It rejects missing,
+duplicate or malformed evidence. It checks neither the write history nor
+engine state, physical locks, DMA safety, or cleanup; the adapter must verify
+those separately, restore against its own preflight capture, and retain the
+interlock if restoration is uncertain. There is no live or reusable command
+order in this document.
+
+### Separate DOS preparation candidate
+
+The opt-in `crates/ferric-cb-provider/build.sh --prepare-only` build produces
+`CBPREP.JLM`, `CBSTART.COM`, `CBSTOP.COM`, and `PCIEVID.COM` under
+`out/cardbus-prep`, outside the normal artifact and boot image. The variant
+keeps the broker/rollback path but replaces the post-power forwarding
+reassert with a read-only window and command check. It does not use the
+C4.12 command-6 path to get a positive response. CardBus config-space
+enumeration is allowed; child MMIO, driver attachment, engine start, and
+operational bus mastering are not. On cleanup only, the existing snapshot
+code may restore the original firmware command word **after** the socket is
+off and its assigned windows are removed. The saved raw PCI report is this
+candidate's evidence; it is not the future locked DMA allocation report.
+
+CBPREP uses the same provider ID (FD09) so the checked clients can reach it.
+Treat it as a mutually exclusive substitute in the test-only session, never
+load it alongside CARDBUS, ATH5K, or FERRIC. A failure to enumerate with that
+bridge policy is a useful stop result, not authorization to revert the
+safety constraint. The private coordinator still needs fresh file pins, an
+exact profile/baseline and independently reviewed staging and cleanup.
+This build cannot exercise the transfer path.
+
+**Hardware result:** The fixed wired Profile 8 PCI-only run
+[47554040755](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7443242775)
+reported `prepared-memory-only` (both commands `0002`) and verified
+restoration. Capture digests were checked and the interlock cleared. The
+artifact is consumed. This run did not allocate DMA memory or start the radio
+engine; it does not qualify the new buffer backend or a transfer.
+
+## Proposed bounded measurement, after independent review
+
+Use the known matched PCI baseline, check it again immediately before hardware
+access, and do the smallest bidirectional radio fixture first. Use hard
+limits for bytes, submissions, and wait time. Identify the exact standalone
+module and distinguish actual descriptor progress and wireless frame counts
+from any wired control transfer. Compare independent source/destination
+hashes, bounds guards and error counters for both directions. Escalate to a
+single larger pair only in a later reviewed order if the small fixture passes.
+Keep raw results private. Stop on any mismatch, link/control loss, descriptor
+anomaly, guard change or unknown state; retain ownership and interlock.
+
+**Pass wording:** the tested standalone TX/RX path transferred the verified
+payloads on this hardware in this one session. No throughput claim, no
+evidence that the final posted write drained before release, and no normal
+unload, hot removal, or standalone DMA qualification. The coordinator may
+not treat the test session as restored just because its last command
+succeeded. The private coordinator must record a distinct
+`completed_expected_pending_recovery` outcome only for a verified transfer and
+verified stop, with the artifact consumed, claims retained, and the durable
+interlock still active. It never reports `cleanup_verified` for this outcome.
+An uncertain stop is not an expected successful ending. After evidence collection, the owner performs the separately
+reviewed cold recovery; the coordinator verifies a fresh boot and baseline
+before another hardware action. If containment, control, or recovery cannot
+be demonstrated first, do not dispatch.

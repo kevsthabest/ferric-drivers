@@ -1,5 +1,28 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## Standalone DMA transfer-only test
+
+[Reviewed transfer-only scope and updated acceptance plan](docs/cardbus-dma-functional-test.md). Host verifier started (25 Python tests, including eight synthetic map regressions). The offline DOS session core and Linux peer are implemented. Next: integrate a separate DOS resident and durable evidence, review the draft coordinator state and wire it into the fixed adapter, then pin the artifact and order. Runtime DMA remains disabled. No physical order exists; a transfer pass never qualifies release.
+
+The read-only PXE preflight passed. The later wired Profile 8 CBPREP run
+[47554040755](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7443242775)
+passed the exact memory-only lane check and restored baseline; the old
+artifact is consumed. No DMA memory or engines were involved.
+
+The opt-in i386 fixture library now reserves one retained Jemm supervisor
+page, treats VDMAD as translation evidence only, and verifies exact
+descriptor/guard bytes against the expected layout. It has no DOS entry or
+DMA start/release path. Next: pin the actual Jemm binary provenance and
+physical extent, wire the readback into a separately reviewed resident and
+no-mastering rehearsal, and add durable records before any transfer token.
+
+[Independent memory-layer review](https://github.com/kevsthabest/ferric-drivers/pull/39#issuecomment-7443500827)
+passed. The new source-only rehearsal wrapper checks readback of the full
+page and emits a separate framed diagnostic which cannot satisfy the transfer
+gate. Next: independently establish the physical region and Jemm provenance,
+verify the resident and durable sink, and review the DOS session and peer
+before integrating either into a real transfer path.
+
 ## Gate D: offline shutdown evidence
 
 Separate [engine idle, isolation and posted-write completion](docs/cardbus-dma-shutdown.md).

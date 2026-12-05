@@ -39,6 +39,7 @@ impl Hardware {
     /// for the entire active session so host MMIO reads continue to forward
     /// to the card; clearing bridge bit 2 here would break ATH5K probe,
     /// shutdown SREV verification, and subsequent memory_only() checks.
+    #[cfg(not(feature="prepare-only"))]
     pub fn set_dma_master(&mut self,enable:bool)->bool{
         use ferric_cardbus::child::set_master;
         let mut child=ChildIo(self.resources.sec_bus);
@@ -61,8 +62,12 @@ impl Hardware {
         let sibling=unsafe{read32(self.resources.sec_bus,0,1,0)};
         let sibling_cmd=unsafe{read32(self.resources.sec_bus,0,1,4)};
         let sibling_ok=sibling==u32::MAX || (sibling==0xff96168c && sibling_cmd!=u32::MAX && sibling_cmd&7==0);
-        bridge&7==6 && id==0x001a168c && child&7==2 && sibling_ok
+        #[cfg(not(feature="prepare-only"))]
+        { bridge&7==6 && id==0x001a168c && child&7==2 && sibling_ok }
+        #[cfg(feature="prepare-only")]
+        { bridge&0xffff==2 && id==0x001a168c && child&0xffff==2 && sibling_ok }
     }
+    #[cfg(not(feature="prepare-only"))]
     pub fn reassert_stage5(&mut self)->bool{
         let r=self.resources;
         let d=ferric_cardbus::decode_socket_state(self.socket_state());
@@ -123,6 +128,7 @@ impl SocketIo for Hardware {
     }
 }
 impl Platform for Hardware {
+    #[cfg(not(feature="prepare-only"))]
     fn reassert_memory_after_power(&mut self)->bool{
         let r=self.resources;
         let d=ferric_cardbus::decode_socket_state(self.socket_state());
@@ -131,6 +137,16 @@ impl Platform for Hardware {
             && unsafe{read32(r.sec_bus,0,0,0)}==0x001a168c
             && unsafe{read32(r.sec_bus,0,0,4)}&7==0
             && ferric_cardbus::config::reassert_memory_window(self,r).is_ok()
+    }
+    #[cfg(feature="prepare-only")]
+    fn reassert_memory_after_power(&mut self)->bool{
+        let r=self.resources;
+        let d=ferric_cardbus::decode_socket_state(self.socket_state());
+        self.slot==0 && self.linear!=0 && d.card_present && d.is_cardbus && d.supports_3v3
+            && self.socket_control()==ferric_cardbus::CB_SC_VCC_3V
+            && unsafe{read32(r.sec_bus,0,0,0)}==0x001a168c
+            && unsafe{read32(r.sec_bus,0,0,4)}&7==0
+            && prepared_bridge(self,r)
     }
     fn open_socket(&mut self,physical:u32)->bool{
         if self.linear!=0 || physical!=self.resources.bar0_phys{return false;}
@@ -172,9 +188,26 @@ impl Platform for Hardware {
         // and is not the child DMA gate.
         let bridge=self.read(4);
         let cmd=unsafe{read32(self.resources.sec_bus,0,0,4)};
+        #[cfg(feature="prepare-only")]
+        if bridge&0xffff!=2{return false;}
         child_idle_regs(bridge,cmd,self.child.is_held())
     }
 }
+/// Preparation-only uses PCI configuration cycles, not child MMIO. The
+/// previously staged window must still read back precisely; never reassert
+/// the C4.12 command 6 to recover a failed readback.
+#[cfg(any(test,feature="prepare-only"))]
+fn prepared_bridge(io:&mut impl ConfigIo,r:SlotResources)->bool{
+    let control=io.read(0x3c);
+    ferric_cardbus::slot_resources(0)==Some(r)
+        && io.read(0)==0x06171179 && io.read(8)==0x06070032
+        && io.read(4)&0xffff==2
+        && io.read(0x10)==r.bar0_phys && io.read(0x18)&0xffffff==0x020200
+        && control!=u32::MAX
+        && control&(u32::from(CB_BRIDGE_CRST|ferric_cardbus::CB_BRIDGE_POSTEN)<<16)==0
+        && io.read(0x1c)==r.mem0_base && io.read(0x20)==r.mem0_limit
+}
+
 fn child_idle_regs(bridge:u32,child_cmd:u32,child_held:bool)->bool{
     if bridge==u32::MAX||bridge&1!=0{return false;}
     // If no child lease was acquired, absence is expected during
@@ -184,6 +217,30 @@ fn child_idle_regs(bridge:u32,child_cmd:u32,child_held:bool)->bool{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn prepare_window_check_never_writes_or_accepts_mastering() {
+        struct Saved([u32;64]);
+        impl ConfigIo for Saved{
+            fn read(&mut self,o:u8)->u32 {self.0[usize::from(o)/4]}
+            fn write(&mut self,_:u8,_:u32){panic!("prepare verification wrote PCI config")}
+        }
+        let r=ferric_cardbus::slot_resources(0).unwrap();
+        let mut io=Saved([0;64]);
+        for (o,v) in [(0,0x06171179),(4,2),(8,0x06070032),(0x10,r.bar0_phys),
+                      (0x18,0x00020200),(0x1c,r.mem0_base),(0x20,r.mem0_limit)] {
+            io.0[o/4]=v;
+        }
+        assert!(prepared_bridge(&mut io,r));
+        for (o,v) in [(4,6),(4,7),(4,u32::MAX),(0x18,0x00030300),
+                      (0x20,0),(0x3c,u32::MAX),
+                      (0x3c,u32::from(ferric_cardbus::CB_BRIDGE_POSTEN)<<16)]{
+            let old=io.0[o/4];
+            io.0[o/4]=v;
+            assert!(!prepared_bridge(&mut io,r));
+            io.0[o/4]=old;
+        }
+    }
+
     #[test]
     fn child_idle_accepts_c412_bridge_command_6_with_memory_only_child(){
         // C4.12 active state: bridge=6 (MEM+CardBus master), child=2 (MEM only).

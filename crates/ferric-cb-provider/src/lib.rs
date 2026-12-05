@@ -8,7 +8,7 @@ mod platform;
 use platform::Hardware;
 use ferric_cardbus::provider::{Session,StartTrace};
 use core::cell::UnsafeCell;
-struct Active { session:Session, hw:Hardware, recovery_attempted:bool }
+struct Active { session:Session, hw:Hardware, #[cfg(not(feature="prepare-only"))] recovery_attempted:bool }
 struct Slots(UnsafeCell<[Option<Active>;2]>);
 unsafe impl Sync for Slots {}
 static SLOTS:Slots=Slots(UnsafeCell::new([None,None]));
@@ -67,6 +67,7 @@ pub unsafe extern "C" fn cb_query(slot:u32,dst:*mut u8)->u32 {
     1
 }
 /// Activation deliberately fails closed until resource discovery is qualified.
+#[cfg(not(feature="prepare-only"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn cb_acquire(slot:u32,consumer:u32)->u32 {
     if slot>=2 || consumer==0 || consumer>0xffff{return 1;}
@@ -76,6 +77,7 @@ pub extern "C" fn cb_acquire(slot:u32,consumer:u32)->u32 {
     if !d.card_present || !d.is_cardbus || !d.supports_3v3 || a.hw.socket_control()!=ferric_cardbus::CB_SC_VCC_3V || !a.hw.memory_only(){return 5;}
     if a.session.attach(consumer as u16).is_ok(){0}else{2}
 }
+#[cfg(not(feature="prepare-only"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn cb_release(slot:u32,consumer:u32)->u32 {
     if slot>=2 || consumer==0 || consumer>0xffff{return 1;}
@@ -86,6 +88,7 @@ pub extern "C" fn cb_release(slot:u32,consumer:u32)->u32 {
 }
 /// Ring-0 consumer only. Caller must lock and initialize descriptors before
 /// enabling, and verify engine stop/drain before releasing DMA memory.
+#[cfg(not(feature="prepare-only"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn cb_dma_master(slot:u32,consumer:u32,enable:u32)->u32{
     if slot>=2||consumer!=0xfd0a||enable>1{return 1;}
@@ -95,6 +98,20 @@ pub extern "C" fn cb_dma_master(slot:u32,consumer:u32,enable:u32)->u32{
     if enable!=0{return 6;}
     if a.hw.set_dma_master(false){0}else{2}
 }
+// Preserve the dispatcher ABI, but a preparation-only module cannot
+// attach a consumer, toggle mastering, or run the forwarding retry.
+#[cfg(feature="prepare-only")]
+#[unsafe(no_mangle)]
+pub extern "C" fn cb_acquire(_:u32,_:u32)->u32{6}
+#[cfg(feature="prepare-only")]
+#[unsafe(no_mangle)]
+pub extern "C" fn cb_release(_:u32,_:u32)->u32{6}
+#[cfg(feature="prepare-only")]
+#[unsafe(no_mangle)]
+pub extern "C" fn cb_dma_master(_:u32,_:u32,_:u32)->u32{6}
+#[cfg(feature="prepare-only")]
+#[unsafe(no_mangle)]
+pub extern "C" fn cb_reassert_stage5()->u32{6}
 struct AuditPci;
 impl ferric_cardbus::audit::PciRead for AuditPci {
     fn read(&mut self,b:u8,d:u8,f:u8,o:u8)->u32{unsafe{read32(b,d,f,o)}}
@@ -133,7 +150,7 @@ pub extern "C" fn cb_start_audited(slot:u32)->u32 {
     let info=discover(slot,|f,o|unsafe{read32(0,TOPIC95_PCI_DEV,f,o)});
     if info.present==0{return 1;}
     let Ok(session)=Session::new(slot as u8,r,EVIDENCE.occupied,EVIDENCE.occupied_buses) else{return 1;};
-    let mut a=Active{session,hw:Hardware::new(slot as u8,r),recovery_attempted:false};
+    let mut a=Active{session,hw:Hardware::new(slot as u8,r),#[cfg(not(feature="prepare-only"))] recovery_attempted:false};
     let result=a.session.start(&mut a.hw,info.rev);
     let trace=a.session.start_trace();
     if a.session.is_held(){*cell=Some(a);}
@@ -142,6 +159,7 @@ pub extern "C" fn cb_start_audited(slot:u32)->u32 {
     status
 }
 /// One explicit diagnostic retry; no attached consumer, no DMA, same lease.
+#[cfg(not(feature="prepare-only"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn cb_reassert_stage5()->u32{
     let Some(a)=slots()[0].as_mut()else{return 5;};
@@ -164,6 +182,17 @@ mod tests {
         assert_eq!(i.powered_3v3,0); assert_eq!(i.bar0_phys,0xf7e00000);
         assert_eq!(discover(2,|_,_| panic!()).present,0);
         assert_eq!(discover(0,|_,_| u32::MAX).present,0);
+        #[cfg(not(feature="prepare-only"))]
         assert_eq!(cb_acquire(0,0xfd0a),5);
     }
+}
+
+#[cfg(all(test,feature="prepare-only"))]
+#[test]
+fn prep_consumer_and_mastering_services_are_unconditionally_denied() {
+    assert_eq!(cb_acquire(0,0xfd0a),6);
+    assert_eq!(cb_release(0,0xfd0a),6);
+    assert_eq!(cb_dma_master(0,0xfd0a,0),6);
+    assert_eq!(cb_dma_master(0,0xfd0a,1),6);
+    assert_eq!(cb_reassert_stage5(),6);
 }
