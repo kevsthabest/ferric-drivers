@@ -2,14 +2,14 @@
 
 ## Standalone DMA transfer-only test
 
-- {claimed} Brocolli: standalone transfer preparation, locked-buffer contract and descriptor readback only (`fixtures/ath5k-dma`, test script and plan). Owner approved continuing after CBPREP hardware pass. No production enable, coordinator order, daemon access or hardware run.
+- {review} Brocolli: one-page fixture preparation backend and guard/descriptor snapshots. Local i386 source-library build passed; 331 Rust and 37 Python tests passed. VDMAD verifies translation only; no hardware calls exercised. Still needs resident lifetime proof with matched Jemm, map and durable evidence integration, and a separately pinned no-mastering rehearsal. No production or coordinator change.
 - {completed} Adapted the [transfer-only plan](docs/cardbus-dma-functional-test.md) to the independent review: separate prepare/start, no commands on a lost session, durable checkpoints, and no packet-driver registration.
 - {completed} Host-only map verifier and eight synthetic regressions; all 25 Python tests passed. No runtime or hardware access.
 - {completed} Offline DOS-side state core and Linux peer with a fixed packet and independent endpoint receipts; no hardware access.
 - {completed} Owner photo confirms the physical PXE preflight reached A:. ToPIC visible, AR2413 absent on the no-driver boot, no DMA. Historical memory-only qualification already established endpoint enumeration.
 - {completed} Added a host check for fresh candidate PCI preparation evidence (37 Python tests passed; six new). It does not establish engine, residency or restoration.
 - {completed} Added separate CBPREP DOS provider and package build. It checks the configured lane without the C4.12 bridge-master reassert and refuses consumers/master requests. Local target build passed, with 326 Rust and 37 Python host tests. Normal CARDBUS/CBSTART/CBSTOP were byte-identical to the preceding revision after PE timestamp normalization. Local CBPREP.JLM SHA-256: `76f4d00f68678ed8ef43111b4f6a9eadc935e8930ca30a361aa84a55221af993`. No live test or release change.
-- {open} Luna asked for a fresh prepare-only coordinator leg. No reuse of consumed artifacts or change to the live menu.
+- {completed} Wired Profile 8 preparation-only run [47554040755](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7443242775): bridge and child command `0002`, restoration verified, interlock cleared, artifact consumed. No DMA buffers, engine start, or transfer.
 - {open} Wire the core into a separate DOS resident, implement durable logging and reviewed coordinator integration, and pin the resulting artifact and order. The peer has not run against a real radio. Production DMA remains disabled.
 
 ## Gate D: saved BAR cache evidence

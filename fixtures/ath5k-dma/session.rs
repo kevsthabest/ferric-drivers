@@ -4,6 +4,11 @@
 //! Deliberately not linked by the driver build. The future resident owns
 //! locks, checkpoints and hardware; this module cannot enable or stop DMA.
 
+pub mod buffers;
+
+#[cfg(all(target_arch = "x86", target_os = "none", feature = "jemm-fixture"))]
+pub mod jemm_page;
+
 pub const PAYLOAD_LEN: usize = 64;
 pub const MAX_ELAPSED_TICKS: u32 = 180;
 pub type Id = [u8; 16];

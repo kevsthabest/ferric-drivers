@@ -1,0 +1,14 @@
+[package]
+name = "ath5k-dma-fixture"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "session.rs"
+
+[features]
+jemm-fixture = []
+
+# Deliberately isolated from shipping driver workspace and artifact targets.
+[workspace]

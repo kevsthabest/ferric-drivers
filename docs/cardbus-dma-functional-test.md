@@ -104,6 +104,49 @@ not only between state transitions. The resident and adapter must prove
 these constraints with fakes and target build gates before any physical run.
 No shipping build targets or production source are changed by this slice.
 
+## One-shot buffer preparation source
+
+The isolated [fixture crate](../fixtures/ath5k-dma/Cargo.toml) now has a
+source-only memory backend behind `jemm-fixture` for the freestanding
+i386 target. It has no JLM entry point, coordinator order, or production
+build dependency. It reserves and commits one fixed supervisor page, then
+uses VDMAD **only to verify translation**. The pinned Jemm implementation
+of [VDMAD](https://github.com/Baron-von-Riedesel/Jemm/blob/e96bb6bb80cbdc3e6585544db79a6b133a5566dd/Tools/JLOAD/VDMAD.ASM#L66-L133)
+walks page-table entries; its successful return alone is not an ownership
+or pin guarantee. The allocation path is
+[Jemm VMM reserve/fixed commit](https://github.com/Baron-von-Riedesel/Jemm/blob/e96bb6bb80cbdc3e6585544db79a6b133a5566dd/Tools/JLOAD/VMM.ASM#L1430-L1651).
+Verify that this source corresponds to the actual staged Jemm binaries
+before relying on it. Keep the future resident loaded until cold recovery.
+The backend has no free, decommit, unlock, stop or master-enable operation;
+a failed allocation or verification cannot yield a second reservation.
+
+The page has disjoint RX/TX descriptor and payload slots and deterministic
+guards covering all gaps. The expected physical page must be supplied by a
+reviewed order before reservation; never learn or repin it from a report.
+Boundary arithmetic, actual descriptor slot bytes (including reserved and
+status words), targets, lengths, and guards are checked before sealing.
+The sealed view cannot write through the fixture API. It can recheck
+address translation and readback immediately before a future start. That
+check does not authenticate the report, approve the one-shot token, check
+on-air framing, or establish host write drain. The single-descriptor
+geometry is still unqualified on silicon.
+
+Host test: `sh scripts/test-drivers.sh --host-only`. To compile only the
+opt-in i386 library from the repository root, use the pinned toolchain:
+
+```sh
+CARGO_TARGET_DIR=/tmp/ferric-ath5k-fixture \
+  cargo build --release --manifest-path fixtures/ath5k-dma/Cargo.toml \
+  --features jemm-fixture --target "$PWD/targets/i386-unknown-none.json" \
+  -Z build-std=core -Z json-target-spec
+```
+
+**Still required:** resident lifetime and platform-provenance integration,
+an independently pinned physical extent and emitted map, durable evidence
+before token consumption, and a no-mastering mapping/containment rehearsal.
+The transfer engine, fixed coordinator order and actual radio exchange
+remain separate; do not load or dispatch this source-only slice.
+
 ## Preparation-only checkpoint
 
 The read-only PXE preflight reached FreeDOS on the target and the BIOS saw
@@ -148,6 +191,13 @@ bridge policy is a useful stop result, not authorization to revert the
 safety constraint. The private coordinator still needs fresh file pins, an
 exact profile/baseline and independently reviewed staging and cleanup.
 This build cannot exercise the transfer path.
+
+**Hardware result:** The fixed wired Profile 8 PCI-only run
+[47554040755](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7443242775)
+reported `prepared-memory-only` (both commands `0002`) and verified
+restoration. Capture digests were checked and the interlock cleared. The
+artifact is consumed. This run did not allocate DMA memory or start the radio
+engine; it does not qualify the new buffer backend or a transfer.
 
 ## Proposed bounded measurement, after independent review
 

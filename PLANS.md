@@ -4,10 +4,17 @@
 
 [Reviewed transfer-only scope and updated acceptance plan](docs/cardbus-dma-functional-test.md). Host verifier started (25 Python tests, including eight synthetic map regressions). The offline DOS session core and Linux peer are implemented. Next: integrate a separate DOS resident and durable evidence, review the draft coordinator state and wire it into the fixed adapter, then pin the artifact and order. Runtime DMA remains disabled. No physical order exists; a transfer pass never qualifies release.
 
-The read-only PXE preflight passed on the DynaBook. Next physical evidence must
-come from a fresh pinned preparation-only candidate under the wired
-coordinator profile, not that PXE boot or a replay of Gate D. The offline
-PCI readback verifier does not issue commands or authorize a transfer. The opt-in DOS CBPREP build supports this checkpoint; private order integration and physical validation are open.
+The read-only PXE preflight passed. The later wired Profile 8 CBPREP run
+[47554040755](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7443242775)
+passed the exact memory-only lane check and restored baseline; the old
+artifact is consumed. No DMA memory or engines were involved.
+
+The opt-in i386 fixture library now reserves one retained Jemm supervisor
+page, treats VDMAD as translation evidence only, and verifies exact
+descriptor/guard bytes against the expected layout. It has no DOS entry or
+DMA start/release path. Next: pin the actual Jemm binary provenance and
+physical extent, wire the readback into a separately reviewed resident and
+no-mastering rehearsal, and add durable records before any transfer token.
 
 ## Gate D: offline shutdown evidence
 
