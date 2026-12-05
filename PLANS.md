@@ -16,6 +16,13 @@ DMA start/release path. Next: pin the actual Jemm binary provenance and
 physical extent, wire the readback into a separately reviewed resident and
 no-mastering rehearsal, and add durable records before any transfer token.
 
+[Independent memory-layer review](https://github.com/kevsthabest/ferric-drivers/pull/39#issuecomment-7443500827)
+passed. The new source-only rehearsal wrapper checks readback of the full
+page and emits a separate framed diagnostic which cannot satisfy the transfer
+gate. Next: independently establish the physical region and Jemm provenance,
+verify the resident and durable sink, and review the DOS session and peer
+before integrating either into a real transfer path.
+
 ## Gate D: offline shutdown evidence
 
 Separate [engine idle, isolation and posted-write completion](docs/cardbus-dma-shutdown.md).

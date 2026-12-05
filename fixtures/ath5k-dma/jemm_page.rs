@@ -95,12 +95,14 @@ impl WritablePage {
 }
 
 impl SealedPage {
-    fn read(&self, offset: usize) -> Option<u8> {
+    pub(crate) fn layout(&self) -> Layout { self.layout }
+
+    pub(crate) fn read(&self, offset: usize) -> Option<u8> {
         if offset >= PAGE_BYTES { return None; }
         Some(unsafe { ptr::read_volatile((self.linear as usize + offset) as *const u8) })
     }
 
-    fn verify_translation(&self) -> Result<(), Error> {
+    pub(crate) fn verify_translation(&self) -> Result<(), Error> {
         if unsafe { translate(self.linear) } != Some(self.layout.bus_base()) {
             return Err(Error::Translation);
         }

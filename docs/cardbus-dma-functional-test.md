@@ -123,8 +123,12 @@ a failed allocation or verification cannot yield a second reservation.
 The page has disjoint RX/TX descriptor and payload slots and deterministic
 guards covering all gaps. The expected physical page must be supplied by a
 reviewed order before reservation; never learn or repin it from a report.
-Boundary arithmetic, actual descriptor slot bytes (including reserved and
-status words), targets, lengths, and guards are checked before sealing.
+Boundary arithmetic, descriptor targets, lengths, guards, and all slot bytes
+are checked before sealing. In the general buffer API, TX words 2, 4 and 5
+are compared to the caller's expected words, not independently decoded as
+valid TX controls. The memory-only rehearsal below supplies its own fixed
+zero values for those words; transfer descriptors will need a separate
+semantic check.
 The sealed view cannot write through the fixture API. It can recheck
 address translation and readback immediately before a future start. That
 check does not authenticate the report, approve the one-shot token, check
@@ -146,6 +150,27 @@ an independently pinned physical extent and emitted map, durable evidence
 before token consumption, and a no-mastering mapping/containment rehearsal.
 The transfer engine, fixed coordinator order and actual radio exchange
 remain separate; do not load or dispatch this source-only slice.
+
+### Memory-only rehearsal source
+
+The [rehearsal wrapper](../fixtures/ath5k-dma/rehearsal.rs) initializes all
+4096 bytes with fixed, non-transmit test contents, seals the page, and checks
+both payload areas, descriptors and guards with translation checks before
+and after readback. The host regression flips each byte independently and
+requires rejection. No PCI operations, engine path, token, or DOS entry point
+are linked. The wrapper takes the boot's one reservation attempt; never reuse
+the rehearsal page or immediately switch the same boot to a transfer fixture.
+
+The framed `DMA_MEMORY_REHEARSAL v1` diagnostic is deliberately **not** a
+prepared-map report. It asserts no live master state, allocation lifetime,
+boot identity or durability. The resident still needs a trusted preflight,
+an independently approved physical extent, and a durable sink on disposable
+media before any laptop rehearsal. A fixed Jemm virtual commit does not let
+this wrapper select its physical backing. An address observed from one boot
+is not an independent pin or a promise for the next. Either prove a
+deterministic allocator/address contract for the exact Jemm build or supply a
+separately reserved, independently identified region; do not relax the
+address comparison to get a positive result.
 
 ## Preparation-only checkpoint
 
