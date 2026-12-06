@@ -1,5 +1,9 @@
 # Ferric Drivers — living handoff
 
+## Lookup-only DOS resident diagnostic
+
+- {claimed} {review} Brocolli: a separate five-ID DDB probe covers FD01, FD07, FD09, FD0A and the actual memory rehearsal FD0B. It never calls a returned API. The first QEMU boot requires all five lookups absent; the positive control loads MEMREH but never starts the memory rehearsal and must only find FD0B. Host verification binds the exact report to its digest and genuine DOS exit. No live test, VCPI-release evidence, production enablement or firmware change.
+
 ## Standalone DMA transfer-only test
 
 - {review} Brocolli: DOS root-pointer discovery now rejects multiple candidates across both allowed windows. A host-only ACPI chain validator checks pinned RSDP/root/header/FADT exports and independently approved firmware ranges, with seven new tests. Ten no-NIC QEMU cases include a simulated second-window refusal. 369 Rust + 83 Python host tests passed. CI can package only the exact VM-tested pointer utility separately from shipping drivers; no target staging or dispatch. No FADT export, timer qualification or production changes.
