@@ -19,15 +19,15 @@ pub struct Start {
 #[repr(u8)]
 pub enum Stage {
     Authorized = 1,
-    MasteringVerified,
-    BeforeArmRx,
-    RxArmed,
-    BeforeTx,
-    TxSubmitted,
-    TxCompleted,
-    RxCompleted,
-    BeforeStop,
-    StopObservedPendingRecovery,
+    MasteringVerified = 2,
+    BeforeArmRx = 3,
+    RxArmed = 4,
+    BeforeTx = 5,
+    TxSubmitted = 6,
+    TxCompleted = 7,
+    RxCompleted = 8,
+    BeforeStop = 9,
+    StopObservedPendingRecovery = 10,
 }
 
 /// Fixed FDC1 checkpoint record. No private start token is serialized.

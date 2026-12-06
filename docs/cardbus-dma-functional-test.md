@@ -132,6 +132,20 @@ coordinator must require a successful terminal result as well as parsing
 and hashing the file: the last bytes can exist even after a final commit
 or close error. There is no live DOS adapter in this slice.
 
+The [foreground mailbox](../fixtures/ath5k-dma/foreground.rs) models the
+next boundary without a resident or DOS file calls. The resident yields
+one FDC1 record, returns, and is parked until the trusted foreground
+client commits that record (and closes the last) and sends `FDA1` followed
+by the exact 76 bytes. A second offer, skipped stage, stale or mismatched
+echo, lost session, or late acknowledgement is terminal. The resident must
+supply its own monotonic time; the echo is not authentication or evidence
+that DOS flushed bytes. Host validation and exit status remain mandatory.
+The current synchronous exercise does not call the mailbox. Next: bind it
+to a test-only resumable DOS client/resident smoke on disposable QEMU
+media. The resident must never call DOS file services from its protected
+dispatch context, and a missing foreground acknowledgement must never
+become permission to advance or release resources.
+
 Still to connect: the separately named DOS resident that owns the region for
 the whole boot, verifies the actual descriptor snapshot and guards, writes
 durable checkpoints, and feeds these state transitions from the actual

@@ -2,7 +2,7 @@
 
 ## Standalone DMA transfer-only test
 
-- {claimed} Brocolli: foreground acknowledgement state core and refusal tests. No DOS resident, target access or hardware backend in this slice.
+- {review} Brocolli: pure foreground checkpoint mailbox rejects missing, mismatched, reordered, stale and late acknowledgements; each valid echo advances only once. Explicit wire stage values. 354 Rust + 59 Python host tests passed and isolated i386 fixture built. Not linked into a DOS resident or hardware path.
 
 - {review} Brocolli: transfer runner now enforces exclusive scratch creation, one exact write and commit per record, and checked close for the final record. Fault injection at each operation and a short write stop further calls; 348 Rust + 59 Python host tests passed and i386 fixture compiled. No live DOS storage adapter, physical test or DMA qualification.
 

@@ -94,6 +94,12 @@ The real DOS foreground adapter still has to bind these operations to
 the designated scratch volume without DOS reentry. Qualification must
 require successful terminal status as well as validated bytes.
 
+The separate pure foreground mailbox now models one pending checkpoint,
+exact one-shot acknowledgement and refusal after mismatch, replay or
+deadline. The next artifact should exercise the foreground/resident
+boundary in QEMU without a NIC; this mailbox is not part of a runnable
+DOS client/resident pair yet.
+
 For the next test, finish and exercise the separate transfer-only package
 offline, including refusal before device activation when prerequisites
 or evidence logging are missing. Require a new pinned CI artifact, reviewed
