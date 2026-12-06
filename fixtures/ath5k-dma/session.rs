@@ -4,6 +4,7 @@
 //! Deliberately not linked by the driver build. The future resident owns
 //! locks, checkpoints and hardware; this module cannot enable or stop DMA.
 
+pub mod admission;
 pub mod buffers;
 pub mod transfer;
 pub mod foreground;

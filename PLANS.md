@@ -114,11 +114,13 @@ The VM checks the exact operation count even on rejected runs, and verifies
 that a complete log with a wrong final echo cannot pass. The two poll waits
 return control to DOS and do not add checkpoint records.
 
-Next: design and separately review the guarded target backend and
-watchdog. A real backend must revalidate ownership and unchanged preparation
-before the first mastering write after the foreground-storage pause. The VM
-pins and operation counter are test instrumentation, not platform identity,
-drain evidence or a deployable hardware interface.
+The fixture now has an offline pre-mastering admission comparison,
+including independent ownership, descriptor guards, live PCI path and both
+memory-only commands, and effective memory policy. It refuses missing or
+changed evidence. [See the current evidence and remaining collector work](docs/cardbus-dma-functional-test.md#revalidation-immediately-before-mastering).
+Next: implement and review the read-only live collector and watchdog before
+wiring any mastering path. The comparison has no live backend, and the VM
+pins and operation counter are instrumentation, not qualification.
 
 For the next test, finish and exercise the separate transfer-only package
 offline, including refusal before device activation when prerequisites

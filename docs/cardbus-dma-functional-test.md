@@ -140,19 +140,42 @@ by the exact 76 bytes. A second offer, skipped stage, stale or mismatched
 echo, lost session, or late acknowledgement is terminal. The resident must
 supply its own monotonic time; the echo is not authentication or evidence
 that DOS flushed bytes. Host validation and exit status remain mandatory.
-The synchronous transfer exercise still does not call the mailbox.
-A separate network-free QEMU pair
-(`sh scripts/test-dma-foreground-qemu.sh`) links the real mailbox into
-FGREH under stock Jemm v5.87 and uses FGRUN for foreground file calls.
-It proves the host can read back all ten synthetic records and that a
-replayed run, a wrong echo, a new request without an outstanding echo,
-and a wrapping buffer refuse. The scratch floppy is the independent
-evidence source within the VM. The low-memory range check alone does not
-authenticate a real V86 caller; the fixture is not published or suitable
-for hardware. Next: build the resumable transfer state machine and
-bind it to the actual engine under a separately reviewed test design. The resident must never call DOS file services from its protected
-dispatch context, and a missing foreground acknowledgement must never
-become permission to advance or release resources.
+The synchronous mock and the network-free FreeDOS/Jemm v5.87 rehearsal now
+share the real resumable sequencer. FGREH has a simulated engine only; FGRUN
+checks independent boot, run and map pins before writing each record. The
+host checks the floppy bytes and terminal status separately. Both polls
+yield, and a missing or wrong echo cannot advance the engine. The wrapped
+buffer, replay and invalid bindings refuse. Even a file with all ten
+records does not pass after a failed final echo. The low-memory range check
+is not V86 caller authentication. This fixture is not published or
+suitable for hardware, and never calls DOS from protected dispatch.
+
+### Revalidation immediately before mastering
+
+The pre-authorization snapshot and the post-confirmation admission sample
+are separate. Disk I/O occurs between them. A future target backend must
+take the second sample within the same serialized operation as the proposed
+first hardware write. Preserve claims and control of the device and memory
+throughout the sample, comparison and write; if that exclusion, freshness
+or timing cannot be demonstrated, refuse before writing. Do not accept
+cached preparation, a replayed receipt, evidence from a different boot or
+a verdict retained for a later dispatch.
+
+| Input to revalidation | Present evidence | Still required for the target collector |
+|---|---|---|
+| Boot/run and approved prepared-map digest | Session and host verifier bind IDs and independently provided digests. | Trust the coordinator's pins and session, recompute the live map evidence, and never copy identity from device-supplied data. |
+| Exclusive retained page and supervisor translation | VCPI owner receipt is distinct from Jemm's mapping; the sealed-page verifier brackets live descriptor/guard reads with PTE and VDMAD translation checks. | Verify the same boot-owner receipt, keep the reservation and resource claims live, and bind the fresh translation to that exact frame. Neither the PTE nor VDMAD proves exclusive retention. Validate the actual TX control fields and expected payload separately. |
+| PCI/CardBus path and engines | The memory-only PCIEVID gate qualifies a saved slot-zero inventory. CBPREP does not grant mastering. | Read the pinned bridge and child path live, including BAR/window, forwarding, socket/sibling state and a fresh endpoint identity read. Both command words must still be exactly `0002`; verify independently the engine has not started and the claims are still held. Never hash changing status bits as static identity without an explicitly reviewed mask. |
+| Effective cache/memory policy | The existing PTE and VDMAD results show mapping. | Recheck qualified CPU cache/memory-type evidence for the live span (including relevant aliases) and MMIO policy; do not infer it from PTE bits alone. Unsupported or missing evidence refuses. |
+| Time and abort authority | The software sequencer has a deadline, bounded polling and an abort latch; the QEMU stub supplies the VM's clock during dispatch. | Prove an independent monotonic deadline is observed even when DOS does not return. No DOS calls or normal unload from a watchdog. Define a reviewed retaining stop for responsive errors. On transport loss, issue no more remote commands; do not infer success, retry, free, or clear the interlock. |
+
+The [offline admission comparison](../fixtures/ath5k-dma/admission.rs)
+rejects absent or changed evidence and does not write to hardware. It is not
+a live collector, authenticator, watchdog or authority to start. The eventual
+private order must define the exact versioned capture and digest format;
+the executable backend must supply observations from the same serialized
+live checks, not construct them by copying pins. No part of this comparison
+proves posted-write drain or enables production DMA.
 
 Still to connect: the separately named DOS resident that owns the region for
 the whole boot, verifies the actual descriptor snapshot and guards, writes
