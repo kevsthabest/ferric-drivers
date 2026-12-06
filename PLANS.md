@@ -45,8 +45,10 @@ in force. Replay and detach were refused. The target DOS client and binary owner
 published artifact 15951895637. Luna [reported a hardware memory-only pass](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7445316785)
 on wired Option 8: full-page readback and stable supervisor-only mapping,
 with DMA off. The artifact was consumed. The interlock stays held pending
-verified cold recovery; the report notes that the formal fixed-adapter
-review is still outstanding. Do not dispatch or repeat this order.
+verified cold recovery; the report explicitly leaves the formal fixed-adapter review outstanding.
+Treat this as diagnostic evidence, not formal qualification. The owner has
+confirmed a power cycle; coordinator recovery verification is separate.
+Do not dispatch or repeat this order.
 
 The offline one-shot transfer runner now checks the preparation and writes
 ordered checkpoints around mastering, RX arming, TX submission and stop.

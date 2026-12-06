@@ -1,7 +1,8 @@
 # Standalone AR2413: quarantined functional test plan
 
-**Design for review, not an executable order. No adapter, artifact, or hardware
-run is approved by this document.** The goal is to see whether the standalone
+**Test-only design and evidence. Not an executable order.** The isolated
+preparation and memory rehearsal packages are not transfer packages. This
+document does not authorize staging or a hardware run. The goal is to see whether the standalone
 driver can transfer data using DMA, not to certify safe unload. Ordinary
 `ATH5K.JLM` and `DRAIN_QUALIFIED` stay unchanged.
 
@@ -265,7 +266,9 @@ and run `sh scripts/test-vcpi-owner-qemu.sh out/dma-memory-rehearsal`.
 The separate target DOS client and binary protocol passed the QEMU
 `--target-package` smoke. See the [coordinator contract](memory-rehearsal-coordinator.md)
 for the fixed adapter, approved disposable boot and private evidence
-still required. No physical run is implied.
+still required for formal use. A later DynaBook memory-only diagnostic
+is [recorded separately](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7445316785);
+no completed fixed-adapter review is recorded, so it cannot satisfy qualification.
 
 ## Preparation-only checkpoint
 

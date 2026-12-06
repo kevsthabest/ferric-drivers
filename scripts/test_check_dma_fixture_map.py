@@ -41,6 +41,13 @@ class FixtureMapTests(unittest.TestCase):
                 self.report = dict(original, **{key: value})
                 self.check()
 
+    def test_all_zero_expected_identity_refused_even_when_report_matches(self):
+        for field in ("boot_id", "run_id"):
+            expected = dict(boot_id=self.boot, run_id=self.run_id)
+            expected[field] = "0" * 32
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "identifier"):
+                validate_prepared_map(self.order, dict(self.report, **expected), **expected)
+
     def test_allocation_mismatch_and_overflow_refused(self):
         original = self.report.copy()
         for change in [dict(base=0x11000), dict(size=0x2000),

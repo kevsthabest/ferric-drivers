@@ -22,7 +22,8 @@ def integer(value, low, high, label):
 
 
 def nonce(value):
-    if type(value) is not str or re.fullmatch("[0-9a-f]{32}", value) is None:
+    if (type(value) is not str or re.fullmatch("[0-9a-f]{32}", value) is None
+            or value == "0" * 32):
         raise ValueError("invalid run/boot identifier")
 
 

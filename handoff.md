@@ -2,11 +2,11 @@
 
 ## Standalone DMA transfer-only test
 
-- {claimed} Brocolli: address PR #39 review with CI download isolation, identity validation and evidence classification. No target operations or production runtime changes.
+- {review} Brocolli: CI compares the full top-level regular driver output set and hashes before upload. Production artifact upload is success-only; failure logs are separate. Map validation rejects all-zero boot and run IDs. The reported memory pass is classified as diagnostic, not formal qualification. No hardware operations or runtime driver changes.
 
 - {review} Brocolli: offline one-shot transfer runner rechecks preparation, burns the token, records each checkpoint, arms RX before TX, bounds waiting and refuses replay. Faults stop calls and retain state. Fake-platform checks passed (346 Rust + 52 Python); the isolated i386 library builds. DOS target backend, real durable sink, recovery proof and separately reviewed order remain open. No target package, laptop contact, mastering or production change.
 
-- {completed} Luna [reported a DynaBook hardware pass](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7445316785) for the memory-only rehearsal (source `dbc69f8`, CI run `47564510163`, artifact `15951895637`, wired Option 8). Full 4 KiB readback and stable supervisor-only mapping; no DMA. Reported terminal state: `memory_rehearsal_pass_pending_cold_recovery`. The consumed artifact must not be rerun. Interlock remains held until verified cold recovery. Formal fixed-adapter review still outstanding. This entry changes documentation only.
+- {completed} Luna [reported a DynaBook hardware pass](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7445316785) for the memory-only rehearsal (source `dbc69f8`, CI run `47564510163`, artifact `15951895637`, wired Option 8). Full 4 KiB readback and stable supervisor-only mapping; no DMA. Reported terminal state: `memory_rehearsal_pass_pending_cold_recovery`. The consumed artifact must not be rerun. Interlock remains held until verified cold recovery. The report explicitly leaves the fixed-adapter review outstanding; this is diagnostic evidence, not formal qualification. The owner confirmed a power cycle, but coordinator recovery verification is separate. This entry changes documentation only.
 
 - {review} Brocolli: exact DOS package (VCPIOWN.COM, MEMREH.JLM, MEMRUN.COM) passed full file-fed QEMU readback with stock Jemm. 340 Rust + 52 Python host tests passed; replay and unload refused. Source CI publishes a separate pinned package. Luna reproduced the QEMU pass; see the hardware result above for the later separate run. No hardware activity in this QEMU check.
 

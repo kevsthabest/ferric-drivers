@@ -21,13 +21,17 @@ jobs:
         run: docker build -t ferric-drivers-build .
       - name: Host tests and target module builds
         run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-drivers.sh
+      - name: Record the normal driver output set
+        run: |
+          python3 -m unittest scripts.test_driver_artifact_manifest
+          python3 scripts/driver_artifact_manifest.py out > "$RUNNER_TEMP/driver-default.manifest"
       - name: Standalone Ethernet and wireless gate QEMU smoke tests
         run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-ethernet-qemu.sh
       - name: Build separate CardBus prepare-only package
         run: |
-          sha256sum out/*.JLM out/*.COM > /tmp/driver-default.sha256
           docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh crates/ferric-cb-provider/build.sh --prepare-only
-          sha256sum -c /tmp/driver-default.sha256
+          python3 scripts/driver_artifact_manifest.py out > "$RUNNER_TEMP/driver-current.manifest"
+          diff -u "$RUNNER_TEMP/driver-default.manifest" "$RUNNER_TEMP/driver-current.manifest"
       - name: Upload CardBus prepare-only package
         uses: actions/upload-artifact@v4
         with:
@@ -42,7 +46,8 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh fixtures/ath5k-dma-resident/build.sh
           docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-vcpi-owner-qemu.sh out/dma-memory-rehearsal --target-package
-          sha256sum -c /tmp/driver-default.sha256
+          python3 scripts/driver_artifact_manifest.py out > "$RUNNER_TEMP/driver-current.manifest"
+          diff -u "$RUNNER_TEMP/driver-default.manifest" "$RUNNER_TEMP/driver-current.manifest"
       - name: Upload memory-only rehearsal package
         uses: actions/upload-artifact@v4
         with:
@@ -53,8 +58,7 @@ jobs:
             out/dma-memory-rehearsal/MEMREH.JLM
             out/dma-memory-rehearsal/SHA256SUMS
           if-no-files-found: error
-      - name: Upload driver binaries and runtime logs
-        if: always()
+      - name: Upload verified driver binaries
         uses: actions/upload-artifact@v4
         with:
           name: ferric-drivers-${{ github.sha }}
@@ -63,6 +67,13 @@ jobs:
             out/*.COM
             out/WIFIGATE.BAT
             docs/wireless-qualification.md
+          if-no-files-found: error
+      - name: Upload runtime logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ferric-driver-logs-${{ github.sha }}
+          path: |
             out/ethernet-qemu/*.log
             out/ethernet-qemu/*.txt
           if-no-files-found: warn
