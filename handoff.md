@@ -2,6 +2,8 @@
 
 ## Standalone DMA transfer-only test
 
+- {claimed} Brocolli: address PR #39 review with CI download isolation, identity validation and evidence classification. No target operations or production runtime changes.
+
 - {review} Brocolli: offline one-shot transfer runner rechecks preparation, burns the token, records each checkpoint, arms RX before TX, bounds waiting and refuses replay. Faults stop calls and retain state. Fake-platform checks passed (346 Rust + 52 Python); the isolated i386 library builds. DOS target backend, real durable sink, recovery proof and separately reviewed order remain open. No target package, laptop contact, mastering or production change.
 
 - {completed} Luna [reported a DynaBook hardware pass](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7445316785) for the memory-only rehearsal (source `dbc69f8`, CI run `47564510163`, artifact `15951895637`, wired Option 8). Full 4 KiB readback and stable supervisor-only mapping; no DMA. Reported terminal state: `memory_rehearsal_pass_pending_cold_recovery`. The consumed artifact must not be rerun. Interlock remains held until verified cold recovery. Formal fixed-adapter review still outstanding. This entry changes documentation only.
