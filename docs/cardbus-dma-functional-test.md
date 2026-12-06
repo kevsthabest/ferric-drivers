@@ -106,6 +106,18 @@ and needs a separately reviewed responsive-error recovery path. A local
 success is still pending cold recovery and requires independent peer
 evidence; there is no release path.
 
+The runner emits a fixed `FDC1` record for each checkpoint: 4-byte magic,
+1-byte sequence, 1-byte stage, two reserved zero bytes, 4-byte little-endian
+elapsed ticks, 16-byte boot ID, 16-byte public run ID, and the 32-byte
+prepared-map digest. The private token is never recorded. The
+[host validator](../scripts/check_dma_transfer_log.py) requires an
+independently obtained SHA-256 digest and IDs, exactly ten 76-byte records
+in order, and nondecreasing ticks below the deadline. A partial prefix may
+aid diagnosis but does not satisfy this gate. A valid log is not proof of
+flush/durability, peer receipt, drain or release. The still-missing DOS
+sink must create the log exclusively on the designated scratch media and
+commit each record before acknowledging it.
+
 Still to connect: the separately named DOS resident that owns the region for
 the whole boot, verifies the actual descriptor snapshot and guards, writes
 durable checkpoints, and feeds these state transitions from the actual

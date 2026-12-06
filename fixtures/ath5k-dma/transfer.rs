@@ -14,8 +14,9 @@ pub struct Start {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
 pub enum Stage {
-    Authorized,
+    Authorized = 1,
     MasteringVerified,
     BeforeArmRx,
     RxArmed,
@@ -25,6 +26,47 @@ pub enum Stage {
     RxCompleted,
     BeforeStop,
     StopObservedPendingRecovery,
+}
+
+/// Fixed FDC1 checkpoint record. No private start token is serialized.
+pub const CHECKPOINT_SIZE: usize = 76;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Checkpoint {
+    pub stage: Stage,
+    pub elapsed_ticks: u32,
+    pub boot: Id,
+    pub run: Id,
+    pub map: MapDigest,
+}
+
+impl Checkpoint {
+    pub fn encode(self) -> [u8; CHECKPOINT_SIZE] {
+        let mut out = [0; CHECKPOINT_SIZE];
+        out[..4].copy_from_slice(b"FDC1");
+        out[4] = self.stage as u8; // sequence
+        out[5] = self.stage as u8; // stage ID (identical for v1)
+        out[8..12].copy_from_slice(&self.elapsed_ticks.to_le_bytes());
+        out[12..28].copy_from_slice(&self.boot);
+        out[28..44].copy_from_slice(&self.run);
+        out[44..76].copy_from_slice(&self.map);
+        out
+    }
+}
+
+fn mark(
+    p: &mut impl Platform,
+    start: Start,
+    elapsed_ticks: u32,
+    stage: Stage,
+) -> Result<(), Fault> {
+    p.checkpoint(Checkpoint {
+        stage,
+        elapsed_ticks,
+        boot: start.boot,
+        run: start.run,
+        map: start.map,
+    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,7 +102,7 @@ pub trait Platform {
     // Revalidate the measured snapshot, verified lock and mastering-off state,
     // not the caller's assertions. The implementation must perform no starts.
     fn recheck_prepared(&mut self, expected_map: MapDigest) -> Result<(), Fault>;
-    fn checkpoint(&mut self, sequence: u8, stage: Stage) -> Result<(), Fault>;
+    fn checkpoint(&mut self, record: Checkpoint) -> Result<(), Fault>;
     fn enable_and_verify_mastering(&mut self) -> Result<bool, Fault>;
     fn arm_one_rx(&mut self) -> Result<(), Fault>;
     fn submit_one_tx(&mut self, bytes: [u8; PAYLOAD_LEN]) -> Result<(), Fault>;
@@ -116,25 +158,25 @@ fn run_inner(s: &mut Session, p: &mut impl Platform, start: Start) -> Result<(),
     time.tick(p)?;
     p.recheck_prepared(start.map)?;
     time.tick(p)?;
-    p.checkpoint(1, Stage::Authorized)?;
+    mark(p, start, time.last, Stage::Authorized)?;
     time.tick(p)?;
     let mastering = p.enable_and_verify_mastering()?;
     let bytes = s
         .begin_tx(time.tick(p)?, mastering)
         .map_err(|_| Fault::Refused)?;
-    p.checkpoint(2, Stage::MasteringVerified)?;
+    mark(p, start, time.last, Stage::MasteringVerified)?;
     time.tick(p)?;
-    p.checkpoint(3, Stage::BeforeArmRx)?;
+    mark(p, start, time.last, Stage::BeforeArmRx)?;
     time.tick(p)?;
     p.arm_one_rx()?;
     time.tick(p)?;
-    p.checkpoint(4, Stage::RxArmed)?;
+    mark(p, start, time.last, Stage::RxArmed)?;
     time.tick(p)?;
-    p.checkpoint(5, Stage::BeforeTx)?;
+    mark(p, start, time.last, Stage::BeforeTx)?;
     time.tick(p)?;
     p.submit_one_tx(bytes)?;
     time.tick(p)?;
-    p.checkpoint(6, Stage::TxSubmitted)?;
+    mark(p, start, time.last, Stage::TxSubmitted)?;
 
     let (tx, now) = loop {
         time.tick(p)?;
@@ -146,7 +188,7 @@ fn run_inner(s: &mut Session, p: &mut impl Platform, start: Start) -> Result<(),
     };
     s.tx_completed(now, tx.advanced, tx.frames)
         .map_err(|_| Fault::Refused)?;
-    p.checkpoint(7, Stage::TxCompleted)?;
+    mark(p, start, time.last, Stage::TxCompleted)?;
 
     let (rx, now) = loop {
         time.tick(p)?;
@@ -158,16 +200,16 @@ fn run_inner(s: &mut Session, p: &mut impl Platform, start: Start) -> Result<(),
     };
     s.rx_completed(now, rx.completion.advanced, rx.completion.frames, &rx.bytes)
         .map_err(|_| Fault::Refused)?;
-    p.checkpoint(8, Stage::RxCompleted)?;
+    mark(p, start, time.last, Stage::RxCompleted)?;
     time.tick(p)?;
-    p.checkpoint(9, Stage::BeforeStop)?;
+    mark(p, start, time.last, Stage::BeforeStop)?;
     time.tick(p)?;
     let stop = p.stop_retaining()?;
     let observed_at = time.tick(p)?;
     if !stop.engine_idle || !stop.mastering_off || !stop.guards_intact || stop.map != start.map {
         return Err(Fault::Refused);
     }
-    p.checkpoint(10, Stage::StopObservedPendingRecovery)?;
+    mark(p, start, time.last, Stage::StopObservedPendingRecovery)?;
     s.verified_stop(
         observed_at,
         stop.engine_idle,
@@ -244,8 +286,13 @@ mod tests {
             assert_eq!(map, START.map);
             self.call(Call::Recheck)
         }
-        fn checkpoint(&mut self, sequence: u8, stage: Stage) -> Result<(), Fault> {
-            self.call(Call::Mark(sequence, stage))
+        fn checkpoint(&mut self, record: Checkpoint) -> Result<(), Fault> {
+            assert_eq!(
+                (record.boot, record.run, record.map),
+                (START.boot, START.run, START.map)
+            );
+            assert_eq!(record.elapsed_ticks, self.ticks);
+            self.call(Call::Mark(record.stage as u8, record.stage))
         }
         fn enable_and_verify_mastering(&mut self) -> Result<bool, Fault> {
             self.call(Call::Master)?;
@@ -296,6 +343,22 @@ mod tests {
 
     fn session() -> Session {
         Session::prepared(START.boot, START.run, START.token, START.map).unwrap()
+    }
+
+    #[test]
+    fn checkpoint_has_fixed_wire_shape_and_no_token() {
+        let bytes = Checkpoint {
+            stage: Stage::StopObservedPendingRecovery,
+            elapsed_ticks: 179,
+            boot: START.boot,
+            run: START.run,
+            map: START.map,
+        }
+        .encode();
+        assert_eq!(&bytes[..12], b"FDC1\x0a\x0a\0\0\xb3\0\0\0");
+        assert_eq!(&bytes[12..28], &START.boot);
+        assert_eq!(&bytes[28..44], &START.run);
+        assert_eq!(&bytes[44..], &START.map);
     }
 
     #[test]

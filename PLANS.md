@@ -1,5 +1,22 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## First standalone release: exit criteria
+
+Target one repeatable DynaBook profile that does not load FERRIC.JLM and
+has at least one qualified Wi-Fi path. Preserve the existing working
+profile while qualifying the replacement. Keep these tracks independent:
+
+| Track | What still has to be shown |
+|---|---|
+| ATH5K/CardBus | Retained memory, durable DOS evidence sink and actual bounded engine backend in a separate transfer package; independently reviewed order; exact target TX/RX and recovery. A transfer pass does not qualify posted-write drain or safe release. Keep production DMA off until that separate gate passes. |
+| DWA-130 E1 | Reconcile the USB and Wi-Fi fixture branches; verify the exact adapter's identity, firmware and USB endpoint behavior; prove scan, association and traffic on the target. Keep protocol and packet-service code shared with ATH5K where applicable. |
+| Shared resources and wired Ethernet | Reconcile ownership APIs and standalone i8255x; qualify independent load, failure, shutdown and repeat use under a no-core profile. |
+| Storage, USB/input and audio | Review the standalone module branches, then qualify the supported hardware and dependencies without FERRIC.JLM. Keep anything unverified opt-in or out of the first release. |
+| Packaging and adoption | Publish versioned binaries with supported IDs, dependencies, load order, limits and known-good rollback. Use pinned versions in a separate FerricDOS profile and check the combined boot before replacing any bundled driver. |
+
+The wider portability goal is per-device support, not a requirement to
+finish both Wi-Fi adapters or support every chipset in the first release.
+
 ## Standalone DMA transfer-only test
 
 [Reviewed transfer-only scope and updated acceptance plan](docs/cardbus-dma-functional-test.md). Host verifier started (25 Python tests, including eight synthetic map regressions). The offline DOS session core and Linux peer are implemented. Next: integrate a separate DOS resident and durable evidence, review the draft coordinator state and wire it into the fixed adapter, then pin the artifact and order. Runtime DMA remains disabled. No physical order exists; a transfer pass never qualifies release.
@@ -56,6 +73,12 @@ Fake-platform tests verify failure stops further operations, replay refusal
 and bounded waits even if the clock stalls. This is not a DOS binary:
 the real shared-engine, retained-page, timer and durable-storage backends
 still have to be connected and exercised before building a target package.
+
+The offline runner now emits fixed FDC1 records bound to the boot, run
+and expected preparation digest. The host validates an independently
+obtained digest, exactly ten ordered records and bounded monotonic ticks.
+This only validates recorded bytes; the DOS durable sink, peer receipt
+and verified cold recovery remain separate requirements.
 
 For the next test, finish and exercise the separate transfer-only package
 offline, including refusal before device activation when prerequisites
