@@ -21,8 +21,23 @@ org 0x100
 
     push cs
     pop ds
-    cmp byte [0x80],0
+    ; FreeCOM may leave spaces before redirected stdout in the PSP tail.
+    ; Accept separators only, never an argument or alternate lookup ID.
+    cld
+    movzx cx,byte [0x80]
+    cmp cx,126
+    ja .bad_args
+    mov si,0x81
+    jcxz .scan
+.tail:
+    lodsb
+    cmp al,' '
+    je .next
+    cmp al,9
     jne .bad_args
+.next:
+    loop .tail
+.scan:
     observe 0xFD01, f_core
     observe 0xFD07, f_res
     observe 0xFD09, f_cb
