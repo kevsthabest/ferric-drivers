@@ -107,11 +107,18 @@ synchronous mock and the future split foreground path. Every checkpoint parks
 until the exact echo, acknowledgement makes no engine calls, and each poll
 yields after one observation. The final stop is recorded as local
 completion only after the final echo; it still requires independent peer
-evidence and cold recovery. The sequencer remains fake-backed. Next, connect
-it to the network-free DOS foreground rehearsal with a mock engine, then
-design and separately review the guarded target backend and watchdog. A real
-backend must revalidate ownership and unchanged preparation before the first
-mastering write after the foreground-storage pause.
+evidence and cold recovery. In the network-free DOS foreground rehearsal,
+the real sequencer now drives a simulated engine. The DOS client validates
+boot/run/map against independent pins before writing or returning the echo.
+The VM checks the exact operation count even on rejected runs, and verifies
+that a complete log with a wrong final echo cannot pass. The two poll waits
+return control to DOS and do not add checkpoint records.
+
+Next: design and separately review the guarded target backend and
+watchdog. A real backend must revalidate ownership and unchanged preparation
+before the first mastering write after the foreground-storage pause. The VM
+pins and operation counter are test instrumentation, not platform identity,
+drain evidence or a deployable hardware interface.
 
 For the next test, finish and exercise the separate transfer-only package
 offline, including refusal before device activation when prerequisites

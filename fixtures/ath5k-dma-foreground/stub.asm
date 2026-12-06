@@ -38,6 +38,8 @@ dispatch:
     dw 13,1
     and dword [ebp+48],~1
     movzx ecx,word [ebp+28]
+    cmp ecx,4
+    je .diagnostic
     cmp ecx,1
     jb .abort
     cmp ecx,2
@@ -54,8 +56,9 @@ dispatch:
     ja .abort
     jmp short .call
 .abort:
-    xor eax,eax
     mov ecx,3
+.diagnostic:
+    xor eax,eax
 .call:
     push ebp
     push dword [0x46c]

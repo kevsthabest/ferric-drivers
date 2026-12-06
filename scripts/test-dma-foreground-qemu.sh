@@ -1,5 +1,5 @@
 #!/bin/sh
-# Synthetic Jemm foreground handoff only: disposable floppy, no NIC or hardware backend.
+# Simulated engine with the real sequencer: disposable floppy, no NIC or hardware backend.
 set -eu
 cd "$(dirname "$0")/.."
 tmp="$(mktemp -d)"
@@ -58,7 +58,7 @@ PY
 printf 'DEVICE=JEMMEX.EXE NOEMS D=64\r\nFILES=20\r\nBUFFERS=10\r\nSHELL=COMMAND.COM /P\r\n' >"$tmp/CONFIG.SYS"
 mcopy -i "$tmp/base.img" "$tmp/KERNEL.SYS" "$tmp/COMMAND.COM" "$tmp/CONFIG.SYS" \
     "$tmp/JEMMEX.EXE" "$tmp/JLOAD.EXE" "$tmp/module/FGREH.JLM" "$tmp/PASSVM.COM" "$tmp/FAILVM.COM" ::/
-for mode in good bad skip wrap; do
+for mode in good bad skip wrap late boot runid map; do
     image="$tmp/$mode.img"
     cp "$tmp/base.img" "$image"
     case "$mode" in
@@ -66,6 +66,10 @@ for mode in good bad skip wrap; do
         bad) program=FGBAD; expected=20 ;;
         skip) program=FGSKIP; expected=20 ;;
         wrap) program=FGWRAP; expected=20 ;;
+        late) program=FGLATE; expected=20 ;;
+        boot) program=FGBOOT; expected=20 ;;
+        runid) program=FGID; expected=20 ;;
+        map) program=FGMAP; expected=20 ;;
     esac
     mcopy -i "$image" "$tmp/module/$program.COM" ::/
     {
@@ -81,7 +85,14 @@ for mode in good bad skip wrap; do
     timeout 25 "${QEMU_SYSTEM_I386:-qemu-system-i386}" -machine pc,accel=tcg -m 16 -boot a \
         -drive "file=$image,format=raw,if=floppy" -nic none -vga none -display none -serial none \
         -monitor none -no-reboot -device isa-debug-exit,iobase=0xf4,iosize=0x04 || rc=$?
-    [ "$rc" -eq 33 ] || { echo "QEMU $mode: unexpected exit $rc" >&2; mtype -i "$image" ::LOAD.LOG >&2 || :; exit 1; }
+    if [ "$rc" -ne 33 ]; then
+        echo "QEMU $mode: unexpected exit $rc" >&2
+        mtype -i "$image" ::LOAD.LOG >&2 || :
+        if mcopy -i "$image" ::FGLOG.BIN "$tmp/failure.log" 2>/dev/null; then
+            echo "Checkpoint prefix: $(wc -c <"$tmp/failure.log") bytes" >&2
+        fi
+        exit 1
+    fi
     mcopy -i "$image" ::FGLOG.BIN "$tmp/$mode.log"
 done
 python3 - "$tmp" <<'PY'
@@ -96,15 +107,20 @@ pins = dict(boot="01" * 16, run="02" * 16, map_digest="04" * 32)
 # In this no-network VM smoke the extracted floppy is the independent evidence source.
 assert len(validate_transfer_log(good, digest=hashlib.sha256(good).hexdigest(),
                                  terminal_exit_code=0, **pins)) == 10
-for mode, length in [("bad", 76), ("skip", 76), ("wrap", 0)]:
+for mode, length in [("bad", 76), ("skip", 76), ("wrap", 0), ("late", 760),
+                     ("boot", 0), ("runid", 0), ("map", 0)]:
     log = read(mode)
     assert len(log) == length, (mode, len(log))
+    digest = hashlib.sha256(log).hexdigest()
+    if mode == "late":
+        # The bytes alone are complete; only the true refusal distinguishes them.
+        assert len(validate_transfer_log(log, digest=digest, terminal_exit_code=0, **pins)) == 10
     try:
-        validate_transfer_log(log, digest=hashlib.sha256(log).hexdigest(),
-                              terminal_exit_code=0, **pins)
+        validate_transfer_log(log, digest=digest,
+                              terminal_exit_code=20 if mode == "late" else 0, **pins)
     except ValueError:
         continue
     raise SystemExit(f"{mode} incorrectly validated")
-print("QEMU Jemm foreground bridge: ten committed records and replay, wrong echo, missing echo and wrapped buffer refusals PASS.")
-print("Synthetic checkpoints only; no physical storage, NIC or DMA evidence.")
+print("QEMU FreeDOS/Jemm: real sequencer and simulated engine passed ten committed records, replay, bad/missing/final echo, wrong boot/run/map, and wrapped-buffer cases.")
+print("Simulated engine only; no physical storage, NIC or DMA evidence.")
 PY

@@ -6,9 +6,13 @@ src=fixtures/ath5k-dma-foreground
 out="${1:-out/dma-foreground-qemu}"
 mkdir -p "$out"
 nasm -f bin "$src/dos-client.asm" -o "$out/FGRUN.COM"
-nasm -f bin -DWRONG_ECHO "$src/dos-client.asm" -o "$out/FGBAD.COM"
+nasm -f bin -DWRONG_ECHO=1 "$src/dos-client.asm" -o "$out/FGBAD.COM"
 nasm -f bin -DSKIP_ECHO "$src/dos-client.asm" -o "$out/FGSKIP.COM"
-nasm -f bin -DWRAP_BUFFER "$src/dos-client.asm" -o "$out/FGWRAP.COM"
+nasm -f bin -DWRAP_BUFFER -DREFUSED_OPS=0 "$src/dos-client.asm" -o "$out/FGWRAP.COM"
+nasm -f bin -DWRONG_ECHO=10 -DREFUSED_OPS=9 "$src/dos-client.asm" -o "$out/FGLATE.COM"
+nasm -f bin -DWRONG_BINDING=12 "$src/dos-client.asm" -o "$out/FGBOOT.COM"
+nasm -f bin -DWRONG_BINDING=28 "$src/dos-client.asm" -o "$out/FGID.COM"
+nasm -f bin -DWRONG_BINDING=44 "$src/dos-client.asm" -o "$out/FGMAP.COM"
 cargo build --locked --release --manifest-path "$src/Cargo.toml" \
     --target "$PWD/targets/i386-unknown-none.json" --target-dir "$out/target" \
     -Z build-std=core -Z json-target-spec
@@ -51,4 +55,4 @@ data[pe:pe+4] = b"PX\0\0"
 PY
 python3 scripts/normalize_pe_timestamp.py "$out/FGREH.JLM"
 
-(cd "$out" && sha256sum FGREH.JLM FGRUN.COM FGBAD.COM FGSKIP.COM FGWRAP.COM > SHA256SUMS)
+(cd "$out" && sha256sum FGREH.JLM FGRUN.COM FGBAD.COM FGSKIP.COM FGWRAP.COM FGLATE.COM FGBOOT.COM FGID.COM FGMAP.COM > SHA256SUMS)

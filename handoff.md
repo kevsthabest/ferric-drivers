@@ -2,7 +2,7 @@
 
 ## Standalone DMA transfer-only test
 
-- {claimed} Brocolli: run the resumable sequencer with a fake engine in the existing no-NIC DOS foreground rehearsal; verify record identity and fail-closed playback. No DynaBook or production changes.
+- {review} Brocolli: stock FreeDOS/Jemm no-NIC QEMU runs the real sequencer with a simulated engine. Ten checkpoints survived DOS file readback; wrong boot/run/map refused before writing; wrong or missing first echo stopped at recheck; a wrong final echo was refused despite all ten records being present. Polling yielded to DOS, replay and wrapped buffers refused, and an independent fake-engine call count was checked in every case. 386 purity and 360 Rust + 59 Python host tests passed. Next: guarded backend admission and watchdog review. No hardware access, production changes, or release artifact.
 
 - {review} Brocolli: the offline transfer now pauses at all ten foreground checkpoints; exact acknowledgements never call the engine, each poll yields, and the last acknowledgement is required before local completion. Tested all ten missing/wrong echoes, replay, clock regression and expiry, one observation per poll, and drop without final acknowledgement. 360 Rust + 59 Python tests passed; isolated i386 fixture compiled. Next: connect the sequencer to the no-NIC DOS rehearsal with a fake engine, then review a separate guarded backend. No device access, hardware run or production DMA change.
 
