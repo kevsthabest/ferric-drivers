@@ -96,9 +96,12 @@ require successful terminal status as well as validated bytes.
 
 The separate pure foreground mailbox now models one pending checkpoint,
 exact one-shot acknowledgement and refusal after mismatch, replay or
-deadline. The next artifact should exercise the foreground/resident
-boundary in QEMU without a NIC; this mailbox is not part of a runnable
-DOS client/resident pair yet.
+deadline. A separate synthetic DOS client/resident pair now exercises that boundary
+in network-free QEMU with stock Jemm v5.87. The foreground owns disk
+operations; the resident calls the actual mailbox and does no DOS I/O.
+Exact log readback and replay, wrong echo, missing echo and wrapped caller
+buffer refusals passed. The hardware transfer state machine still needs a
+resumable engine backend; no artifact from this smoke is published.
 
 For the next test, finish and exercise the separate transfer-only package
 offline, including refusal before device activation when prerequisites

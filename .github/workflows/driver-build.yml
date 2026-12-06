@@ -47,6 +47,7 @@ jobs:
           docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh fixtures/ath5k-dma-resident/build.sh
           docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-vcpi-owner-qemu.sh out/dma-memory-rehearsal --target-package
           docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-dma-log-qemu.sh
+          docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-dma-foreground-qemu.sh
           python3 scripts/driver_artifact_manifest.py out > "$RUNNER_TEMP/driver-current.manifest"
           diff -u "$RUNNER_TEMP/driver-default.manifest" "$RUNNER_TEMP/driver-current.manifest"
       - name: Upload memory-only rehearsal package

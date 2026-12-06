@@ -140,9 +140,17 @@ by the exact 76 bytes. A second offer, skipped stage, stale or mismatched
 echo, lost session, or late acknowledgement is terminal. The resident must
 supply its own monotonic time; the echo is not authentication or evidence
 that DOS flushed bytes. Host validation and exit status remain mandatory.
-The current synchronous exercise does not call the mailbox. Next: bind it
-to a test-only resumable DOS client/resident smoke on disposable QEMU
-media. The resident must never call DOS file services from its protected
+The synchronous transfer exercise still does not call the mailbox.
+A separate network-free QEMU pair
+(`sh scripts/test-dma-foreground-qemu.sh`) links the real mailbox into
+FGREH under stock Jemm v5.87 and uses FGRUN for foreground file calls.
+It proves the host can read back all ten synthetic records and that a
+replayed run, a wrong echo, a new request without an outstanding echo,
+and a wrapping buffer refuse. The scratch floppy is the independent
+evidence source within the VM. The low-memory range check alone does not
+authenticate a real V86 caller; the fixture is not published or suitable
+for hardware. Next: build the resumable transfer state machine and
+bind it to the actual engine under a separately reviewed test design. The resident must never call DOS file services from its protected
 dispatch context, and a missing foreground acknowledgement must never
 become permission to advance or release resources.
 
