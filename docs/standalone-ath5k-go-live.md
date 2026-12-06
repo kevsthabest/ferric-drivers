@@ -26,6 +26,27 @@ agreement, and supported I/O access shape. It never opens I/O, writes PCI
 configuration, enables decode, or chooses an address from a guess. Its
 output is explicitly **not qualified**.
 
+### Read-only DOS discovery boundary
+
+The [ACPI root-pointer definition][rsdp] identifies the conventional
+firmware scan windows. The isolated DOS fixture scans only those windows,
+requires a bounded and unambiguous record with matching checksums, and
+writes one new scratch receipt (signature, physical origin and 20 or 36
+bytes). Neither the DOS fixture nor its host receipt validator follows the
+root pointer. The QEMU smoke uses SeaBIOS and rejects a replay rather than
+overwriting the receipt. This is not a FADT capture or a clock test.
+
+For a real capture, first review a fixed diagnostic package and private
+coordinator order. Verify wired test profile and known-good boot hashes,
+obtain a fresh cold-recovery/baseline receipt, and leave the previous
+interlock decision to the coordinator. Run only in new scratch space on
+the existing profile with no driver loads. After collecting the root
+receipt, require independently captured firmware memory ranges and a
+separate reviewed **read-only** root/FADT export; reject ambiguous pointers
+or non-firmware spans. Keep raw data and collection hashes private. A
+positive root-pointer receipt does not authorize probing the clock address,
+starting DMA, or reusing the consumed memory artifact.
+
 Do not act on the candidate until the platform owner and coordinator bind
 the captured table to the live firmware/boot profile, verify timer decode
 without altering it, and review a fixed read-only sampling method. At the
@@ -59,3 +80,4 @@ first, not a force unload or a return to an older profile in the same boot.
 
 [acpi1]: https://uefi.org/sites/default/files/resources/ACPI_1.pdf#page=77
 [acpi64]: https://uefi.org/htmlspecs/ACPI_Spec_6_4_html/04_ACPI_Hardware_Specification/ACPI_Hardware_Specification.html#power-management-timer-pm-tmr
+[rsdp]: https://uefi.org/sites/default/files/resources/ACPI_1.pdf#page=91

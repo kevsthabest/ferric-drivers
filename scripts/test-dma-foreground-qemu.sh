@@ -17,6 +17,7 @@ fetch https://github.com/FDOS/kernel/releases/download/ke2046/ke2046s.zip source
 fetch https://github.com/FDOS/freecom/releases/download/com086/English.zip command.zip 42093a00286f66bf922eebd8204a3b74b429f4c6973cd960ae1ab52ce80b4bd5
 fetch https://github.com/Baron-von-Riedesel/Jemm/releases/download/v5.87/JemmB_v587.zip jemm.zip 2584e43d02b5ebfaecd1ecd734a8b79ebef37b7df54e211190aa29e6b469f073
 sh fixtures/ath5k-dma-foreground/build.sh "$tmp/module"
+nasm -f bin fixtures/ath5k-acpi/rsdp.asm -o "$tmp/RSDP.COM"
 python3 - "$tmp" <<'PY'
 import sys, zipfile
 from pathlib import Path
@@ -58,7 +59,7 @@ PY
 printf 'DEVICE=JEMMEX.EXE NOEMS D=64\r\nFILES=20\r\nBUFFERS=10\r\nSHELL=COMMAND.COM /P\r\n' >"$tmp/CONFIG.SYS"
 mcopy -i "$tmp/base.img" "$tmp/KERNEL.SYS" "$tmp/COMMAND.COM" "$tmp/CONFIG.SYS" \
     "$tmp/JEMMEX.EXE" "$tmp/JLOAD.EXE" "$tmp/module/FGREH.JLM" "$tmp/PASSVM.COM" "$tmp/FAILVM.COM" ::/
-for mode in good bad skip wrap late boot runid map; do
+for mode in good bad skip wrap late boot runid map rsdp; do
     image="$tmp/$mode.img"
     cp "$tmp/base.img" "$image"
     case "$mode" in
@@ -70,13 +71,22 @@ for mode in good bad skip wrap late boot runid map; do
         boot) program=FGBOOT; expected=20 ;;
         runid) program=FGID; expected=20 ;;
         map) program=FGMAP; expected=20 ;;
+        rsdp) program=RSDP; expected=0 ;;
     esac
-    mcopy -i "$image" "$tmp/module/$program.COM" ::/
+    if [ "$mode" = rsdp ]; then
+        mcopy -i "$image" "$tmp/RSDP.COM" ::/
+    else
+        mcopy -i "$image" "$tmp/module/$program.COM" ::/
+    fi
     {
-        printf '@ECHO OFF\r\nJLOAD FGREH.JLM >LOAD.LOG\r\nIF ERRORLEVEL 1 GOTO FAIL\r\n%s\r\n' "$program"
+        printf '@ECHO OFF\r\n'
+        if [ "$mode" != rsdp ]; then
+            printf 'JLOAD FGREH.JLM >LOAD.LOG\r\nIF ERRORLEVEL 1 GOTO FAIL\r\n'
+        fi
+        printf '%s\r\n' "$program"
         printf 'IF ERRORLEVEL %s GOTO FAIL\r\nIF NOT ERRORLEVEL %s GOTO FAIL\r\n' "$((expected+1))" "$expected"
-        if [ "$mode" = good ]; then
-            printf 'FGRUN\r\nIF ERRORLEVEL 22 GOTO FAIL\r\nIF NOT ERRORLEVEL 21 GOTO FAIL\r\n'
+        if [ "$mode" = good ] || [ "$mode" = rsdp ]; then
+            printf '%s\r\nIF ERRORLEVEL 22 GOTO FAIL\r\nIF NOT ERRORLEVEL 21 GOTO FAIL\r\n' "$program"
         fi
         printf 'PASSVM\r\n:FAIL\r\nFAILVM\r\n'
     } >"$tmp/AUTOEXEC.BAT"
@@ -93,12 +103,17 @@ for mode in good bad skip wrap late boot runid map; do
         fi
         exit 1
     fi
-    mcopy -i "$image" ::FGLOG.BIN "$tmp/$mode.log"
+    if [ "$mode" = rsdp ]; then
+        mcopy -i "$image" ::RSDP.BIN "$tmp/rsdp.log"
+    else
+        mcopy -i "$image" ::FGLOG.BIN "$tmp/$mode.log"
+    fi
 done
 python3 - "$tmp" <<'PY'
 import hashlib, sys
 from pathlib import Path
 from scripts.check_dma_transfer_log import validate_transfer_log
+from scripts.check_rsdp_capture import inspect_rsdp
 
 root = Path(sys.argv[1])
 read = lambda mode: (root / f"{mode}.log").read_bytes()
@@ -122,5 +137,8 @@ for mode, length in [("bad", 76), ("skip", 76), ("wrap", 0), ("late", 760),
         continue
     raise SystemExit(f"{mode} incorrectly validated")
 print("QEMU FreeDOS/Jemm: real sequencer and simulated engine passed ten committed records, replay, bad/missing/final echo, wrong boot/run/map, and wrapped-buffer cases.")
+pointer = read("rsdp")
+info = inspect_rsdp(pointer, hashlib.sha256(pointer).hexdigest())
+print(f"QEMU SeaBIOS: read-only ACPI root pointer revision {info['revision']} captured; replay refused.")
 print("Simulated engine only; no physical storage, NIC or DMA evidence.")
 PY

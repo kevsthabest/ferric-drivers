@@ -2,6 +2,8 @@
 
 ## Standalone DMA transfer-only test
 
+- {review} Brocolli: the isolated DOS root-pointer collector scans bounded EBDA/BIOS windows, checks both record formats without following a root pointer, and creates a new scratch receipt. Stock FreeDOS/Jemm/SeaBIOS QEMU captures the pointer and refuses replay. 369 Rust + 76 Python host tests; no physical run or shipping artifact. Next: review the actual no-DMA capture order and a separately bounded root/FADT export. The previous recovery baseline remains unverified.
+
 - {review} Brocolli: host-only FADT watchdog-candidate inspector and joined DOS/wireless functional evidence verifier; six adversarial tests each. Release gate matrix records remaining clock/collector, artifact/recovery, transfer, drain and rollback work. None of these offline checks is physical evidence. No target access or production change.
 
 - {review} Brocolli: offline watchdog seam refuses missing, duplicate, regressed or expired samples while DOS is away, including with the engine clock frozen. Tests park before and after simulated mastering and at the final record, with no engine calls or replay. 369 Rust + 59 Python host tests and i386 fixture build. This proves no independent DynaBook timer or responsive stop; live collector, timer integration and verified recovery remain open.
