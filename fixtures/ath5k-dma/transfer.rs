@@ -171,6 +171,7 @@ pub struct Resumable<'a, E: Engine> {
     run: Id,
     map: MapDigest,
     time: Budget,
+    watchdog_last: Option<u32>,
     mailbox: Mailbox,
     cursor: Cursor,
     tx: [u8; PAYLOAD_LEN],
@@ -192,6 +193,7 @@ impl<'a, E: Engine> Resumable<'a, E> {
                 last: 0,
                 samples: 0,
             },
+            watchdog_last: None,
             mailbox,
             cursor: Cursor::Recheck,
             tx: [0; PAYLOAD_LEN],
@@ -216,6 +218,39 @@ impl<'a, E: Engine> Resumable<'a, E> {
             self.abort();
         }
         result
+    }
+
+    /// Offline seam for a second, independent elapsed clock, with both
+    /// clocks expressed in the same tick units over the same attempt epoch.
+    /// Neither source extends the other. The service must deliver one
+    /// observation per independent tick, not duplicate callbacks within
+    /// a tick. `None` means it could not establish a valid sample. This
+    /// makes no platform calls.
+    ///
+    /// The target must arrange periodic serialized calls even while DOS is
+    /// stalled. It must not use this model from an unsynchronized IRQ or
+    /// derive `independent_elapsed` from the engine's clock or DOS callbacks.
+    /// Expiry only latches refusal and retention; it does not stop hardware.
+    pub fn service_watchdog(
+        &mut self,
+        engine_elapsed: u32,
+        independent_elapsed: Option<u32>,
+    ) -> Result<(), Fault> {
+        match self.cursor {
+            Cursor::Finished => return Ok(()),
+            Cursor::Failed => return Err(Fault::Refused),
+            _ => {}
+        }
+        let Some(now) = independent_elapsed else {
+            self.abort();
+            return Err(Fault::Deadline);
+        };
+        if self.watchdog_last.is_some_and(|last| now <= last) || now >= MAX_ELAPSED_TICKS {
+            self.abort();
+            return Err(Fault::Deadline);
+        }
+        self.watchdog_last = Some(now);
+        self.check_time(engine_elapsed)
     }
 
     fn checkpoint(&mut self, stage: Stage, next: AfterAck) -> Result<Progress, Fault> {
@@ -891,5 +926,69 @@ mod tests {
         let count = engine.calls.len();
         assert!(Resumable::start(&mut session, &mut engine, START).is_err());
         assert_eq!(engine.calls.len(), count);
+    }
+    #[test]
+    fn independent_watchdog_expires_while_the_engine_clock_is_frozen_and_dos_is_away() {
+        for pause_after in [1, 2, 6, 10] {
+            let mut engine = Fake::default();
+            let mut session = session();
+            let mut r = Resumable::start(&mut session, &mut engine, START).unwrap();
+            for _ in 1..pause_after {
+                let bytes = wire(&mut r);
+                r.acknowledge(&echo(&bytes), 0).unwrap();
+            }
+            let outstanding = echo(&wire(&mut r));
+            let count = r.engine.calls.len();
+            for tick in 0..MAX_ELAPSED_TICKS {
+                assert_eq!(r.service_watchdog(0, Some(tick)), Ok(()));
+            }
+            assert_eq!(
+                r.service_watchdog(0, Some(MAX_ELAPSED_TICKS)),
+                Err(Fault::Deadline)
+            );
+            assert_eq!(r.engine.calls.len(), count);
+            assert_eq!(r.acknowledge(&outstanding, 0), Err(Fault::Refused));
+            assert_eq!(r.step(), Err(Fault::Refused));
+            assert_eq!(r.engine.calls.len(), count);
+            drop(r);
+            assert_eq!(session.phase(), Phase::StopUnverifiable);
+        }
+    }
+
+    #[test]
+    fn watchdog_refuses_missing_frozen_or_regressed_samples_without_engine_io() {
+        for (engine_now, independent_now) in [(5, None), (5, Some(7)), (5, Some(8)), (4, Some(9))] {
+            let mut engine = Fake::default();
+            let mut session = session();
+            let mut r = Resumable::start(&mut session, &mut engine, START).unwrap();
+            assert_eq!(r.service_watchdog(5, Some(8)), Ok(()));
+            assert_eq!(
+                r.service_watchdog(engine_now, independent_now),
+                Err(Fault::Deadline)
+            );
+            assert_eq!(r.service_watchdog(5, Some(9)), Err(Fault::Refused));
+            assert_eq!(r.step(), Err(Fault::Refused));
+            assert!(r.engine.calls.is_empty());
+        }
+    }
+
+    #[test]
+    fn watch_samples_neither_refresh_the_deadline_nor_reopen_completion() {
+        let mut engine = Fake {
+            clock_step: 1,
+            ..Fake::default()
+        };
+        let mut session = session();
+        let mut r = Resumable::start(&mut session, &mut engine, START).unwrap();
+        for i in 1..=10 {
+            let bytes = wire(&mut r);
+            assert_eq!(r.service_watchdog(r.engine.ticks, Some(i + 20)), Ok(()));
+            r.acknowledge(&echo(&bytes), r.engine.ticks).unwrap();
+        }
+        let count = r.engine.calls.len();
+        assert_eq!(r.service_watchdog(MAX_ELAPSED_TICKS, None), Ok(()));
+        assert_eq!(r.session.phase(), Phase::CompletedPendingRecovery);
+        assert_eq!(r.step(), Err(Fault::Refused));
+        assert_eq!(r.engine.calls.len(), count);
     }
 }

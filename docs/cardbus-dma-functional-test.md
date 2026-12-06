@@ -177,6 +177,29 @@ the executable backend must supply observations from the same serialized
 live checks, not construct them by copying pins. No part of this comparison
 proves posted-write drain or enables production DMA.
 
+### Parked watchdog contract (offline model)
+
+The sequencer's separate watchdog seam models a periodic service with an
+independent elapsed-time source, using the same attempt epoch and bounded
+tick units. Deliver at most one observation per independent tick. Expire
+on missing, duplicate or regressed watchdog progress, regression of the
+engine clock, or either clock reaching the absolute deadline. Neither
+foreground acknowledgement nor watchdog activity resets the deadline.
+The host tests hold the engine clock frozen while the service expires
+outstanding records before and after the simulated mastering attempt,
+including the final echo. The timed-out path cannot run an engine step
+or convert a saved record into success.
+
+This is not a timer driver. A candidate target must demonstrate periodic
+delivery when DOS is parked, establish clock provenance and servicing
+latency, and serialize state changes without calling DOS or performing PCI
+or MMIO from an interrupt. If service delivery itself stops, the model
+cannot run: a separate coordinator timeout retains the interlock, never
+proves a stop, and triggers no reconnect or retry. The real backend must
+bound the time of each operation and account for any time interrupts are
+masked. A separately reviewed responsive retaining stop, independent peer
+receipt and verified cold recovery still stand apart.
+
 Still to connect: the separately named DOS resident that owns the region for
 the whole boot, verifies the actual descriptor snapshot and guards, writes
 durable checkpoints, and feeds these state transitions from the actual

@@ -118,9 +118,11 @@ The fixture now has an offline pre-mastering admission comparison,
 including independent ownership, descriptor guards, live PCI path and both
 memory-only commands, and effective memory policy. It refuses missing or
 changed evidence. [See the current evidence and remaining collector work](docs/cardbus-dma-functional-test.md#revalidation-immediately-before-mastering).
-Next: implement and review the read-only live collector and watchdog before
-wiring any mastering path. The comparison has no live backend, and the VM
-pins and operation counter are instrumentation, not qualification.
+The offline watchdog now rejects when a separate progress clock expires
+while the engine clock is frozen and DOS is absent. It makes no engine
+calls and leaves recovery pending. Next: build the read-only live collector
+and prove timer provenance, service delivery and retaining recovery before
+wiring any mastering path. Neither model is target evidence.
 
 For the next test, finish and exercise the separate transfer-only package
 offline, including refusal before device activation when prerequisites

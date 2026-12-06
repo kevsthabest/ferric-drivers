@@ -2,6 +2,8 @@
 
 ## Standalone DMA transfer-only test
 
+- {review} Brocolli: offline watchdog seam refuses missing, duplicate, regressed or expired samples while DOS is away, including with the engine clock frozen. Tests park before and after simulated mastering and at the final record, with no engine calls or replay. 369 Rust + 59 Python host tests and i386 fixture build. This proves no independent DynaBook timer or responsive stop; live collector, timer integration and verified recovery remain open.
+
 - {review} Brocolli: isolated pre-mastering admission comparison distinguishes fresh page ownership from translation; refuses changed boot/run/map, page or guards, PCI path/commands, engine/claims state, and missing effective memory-policy proof. Audited existing evidence and documented the missing live collector and watchdog; 366 Rust + 59 Python host tests and i386 fixture build. No device calls, controller changes, or production DMA.
 
 - {review} Brocolli: stock FreeDOS/Jemm no-NIC QEMU runs the real sequencer with a simulated engine. Ten checkpoints survived DOS file readback; wrong boot/run/map refused before writing; wrong or missing first echo stopped at recheck; a wrong final echo was refused despite all ten records being present. Polling yielded to DOS, replay and wrapped buffers refused, and an independent fake-engine call count was checked in every case. 386 purity and 360 Rust + 59 Python host tests passed. Next: guarded backend admission and watchdog review. No hardware access, production changes, or release artifact.
