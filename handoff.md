@@ -1,5 +1,9 @@
 # Ferric Drivers — living handoff
 
+## Optional FreeDOS RAM-only PXE diagnostic
+
+- {claimed} Brocolli: separate PXE boot wrapper around the existing read-only RSDP fixture; no change to the DMA or live coordinator branches. Hosted QEMU must boot the exact image over PXE with no disk, verify manual capture obeys the existing BIOS-memory guard before the boot rehearsal archive is published. This does not register a physical order or change TFTP, the boot default, or production drivers. Windows applies only to the separate runner work. See [image scope and limits](docs/rsdp-pxe-live.md).
+
 ## Standalone DMA transfer-only test
 
 - {review} Brocolli: DOS root-pointer discovery now rejects multiple candidates across both allowed windows. A host-only ACPI chain validator checks pinned RSDP/root/header/FADT exports and independently approved firmware ranges, with seven new tests. Ten no-NIC QEMU cases include a simulated second-window refusal. 369 Rust + 83 Python host tests passed. CI can package only the exact VM-tested pointer utility separately from shipping drivers; no target staging or dispatch. No FADT export, timer qualification or production changes.

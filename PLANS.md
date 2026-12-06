@@ -1,5 +1,7 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+The [optional FreeDOS RAM PXE image](docs/rsdp-pxe-live.md) gives the ACPI pointer diagnostic a no-install path. It is a standalone diagnostic, not an Option 8 substitute, a FADT capture tool, or a DMA test. A reviewed evidence-export lane and physical boot verification remain open.
+
 ## First standalone release: exit criteria
 
 Target one repeatable DynaBook profile that does not load FERRIC.JLM and
