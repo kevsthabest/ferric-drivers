@@ -30,11 +30,15 @@ output is explicitly **not qualified**.
 
 The [ACPI root-pointer definition][rsdp] identifies the conventional
 firmware scan windows. The isolated DOS fixture scans only those windows,
-requires a bounded and unambiguous record with matching checksums, and
+requires exactly one matching record across both windows with valid
+checksums, and
 writes one new scratch receipt (signature, physical origin and 20 or 36
 bytes). Neither the DOS fixture nor its host receipt validator follows the
 root pointer. The QEMU smoke uses SeaBIOS and rejects a replay rather than
-overwriting the receipt. This is not a FADT capture or a clock test.
+overwriting the receipt. After a successful CI smoke, a separate diagnostic
+artifact contains the exact VM-tested DOS utility and its hash. It is not
+in the regular driver bundle, contains no target firmware data, and is not
+permission to deploy. This is not a FADT capture or a clock test.
 
 For a real capture, first review a fixed diagnostic package and private
 coordinator order. Verify wired test profile and known-good boot hashes,
@@ -46,6 +50,17 @@ separate reviewed **read-only** root/FADT export; reject ambiguous pointers
 or non-firmware spans. Keep raw data and collection hashes private. A
 positive root-pointer receipt does not authorize probing the clock address,
 starting DMA, or reusing the consumed memory artifact.
+
+The [host-only chain validator](../scripts/check_acpi_timer_chain.py)
+checks that the supplied RSDT or XSDT is the one named by the pinned
+pointer, uses the XSDT when it is present rather than falling back after
+a mismatch, and binds the complete ordered child-header index to the
+root. It requires exactly one FADT, matching header and full table bytes,
+independent hashes, and non-overlapping extents wholly inside approved
+firmware ranges. This does not read live memory or qualify a timer. A
+future capture adapter must supply those ranges and same-boot evidence
+independently. In particular, an extended timer address with an unspecified
+access size is not enough to approve a sampling method.
 
 Do not act on the candidate until the platform owner and coordinator bind
 the captured table to the live firmware/boot profile, verify timer decode

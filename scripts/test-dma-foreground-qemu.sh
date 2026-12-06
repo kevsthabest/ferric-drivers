@@ -2,6 +2,11 @@
 # Simulated engine with the real sequencer: disposable floppy, no NIC or hardware backend.
 set -eu
 cd "$(dirname "$0")/.."
+case "$#:${1:-}" in
+    0:) export_rsdp=0 ;;
+    1:--rsdp-artifact) export_rsdp=1 ;;
+    *) echo "Usage: $0 [--rsdp-artifact]" >&2; exit 2 ;;
+esac
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 fetch() {
@@ -18,6 +23,7 @@ fetch https://github.com/FDOS/freecom/releases/download/com086/English.zip comma
 fetch https://github.com/Baron-von-Riedesel/Jemm/releases/download/v5.87/JemmB_v587.zip jemm.zip 2584e43d02b5ebfaecd1ecd734a8b79ebef37b7df54e211190aa29e6b469f073
 sh fixtures/ath5k-dma-foreground/build.sh "$tmp/module"
 nasm -f bin fixtures/ath5k-acpi/rsdp.asm -o "$tmp/RSDP.COM"
+nasm -f bin -DSIMULATE_SECOND_WINDOW fixtures/ath5k-acpi/rsdp.asm -o "$tmp/RSDPDUP.COM"
 python3 - "$tmp" <<'PY'
 import sys, zipfile
 from pathlib import Path
@@ -59,7 +65,7 @@ PY
 printf 'DEVICE=JEMMEX.EXE NOEMS D=64\r\nFILES=20\r\nBUFFERS=10\r\nSHELL=COMMAND.COM /P\r\n' >"$tmp/CONFIG.SYS"
 mcopy -i "$tmp/base.img" "$tmp/KERNEL.SYS" "$tmp/COMMAND.COM" "$tmp/CONFIG.SYS" \
     "$tmp/JEMMEX.EXE" "$tmp/JLOAD.EXE" "$tmp/module/FGREH.JLM" "$tmp/PASSVM.COM" "$tmp/FAILVM.COM" ::/
-for mode in good bad skip wrap late boot runid map rsdp; do
+for mode in good bad skip wrap late boot runid map rsdp rsdpdup; do
     image="$tmp/$mode.img"
     cp "$tmp/base.img" "$image"
     case "$mode" in
@@ -72,21 +78,25 @@ for mode in good bad skip wrap late boot runid map rsdp; do
         runid) program=FGID; expected=20 ;;
         map) program=FGMAP; expected=20 ;;
         rsdp) program=RSDP; expected=0 ;;
+        rsdpdup) program=RSDPDUP; expected=23 ;;
     esac
-    if [ "$mode" = rsdp ]; then
-        mcopy -i "$image" "$tmp/RSDP.COM" ::/
-    else
-        mcopy -i "$image" "$tmp/module/$program.COM" ::/
-    fi
+    case "$mode" in
+        rsdp*) mcopy -i "$image" "$tmp/$program.COM" ::/ ;;
+        *) mcopy -i "$image" "$tmp/module/$program.COM" ::/ ;;
+    esac
     {
         printf '@ECHO OFF\r\n'
-        if [ "$mode" != rsdp ]; then
-            printf 'JLOAD FGREH.JLM >LOAD.LOG\r\nIF ERRORLEVEL 1 GOTO FAIL\r\n'
-        fi
+        case "$mode" in
+            rsdp*) ;;
+            *) printf 'JLOAD FGREH.JLM >LOAD.LOG\r\nIF ERRORLEVEL 1 GOTO FAIL\r\n' ;;
+        esac
         printf '%s\r\n' "$program"
         printf 'IF ERRORLEVEL %s GOTO FAIL\r\nIF NOT ERRORLEVEL %s GOTO FAIL\r\n' "$((expected+1))" "$expected"
         if [ "$mode" = good ] || [ "$mode" = rsdp ]; then
             printf '%s\r\nIF ERRORLEVEL 22 GOTO FAIL\r\nIF NOT ERRORLEVEL 21 GOTO FAIL\r\n' "$program"
+        fi
+        if [ "$mode" = rsdpdup ]; then
+            printf 'IF EXIST RSDP.BIN GOTO FAIL\r\n'
         fi
         printf 'PASSVM\r\n:FAIL\r\nFAILVM\r\n'
     } >"$tmp/AUTOEXEC.BAT"
@@ -103,11 +113,11 @@ for mode in good bad skip wrap late boot runid map rsdp; do
         fi
         exit 1
     fi
-    if [ "$mode" = rsdp ]; then
-        mcopy -i "$image" ::RSDP.BIN "$tmp/rsdp.log"
-    else
-        mcopy -i "$image" ::FGLOG.BIN "$tmp/$mode.log"
-    fi
+    case "$mode" in
+        rsdp) mcopy -i "$image" ::RSDP.BIN "$tmp/rsdp.log" ;;
+        rsdpdup) ;;
+        *) mcopy -i "$image" ::FGLOG.BIN "$tmp/$mode.log" ;;
+    esac
 done
 python3 - "$tmp" <<'PY'
 import hashlib, sys
@@ -139,6 +149,13 @@ for mode, length in [("bad", 76), ("skip", 76), ("wrap", 0), ("late", 760),
 print("QEMU FreeDOS/Jemm: real sequencer and simulated engine passed ten committed records, replay, bad/missing/final echo, wrong boot/run/map, and wrapped-buffer cases.")
 pointer = read("rsdp")
 info = inspect_rsdp(pointer, hashlib.sha256(pointer).hexdigest())
-print(f"QEMU SeaBIOS: read-only ACPI root pointer revision {info['revision']} captured; replay refused.")
+print(f"QEMU SeaBIOS: read-only ACPI root pointer revision {info['revision']} captured; replay and simulated additional-window hit refused.")
 print("Simulated engine only; no physical storage, NIC or DMA evidence.")
 PY
+if [ "$export_rsdp" -eq 1 ]; then
+    mkdir -p out
+    # No stale directory or normal driver output can be overwritten.
+    mkdir out/acpi-rsdp
+    cp "$tmp/RSDP.COM" out/acpi-rsdp/
+    (cd out/acpi-rsdp && sha256sum RSDP.COM > SHA256SUMS)
+fi

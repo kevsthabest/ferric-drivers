@@ -47,7 +47,7 @@ jobs:
           docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh fixtures/ath5k-dma-resident/build.sh
           docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-vcpi-owner-qemu.sh out/dma-memory-rehearsal --target-package
           docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-dma-log-qemu.sh
-          docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-dma-foreground-qemu.sh
+          docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-dma-foreground-qemu.sh --rsdp-artifact
           python3 scripts/driver_artifact_manifest.py out > "$RUNNER_TEMP/driver-current.manifest"
           diff -u "$RUNNER_TEMP/driver-default.manifest" "$RUNNER_TEMP/driver-current.manifest"
       - name: Upload memory-only rehearsal package
@@ -59,6 +59,14 @@ jobs:
             out/dma-memory-rehearsal/MEMRUN.COM
             out/dma-memory-rehearsal/MEMREH.JLM
             out/dma-memory-rehearsal/SHA256SUMS
+          if-no-files-found: error
+      - name: Upload separate ACPI pointer diagnostic
+        uses: actions/upload-artifact@v4
+        with:
+          name: acpi-rsdp-readonly-${{ github.sha }}
+          path: |
+            out/acpi-rsdp/RSDP.COM
+            out/acpi-rsdp/SHA256SUMS
           if-no-files-found: error
       - name: Upload verified driver binaries
         uses: actions/upload-artifact@v4

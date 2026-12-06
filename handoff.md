@@ -2,6 +2,8 @@
 
 ## Standalone DMA transfer-only test
 
+- {review} Brocolli: DOS root-pointer discovery now rejects multiple candidates across both allowed windows. A host-only ACPI chain validator checks pinned RSDP/root/header/FADT exports and independently approved firmware ranges, with seven new tests. Ten no-NIC QEMU cases include a simulated second-window refusal. 369 Rust + 83 Python host tests passed. CI can package only the exact VM-tested pointer utility separately from shipping drivers; no target staging or dispatch. No FADT export, timer qualification or production changes.
+
 - {review} Brocolli: the isolated DOS root-pointer collector scans bounded EBDA/BIOS windows, checks both record formats without following a root pointer, and creates a new scratch receipt. Stock FreeDOS/Jemm/SeaBIOS QEMU captures the pointer and refuses replay. 369 Rust + 76 Python host tests; no physical run or shipping artifact. Next: review the actual no-DMA capture order and a separately bounded root/FADT export. The previous recovery baseline remains unverified.
 
 - {review} Brocolli: host-only FADT watchdog-candidate inspector and joined DOS/wireless functional evidence verifier; six adversarial tests each. Release gate matrix records remaining clock/collector, artifact/recovery, transfer, drain and rollback work. None of these offline checks is physical evidence. No target access or production change.

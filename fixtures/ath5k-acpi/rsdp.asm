@@ -28,14 +28,23 @@ org 0x100
     mov dx,bx
     add dx,62           ; last aligned start that can hold 20 bytes in 1 KiB
     call scan
-    cmp word [length],0
-    jne emit
+    ; Also scan the BIOS window after an EBDA hit: ambiguity must refuse.
 .bios:
     mov bx,0xe000
     mov dx,0xfffe       ; last start that can hold 20 bytes below 1 MiB
     call scan
     cmp word [length],0
     je not_found
+%ifdef SIMULATE_SECOND_WINDOW
+    ; QEMU refusal fixture: rescan only the confirmed candidate paragraph
+    ; with the first hit still latched, modeling a second-window candidate.
+    mov eax,[capture+4]
+    shr eax,4
+    mov bx,ax
+    mov dx,bx
+    call scan
+    jmp emit
+%endif
     jmp emit
 
 ; BX..DX inclusive are permissible start paragraphs in a vetted range.
