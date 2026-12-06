@@ -1,5 +1,9 @@
 # Ferric Drivers — living handoff
 
+## Short revision-2 ACPI FADT compatibility
+
+- {claimed} {review} Brocolli: allow the exact revision-2, 132-byte FADT layout observed in historical analysis, without widening the acceptance of partial extended tables. Synthetic regression covers nested snapshot extraction and the existing fixed-timer guards. No archived binary or pin in this repo, no current-boot validation, timer probe or DMA.
+
 ## Saved firmware snapshot extraction
 
 - {claimed} {review} Brocolli: derive the checked ACPI root, ordered child headers and FADT from exact saved firmware ranges and independently retained same-boot pins. The extractor cannot read live memory; no snapshot capture, hardware dispatch, timer or DMA permission. Keep the PXE and timer trace reviews separate.

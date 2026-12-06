@@ -5,6 +5,7 @@ import unittest
 
 from scripts.extract_acpi_snapshot import RangePin, extract
 from scripts.test_check_acpi_timer_chain import APIC, FADT, ROOT, bundle, sdt
+from scripts.test_check_watchdog_fadt import fadt
 
 BOOT = "12" * 16
 END = ROOT + 4096
@@ -43,6 +44,14 @@ class SnapshotExtractionTests(unittest.TestCase):
                 self.assertEqual(found["headers"], tuple(self.bundle["headers"]))
                 self.assertFalse(found["timer_candidate"]["hardware_qualified"])
                 self.assertFalse(found["live_capture_performed"])
+
+    def test_short_revision_two_fadt_can_be_extracted_end_to_end(self):
+        self.setup_input()
+        self.put(FADT, fadt(rev=2, length=132))
+        result = self.check()
+        self.assertEqual(len(result["fadt"].data), 132)
+        self.assertEqual(result["timer_candidate"]["address_source"], "legacy")
+        self.assertFalse(result["timer_candidate"]["hardware_qualified"])
 
     def test_snapshot_hash_is_not_self_issued(self):
         self.setup_input()

@@ -10,6 +10,7 @@ import struct
 # ACPI fixed hardware timer registers are optional. This host verifier is
 # intentionally narrower than ACPI: accept a single, unambiguous I/O range.
 FIXED_HEADER_SIZE = 116
+LEGACY_V2_SIZE = 132  # ACPICA ACPI_FADT_V2_SIZE; ends before extended GAS fields.
 MAX_FADT_SIZE = 4096
 FLAGS_OFFSET = 112
 TIMER_EXTENDED = 1 << 8
@@ -34,7 +35,10 @@ def inspect_fadt(table, expected_sha256):
         raise ValueError("invalid FADT signature, declared length, or ACPI checksum")
     if revision == 0 or (revision == 1 and length != FIXED_HEADER_SIZE):
         raise ValueError("unsupported FADT revision or size")
-    if FIXED_HEADER_SIZE < length < X_TIMER_OFFSET + 12:
+    # Some revision-2 firmware has the exact short V2 layout, with no X_PM_TMR_BLK.
+    # Do not treat another short table or revision as evidence that GAS is absent.
+    legacy_v2 = revision == 2 and length == LEGACY_V2_SIZE
+    if FIXED_HEADER_SIZE < length < X_TIMER_OFFSET + 12 and not legacy_v2:
         raise ValueError("partial extended FADT")
 
     flags, = struct.unpack_from("<I", table, FLAGS_OFFSET)
