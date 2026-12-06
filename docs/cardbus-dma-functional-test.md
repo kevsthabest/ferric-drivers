@@ -116,7 +116,13 @@ in order, and nondecreasing ticks below the deadline. A partial prefix may
 aid diagnosis but does not satisfy this gate. A valid log is not proof of
 flush/durability, peer receipt, drain or release. The still-missing DOS
 sink must create the log exclusively on the designated scratch media and
-commit each record before acknowledging it.
+commit each record before acknowledging it. The separate file-fed DOS
+rehearsal (`sh scripts/test-dma-log-qemu.sh`) exercises that write pattern on
+a disposable FreeDOS floppy: exclusive create, exact writes, DOS commit,
+and checked close. It covers replay, truncated and oversized input,
+a genuinely full floppy, and an injected commit error. The host validates
+the full log and rejects the partial prefixes. This is not a linked resident
+backend, and emulator success does not prove target storage durability.
 
 Still to connect: the separately named DOS resident that owns the region for
 the whole boot, verifies the actual descriptor snapshot and guards, writes

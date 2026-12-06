@@ -80,6 +80,13 @@ obtained digest, exactly ten ordered records and bounded monotonic ticks.
 This only validates recorded bytes; the DOS durable sink, peer receipt
 and verified cold recovery remain separate requirements.
 
+The isolated DOS file-fed writer now exercises exclusive creation, per-record
+writes and DOS commits, replay, malformed length, full media and a simulated
+commit refusal in QEMU. The host validator distinguishes complete readback
+from preserved partial evidence. Next: connect the tested storage behavior
+to the dedicated DOS transfer backend and confirm recovery requirements
+independently. No real storage or radio operation was attempted.
+
 For the next test, finish and exercise the separate transfer-only package
 offline, including refusal before device activation when prerequisites
 or evidence logging are missing. Require a new pinned CI artifact, reviewed
