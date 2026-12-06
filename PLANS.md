@@ -87,6 +87,13 @@ from preserved partial evidence. Next: connect the tested storage behavior
 to the dedicated DOS transfer backend and confirm recovery requirements
 independently. No real storage or radio operation was attempted.
 
+The transfer runner now enforces the scratch-write protocol against
+abstract file operations. A create, short write, commit or close failure
+cannot produce a successful result, and no I/O is retried after a fault.
+The real DOS foreground adapter still has to bind these operations to
+the designated scratch volume without DOS reentry. Qualification must
+require successful terminal status as well as validated bytes.
+
 For the next test, finish and exercise the separate transfer-only package
 offline, including refusal before device activation when prerequisites
 or evidence logging are missing. Require a new pinned CI artifact, reviewed

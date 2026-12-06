@@ -21,8 +21,10 @@ def _identity(value, width):
     return bytes.fromhex(value)
 
 
-def validate_transfer_log(blob, *, digest, boot, run, map_digest):
-    """Return observed ticks only on a complete, consistent candidate log."""
+def validate_transfer_log(blob, *, digest, boot, run, map_digest, terminal_exit_code):
+    """Return ticks only on complete evidence and an independently collected exit 0."""
+    if type(terminal_exit_code) is not int or terminal_exit_code != 0:
+        raise ValueError("transfer writer did not exit successfully")
     expected = (_identity(boot, 16), _identity(run, 16), _identity(map_digest, 32))
     authenticated_digest = _identity(digest, 32)
     if type(blob) is not bytes or len(blob) != COUNT * RECORD.size:

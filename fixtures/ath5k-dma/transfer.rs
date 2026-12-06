@@ -3,6 +3,8 @@
 
 use super::{Id, MAX_ELAPSED_TICKS, MapDigest, PAYLOAD_LEN, Phase, Session};
 
+use super::transfer_log::{LogIo, TransferLog};
+
 const MAX_CLOCK_SAMPLES: u32 = 32_768;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,18 +57,22 @@ impl Checkpoint {
 }
 
 fn mark(
+    log: &mut TransferLog,
     p: &mut impl Platform,
     start: Start,
     elapsed_ticks: u32,
     stage: Stage,
 ) -> Result<(), Fault> {
-    p.checkpoint(Checkpoint {
-        stage,
-        elapsed_ticks,
-        boot: start.boot,
-        run: start.run,
-        map: start.map,
-    })
+    log.append(
+        p,
+        Checkpoint {
+            stage,
+            elapsed_ticks,
+            boot: start.boot,
+            run: start.run,
+            map: start.map,
+        },
+    )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -95,14 +101,13 @@ pub struct Stop {
     pub map: MapDigest,
 }
 
-/// No method may block indefinitely. A successful checkpoint must already be
-/// durable. No backend may expose a release path on this test boot.
-pub trait Platform {
+/// No method may block indefinitely. No backend may expose a release path
+/// on this test boot. The runner separately enforces the scratch log protocol.
+pub trait Platform: LogIo {
     fn elapsed_ticks(&mut self) -> Result<u32, Fault>;
     // Revalidate the measured snapshot, verified lock and mastering-off state,
     // not the caller's assertions. The implementation must perform no starts.
     fn recheck_prepared(&mut self, expected_map: MapDigest) -> Result<(), Fault>;
-    fn checkpoint(&mut self, record: Checkpoint) -> Result<(), Fault>;
     fn enable_and_verify_mastering(&mut self) -> Result<bool, Fault>;
     fn arm_one_rx(&mut self) -> Result<(), Fault>;
     fn submit_one_tx(&mut self, bytes: [u8; PAYLOAD_LEN]) -> Result<(), Fault>;
@@ -155,28 +160,29 @@ fn run_inner(s: &mut Session, p: &mut impl Platform, start: Start) -> Result<(),
         last: 0,
         samples: 0,
     };
+    let mut log = TransferLog::new();
     time.tick(p)?;
     p.recheck_prepared(start.map)?;
     time.tick(p)?;
-    mark(p, start, time.last, Stage::Authorized)?;
+    mark(&mut log, p, start, time.last, Stage::Authorized)?;
     time.tick(p)?;
     let mastering = p.enable_and_verify_mastering()?;
     let bytes = s
         .begin_tx(time.tick(p)?, mastering)
         .map_err(|_| Fault::Refused)?;
-    mark(p, start, time.last, Stage::MasteringVerified)?;
+    mark(&mut log, p, start, time.last, Stage::MasteringVerified)?;
     time.tick(p)?;
-    mark(p, start, time.last, Stage::BeforeArmRx)?;
+    mark(&mut log, p, start, time.last, Stage::BeforeArmRx)?;
     time.tick(p)?;
     p.arm_one_rx()?;
     time.tick(p)?;
-    mark(p, start, time.last, Stage::RxArmed)?;
+    mark(&mut log, p, start, time.last, Stage::RxArmed)?;
     time.tick(p)?;
-    mark(p, start, time.last, Stage::BeforeTx)?;
+    mark(&mut log, p, start, time.last, Stage::BeforeTx)?;
     time.tick(p)?;
     p.submit_one_tx(bytes)?;
     time.tick(p)?;
-    mark(p, start, time.last, Stage::TxSubmitted)?;
+    mark(&mut log, p, start, time.last, Stage::TxSubmitted)?;
 
     let (tx, now) = loop {
         time.tick(p)?;
@@ -188,7 +194,7 @@ fn run_inner(s: &mut Session, p: &mut impl Platform, start: Start) -> Result<(),
     };
     s.tx_completed(now, tx.advanced, tx.frames)
         .map_err(|_| Fault::Refused)?;
-    mark(p, start, time.last, Stage::TxCompleted)?;
+    mark(&mut log, p, start, time.last, Stage::TxCompleted)?;
 
     let (rx, now) = loop {
         time.tick(p)?;
@@ -200,16 +206,22 @@ fn run_inner(s: &mut Session, p: &mut impl Platform, start: Start) -> Result<(),
     };
     s.rx_completed(now, rx.completion.advanced, rx.completion.frames, &rx.bytes)
         .map_err(|_| Fault::Refused)?;
-    mark(p, start, time.last, Stage::RxCompleted)?;
+    mark(&mut log, p, start, time.last, Stage::RxCompleted)?;
     time.tick(p)?;
-    mark(p, start, time.last, Stage::BeforeStop)?;
+    mark(&mut log, p, start, time.last, Stage::BeforeStop)?;
     time.tick(p)?;
     let stop = p.stop_retaining()?;
     let observed_at = time.tick(p)?;
     if !stop.engine_idle || !stop.mastering_off || !stop.guards_intact || stop.map != start.map {
         return Err(Fault::Refused);
     }
-    mark(p, start, time.last, Stage::StopObservedPendingRecovery)?;
+    mark(
+        &mut log,
+        p,
+        start,
+        time.last,
+        Stage::StopObservedPendingRecovery,
+    )?;
     s.verified_stop(
         observed_at,
         stop.engine_idle,
@@ -239,7 +251,10 @@ mod tests {
     enum Call {
         Clock,
         Recheck,
-        Mark(u8, Stage),
+        CreateLog,
+        WriteLog(u8),
+        CommitLog,
+        CloseLog,
         Master,
         ArmRx,
         SubmitTx,
@@ -260,6 +275,7 @@ mod tests {
         tx_pending: bool,
         rx_pending: bool,
         regress_at: usize,
+        short_log_write: bool,
     }
 
     impl Fake {
@@ -270,6 +286,32 @@ mod tests {
             } else {
                 Ok(())
             }
+        }
+    }
+
+    impl LogIo for Fake {
+        fn create_new_log(&mut self) -> Result<(), Fault> {
+            self.call(Call::CreateLog)
+        }
+        fn write_log_record(&mut self, bytes: &[u8; CHECKPOINT_SIZE]) -> Result<usize, Fault> {
+            assert_eq!(&bytes[..4], b"FDC1");
+            assert_eq!(bytes[4], bytes[5]);
+            assert_eq!(&bytes[8..12], &self.ticks.to_le_bytes());
+            assert_eq!(&bytes[12..28], &START.boot);
+            assert_eq!(&bytes[28..44], &START.run);
+            assert_eq!(&bytes[44..], &START.map);
+            self.call(Call::WriteLog(bytes[4]))?;
+            Ok(if self.short_log_write {
+                CHECKPOINT_SIZE - 1
+            } else {
+                CHECKPOINT_SIZE
+            })
+        }
+        fn commit_log_record(&mut self) -> Result<(), Fault> {
+            self.call(Call::CommitLog)
+        }
+        fn close_log(&mut self) -> Result<(), Fault> {
+            self.call(Call::CloseLog)
         }
     }
 
@@ -285,14 +327,6 @@ mod tests {
         fn recheck_prepared(&mut self, map: MapDigest) -> Result<(), Fault> {
             assert_eq!(map, START.map);
             self.call(Call::Recheck)
-        }
-        fn checkpoint(&mut self, record: Checkpoint) -> Result<(), Fault> {
-            assert_eq!(
-                (record.boot, record.run, record.map),
-                (START.boot, START.run, START.map)
-            );
-            assert_eq!(record.elapsed_ticks, self.ticks);
-            self.call(Call::Mark(record.stage as u8, record.stage))
         }
         fn enable_and_verify_mastering(&mut self) -> Result<bool, Fault> {
             self.call(Call::Master)?;
@@ -364,7 +398,7 @@ mod tests {
     #[test]
     fn success_has_exact_order_and_is_not_replayable() {
         use Call::*;
-        use Stage::*;
+
         let mut p = Fake::default();
         let mut s = session();
         assert_eq!(run(&mut s, &mut p, START), Ok(()));
@@ -372,22 +406,34 @@ mod tests {
         let mut significant = p.calls.iter().filter(|c| **c != Clock);
         for expected in [
             Recheck,
-            Mark(1, Authorized),
+            CreateLog,
+            WriteLog(1),
+            CommitLog,
             Master,
-            Mark(2, MasteringVerified),
-            Mark(3, BeforeArmRx),
+            WriteLog(2),
+            CommitLog,
+            WriteLog(3),
+            CommitLog,
             ArmRx,
-            Mark(4, RxArmed),
-            Mark(5, BeforeTx),
+            WriteLog(4),
+            CommitLog,
+            WriteLog(5),
+            CommitLog,
             SubmitTx,
-            Mark(6, TxSubmitted),
+            WriteLog(6),
+            CommitLog,
             PollTx,
-            Mark(7, TxCompleted),
+            WriteLog(7),
+            CommitLog,
             PollRx,
-            Mark(8, RxCompleted),
-            Mark(9, BeforeStop),
+            WriteLog(8),
+            CommitLog,
+            WriteLog(9),
+            CommitLog,
             Stop,
-            Mark(10, StopObservedPendingRecovery),
+            WriteLog(10),
+            CommitLog,
+            CloseLog,
         ] {
             assert_eq!(significant.next(), Some(&expected));
         }
@@ -414,6 +460,20 @@ mod tests {
             assert_eq!(run(&mut s, &mut p, START), Err(Fault::Refused));
             assert_eq!(p.calls.len(), fail_at);
         }
+    }
+
+    #[test]
+    fn short_write_never_commits_or_starts_mastering() {
+        let mut p = Fake {
+            short_log_write: true,
+            ..Fake::default()
+        };
+        let mut s = session();
+        assert_eq!(run(&mut s, &mut p, START), Err(Fault::Platform));
+        assert_eq!(p.calls.last(), Some(&Call::WriteLog(1)));
+        assert!(!p.calls.contains(&Call::CommitLog));
+        assert!(!p.calls.contains(&Call::Master));
+        assert_eq!(s.phase(), Phase::StopUnverifiable);
     }
 
     #[test]
@@ -489,10 +549,7 @@ mod tests {
         ] {
             let mut s = session();
             assert_eq!(run(&mut s, &mut p, START), Err(Fault::Refused));
-            assert!(
-                !p.calls
-                    .contains(&Call::Mark(10, Stage::StopObservedPendingRecovery))
-            );
+            assert!(!p.calls.contains(&Call::WriteLog(10)));
             assert_eq!(s.phase(), Phase::StopUnverifiable);
         }
     }

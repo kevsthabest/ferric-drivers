@@ -108,13 +108,13 @@ root = Path(sys.argv[1])
 expected = (root / "good.input").read_bytes()
 digest = hashlib.sha256(expected).hexdigest()
 read = lambda mode: (root / f"{mode}.log").read_bytes()
-assert validate_transfer_log(read("good"), digest=digest, **TransferLogTests.pins) == tuple(range(10))
+assert validate_transfer_log(read("good"), digest=digest, terminal_exit_code=0, **TransferLogTests.pins) == tuple(range(10))
 for mode, lo, hi in [("short", 76, 76), ("oversize", 684, 684),
                      ("full", 456, 512), ("commit", 228, 304)]:
     log = read(mode)
     assert lo <= len(log) <= hi and expected.startswith(log), (mode, len(log))
     try:
-        validate_transfer_log(log, digest=digest, **TransferLogTests.pins)
+        validate_transfer_log(log, digest=digest, terminal_exit_code=0, **TransferLogTests.pins)
     except ValueError:
         continue
     raise SystemExit(f"{mode} incorrectly validated")

@@ -6,6 +6,7 @@
 
 pub mod buffers;
 pub mod transfer;
+pub mod transfer_log;
 #[cfg(any(test, all(target_arch = "x86", target_os = "none", feature = "jemm-fixture")))]
 mod pte;
 #[cfg(any(test, all(target_arch = "x86", target_os = "none", feature = "jemm-fixture")))]

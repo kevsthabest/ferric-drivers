@@ -124,6 +124,14 @@ a genuinely full floppy, and an injected commit error. The host validates
 the full log and rejects the partial prefixes. This is not a linked resident
 backend, and emulator success does not prove target storage durability.
 
+The runner also enforces the protocol through its abstract LogIo backend:
+create new before the first record, require an exact write and commit for
+each record, then close successfully after the final record. A short write
+or any file error is terminal, with no further platform operations. The
+coordinator must require a successful terminal result as well as parsing
+and hashing the file: the last bytes can exist even after a final commit
+or close error. There is no live DOS adapter in this slice.
+
 Still to connect: the separately named DOS resident that owns the region for
 the whole boot, verifies the actual descriptor snapshot and guards, writes
 durable checkpoints, and feeds these state transitions from the actual

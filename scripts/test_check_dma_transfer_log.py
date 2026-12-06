@@ -15,9 +15,9 @@ class TransferLogTests(unittest.TestCase):
             for i, tick in enumerate(ticks, 1)
         )
 
-    def check(self, blob, *, digest=None, **pins):
+    def check(self, blob, *, digest=None, terminal_exit_code=0, **pins):
         return validate_transfer_log(blob, digest=digest or sha256(blob).hexdigest(),
-                                     **(self.pins | pins))
+                                     terminal_exit_code=terminal_exit_code, **(self.pins | pins))
 
     def test_complete_log_and_same_tick(self):
         self.assertEqual(self.check(self.make()), tuple(range(10)))
@@ -46,6 +46,12 @@ class TransferLogTests(unittest.TestCase):
                       dict(map_digest="03" * 32)):
             with self.subTest(wrong=wrong), self.assertRaises(ValueError):
                 self.check(good, **wrong)
+
+    def test_complete_bytes_cannot_override_failed_exit(self):
+        good = self.make()
+        for code in (None, False, 23, 24):
+            with self.subTest(code=code), self.assertRaisesRegex(ValueError, "exit"):
+                self.check(good, terminal_exit_code=code)
 
     def test_regression_and_deadline_rejected(self):
         for final in (0, 180):
