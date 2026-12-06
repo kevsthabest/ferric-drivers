@@ -2,6 +2,8 @@
 
 ## Standalone DMA transfer-only test
 
+- {review} Brocolli: host-only FADT watchdog-candidate inspector and joined DOS/wireless functional evidence verifier; six adversarial tests each. Release gate matrix records remaining clock/collector, artifact/recovery, transfer, drain and rollback work. None of these offline checks is physical evidence. No target access or production change.
+
 - {review} Brocolli: offline watchdog seam refuses missing, duplicate, regressed or expired samples while DOS is away, including with the engine clock frozen. Tests park before and after simulated mastering and at the final record, with no engine calls or replay. 369 Rust + 59 Python host tests and i386 fixture build. This proves no independent DynaBook timer or responsive stop; live collector, timer integration and verified recovery remain open.
 
 - {review} Brocolli: isolated pre-mastering admission comparison distinguishes fresh page ownership from translation; refuses changed boot/run/map, page or guards, PCI path/commands, engine/claims state, and missing effective memory-policy proof. Audited existing evidence and documented the missing live collector and watchdog; 366 Rust + 59 Python host tests and i386 fixture build. No device calls, controller changes, or production DMA.

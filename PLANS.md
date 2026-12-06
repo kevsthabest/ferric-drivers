@@ -3,7 +3,7 @@
 ## First standalone release: exit criteria
 
 Target one repeatable DynaBook profile that does not load FERRIC.JLM and
-has at least one qualified Wi-Fi path. Preserve the existing working
+has at least one qualified Wi-Fi path. See [five release gates and current blockers](docs/standalone-ath5k-go-live.md). Preserve the existing working
 profile while qualifying the replacement. Keep these tracks independent:
 
 | Track | What still has to be shown |
