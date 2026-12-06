@@ -2,6 +2,8 @@
 
 ## Standalone DMA transfer-only test
 
+- {claimed} Brocolli: foreground acknowledgement state core and refusal tests. No DOS resident, target access or hardware backend in this slice.
+
 - {review} Brocolli: transfer runner now enforces exclusive scratch creation, one exact write and commit per record, and checked close for the final record. Fault injection at each operation and a short write stop further calls; 348 Rust + 59 Python host tests passed and i386 fixture compiled. No live DOS storage adapter, physical test or DMA qualification.
 
 - {review} Brocolli: separate FDCLOG DOS writer rehearsal passed on pinned FreeDOS under QEMU. Host verified full FDC1 readback; replay refused, truncated/oversize/full media and injected commit refusal preserved only partial prefixes. CI invokes the rehearsal without publishing the binary. No live sink integration, physical durability, NIC, or target work.
