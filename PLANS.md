@@ -17,6 +17,10 @@ profile while qualifying the replacement. Keep these tracks independent:
 The wider portability goal is per-device support, not a requirement to
 finish both Wi-Fi adapters or support every chipset in the first release.
 
+Saved same-boot firmware regions can now feed the ACPI chain validator without
+manual slicing. Approved range provenance, a reviewed target capture, timer
+progress and watchdog delivery remain separate gates.
+
 ## Standalone DMA transfer-only test
 
 [Reviewed transfer-only scope and updated acceptance plan](docs/cardbus-dma-functional-test.md). Host verifier started (25 Python tests, including eight synthetic map regressions). The offline DOS session core and Linux peer are implemented. Next: integrate a separate DOS resident and durable evidence, review the draft coordinator state and wire it into the fixed adapter, then pin the artifact and order. Runtime DMA remains disabled. No physical order exists; a transfer pass never qualifies release.

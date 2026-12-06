@@ -75,6 +75,20 @@ also gives us a callback while DOS is blocked. First prove sampling and
 delivery with no mastering. If no supported FADT is available, leave the
 clock gate open rather than invent a port.
 
+### Offline extraction from saved firmware regions
+
+The [snapshot extractor](../scripts/extract_acpi_snapshot.py) accepts already
+saved firmware bytes against ordered, nonoverlapping, exact physical-range
+pins from the same boot as the separately pinned RSDP receipt. It caps the
+total saved data at 4 MiB. It verifies each range hash and the preferred root
+checksum before decoding the root's ordered entries. It slices only whole
+approved extents and refuses bridging two adjacent ranges, ambiguity or an
+invalid XSDT (no fallback). It sends the derived root, child headers and FADT
+through the same chain validator. The derived hashes inherit the original
+snapshot authentication rather than constituting new independent evidence.
+No live collector is implemented here. Keep snapshot bytes and provenance
+private; an archived or cross-boot dump cannot substitute for a live baseline.
+
 ## Evidence and rollback
 
 Use the [joined host verifier](../scripts/check_dma_functional_evidence.py)
