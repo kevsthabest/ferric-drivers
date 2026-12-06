@@ -1,7 +1,7 @@
 //! Offline policy for the transfer fixture's exclusive scratch log.
 //! Implementations must use the fixed scratch file, never an arbitrary path.
 
-use super::transfer::{CHECKPOINT_SIZE, Checkpoint, Fault, Stage};
+use super::transfer::{CHECKPOINT_SIZE, Fault, Stage};
 
 /// Single-use file operations; the backend must bound each DOS call.
 /// There is intentionally no truncate, seek, reopen, delete or retry.
@@ -27,23 +27,30 @@ impl TransferLog {
 
     /// No I/O after a fault, even via another call. Partial evidence may
     /// remain; an explicit successful terminal result is also required.
-    pub(crate) fn append(&mut self, io: &mut impl LogIo, record: Checkpoint) -> Result<(), Fault> {
+    pub(crate) fn append(
+        &mut self,
+        io: &mut impl LogIo,
+        bytes: &[u8; CHECKPOINT_SIZE],
+    ) -> Result<(), Fault> {
         if self.failed {
             return Err(Fault::Refused);
         }
         self.failed = true;
-        if self.next > Stage::StopObservedPendingRecovery as u8 || record.stage as u8 != self.next {
+        if self.next > Stage::StopObservedPendingRecovery as u8
+            || &bytes[..4] != b"FDC1"
+            || bytes[4] != self.next
+            || bytes[5] != self.next
+        {
             return Err(Fault::Refused);
         }
         if self.next == Stage::Authorized as u8 {
             io.create_new_log()?;
         }
-        let bytes = record.encode();
-        if io.write_log_record(&bytes)? != bytes.len() {
+        if io.write_log_record(bytes)? != bytes.len() {
             return Err(Fault::Platform);
         }
         io.commit_log_record()?;
-        if record.stage == Stage::StopObservedPendingRecovery {
+        if self.next == Stage::StopObservedPendingRecovery as u8 {
             io.close_log()?;
         }
         self.next += 1;

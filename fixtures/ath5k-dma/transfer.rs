@@ -1,8 +1,9 @@
 //! Bounded transfer orchestration for a future test-only DOS resident.
 //! This module has no live device or persistence implementation.
 
-use super::{Id, MAX_ELAPSED_TICKS, MapDigest, PAYLOAD_LEN, Phase, Session};
+use super::{Id, MAX_ELAPSED_TICKS, MapDigest, PAYLOAD_LEN, Session};
 
+use super::foreground::{ACK_MAGIC, ACK_SIZE, Acked, Mailbox};
 use super::transfer_log::{LogIo, TransferLog};
 
 const MAX_CLOCK_SAMPLES: u32 = 32_768;
@@ -56,25 +57,6 @@ impl Checkpoint {
     }
 }
 
-fn mark(
-    log: &mut TransferLog,
-    p: &mut impl Platform,
-    start: Start,
-    elapsed_ticks: u32,
-    stage: Stage,
-) -> Result<(), Fault> {
-    log.append(
-        p,
-        Checkpoint {
-            stage,
-            elapsed_ticks,
-            boot: start.boot,
-            run: start.run,
-            map: start.map,
-        },
-    )
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Fault {
     // An ambiguous or failed operation. No further platform calls are made.
@@ -102,12 +84,15 @@ pub struct Stop {
 }
 
 /// No method may block indefinitely. No backend may expose a release path
-/// on this test boot. The runner separately enforces the scratch log protocol.
-pub trait Platform: LogIo {
+/// on this test boot. Engine operations cannot require DOS I/O.
+pub trait Engine {
     fn elapsed_ticks(&mut self) -> Result<u32, Fault>;
     // Revalidate the measured snapshot, verified lock and mastering-off state,
     // not the caller's assertions. The implementation must perform no starts.
     fn recheck_prepared(&mut self, expected_map: MapDigest) -> Result<(), Fault>;
+    // Foreground storage creates a gap after recheck_prepared. A real backend
+    // must verify its ownership and unchanged start conditions at this call,
+    // before any write. The sequencing model does not attest these conditions.
     fn enable_and_verify_mastering(&mut self) -> Result<bool, Fault>;
     fn arm_one_rx(&mut self) -> Result<(), Fault>;
     fn submit_one_tx(&mut self, bytes: [u8; PAYLOAD_LEN]) -> Result<(), Fault>;
@@ -116,18 +101,25 @@ pub trait Platform: LogIo {
     fn stop_retaining(&mut self) -> Result<Stop, Fault>;
 }
 
+pub trait Platform: Engine + LogIo {}
+impl<T: Engine + LogIo> Platform for T {}
+
 struct Budget {
     last: u32,
     samples: u32,
 }
 
 impl Budget {
-    fn tick(&mut self, p: &mut impl Platform) -> Result<u32, Fault> {
+    fn tick(&mut self, p: &mut impl Engine) -> Result<u32, Fault> {
         if self.samples == MAX_CLOCK_SAMPLES {
             return Err(Fault::Deadline);
         }
         self.samples += 1;
         let now = p.elapsed_ticks()?;
+        self.observe(now)
+    }
+
+    fn observe(&mut self, now: u32) -> Result<u32, Fault> {
         if now < self.last || now >= MAX_ELAPSED_TICKS {
             return Err(Fault::Deadline);
         }
@@ -136,100 +128,277 @@ impl Budget {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Progress {
+    /// One bounded poll found nothing yet. No foreground write is needed.
+    PollAgain,
+    /// Return to the foreground. Only an exact acknowledgement allows a step.
+    Checkpoint([u8; CHECKPOINT_SIZE]),
+}
+
+enum Cursor {
+    Recheck,
+    Ready(CursorStep),
+    Pending { next: AfterAck },
+    Finished,
+    Failed,
+}
+
+enum AfterAck {
+    Step(CursorStep),
+    Finish { evidence: Stop, observed_at: u32 },
+}
+
+#[derive(Clone, Copy)]
+enum CursorStep {
+    Master,
+    BeforeArmRx,
+    ArmRx,
+    BeforeTx,
+    Tx,
+    PollTx,
+    PollRx,
+    BeforeStop,
+    Stop,
+}
+
+/// Offline sequencing model. The mutable engine and session stay bound to
+/// one attempt. No resident, device implementation, DOS I/O or unload path.
+pub struct Resumable<'a, E: Engine> {
+    session: &'a mut Session,
+    engine: &'a mut E,
+    boot: Id,
+    run: Id,
+    map: MapDigest,
+    time: Budget,
+    mailbox: Mailbox,
+    cursor: Cursor,
+    tx: [u8; PAYLOAD_LEN],
+}
+
+impl<'a, E: Engine> Resumable<'a, E> {
+    pub fn start(session: &'a mut Session, engine: &'a mut E, start: Start) -> Result<Self, Fault> {
+        session
+            .start_attempt(start.boot, start.run, start.token, start.map)
+            .map_err(|_| Fault::Refused)?;
+        let mailbox = Mailbox::new(start.boot, start.run, start.map)?;
+        Ok(Self {
+            session,
+            engine,
+            boot: start.boot,
+            run: start.run,
+            map: start.map,
+            time: Budget {
+                last: 0,
+                samples: 0,
+            },
+            mailbox,
+            cursor: Cursor::Recheck,
+            tx: [0; PAYLOAD_LEN],
+        })
+    }
+
+    /// Call on lost foreground or transport. Never try another operation.
+    pub fn abort(&mut self) {
+        self.mailbox.abort();
+        self.session.abort();
+        self.cursor = Cursor::Failed;
+    }
+
+    /// A trusted watchdog can expire a parked transfer without calling the
+    /// engine. The resident must supply the same clock as Engine::elapsed_ticks.
+    pub fn check_time(&mut self, now: u32) -> Result<(), Fault> {
+        let result = self
+            .time
+            .observe(now)
+            .and_then(|_| self.mailbox.check_time(now));
+        if result.is_err() {
+            self.abort();
+        }
+        result
+    }
+
+    fn checkpoint(&mut self, stage: Stage, next: AfterAck) -> Result<Progress, Fault> {
+        let now = self.time.last;
+        let data = self.mailbox.offer(
+            Checkpoint {
+                stage,
+                elapsed_ticks: now,
+                boot: self.boot,
+                run: self.run,
+                map: self.map,
+            },
+            now,
+        )?;
+        self.cursor = Cursor::Pending { next };
+        Ok(Progress::Checkpoint(data))
+    }
+
+    /// At most one engine operation (clock samples excepted) per call. A
+    /// dispatch while waiting for the foreground is a terminal protocol error.
+    pub fn step(&mut self) -> Result<Progress, Fault> {
+        let result = self.step_inner();
+        if result.is_err() {
+            self.abort();
+        }
+        result
+    }
+
+    fn step_inner(&mut self) -> Result<Progress, Fault> {
+        use Cursor::*;
+        use CursorStep as Next;
+        if matches!(self.cursor, Pending { .. } | Finished | Failed) {
+            return Err(Fault::Refused);
+        }
+        self.time.tick(self.engine)?;
+        let (stage, next) = match self.cursor {
+            Recheck => {
+                self.engine.recheck_prepared(self.map)?;
+                self.time.tick(self.engine)?;
+                (Stage::Authorized, Next::Master)
+            }
+            Ready(Next::Master) => {
+                let verified = self.engine.enable_and_verify_mastering()?;
+                let now = self.time.tick(self.engine)?;
+                self.tx = self
+                    .session
+                    .begin_tx(now, verified)
+                    .map_err(|_| Fault::Refused)?;
+                (Stage::MasteringVerified, Next::BeforeArmRx)
+            }
+            Ready(Next::BeforeArmRx) => (Stage::BeforeArmRx, Next::ArmRx),
+            Ready(Next::ArmRx) => {
+                self.engine.arm_one_rx()?;
+                self.time.tick(self.engine)?;
+                (Stage::RxArmed, Next::BeforeTx)
+            }
+            Ready(Next::BeforeTx) => (Stage::BeforeTx, Next::Tx),
+            Ready(Next::Tx) => {
+                self.engine.submit_one_tx(self.tx)?;
+                self.time.tick(self.engine)?;
+                (Stage::TxSubmitted, Next::PollTx)
+            }
+            Ready(Next::PollTx) => {
+                let tx = self.engine.poll_tx()?;
+                let now = self.time.tick(self.engine)?;
+                let Some(tx) = tx else {
+                    return Ok(Progress::PollAgain);
+                };
+                self.session
+                    .tx_completed(now, tx.advanced, tx.frames)
+                    .map_err(|_| Fault::Refused)?;
+                (Stage::TxCompleted, Next::PollRx)
+            }
+            Ready(Next::PollRx) => {
+                let rx = self.engine.poll_rx()?;
+                let now = self.time.tick(self.engine)?;
+                let Some(rx) = rx else {
+                    return Ok(Progress::PollAgain);
+                };
+                self.session
+                    .rx_completed(now, rx.completion.advanced, rx.completion.frames, &rx.bytes)
+                    .map_err(|_| Fault::Refused)?;
+                (Stage::RxCompleted, Next::BeforeStop)
+            }
+            Ready(Next::BeforeStop) => (Stage::BeforeStop, Next::Stop),
+            Ready(Next::Stop) => {
+                let evidence = self.engine.stop_retaining()?;
+                let observed_at = self.time.tick(self.engine)?;
+                if !evidence.engine_idle
+                    || !evidence.mastering_off
+                    || !evidence.guards_intact
+                    || evidence.map != self.map
+                {
+                    return Err(Fault::Refused);
+                }
+                return self.checkpoint(
+                    Stage::StopObservedPendingRecovery,
+                    AfterAck::Finish {
+                        evidence,
+                        observed_at,
+                    },
+                );
+            }
+            Pending { .. } | Finished | Failed => return Err(Fault::Refused),
+        };
+        self.checkpoint(stage, AfterAck::Step(next))
+    }
+
+    /// Only the trusted resident supplies time here. No engine calls are
+    /// possible on this path, even when the foreground's echo is malformed.
+    /// A final echo is local evidence only, not release or drain authority.
+    pub fn acknowledge(&mut self, ack: &[u8], now: u32) -> Result<Acked, Fault> {
+        let result = self.ack_inner(ack, now);
+        if result.is_err() {
+            self.abort();
+        }
+        result
+    }
+
+    fn ack_inner(&mut self, ack: &[u8], now: u32) -> Result<Acked, Fault> {
+        let Cursor::Pending { next } = core::mem::replace(&mut self.cursor, Cursor::Failed) else {
+            return Err(Fault::Refused);
+        };
+        self.time.observe(now)?;
+        let result = self.mailbox.acknowledge(ack, now)?;
+        match (result, next) {
+            (Acked::Continue, AfterAck::Step(next)) => self.cursor = Cursor::Ready(next),
+            (
+                Acked::CompletedPendingRecovery,
+                AfterAck::Finish {
+                    evidence,
+                    observed_at,
+                },
+            ) => {
+                self.session
+                    .verified_stop(
+                        observed_at,
+                        evidence.engine_idle,
+                        evidence.mastering_off,
+                        evidence.guards_intact,
+                        evidence.map,
+                    )
+                    .map_err(|_| Fault::Refused)?;
+                self.cursor = Cursor::Finished;
+            }
+            _ => return Err(Fault::Refused),
+        }
+        Ok(result)
+    }
+}
+
+impl<E: Engine> Drop for Resumable<'_, E> {
+    fn drop(&mut self) {
+        // Dropping without final acknowledgement is not a successful stop.
+        if !matches!(self.cursor, Cursor::Finished) {
+            self.abort();
+        }
+    }
+}
+
 /// No blind re-entry or retry: on failure, no further platform operation is
 /// issued and the boot remains retained. A responsive-error recovery path
 /// would require a separate reviewed mechanism. A successful return is
 /// only the local half of the result, still pending independent peer evidence.
 pub fn run(s: &mut Session, p: &mut impl Platform, start: Start) -> Result<(), Fault> {
-    let result = run_inner(s, p, start);
-    if result.is_err() {
-        s.abort();
+    let mut runner = Resumable::start(s, p, start)?;
+    let mut log = TransferLog::new();
+    loop {
+        if let Progress::Checkpoint(bytes) = runner.step()? {
+            log.append(runner.engine, &bytes)?;
+            let now = runner.time.tick(runner.engine)?;
+            if runner.acknowledge(&echo(&bytes), now)? == Acked::CompletedPendingRecovery {
+                return Ok(());
+            }
+        }
     }
-    result
 }
 
-fn run_inner(s: &mut Session, p: &mut impl Platform, start: Start) -> Result<(), Fault> {
-    if s.phase() != Phase::Prepared {
-        return Err(Fault::Refused);
-    }
-    // Check the token before even entering the platform. This transition
-    // consumes it but does not yet imply a real mastering write.
-    s.start_attempt(start.boot, start.run, start.token, start.map)
-        .map_err(|_| Fault::Refused)?;
-    let mut time = Budget {
-        last: 0,
-        samples: 0,
-    };
-    let mut log = TransferLog::new();
-    time.tick(p)?;
-    p.recheck_prepared(start.map)?;
-    time.tick(p)?;
-    mark(&mut log, p, start, time.last, Stage::Authorized)?;
-    time.tick(p)?;
-    let mastering = p.enable_and_verify_mastering()?;
-    let bytes = s
-        .begin_tx(time.tick(p)?, mastering)
-        .map_err(|_| Fault::Refused)?;
-    mark(&mut log, p, start, time.last, Stage::MasteringVerified)?;
-    time.tick(p)?;
-    mark(&mut log, p, start, time.last, Stage::BeforeArmRx)?;
-    time.tick(p)?;
-    p.arm_one_rx()?;
-    time.tick(p)?;
-    mark(&mut log, p, start, time.last, Stage::RxArmed)?;
-    time.tick(p)?;
-    mark(&mut log, p, start, time.last, Stage::BeforeTx)?;
-    time.tick(p)?;
-    p.submit_one_tx(bytes)?;
-    time.tick(p)?;
-    mark(&mut log, p, start, time.last, Stage::TxSubmitted)?;
-
-    let (tx, now) = loop {
-        time.tick(p)?;
-        let observation = p.poll_tx()?;
-        let now = time.tick(p)?;
-        if let Some(tx) = observation {
-            break (tx, now);
-        }
-    };
-    s.tx_completed(now, tx.advanced, tx.frames)
-        .map_err(|_| Fault::Refused)?;
-    mark(&mut log, p, start, time.last, Stage::TxCompleted)?;
-
-    let (rx, now) = loop {
-        time.tick(p)?;
-        let observation = p.poll_rx()?;
-        let now = time.tick(p)?;
-        if let Some(rx) = observation {
-            break (rx, now);
-        }
-    };
-    s.rx_completed(now, rx.completion.advanced, rx.completion.frames, &rx.bytes)
-        .map_err(|_| Fault::Refused)?;
-    mark(&mut log, p, start, time.last, Stage::RxCompleted)?;
-    time.tick(p)?;
-    mark(&mut log, p, start, time.last, Stage::BeforeStop)?;
-    time.tick(p)?;
-    let stop = p.stop_retaining()?;
-    let observed_at = time.tick(p)?;
-    if !stop.engine_idle || !stop.mastering_off || !stop.guards_intact || stop.map != start.map {
-        return Err(Fault::Refused);
-    }
-    mark(
-        &mut log,
-        p,
-        start,
-        time.last,
-        Stage::StopObservedPendingRecovery,
-    )?;
-    s.verified_stop(
-        observed_at,
-        stop.engine_idle,
-        stop.mastering_off,
-        stop.guards_intact,
-        stop.map,
-    )
-    .map_err(|_| Fault::Refused)
+fn echo(bytes: &[u8; CHECKPOINT_SIZE]) -> [u8; ACK_SIZE] {
+    let mut ack = [0; ACK_SIZE];
+    ack[..4].copy_from_slice(ACK_MAGIC);
+    ack[4..].copy_from_slice(bytes);
+    ack
 }
 
 #[cfg(test)]
@@ -237,7 +406,7 @@ mod tests {
     extern crate std;
 
     use super::*;
-    use crate::{Direction, payload};
+    use crate::{Direction, Phase, payload};
     use std::vec::Vec;
 
     const START: Start = Start {
@@ -315,7 +484,7 @@ mod tests {
         }
     }
 
-    impl Platform for Fake {
+    impl Engine for Fake {
         fn elapsed_ticks(&mut self) -> Result<u32, Fault> {
             self.call(Call::Clock)?;
             self.ticks += self.clock_step;
@@ -552,5 +721,175 @@ mod tests {
             assert!(!p.calls.contains(&Call::WriteLog(10)));
             assert_eq!(s.phase(), Phase::StopUnverifiable);
         }
+    }
+
+    fn wire(runner: &mut Resumable<'_, Fake>) -> [u8; CHECKPOINT_SIZE] {
+        let Progress::Checkpoint(bytes) = runner.step().unwrap() else {
+            panic!("expected a foreground checkpoint");
+        };
+        bytes
+    }
+
+    #[test]
+    fn resumable_dispatch_yields_each_checkpoint_and_ack_never_calls_engine() {
+        use Call::*;
+        let mut engine = Fake {
+            clock_step: 1,
+            ..Fake::default()
+        };
+        let mut session = session();
+        let mut r = Resumable::start(&mut session, &mut engine, START).unwrap();
+        for (i, expected) in [
+            Some(Recheck),
+            Some(Master),
+            None,
+            Some(ArmRx),
+            None,
+            Some(SubmitTx),
+            Some(PollTx),
+            Some(PollRx),
+            None,
+            Some(Stop),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let before = r.engine.calls.len();
+            let bytes = wire(&mut r);
+            assert_eq!([bytes[4], bytes[5]], [(i + 1) as u8; 2]);
+            assert!(
+                r.engine.calls[before..]
+                    .iter()
+                    .filter(|call| **call != Clock)
+                    .eq(expected.iter())
+            );
+            let after = r.engine.calls.len();
+            assert_eq!(
+                r.acknowledge(&echo(&bytes), r.engine.ticks),
+                Ok(if i == 9 {
+                    Acked::CompletedPendingRecovery
+                } else {
+                    Acked::Continue
+                }),
+            );
+            assert_eq!(r.engine.calls.len(), after);
+        }
+        let count = r.engine.calls.len();
+        assert_eq!(r.step(), Err(Fault::Refused));
+        assert_eq!(r.engine.calls.len(), count);
+        drop(r);
+        assert_eq!(session.phase(), Phase::CompletedPendingRecovery);
+    }
+
+    #[test]
+    fn bypassing_any_foreground_checkpoint_latches_refusal_without_io() {
+        for target in 1..=10 {
+            for invalid in [false, true] {
+                let mut engine = Fake::default();
+                let mut session = session();
+                let mut r = Resumable::start(&mut session, &mut engine, START).unwrap();
+                for i in 1..=target {
+                    let bytes = wire(&mut r);
+                    if i == target {
+                        let count = r.engine.calls.len();
+                        if invalid {
+                            let mut wrong = echo(&bytes);
+                            wrong[4] ^= 1;
+                            assert_eq!(r.acknowledge(&wrong, 0), Err(Fault::Refused));
+                        } else {
+                            assert_eq!(r.step(), Err(Fault::Refused));
+                        }
+                        assert_eq!(r.acknowledge(&echo(&bytes), 0), Err(Fault::Refused));
+                        assert_eq!(r.step(), Err(Fault::Refused));
+                        assert_eq!(r.engine.calls.len(), count);
+                    } else {
+                        r.acknowledge(&echo(&bytes), 0).unwrap();
+                    }
+                }
+                drop(r);
+                assert_eq!(session.phase(), Phase::StopUnverifiable);
+            }
+        }
+    }
+
+    #[test]
+    fn replay_after_an_ack_burns_the_attempt_before_the_following_operation() {
+        let mut engine = Fake::default();
+        let mut session = session();
+        let mut r = Resumable::start(&mut session, &mut engine, START).unwrap();
+        let ack = echo(&wire(&mut r));
+        r.acknowledge(&ack, 0).unwrap();
+        assert_eq!(r.acknowledge(&ack, 0), Err(Fault::Refused));
+        assert_eq!(r.step(), Err(Fault::Refused));
+        assert!(!r.engine.calls.contains(&Call::Master));
+    }
+
+    #[test]
+    fn parked_watchdog_and_cross_boundary_clock_regression_block_mastering() {
+        for parked_timeout in [false, true] {
+            let mut engine = Fake::default();
+            let mut session = session();
+            let mut r = Resumable::start(&mut session, &mut engine, START).unwrap();
+            let ack = echo(&wire(&mut r));
+            if parked_timeout {
+                assert_eq!(r.check_time(MAX_ELAPSED_TICKS), Err(Fault::Deadline));
+                assert_eq!(r.acknowledge(&ack, 1), Err(Fault::Refused));
+            } else {
+                r.acknowledge(&ack, 1).unwrap();
+                // Engine time is still zero. The clock cannot go backward
+                // across a resident/foreground boundary.
+                assert_eq!(r.step(), Err(Fault::Deadline));
+            }
+            assert_eq!(r.step(), Err(Fault::Refused));
+            assert!(!r.engine.calls.contains(&Call::Master));
+        }
+    }
+
+    #[test]
+    fn polling_makes_one_observation_and_returns_to_the_caller() {
+        let mut engine = Fake {
+            tx_pending: true,
+            rx_pending: true,
+            ..Fake::default()
+        };
+        let mut session = session();
+        let mut r = Resumable::start(&mut session, &mut engine, START).unwrap();
+        for _ in 1..=6 {
+            let bytes = wire(&mut r);
+            r.acknowledge(&echo(&bytes), 0).unwrap();
+        }
+        for operation in [Call::PollTx, Call::PollRx] {
+            let before = r.engine.calls.len();
+            assert_eq!(r.step(), Ok(Progress::PollAgain));
+            assert_eq!(
+                &r.engine.calls[before..],
+                &[Call::Clock, operation, Call::Clock]
+            );
+            if r.engine.tx_pending {
+                r.engine.tx_pending = false;
+            } else {
+                r.engine.rx_pending = false;
+            }
+            let bytes = wire(&mut r);
+            r.acknowledge(&echo(&bytes), 0).unwrap();
+        }
+    }
+
+    #[test]
+    fn dropping_with_final_record_unacknowledged_never_reports_success() {
+        let mut engine = Fake::default();
+        let mut session = session();
+        let mut r = Resumable::start(&mut session, &mut engine, START).unwrap();
+        for _ in 1..10 {
+            let bytes = wire(&mut r);
+            r.acknowledge(&echo(&bytes), 0).unwrap();
+        }
+        assert_eq!(wire(&mut r)[4], 10);
+        assert_eq!(r.session.phase(), Phase::AwaitingVerifiedStop);
+        drop(r);
+        assert_eq!(session.phase(), Phase::StopUnverifiable);
+        let count = engine.calls.len();
+        assert!(Resumable::start(&mut session, &mut engine, START).is_err());
+        assert_eq!(engine.calls.len(), count);
     }
 }

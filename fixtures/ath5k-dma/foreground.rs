@@ -5,7 +5,7 @@ use super::transfer::{CHECKPOINT_SIZE, Checkpoint, Fault, Stage};
 use super::{Id, MAX_ELAPSED_TICKS, MapDigest};
 
 pub const ACK_SIZE: usize = 4 + CHECKPOINT_SIZE;
-const ACK_MAGIC: &[u8; 4] = b"FDA1";
+pub(super) const ACK_MAGIC: &[u8; 4] = b"FDA1";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Acked {

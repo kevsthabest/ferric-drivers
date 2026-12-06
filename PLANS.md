@@ -100,8 +100,18 @@ deadline. A separate synthetic DOS client/resident pair now exercises that bound
 in network-free QEMU with stock Jemm v5.87. The foreground owns disk
 operations; the resident calls the actual mailbox and does no DOS I/O.
 Exact log readback and replay, wrong echo, missing echo and wrapped caller
-buffer refusals passed. The hardware transfer state machine still needs a
-resumable engine backend; no artifact from this smoke is published.
+buffer refusals passed. No artifact from this smoke is published.
+
+The transfer fixture now uses one resumable sequencer for both the offline
+synchronous mock and the future split foreground path. Every checkpoint parks
+until the exact echo, acknowledgement makes no engine calls, and each poll
+yields after one observation. The final stop is recorded as local
+completion only after the final echo; it still requires independent peer
+evidence and cold recovery. The sequencer remains fake-backed. Next, connect
+it to the network-free DOS foreground rehearsal with a mock engine, then
+design and separately review the guarded target backend and watchdog. A real
+backend must revalidate ownership and unchanged preparation before the first
+mastering write after the foreground-storage pause.
 
 For the next test, finish and exercise the separate transfer-only package
 offline, including refusal before device activation when prerequisites
