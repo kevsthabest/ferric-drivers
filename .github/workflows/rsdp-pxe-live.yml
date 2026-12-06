@@ -1,0 +1,36 @@
+name: FreeDOS RAM PXE diagnostic
+on:
+  pull_request:
+    branches: [stage-i/modularization-foundation, agent/brocolli/cardbus-dma-functional-plan]
+    paths:
+      - '.github/workflows/rsdp-pxe-live.yml'
+      - 'fixtures/ath5k-acpi/rsdp.asm'
+      - 'scripts/build-rsdp-pxe.sh'
+      - 'scripts/test-rsdp-pxe.py'
+      - 'docs/rsdp-pxe-live.md'
+permissions:
+  contents: read
+jobs:
+  emulated-pxe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install hosted PXE and FAT tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ipxe-qemu pxelinux syslinux-common mtools dosfstools nasm
+      - name: Build and verify separate RAM-only image
+        run: |
+          sh scripts/build-rsdp-pxe.sh "$RUNNER_TEMP/rsdp-pxe"
+          (cd "$RUNNER_TEMP/rsdp-pxe"; sha256sum -c SHA256SUMS)
+      - name: Boot that image over isolated PXE with no disks
+        run: python3 scripts/test-rsdp-pxe.py "$RUNNER_TEMP/rsdp-pxe/RSDPLIVE.IMG"
+      - name: Publish the exact tested diagnostic image and its sources
+        uses: actions/upload-artifact@v4
+        with:
+          name: rsdp-freedos-pxe-${{ github.sha }}
+          path: ${{ runner.temp }}/rsdp-pxe/
+          if-no-files-found: error
