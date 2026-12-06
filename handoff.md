@@ -2,6 +2,8 @@
 
 ## Standalone DMA transfer-only test
 
+- {claimed} Brocolli: add the offline transfer checkpoint wire format and independent host validation. No DOS storage backend, target changes or dispatch.
+
 - {review} Brocolli: CI compares the full top-level regular driver output set and hashes before upload. Production artifact upload is success-only; failure logs are separate. Map validation rejects all-zero boot and run IDs. The reported memory pass is classified as diagnostic, not formal qualification. No hardware operations or runtime driver changes.
 
 - {review} Brocolli: offline one-shot transfer runner rechecks preparation, burns the token, records each checkpoint, arms RX before TX, bounds waiting and refuses replay. Faults stop calls and retain state. Fake-platform checks passed (346 Rust + 52 Python); the isolated i386 library builds. DOS target backend, real durable sink, recovery proof and separately reviewed order remain open. No target package, laptop contact, mastering or production change.
