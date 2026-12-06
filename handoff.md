@@ -2,6 +2,8 @@
 
 ## Standalone DMA transfer-only test
 
+- {claimed} Brocolli: implement resumable transfer sequencing over the existing checkpoint mailbox and validate using a fake backend only. No device, resident integration, production changes or physical run.
+
 - {review} Brocolli: synthetic foreground DOS bridge linked the real mailbox into a private Jemm resident. Stock Jemm v5.87 network-free QEMU passed ten-record readback, replay, wrong/missing echo and segment-wrap refusals. i386 purity and 354 Rust + 59 Python host tests passed. CI smoke only, artifacts not published. Resumable transfer engine, hardware qualification and recovery remain open.
 
 - {review} Brocolli: pure foreground checkpoint mailbox rejects missing, mismatched, reordered, stale and late acknowledgements; each valid echo advances only once. Explicit wire stage values. 354 Rust + 59 Python host tests passed and isolated i386 fixture built. Not linked into a DOS resident or hardware path.
