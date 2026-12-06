@@ -34,6 +34,23 @@ class WatchdogFadtTests(unittest.TestCase):
         self.assertEqual(got["nominal_hz"], 3_579_545)
         self.assertIs(got["hardware_qualified"], False)
 
+    def test_exact_legacy_v2_uses_fixed_timer_without_claiming_qualification(self):
+        got = inspect(fadt(rev=2, length=132))
+        self.assertEqual((got["address_source"], got["counter_bits"], got["fadt_revision"]),
+                         ("legacy", 24, 2))
+        self.assertEqual((got["system_io_base"], got["read_bytes"]), (0x480, 4))
+        self.assertIs(got["hardware_qualified"], False)
+
+    def test_other_short_sizes_or_revisions_are_not_relaxed(self):
+        for rev, length in [(2, 131), (2, 133), (2, 219), (1, 132), (3, 132), (6, 132)]:
+            with self.subTest(rev=rev, length=length), self.assertRaises(ValueError):
+                inspect(fadt(rev=rev, length=length))
+
+    def test_exact_legacy_v2_preserves_fixed_register_checks(self):
+        for fields in ({"legacy": 0}, {"legacy": 0x481}, {"timer_len": 2}, {"flags": 1 << 20}):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                inspect(fadt(rev=2, length=132, **fields))
+
     def test_extended_only_and_legacy_agreement(self):
         for legacy in [0, 0x480]:
             with self.subTest(legacy=legacy):

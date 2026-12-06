@@ -26,6 +26,15 @@ agreement, and supported I/O access shape. It never opens I/O, writes PCI
 configuration, enables decode, or chooses an address from a guess. Its
 output is explicitly **not qualified**.
 
+The 132-byte revision-2 FADT layout documented by [ACPICA][acpica-fadt]
+ends before the extended timer address. In this one short revision/length
+pair, validate the legacy fixed block without inferring an extended register.
+Other partial extended lengths remain unsupported. Historical data only
+supports compatibility work: it does not establish the current boot's
+firmware map, timer decode, counter progress or watchdog delivery.
+
+[acpica-fadt]: https://github.com/acpica/acpica/blob/master/source/include/actbl.h
+
 ### Read-only DOS discovery boundary
 
 The [ACPI root-pointer definition][rsdp] identifies the conventional
