@@ -1,5 +1,10 @@
 # Ferric Drivers — living handoff
 
+## Independent ACPI timer progress evidence
+
+- {claimed} Brocolli: host-only check of recorded PM timer samples against an independently pinned reference; separate from the PXE rehearsal and the coordinator's Windows track.
+- {review} Synthetic traces cover a plausible rollover, frozen/late/reordered samples, and refusal when the peak possible rate could hide a complete wrap. A pass is data consistency, not trusted hardware evidence or proof of watchdog delivery. No new port reads, device-side sampler, DynaBook actions or DMA gate changes.
+
 ## Standalone DMA transfer-only test
 
 - {review} Brocolli: DOS root-pointer discovery now rejects multiple candidates across both allowed windows. A host-only ACPI chain validator checks pinned RSDP/root/header/FADT exports and independently approved firmware ranges, with seven new tests. Ten no-NIC QEMU cases include a simulated second-window refusal. 369 Rust + 83 Python host tests passed. CI can package only the exact VM-tested pointer utility separately from shipping drivers; no target staging or dispatch. No FADT export, timer qualification or production changes.

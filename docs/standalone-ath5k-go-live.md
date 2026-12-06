@@ -75,6 +75,19 @@ also gives us a callback while DOS is blocked. First prove sampling and
 delivery with no mastering. If no supported FADT is available, leave the
 clock gate open rather than invent a port.
 
+### Offline timer trace check
+
+`scripts/check_watchdog_trace.py` checks a digest-pinned JSON export against
+the authenticated FADT, boot ID and calibrated reference ID. Each monotonically
+numbered read must be bracketed by independent timestamps. It rejects overlapping
+or excessively wide brackets, late intervals, frozen counters and rates outside
+the supplied bounds. It refuses any configured gap that could hide a full
+counter revolution at the upper accepted rate, including endpoint
+quantization. A consistent trace is not proof that the reference is independent,
+that the observed samples came from the DynaBook, or that a watchdog callback
+would run while DOS is parked. The function does not read hardware and does not
+approve a timer or DMA.
+
 ## Evidence and rollback
 
 Use the [joined host verifier](../scripts/check_dma_functional_evidence.py)
