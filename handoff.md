@@ -1,5 +1,61 @@
 # Ferric Drivers — living handoff
 
+## Standalone DMA transfer-only test
+
+- {review} Brocolli: DOS root-pointer discovery now rejects multiple candidates across both allowed windows. A host-only ACPI chain validator checks pinned RSDP/root/header/FADT exports and independently approved firmware ranges, with seven new tests. Ten no-NIC QEMU cases include a simulated second-window refusal. 369 Rust + 83 Python host tests passed. CI can package only the exact VM-tested pointer utility separately from shipping drivers; no target staging or dispatch. No FADT export, timer qualification or production changes.
+
+- {review} Brocolli: the isolated DOS root-pointer collector scans bounded EBDA/BIOS windows, checks both record formats without following a root pointer, and creates a new scratch receipt. Stock FreeDOS/Jemm/SeaBIOS QEMU captures the pointer and refuses replay. 369 Rust + 76 Python host tests; no physical run or shipping artifact. Next: review the actual no-DMA capture order and a separately bounded root/FADT export. The previous recovery baseline remains unverified.
+
+- {review} Brocolli: host-only FADT watchdog-candidate inspector and joined DOS/wireless functional evidence verifier; six adversarial tests each. Release gate matrix records remaining clock/collector, artifact/recovery, transfer, drain and rollback work. None of these offline checks is physical evidence. No target access or production change.
+
+- {review} Brocolli: offline watchdog seam refuses missing, duplicate, regressed or expired samples while DOS is away, including with the engine clock frozen. Tests park before and after simulated mastering and at the final record, with no engine calls or replay. 369 Rust + 59 Python host tests and i386 fixture build. This proves no independent DynaBook timer or responsive stop; live collector, timer integration and verified recovery remain open.
+
+- {review} Brocolli: isolated pre-mastering admission comparison distinguishes fresh page ownership from translation; refuses changed boot/run/map, page or guards, PCI path/commands, engine/claims state, and missing effective memory-policy proof. Audited existing evidence and documented the missing live collector and watchdog; 366 Rust + 59 Python host tests and i386 fixture build. No device calls, controller changes, or production DMA.
+
+- {review} Brocolli: stock FreeDOS/Jemm no-NIC QEMU runs the real sequencer with a simulated engine. Ten checkpoints survived DOS file readback; wrong boot/run/map refused before writing; wrong or missing first echo stopped at recheck; a wrong final echo was refused despite all ten records being present. Polling yielded to DOS, replay and wrapped buffers refused, and an independent fake-engine call count was checked in every case. 386 purity and 360 Rust + 59 Python host tests passed. Next: guarded backend admission and watchdog review. No hardware access, production changes, or release artifact.
+
+- {review} Brocolli: the offline transfer now pauses at all ten foreground checkpoints; exact acknowledgements never call the engine, each poll yields, and the last acknowledgement is required before local completion. Tested all ten missing/wrong echoes, replay, clock regression and expiry, one observation per poll, and drop without final acknowledgement. 360 Rust + 59 Python tests passed; isolated i386 fixture compiled. Next: connect the sequencer to the no-NIC DOS rehearsal with a fake engine, then review a separate guarded backend. No device access, hardware run or production DMA change.
+
+- {review} Brocolli: synthetic foreground DOS bridge linked the real mailbox into a private Jemm resident. Stock Jemm v5.87 network-free QEMU passed ten-record readback, replay, wrong/missing echo and segment-wrap refusals. i386 purity and 354 Rust + 59 Python host tests passed. CI smoke only, artifacts not published. Resumable transfer engine, hardware qualification and recovery remain open.
+
+- {review} Brocolli: pure foreground checkpoint mailbox rejects missing, mismatched, reordered, stale and late acknowledgements; each valid echo advances only once. Explicit wire stage values. 354 Rust + 59 Python host tests passed and isolated i386 fixture built. Not linked into a DOS resident or hardware path.
+
+- {review} Brocolli: transfer runner now enforces exclusive scratch creation, one exact write and commit per record, and checked close for the final record. Fault injection at each operation and a short write stop further calls; 348 Rust + 59 Python host tests passed and i386 fixture compiled. No live DOS storage adapter, physical test or DMA qualification.
+
+- {review} Brocolli: separate FDCLOG DOS writer rehearsal passed on pinned FreeDOS under QEMU. Host verified full FDC1 readback; replay refused, truncated/oversize/full media and injected commit refusal preserved only partial prefixes. CI invokes the rehearsal without publishing the binary. No live sink integration, physical durability, NIC, or target work.
+
+- {review} Brocolli: FDC1 transfer checkpoints bind all ten ordered records to the boot, run and prepared-map digest; offline host verifier rejects corrupt, missing, reordered, late or unbound evidence. 347 Rust + 58 Python host tests passed; isolated i386 fixture compiled. Added first no-core release exit criteria. No DOS storage backend, live target access, dispatch or release qualification.
+
+- {review} Brocolli: CI compares the full top-level regular driver output set and hashes before upload. Production artifact upload is success-only; failure logs are separate. Map validation rejects all-zero boot and run IDs. The reported memory pass is classified as diagnostic, not formal qualification. No hardware operations or runtime driver changes.
+
+- {review} Brocolli: offline one-shot transfer runner rechecks preparation, burns the token, records each checkpoint, arms RX before TX, bounds waiting and refuses replay. Faults stop calls and retain state. Fake-platform checks passed (346 Rust + 52 Python); the isolated i386 library builds. DOS target backend, real durable sink, recovery proof and separately reviewed order remain open. No target package, laptop contact, mastering or production change.
+
+- {completed} Luna [reported a DynaBook hardware pass](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7445316785) for the memory-only rehearsal (source `dbc69f8`, CI run `47564510163`, artifact `15951895637`, wired Option 8). Full 4 KiB readback and stable supervisor-only mapping; no DMA. Reported terminal state: `memory_rehearsal_pass_pending_cold_recovery`. The consumed artifact must not be rerun. Interlock remains held until verified cold recovery. The report explicitly leaves the fixed-adapter review outstanding; this is diagnostic evidence, not formal qualification. The owner confirmed a power cycle, but coordinator recovery verification is separate. This entry changes documentation only.
+
+- {review} Brocolli: exact DOS package (VCPIOWN.COM, MEMREH.JLM, MEMRUN.COM) passed full file-fed QEMU readback with stock Jemm. 340 Rust + 52 Python host tests passed; replay and unload refused. Source CI publishes a separate pinned package. Luna reproduced the QEMU pass; see the hardware result above for the later separate run. No hardware activity in this QEMU check.
+
+- {review} Brocolli: pre-bind correction on stock Jemm v5.87 passed full 4 KiB QEMU readback. Exact non-present seed 0206→0202; observed both PTEs 00152663 and translations 00152000 (VM only). Replay and detach refused. 340 Rust + 47 Python passed and i386 purity passed. No device access, mastering, DMA, DynaBook or order. Independent review and target-specific coordinator evidence next.
+
+- {completed} Historical refusal, superseded by the pre-bind correction in `25bf125`: MEMREH.JLM builds and loads in pinned QEMU. The independently selected frame was 0x00152000; the actual PTE was 0x00152607, not 0x00152603. Stock Jemm preserved the U/S bit on _PageCommitPhys, so the module refused at entry before writing to the mapped page. No full readback, DMA, target hardware or order. The subsequent pre-bind fix kept the guard exact; do not widen it.
+
+- {review} Brocolli: VCPIOWN.COM uses public VCPI and passed the isolated pinned FreeDOS/Jemm v5.87 QEMU owner smoke. One 4 KiB frame at 0x00152000 in that VM only; zero nonce, already-used receipt, and no-VCPI refused. Rust 338 + Python 47 host tests passed. No mapping, mastering, DMA or DynaBook run. Still needs a loadable memory rehearsal resident and coordinator evidence path.
+
+- {review} Brocolli: isolated one-shot VCPI owner and no-mastering rehearsal mapping source. Both opt-in i386 libraries compile; host tests check no retry and reject a self-reported replacement address. The coordinator must collect the authenticated same-boot receipt before the fixture is loaded. Loader/lifetime and durable evidence remain open. No target access, hardware order, or dispatch.
+
+- {review} Brocolli: official Jemm v5.87 binaries match both archived Profile 8 preflight pins; four relevant source blobs match v5.87pre1. Added an offline checker for a separately authenticated same-boot reservation, PTE, and translation; all 42 Python tests pass. Mapping is not reservation. No target frame chosen, no resident mapping, order, or hardware action.
+
+- {review} Brocolli: source-only no-mastering rehearsal initializes and verifies the full page and produces a framed diagnostic separate from the transfer gate. Pinned i386 build and 335 Rust + 37 Python host tests passed; regressions detect one-byte changes anywhere, short reads and output errors. No resident binary, device I/O, coordinator order or dispatch. Actual Jemm provenance, independently reserved physical extent, lifetime, and durable sink remain open.
+
+- {review} Brocolli: one-page fixture preparation backend and guard/descriptor snapshots. Local i386 source-library build passed; 331 Rust and 37 Python tests passed. VDMAD verifies translation only; no hardware calls exercised. Still needs resident lifetime proof with matched Jemm, map and durable evidence integration, and a separately pinned no-mastering rehearsal. No production or coordinator change.
+- {completed} Adapted the [transfer-only plan](docs/cardbus-dma-functional-test.md) to the independent review: separate prepare/start, no commands on a lost session, durable checkpoints, and no packet-driver registration.
+- {completed} Host-only map verifier and eight synthetic regressions; all 25 Python tests passed. No runtime or hardware access.
+- {completed} Offline DOS-side state core and Linux peer with a fixed packet and independent endpoint receipts; no hardware access.
+- {completed} Owner photo confirms the physical PXE preflight reached A:. ToPIC visible, AR2413 absent on the no-driver boot, no DMA. Historical memory-only qualification already established endpoint enumeration.
+- {completed} Added a host check for fresh candidate PCI preparation evidence (37 Python tests passed; six new). It does not establish engine, residency or restoration.
+- {completed} Added separate CBPREP DOS provider and package build. It checks the configured lane without the C4.12 bridge-master reassert and refuses consumers/master requests. Local target build passed, with 326 Rust and 37 Python host tests. Normal CARDBUS/CBSTART/CBSTOP were byte-identical to the preceding revision after PE timestamp normalization. Local CBPREP.JLM SHA-256: `76f4d00f68678ed8ef43111b4f6a9eadc935e8930ca30a361aa84a55221af993`. No live test or release change.
+- {completed} Wired Profile 8 preparation-only run [47554040755](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7443242775): bridge and child command `0002`, restoration verified, interlock cleared, artifact consumed. No DMA buffers, engine start, or transfer.
+- {open} Wire the core into a separate DOS resident, implement durable logging and reviewed coordinator integration, and pin the resulting artifact and order. The peer has not run against a real radio. Production DMA remains disabled.
+
 ## Gate D: saved BAR cache evidence
 
 - {completed} Added a [host-only cache-evidence decoder](docs/gate-d-mmio-evidence.md) for the pin's SREV page, with tests that reject PTE-only history, write-combining overrides, invalid ranges and unsafe or unsupported mappings.

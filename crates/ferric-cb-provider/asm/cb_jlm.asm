@@ -23,7 +23,11 @@ _ddb:
  dw 0x0100,0xFD09
  db 1,0
  dw 0
+%ifdef CB_PREPARE_ONLY
+ db "CBPREP  "
+%else
  db "CARDBUS "
+%endif
  dd 0x80000000,control,dispatch
  dd 0,0,0,0
  dd services,5

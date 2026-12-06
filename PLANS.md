@@ -1,5 +1,136 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## First standalone release: exit criteria
+
+Target one repeatable DynaBook profile that does not load FERRIC.JLM and
+has at least one qualified Wi-Fi path. See [five release gates and current blockers](docs/standalone-ath5k-go-live.md). Preserve the existing working
+profile while qualifying the replacement. Keep these tracks independent:
+
+| Track | What still has to be shown |
+|---|---|
+| ATH5K/CardBus | Retained memory, durable DOS evidence sink and actual bounded engine backend in a separate transfer package; independently reviewed order; exact target TX/RX and recovery. A transfer pass does not qualify posted-write drain or safe release. Keep production DMA off until that separate gate passes. |
+| DWA-130 E1 | Reconcile the USB and Wi-Fi fixture branches; verify the exact adapter's identity, firmware and USB endpoint behavior; prove scan, association and traffic on the target. Keep protocol and packet-service code shared with ATH5K where applicable. |
+| Shared resources and wired Ethernet | Reconcile ownership APIs and standalone i8255x; qualify independent load, failure, shutdown and repeat use under a no-core profile. |
+| Storage, USB/input and audio | Review the standalone module branches, then qualify the supported hardware and dependencies without FERRIC.JLM. Keep anything unverified opt-in or out of the first release. |
+| Packaging and adoption | Publish versioned binaries with supported IDs, dependencies, load order, limits and known-good rollback. Use pinned versions in a separate FerricDOS profile and check the combined boot before replacing any bundled driver. |
+
+The wider portability goal is per-device support, not a requirement to
+finish both Wi-Fi adapters or support every chipset in the first release.
+
+## Standalone DMA transfer-only test
+
+[Reviewed transfer-only scope and updated acceptance plan](docs/cardbus-dma-functional-test.md). Host verifier started (25 Python tests, including eight synthetic map regressions). The offline DOS session core and Linux peer are implemented. Next: integrate a separate DOS resident and durable evidence, review the draft coordinator state and wire it into the fixed adapter, then pin the artifact and order. Runtime DMA remains disabled. No physical order exists; a transfer pass never qualifies release.
+
+The read-only PXE preflight passed. The later wired Profile 8 CBPREP run
+[47554040755](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7443242775)
+passed the exact memory-only lane check and restored baseline; the old
+artifact is consumed. No DMA memory or engines were involved.
+
+The opt-in i386 fixture library now reserves one retained Jemm supervisor
+page, treats VDMAD as translation evidence only, and verifies exact
+descriptor/guard bytes against the expected layout. It has no DOS entry or
+DMA start/release path. Next: pin the actual Jemm binary provenance and
+physical extent, wire the readback into a separately reviewed resident and
+no-mastering rehearsal, and add durable records before any transfer token.
+
+[Independent memory-layer review](https://github.com/kevsthabest/ferric-drivers/pull/39#issuecomment-7443500827)
+passed. The new source-only rehearsal wrapper checks readback of the full
+page and emits a separate framed diagnostic which cannot satisfy the transfer
+gate. Next: independently establish the physical region and Jemm provenance,
+verify the resident and durable sink, and review the DOS session and peer
+before integrating either into a real transfer path.
+
+Exact Jemm v5.87 release binaries match the captured PCI-only preflight.
+The offline explicit-mapping PTE and translation checker is ready for review.
+Do not map or write a candidate frame until a separate boot-time owner can
+prove its exclusive, retained reservation; the VCPI ceiling and E820 do not
+prove it. Next: design that owner and its evidence for a disposable boot,
+then rehearse with mastering still disabled.
+
+The boot owner now assembles as a separate DOS program using the public
+VCPI interrupt; the private VMM-pointer implementation and duplicate
+fixture allocation path are removed. The boot owner and the memory
+rehearsal are distinct. Next: build and test a loadable rehearsal resident
+and verify the trusted owner-first evidence path before any hardware run.
+
+The separate MEMREH resident now passes the 4 KiB no-mastering QEMU
+readback with stock Jemm v5.87. It tightens only its exact non-present
+reserved entry, and the supervisor and physical-address checks remain
+in force. Replay and detach were refused. The target DOS client and binary owner-first evidence gate also passed QEMU.
+[Memory rehearsal coordinator contract](docs/memory-rehearsal-coordinator.md).
+[Source CI run 47564510163](https://github.com/kevsthabest/ferric-drivers/actions/runs/47564510163)
+published artifact 15951895637. Luna [reported a hardware memory-only pass](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7445316785)
+on wired Option 8: full-page readback and stable supervisor-only mapping,
+with DMA off. The artifact was consumed. The interlock stays held pending
+verified cold recovery; the report explicitly leaves the formal fixed-adapter review outstanding.
+Treat this as diagnostic evidence, not formal qualification. The owner has
+confirmed a power cycle; coordinator recovery verification is separate.
+Do not dispatch or repeat this order.
+
+The offline one-shot transfer runner now checks the preparation and writes
+ordered checkpoints around mastering, RX arming, TX submission and stop.
+Fake-platform tests verify failure stops further operations, replay refusal
+and bounded waits even if the clock stalls. This is not a DOS binary:
+the real shared-engine, retained-page, timer and durable-storage backends
+still have to be connected and exercised before building a target package.
+
+The offline runner now emits fixed FDC1 records bound to the boot, run
+and expected preparation digest. The host validates an independently
+obtained digest, exactly ten ordered records and bounded monotonic ticks.
+This only validates recorded bytes; the DOS durable sink, peer receipt
+and verified cold recovery remain separate requirements.
+
+The isolated DOS file-fed writer now exercises exclusive creation, per-record
+writes and DOS commits, replay, malformed length, full media and a simulated
+commit refusal in QEMU. The host validator distinguishes complete readback
+from preserved partial evidence. Next: connect the tested storage behavior
+to the dedicated DOS transfer backend and confirm recovery requirements
+independently. No real storage or radio operation was attempted.
+
+The transfer runner now enforces the scratch-write protocol against
+abstract file operations. A create, short write, commit or close failure
+cannot produce a successful result, and no I/O is retried after a fault.
+The real DOS foreground adapter still has to bind these operations to
+the designated scratch volume without DOS reentry. Qualification must
+require successful terminal status as well as validated bytes.
+
+The separate pure foreground mailbox now models one pending checkpoint,
+exact one-shot acknowledgement and refusal after mismatch, replay or
+deadline. A separate synthetic DOS client/resident pair now exercises that boundary
+in network-free QEMU with stock Jemm v5.87. The foreground owns disk
+operations; the resident calls the actual mailbox and does no DOS I/O.
+Exact log readback and replay, wrong echo, missing echo and wrapped caller
+buffer refusals passed. No artifact from this smoke is published.
+
+The transfer fixture now uses one resumable sequencer for both the offline
+synchronous mock and the future split foreground path. Every checkpoint parks
+until the exact echo, acknowledgement makes no engine calls, and each poll
+yields after one observation. The final stop is recorded as local
+completion only after the final echo; it still requires independent peer
+evidence and cold recovery. In the network-free DOS foreground rehearsal,
+the real sequencer now drives a simulated engine. The DOS client validates
+boot/run/map against independent pins before writing or returning the echo.
+The VM checks the exact operation count even on rejected runs, and verifies
+that a complete log with a wrong final echo cannot pass. The two poll waits
+return control to DOS and do not add checkpoint records.
+
+The fixture now has an offline pre-mastering admission comparison,
+including independent ownership, descriptor guards, live PCI path and both
+memory-only commands, and effective memory policy. It refuses missing or
+changed evidence. [See the current evidence and remaining collector work](docs/cardbus-dma-functional-test.md#revalidation-immediately-before-mastering).
+The offline watchdog now rejects when a separate progress clock expires
+while the engine clock is frozen and DOS is absent. It makes no engine
+calls and leaves recovery pending. Next: build the read-only live collector
+and prove timer provenance, service delivery and retaining recovery before
+wiring any mastering path. Neither model is target evidence.
+
+For the next test, finish and exercise the separate transfer-only package
+offline, including refusal before device activation when prerequisites
+or evidence logging are missing. Require a new pinned CI artifact, reviewed
+fixed adapter and order, and verified recovery before any hardware dispatch.
+Do not reuse the memory rehearsal artifact or its physical page address.
+Keep production DMA disabled; a successful transfer is not drain qualification.
+
 ## Gate D: offline shutdown evidence
 
 Separate [engine idle, isolation and posted-write completion](docs/cardbus-dma-shutdown.md).
