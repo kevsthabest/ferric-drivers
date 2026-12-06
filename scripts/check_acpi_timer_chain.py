@@ -48,6 +48,18 @@ def _read_export(export, spans, limit, *, header_only=False):
     return data
 
 
+def root_entries(table, address, xsdt):
+    """Decode bounded entries only after the caller verifies root extent and checksum."""
+    signature, width = (b"XSDT", 8) if xsdt else (b"RSDT", 4)
+    body = table[HEADER_SIZE:]
+    if table[:4] != signature or len(body) % width or not 1 <= len(body) // width <= MAX_ROOT_ENTRIES:
+        raise ValueError("invalid ACPI root signature or entry count")
+    addresses = [cell[0] for cell in struct.iter_unpack("<Q" if width == 8 else "<I", body)]
+    if any(not 0 < value < LIMIT or value == address for value in addresses) or len(set(addresses)) != len(addresses):
+        raise ValueError("duplicate, self-referencing or invalid ACPI root entry")
+    return addresses
+
+
 def validate(*, rsdp, rsdp_sha256, root, headers, fadt, firmware_spans):
     """Return a timer candidate only after validating the entire supplied chain."""
     if (not isinstance(firmware_spans, (tuple, list)) or not 1 <= len(firmware_spans) <= 32
@@ -57,19 +69,11 @@ def validate(*, rsdp, rsdp_sha256, root, headers, fadt, firmware_spans):
                    for start, stop in firmware_spans)):
         raise ValueError("missing or invalid independently approved firmware ranges")
     info = inspect_rsdp(rsdp, rsdp_sha256)
-    if info["xsdt"]:
-        address, signature, width = info["xsdt"], b"XSDT", 8
-    else:
-        address, signature, width = info["rsdt"], b"RSDT", 4
+    address = info["xsdt"] or info["rsdt"]
     if root.physical != address:
         raise ValueError("ACPI root address differs from the RSDP")
     table = _read_export(root, firmware_spans, MAX_ROOT_SIZE)
-    body = table[HEADER_SIZE:]
-    if table[:4] != signature or len(body) % width or not 1 <= len(body) // width <= MAX_ROOT_ENTRIES:
-        raise ValueError("invalid ACPI root signature or entry count")
-    addresses = [cell[0] for cell in struct.iter_unpack("<Q" if width == 8 else "<I", body)]
-    if any(not 0 < value < LIMIT or value == address for value in addresses) or len(set(addresses)) != len(addresses):
-        raise ValueError("duplicate, self-referencing or invalid ACPI root entry")
+    addresses = root_entries(table, address, bool(info["xsdt"]))
     if not isinstance(headers, (tuple, list)) or len(headers) != len(addresses):
         raise ValueError("ACPI root header index is incomplete")
     fadt_headers = []

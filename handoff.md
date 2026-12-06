@@ -1,5 +1,9 @@
 # Ferric Drivers — living handoff
 
+## Saved firmware snapshot extraction
+
+- {claimed} {review} Brocolli: derive the checked ACPI root, ordered child headers and FADT from exact saved firmware ranges and independently retained same-boot pins. The extractor cannot read live memory; no snapshot capture, hardware dispatch, timer or DMA permission. Keep the PXE and timer trace reviews separate.
+
 ## Standalone DMA transfer-only test
 
 - {review} Brocolli: DOS root-pointer discovery now rejects multiple candidates across both allowed windows. A host-only ACPI chain validator checks pinned RSDP/root/header/FADT exports and independently approved firmware ranges, with seven new tests. Ten no-NIC QEMU cases include a simulated second-window refusal. 369 Rust + 83 Python host tests passed. CI can package only the exact VM-tested pointer utility separately from shipping drivers; no target staging or dispatch. No FADT export, timer qualification or production changes.
