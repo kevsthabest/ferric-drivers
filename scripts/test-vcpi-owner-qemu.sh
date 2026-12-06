@@ -1,5 +1,5 @@
 #!/bin/sh
-# Disposable floppy only. No network, driver load, PCI probing, DMA or real hardware.
+# Disposable floppy only. No network, PCI probing, DMA or real hardware.
 set -eu
 cd "$(dirname "$0")/.."
 tmp="$(mktemp -d)"
@@ -52,6 +52,64 @@ with (root / "base.img").open("r+b") as f:
     f.write(sector)
 PY
 mcopy -i "$tmp/base.img" "$tmp/KERNEL.SYS" "$tmp/COMMAND.COM" "$tmp/JEMMEX.EXE" "$tmp/VCPIOWN.COM" "$tmp/EXITVM.COM" ::/
+# Separate two-boot lookup-only smoke. No page owner or MEMRUN is executed.
+if [ "${2:-}" = "--ddb-only" ]; then
+    [ "$#" -eq 2 ] && [ -f "$1/MEMREH.JLM" ]
+    nasm -f bin fixtures/ath5k-recovery/ddbscan.asm -o "$tmp/DDBSCAN.COM"
+    printf 'DEVICE=JEMMEX.EXE NOEMS D=64\r\nFILES=20\r\nBUFFERS=10\r\nSHELL=COMMAND.COM /P\r\n' >"$tmp/CONFIG.SYS"
+    for mode in absent visible; do
+        img="$tmp/ddb-$mode.img"
+        cp "$tmp/base.img" "$img"
+        mcopy -i "$img" "$tmp/DDBSCAN.COM" "$tmp/CONFIG.SYS" ::/
+        if [ "$mode" = visible ]; then
+            mcopy -i "$img" "$tmp/JLOAD.EXE" "$1/MEMREH.JLM" ::/
+        fi
+        {
+            printf '@ECHO OFF\r\n'
+            if [ "$mode" = visible ]; then
+                printf 'JLOAD MEMREH.JLM >LOAD.LOG\r\nIF ERRORLEVEL 1 GOTO FAIL\r\n'
+            fi
+            printf 'DDBSCAN BAD >BAD.TXT\r\nIF ERRORLEVEL 3 GOTO FAIL\r\nIF NOT ERRORLEVEL 2 GOTO FAIL\r\n'
+            printf 'DDBSCAN >DDB.TXT\r\n'
+            if [ "$mode" = visible ]; then
+                printf 'IF ERRORLEVEL 2 GOTO FAIL\r\nIF NOT ERRORLEVEL 1 GOTO FAIL\r\n'
+            else
+                printf 'IF ERRORLEVEL 1 GOTO FAIL\r\n'
+            fi
+            printf 'ECHO PASS>RESULT.TXT\r\nGOTO END\r\n:FAIL\r\nECHO FAIL>RESULT.TXT\r\n:END\r\nEXITVM\r\n'
+        } >"$tmp/AUTOEXEC.BAT"
+        mcopy -i "$img" "$tmp/AUTOEXEC.BAT" ::/
+        rc=0
+        timeout 25 "${QEMU_SYSTEM_I386:-qemu-system-i386}" -machine pc,accel=tcg -m 16 -boot a \
+            -drive "file=$img,format=raw,if=floppy" -nic none -vga none -display none -serial none \
+            -monitor none -no-reboot -device isa-debug-exit,iobase=0xf4,iosize=0x04 || rc=$?
+        [ "$rc" -eq 33 ]
+        for name in DDB BAD RESULT; do
+            mcopy -i "$img" "::${name}.TXT" "$tmp/$mode.$name"
+        done
+    done
+    python3 - "$tmp" <<'PY'
+from hashlib import sha256
+from pathlib import Path
+import sys
+from scripts.check_ddbscan import inspect_ddbscan
+
+root = Path(sys.argv[1])
+for mode, code, expected in [("absent", 0, ()), ("visible", 1, ("FD0B",))]:
+    assert (root / f"{mode}.RESULT").read_bytes().strip() == b"PASS"
+    assert not (root / f"{mode}.BAD").read_bytes()
+    data = (root / f"{mode}.DDB").read_bytes()
+    report = inspect_ddbscan(data, expected_sha256=sha256(data).hexdigest(), exit_code=code)
+    assert report["visible"] == expected, report
+print("FreeDOS/Jemm VM: no visible endpoints in clean boot; MEMREH FD0B visible after load; argument refused.")
+PY
+    mkdir -p out
+    mkdir out/ddbscan-diagnostic
+    cp "$tmp/DDBSCAN.COM" out/ddbscan-diagnostic/
+    (cd out/ddbscan-diagnostic; sha256sum DDBSCAN.COM >SHA256SUMS)
+    exit 0
+fi
+
 boot=184b649e95784a22858b0118e1a32a07
 for mode in jemm nojemm; do
     image="$tmp/$mode.img"

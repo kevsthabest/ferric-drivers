@@ -46,6 +46,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh fixtures/ath5k-dma-resident/build.sh
           docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-vcpi-owner-qemu.sh out/dma-memory-rehearsal --target-package
+          docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-vcpi-owner-qemu.sh out/dma-memory-rehearsal --ddb-only
           docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-dma-log-qemu.sh
           docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-dma-foreground-qemu.sh --rsdp-artifact
           python3 scripts/driver_artifact_manifest.py out > "$RUNNER_TEMP/driver-current.manifest"
@@ -67,6 +68,14 @@ jobs:
           path: |
             out/acpi-rsdp/RSDP.COM
             out/acpi-rsdp/SHA256SUMS
+          if-no-files-found: error
+      - name: Upload separate read-only resident lookup diagnostic
+        uses: actions/upload-artifact@v4
+        with:
+          name: ath5k-ddb-lookup-${{ github.sha }}
+          path: |
+            out/ddbscan-diagnostic/DDBSCAN.COM
+            out/ddbscan-diagnostic/SHA256SUMS
           if-no-files-found: error
       - name: Upload verified driver binaries
         uses: actions/upload-artifact@v4
