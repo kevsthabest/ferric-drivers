@@ -29,7 +29,7 @@ NASM = "nasm"
 
 
 def execute(binary, *, present=True, ticks=(1, 2), write_failure=None,
-            milestone_offsets=None, milestones=None):
+            milestone_offsets=None, milestones=None, witness_fixture=None):
     emu = Uc(UC_ARCH_X86, UC_MODE_16)
     emu.mem_map(0, 0x40000)
     emu.mem_write(ENTRY, binary)
@@ -43,6 +43,25 @@ def execute(binary, *, present=True, ticks=(1, 2), write_failure=None,
     latch = LATCH
     events, port_trace = [], []
     clock = iter(ticks)
+    fixture_at = None
+    if witness_fixture is not None:
+        signature = b"OWLAB1TRACE"
+        offset = binary.index(signature) + len(signature)
+        assert binary.count(signature) == 1
+        fixture_at = ENTRY + offset
+        if witness_fixture.get("arm", True):
+            emu.mem_write(fixture_at, (0x31574F21).to_bytes(4, "little"))
+        if "preseed" in witness_fixture:
+            emu.mem_write(fixture_at+8, witness_fixture["preseed"].to_bytes(2, "little"))
+        clock = iter(range(100, 700))
+        reference = iter(range(10_000, 1_000_000, 4))
+
+        def reference_read(uc, access, address, size, value, data):
+            assert address == fixture_at+4 and size == 4
+            uc.mem_write(address, next(reference).to_bytes(4, "little"))
+            events.append("fixture_ref")
+
+        emu.hook_add(UC_HOOK_MEM_READ, reference_read, begin=fixture_at+4, end=fixture_at+7)
 
     def tick_read(uc, access, address, size, value, data):
         assert address == TICK_ADDR and size == 4
@@ -118,6 +137,8 @@ def execute(binary, *, present=True, ticks=(1, 2), write_failure=None,
             emu.hook_add(UC_HOOK_CODE, at_milestone, begin=ENTRY+offset, end=ENTRY+offset)
     emu.emu_start(ENTRY, 0x30000, timeout=8_000_000, count=3_000_000)
     assert exit_code is not None and latch == LATCH
+    if fixture_at is not None:
+        witness_fixture['raw'] = bytes(emu.mem_read(fixture_at+8, 3 + 256*16))
     return bytes(output), exit_code, events, port_trace
 
 
