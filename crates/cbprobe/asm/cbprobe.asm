@@ -21,7 +21,14 @@
         org 0x100
         bits 16
 
+%ifdef OPTION8_PROBE_TIMING
+%include "tests/fixtures/option8_probe_ticks.inc"
+%endif
+
 start:
+%ifdef OPTION8_PROBE_TIMING
+    OPT8_BEGIN
+%endif
         mov si, msg_title
         call print_str
 
@@ -38,6 +45,9 @@ start:
         call print_dec16
         call print_crlf
 
+%ifdef OPTION8_PROBE_TIMING
+    OPT8_END
+%endif
         mov ax, 0x4C00
         int 0x21
 
@@ -462,3 +472,7 @@ msg_dump:    db 'CBPROBE: cfg fn=$'
 msg_dump_off: db ' off=$'
 msg_bridges: db 'CBPROBE: bridges=$'
 msg_crlf:    db 0x0D, 0x0A, '$'
+
+%ifdef OPTION8_PROBE_TIMING
+    OPT8_STORAGE_AND_EMIT
+%endif
