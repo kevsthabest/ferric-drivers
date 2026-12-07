@@ -1,7 +1,7 @@
 name: Option 8 inline timing smoke
 on:
   push:
-    branches: [agent/brocolli/option8-inline-probe-ticks, agent/brocolli/option8-probe-milestones]
+    branches: [agent/brocolli/option8-inline-probe-ticks, agent/brocolli/option8-probe-milestones, agent/brocolli/option8-witness-fixture]
   pull_request:
     branches: [stage-i/modularization-foundation]
     paths:
@@ -9,6 +9,8 @@ on:
       - 'tests/fixtures/option8_probe_ticks.inc'
       - 'tests/option8_probe_timing_smoke.py'
       - 'tests/option8_probe_milestone_smoke.py'
+      - 'tests/option8_probe_witness_smoke.py'
+      - 'tests/fixtures/option8_witness_fixture.inc'
 permissions:
   contents: read
 jobs:
@@ -27,3 +29,4 @@ jobs:
           "$RUNNER_TEMP/probe-smoke/bin/python" -m pip install unicorn==2.1.4
       - run: '"$RUNNER_TEMP/probe-smoke/bin/python" tests/option8_probe_timing_smoke.py'
       - run: '"$RUNNER_TEMP/probe-smoke/bin/python" tests/option8_probe_milestone_smoke.py'
+      - run: '"$RUNNER_TEMP/probe-smoke/bin/python" tests/option8_probe_witness_smoke.py'
