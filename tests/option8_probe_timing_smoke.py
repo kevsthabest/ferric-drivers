@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
-from unicorn import (Uc, UC_ARCH_X86, UC_HOOK_INSN, UC_HOOK_INTR,
+from unicorn import (Uc, UC_ARCH_X86, UC_HOOK_CODE, UC_HOOK_INSN, UC_HOOK_INTR,
                      UC_HOOK_MEM_READ, UC_MODE_16)
 from unicorn.x86_const import (UC_X86_INS_IN, UC_X86_INS_OUT, UC_X86_REG_AX,
                                UC_X86_REG_BX, UC_X86_REG_CS, UC_X86_REG_CX,
@@ -28,7 +28,8 @@ TRAILER = re.compile(rb"TIM1 ([0-9A-F]{8}) ([0-9A-F]{8})\r\n")
 NASM = "nasm"
 
 
-def execute(binary, *, present=True, ticks=(1, 2), write_failure=None):
+def execute(binary, *, present=True, ticks=(1, 2), write_failure=None,
+            milestone_offsets=None, milestones=None):
     emu = Uc(UC_ARCH_X86, UC_MODE_16)
     emu.mem_map(0, 0x40000)
     emu.mem_write(ENTRY, binary)
@@ -103,6 +104,18 @@ def execute(binary, *, present=True, ticks=(1, 2), write_failure=None):
     emu.hook_add(UC_HOOK_INSN, pci_in, None, 1, 0, UC_X86_INS_IN)
     emu.hook_add(UC_HOOK_INSN, pci_out, None, 1, 0, UC_X86_INS_OUT)
     emu.hook_add(UC_HOOK_INTR, interrupt)
+    if milestone_offsets is not None:
+        if milestones is None:
+            raise ValueError('milestone sink required')
+
+        def at_milestone(uc, address, size, _):
+            milestones.append((milestone_offsets[address - ENTRY], len(port_trace)))
+            events.append('milestone')
+
+        for offset in milestone_offsets:
+            if type(offset) is not int or not 0 <= offset < len(binary):
+                raise ValueError('milestone outside binary')
+            emu.hook_add(UC_HOOK_CODE, at_milestone, begin=ENTRY+offset, end=ENTRY+offset)
     emu.emu_start(ENTRY, 0x30000, timeout=8_000_000, count=3_000_000)
     assert exit_code is not None and latch == LATCH
     return bytes(output), exit_code, events, port_trace
