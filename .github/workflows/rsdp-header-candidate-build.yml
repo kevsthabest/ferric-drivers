@@ -1,0 +1,36 @@
+name: Fresh RSDP header-candidate build
+on:
+  push:
+    branches: [agent/brocolli/rsdp-header-candidate-build]
+    paths: ['.github/workflows/rsdp-header-candidate-build.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Reproduce only the reviewed pointer diagnostic
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y nasm
+          mkdir "$RUNNER_TEMP/rsdp-review"
+          nasm -f bin fixtures/ath5k-acpi/rsdp.asm -o "$RUNNER_TEMP/rsdp-review/RSDP.COM"
+          cd "$RUNNER_TEMP/rsdp-review"
+          test "$(wc -c < RSDP.COM)" -eq 410
+          printf '%s  RSDP.COM\n' c91953dd21a277d70d4b7959c149a585221cecf6cc6f559fdf195c271ed38705 > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          printf '%s  SHA256SUMS\n' 21a999f6df9105bfc35916293821fc644a1df9cce5ee1a136d9834846bff35b7 | sha256sum -c -
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: option8-pointer-candidate-${{ github.sha }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/rsdp-review/RSDP.COM
+            ${{ runner.temp }}/rsdp-review/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
