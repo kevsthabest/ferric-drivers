@@ -24,8 +24,14 @@
 %ifdef OPTION8_PROBE_TIMING
 %include "tests/fixtures/option8_probe_ticks.inc"
 %endif
+%ifdef OPTION8_WITNESS_FIXTURE
+%include "tests/fixtures/option8_witness_fixture.inc"
+%endif
 
 start:
+%ifdef OPTION8_WITNESS_FIXTURE
+    OW_BEGIN
+%endif
 %ifdef OPTION8_PROBE_TIMING
     OPT8_BEGIN
 %endif
@@ -45,6 +51,9 @@ start:
         call print_dec16
         call print_crlf
 
+%ifdef OPTION8_WITNESS_FIXTURE
+    OW_END
+%endif
 %ifdef OPTION8_PROBE_TIMING
     OPT8_END
 %endif
@@ -53,6 +62,9 @@ start:
 
 ; probe_fn: dump the bridge at device 17, function [cur_fn].
 probe_fn:
+%ifdef OPTION8_WITNESS_FIXTURE
+    OW_SAMPLE 4
+%endif
         ; cfg_base = 0x80000000 | (17 << 11) | (fn << 8)
         mov eax, 0x80000000
         mov ecx, 17
@@ -258,6 +270,9 @@ probe_fn:
         ; --- full config dump, 16 lines of 16 bytes ---
         mov byte [dump_off], 0
 .dump_line:
+%ifdef OPTION8_WITNESS_FIXTURE
+    OW_SAMPLE 5
+%endif
         mov si, msg_dump
         call print_str
         mov al, [cur_fn]
@@ -475,4 +490,8 @@ msg_crlf:    db 0x0D, 0x0A, '$'
 
 %ifdef OPTION8_PROBE_TIMING
     OPT8_STORAGE_AND_EMIT
+%endif
+
+%ifdef OPTION8_WITNESS_FIXTURE
+    OW_STORAGE
 %endif
