@@ -7,11 +7,17 @@ org 100h
 %ifdef OPTION8_PROBE_TIMING
 %include "tests/fixtures/option8_probe_ticks.inc"
 %endif
+%ifdef OPTION8_WITNESS_FIXTURE
+%include "tests/fixtures/option8_witness_fixture.inc"
+%endif
 
 start:
  push cs
  pop ds
  cld
+%ifdef OPTION8_WITNESS_FIXTURE
+    OW_BEGIN
+%endif
 %ifdef OPTION8_PROBE_TIMING
     OPT8_BEGIN
 %endif
@@ -21,6 +27,9 @@ start:
 .bus:
  mov byte [dev],0
 .dev:
+%ifdef OPTION8_WITNESS_FIXTURE
+    OW_SAMPLE 2
+%endif
  mov byte [fn],0
 .fn:
  xor si,si
@@ -29,6 +38,9 @@ start:
  je .next_fn
  test ax,ax
  jz .next_fn
+%ifdef OPTION8_WITNESS_FIXTURE
+    OW_SAMPLE 3
+%endif
  mov dx,record
  call puts
  mov al,[bus]
@@ -73,6 +85,9 @@ start:
  jb .bus
  mov dx,done
  call puts
+%ifdef OPTION8_WITNESS_FIXTURE
+    OW_END
+%endif
 %ifdef OPTION8_PROBE_TIMING
     OPT8_END
 %endif
@@ -181,4 +196,8 @@ done: db 'PCIEVID: END',13,10,'$'
 
 %ifdef OPTION8_PROBE_TIMING
     OPT8_STORAGE_AND_EMIT
+%endif
+
+%ifdef OPTION8_WITNESS_FIXTURE
+    OW_STORAGE
 %endif
