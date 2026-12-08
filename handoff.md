@@ -1,5 +1,12 @@
 # Ferric Drivers — living handoff
 
+## Current handoff: standalone DynaBook drivers (2026-12-08)
+
+- {completed} Re-scoped the [current delivery plan](PLANS.md#current-delivery-scope-standalone-drivers-for-the-dynabook-ss-2000m) to individually usable FreeDOS/Jemm drivers without `FERRIC.JLM`.
+- {open} Package `TOSHSD.JLM` with `FRES.JLM` and `SDPROBE.COM` at one revision, with hashes and a simple read-only smoke checklist. Keep the known-good boot profile intact; test only after separate approval.
+- {open} Package `VBE.JLM` independently. Distinguish existing mode-setting evidence from the device check for the exact package.
+- {paused} Clock/ACPI and CardBus DMA research. Keep existing gates and hardware state untouched; these are not release gates for unrelated drivers. No new hardware run is requested here.
+
 ## Gate D: saved BAR cache evidence
 
 - {completed} Added a [host-only cache-evidence decoder](docs/gate-d-mmio-evidence.md) for the pin's SREV page, with tests that reject PTE-only history, write-combining overrides, invalid ranges and unsafe or unsupported mappings.
