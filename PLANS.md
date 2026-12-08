@@ -11,7 +11,8 @@ exhaustive platform qualification prerequisites for this delivery.
 
 | Priority | What to deliver | Next concrete check |
 | --- | --- | --- |
-| First | Built-in SD: `FRES.JLM`, `TOSHSD.JLM`, `SDPROBE.COM` | Build and hash one bundle. On a separate approved DOS boot, confirm no Ferric core, explicitly detect an empty slot, read known sectors from a spare card and compare the bytes, then stop/unload. No SD writes. |
+| First | Standalone CardBus and ATH5K for the DWL-G630 | Identify the exact [C4.12 hardware-passed bundle](https://github.com/kevsthabest/ferric-drivers/issues/13#issuecomment-7387999206) as a CardBus diagnostic candidate (detection and cleanup, no Wi-Fi traffic). Identify the smallest remaining standalone networking delta from the working integrated driver. A release needs actual association, packet traffic, and a safe stop; do not bypass the existing unqualified DMA guard. |
+| Next, independently | Built-in SD: `FRES.JLM`, `TOSHSD.JLM`, `SDPROBE.COM` | Build and hash one bundle. On a separate approved DOS boot, confirm no Ferric core, explicitly detect an empty slot, read known sectors from a spare card and compare the bytes, then stop/unload. No SD writes. |
 | Alongside SD | Graphics: `VBE.JLM` and its DOS clients | Package the existing standalone module and check the documented mode and a simple draw on the target. Do not expand the graphics ABI or claim that prior mode-setting evidence proves every acceleration feature. |
 | Then, one at a time | `PMU.JLM`, Intel Ethernet, ALi audio, and USB | Start with PMU queries, not throttle/backlight changes. First distinguish an Ethernet hardware fault from a driver defect; QEMU evidence is not a physical pass. Verify whether the VSBHDA backend still needs the core for setup before calling it standalone. For USB, pick one user-facing function on the built-in controller before pursuing other controllers or Wi-Fi adapters. |
 
