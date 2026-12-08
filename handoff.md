@@ -4,6 +4,7 @@
 
 - {completed} Re-scoped the [current delivery plan](PLANS.md#current-delivery-scope-standalone-drivers-for-the-dynabook-ss-2000m) to individually usable FreeDOS/Jemm drivers without `FERRIC.JLM`.
 - {open} First priority: CardBus and ATH5K. [C4.12 passed on the DynaBook](https://github.com/kevsthabest/ferric-drivers/issues/13#issuecomment-7387999206) for CardBus bring-up, Atheros detection and clean unload without the core. It did not test standalone Wi-Fi traffic. Keep integrated Wi-Fi available; identify the smallest missing piece for standalone networking without changing the DMA gate.
+- {completed} Verified the C4.12 archive and all nine binary hashes offline. Recorded the [standalone Wi-Fi code-path gap](docs/dynabook-standalone-wifi-status.md): scan and connect cannot reach frame exchange with the two child-DMA guards closed.
 - {open} In parallel, package `TOSHSD.JLM` with `FRES.JLM` and `SDPROBE.COM` at one revision, with hashes and a simple read-only smoke checklist. Keep the known-good boot profile intact; test only after separate approval.
 - {open} Package `VBE.JLM` independently. Distinguish existing mode-setting evidence from the device check for the exact package.
 - {paused} Clock/ACPI and CardBus DMA research. Keep existing gates and hardware state untouched; these are not release gates for unrelated drivers. No new hardware run is requested here.
