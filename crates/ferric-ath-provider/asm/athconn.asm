@@ -4,6 +4,7 @@ cpu 386
 bits 16
 org 0x100
 start:
+ cld
  mov sp,stack_top
  push cs
  pop ds
@@ -40,8 +41,12 @@ start:
  jne .policy_unknown
  cmp ax,6
  je .dma_blocked
+ cmp ax,4
+ je .save_mode
  test ax,ax
  jnz .policy_unknown
+.save_mode:
+ mov [mode],al
  mov ax,0x3d00
  mov dx,nonce_file
  int 0x21
@@ -129,17 +134,27 @@ start:
  cmp ax,8
  jb .invalid
  mov [request+1],al
+ cmp byte [mode],4
+ je .reuse
  mov bx,1024
  mov ah,0x48
  int 0x21
  jc .allocfail
  mov [dma],ax
  mov bx,ax
+ jmp .connect
+.reuse:
+ xor bx,bx
+.connect:
  push cs
  pop es
  mov di,request
  mov ax,0x25
  call far [entry]
+ pushf
+ cmp byte [mode],4
+ je .reconnect_result
+ popf
  jc .retain
  mov [status],ax
  test ax,ax
@@ -150,6 +165,13 @@ start:
  mov ah,0x49
  int 0x21
  jc .retain
+ jmp .exit
+.reconnect_result:
+ popf
+ jnc .reconnect_exit
+ mov ax,7
+.reconnect_exit:
+ mov [status],ax ; existing resident owns the DMA block, not this process
  jmp .exit
 .retain:
  mov word [status],7
@@ -289,6 +311,7 @@ report:
  call puts
  ret
 entry: dd 0
+mode: db 0
 dma: dw 0
 status: dw 0
 probe: times 44 db 0

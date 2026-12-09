@@ -160,6 +160,42 @@ pub unsafe extern "C" fn ath_connect_internal(seg:u32,req:*mut ferric_ath5k::con
         }
     }
 }
+// The raw-RX silicon behavior and retained allocation must be qualified
+// separately. Neither this flag nor the two existing DMA gates is opened.
+const RAW_RECONNECT_QUALIFIED:bool=false;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ath_connect_policy()->u32{
+    let s=state();
+    let baseline=dma_platform::ath_dma_policy();
+    if baseline!=0{return baseline;}
+    match s.pause{
+        session::Pause::None if s.dma.can_unload()&&s.link.is_none()=>0,
+        session::Pause::Parked(_) if RAW_RECONNECT_QUALIFIED
+            &&s.link.is_none()&&s.pause.status(s.dma.region())==0=>4,
+        _=>5,
+    }
+}
+
+fn ath_reconnect(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32])->u32{
+    if packet_api::ath_packet_callback_active()!=0{return 2;}
+    if ath_connect_policy()!=4||!session::valid(r,&sn){return 5;}
+    let s=state();
+    let Some(region)=s.dma.region()else{return 7;};
+    let session::Pause::Parked(ref point)=s.pause else{return 7;};
+    if !point.matches(region,r)||s.slot.is_none()||s.linear==0{return 5;}
+    if !s.nonce.accept(sn){return 1;}
+    let session::Pause::Parked(point)=core::mem::replace(&mut s.pause,session::Pause::Fault)
+        else{return 7;};
+    let mut mmio=registers::Mmio(s.linear);
+    let mut io=dma_platform::ScanAdapter{mmio:&mut mmio,region};
+    match session::resume(&mut io,point,s.info.mac,r,sn,s.info.srev){
+        Ok(link)=>{s.link=Some(link);s.pause=session::Pause::None;0}
+        // No release/reinitialization on a failed attempt. The old packet
+        // handles stay offline and full teardown retains its original gates.
+        Err(_)=>7,
+    }
+}
 /// Internal Ethernet data path, still unreachable from DOS.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ath_send_internal(src:*const u8,len:u32)->u32{
@@ -245,6 +281,7 @@ pub extern "C" fn ath_disconnect()->u32{
     if s.slot.is_none()||s.linear==0{return 7;}
     let point=session::PausePoint{
         region,bssid:link.ap,channel:link.channel,rx_index:link.rx_index,
+        group_replay:link.raw_rx.as_ref().map(ferric_ath5k::reconnect_rx::ReconnectRx::group_replay),
     };
     drop(link);
     let mut mmio=registers::Mmio(s.linear);

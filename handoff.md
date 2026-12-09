@@ -1,5 +1,11 @@
 # Ferric Drivers — living handoff
 
+## ATHCONN rejoin on a parked lease
+
+- {completed} #59 target build and QEMU passed in run 48215296951. This branch wires a reconnect request with no DOS allocation, free, or TSR action. The resident checks the same AP, channel, and arena, carries the RX cursor and unchanged GTK's higher replay floor, and installs fresh software RX keys. 325 Rust, 17 Python and seven DOS-client emulator tests passed locally.
+- {blocked} The candidate raw reconnect path and both existing DMA guards remain closed. Verify the original encrypted RX layout on the AR2413, the retained allocation and nonce source, then prove packet/ATHDISC/reconnect/packet in one boot. No hardware run or boot change here. A failed attempt after touching the adapter keeps the buffers and packet service offline.
+
+
 ## ATH5K receive boundary after reconnect
 
 - {completed} #58's target and FreeDOS/QEMU checks passed in 48214010861. Added offline software CCMP receive with separate pairwise and group replay floors, recording the group RSC only from authenticated EAPOL. 322 Rust and 17 Python checks passed, including stale traffic from the same AP, retained GTK, and corrupted RSC. No production RX path, hardware access or DMA gate change.

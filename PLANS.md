@@ -14,7 +14,9 @@ registrations, CardBus claim and arena resident. The same-boot reconnect
 is still open. The offline receive boundary now authenticates with the
 current pairwise key and checks the authenticated GTK sequence floor;
 wiring original encrypted frames and same-key group rekey handling into
-the resident remains open.
+the resident has a gated candidate. Admission still requires verification
+of the original encrypted AR2413 receive format and DMA allocation.
+No laptop run or boot change is implied by host tests.
 
 
 ## Gate D: offline shutdown evidence

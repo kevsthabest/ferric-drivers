@@ -29,6 +29,9 @@ pub trait LinkIo{
     fn receive(&mut self,dst:&mut [u8],timeout_ms:u32)->Result<Option<usize>,Error>;
     fn set_aid(&mut self,aid:u16)->bool;
     fn install_keys(&mut self,tk:&[u8;16],gtk:&[u8;16],index:u8)->bool;
+    fn install_keys_with_rsc(&mut self,tk:&[u8;16],gtk:&[u8;16],index:u8,_rsc:Option<u64>)->bool{
+        self.install_keys(tk,gtk,index)
+    }
 }
 pub struct Connected{pub aid:u16,pub sequence:u16,pub handshake:Wpa2Handshake,pub tk:[u8;16]}
 fn response(io:&mut impl LinkIo,buf:&mut [u8],sta:&[u8;6],ap:&[u8;6],auth:bool)->Result<Option<u16>,Error>{
@@ -94,7 +97,7 @@ pub fn connect(io:&mut impl LinkIo,sta:[u8;6],ap:[u8;6],ssid:&[u8],pass:&[u8],sn
         for _ in 0..3{if io.send(&dot11[..n]){ack=true;break;}}
         if !ack{return Err(Error::Transport);}
         if let HandshakeStep::SendM4{tk,gtk,gtk_idx,..}=step{
-            if !(1..=3).contains(&gtk_idx)||!io.install_keys(&tk,&gtk,gtk_idx){return Err(Error::KeyInstall);}
+            if !(1..=3).contains(&gtk_idx)||!io.install_keys_with_rsc(&tk,&gtk,gtk_idx,hs.group_rsc()){return Err(Error::KeyInstall);}
             return Ok(Connected{aid,sequence:seq,handshake:hs,tk});
         }
     }

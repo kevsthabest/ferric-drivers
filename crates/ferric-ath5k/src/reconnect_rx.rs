@@ -6,6 +6,17 @@ use wifi_core::{aes::ccmp_decrypt_frame, frame::{parse_header, TYPE_DATA}, hands
 
 const MAX_PN: u64 = (1 << 48) - 1;
 
+/// Can be retained without keeping the old GTK in the parked link state.
+#[derive(Clone, Copy)]
+pub struct GroupReplay {
+    key_tag: [u8;20],
+    floor: u64,
+}
+
+fn group_tag(key: &[u8;16]) -> [u8;20] {
+    wifi_core::hmac_sha1(key,&[b"Ferric standalone RX group key identity v1"])
+}
+
 pub struct ReconnectRx {
     pairwise: [u8; 16],
     group: [u8; 16],
@@ -33,6 +44,31 @@ impl ReconnectRx {
             return None;
         }
         Some(Self { pairwise, group, group_index, pairwise_floor: 0, group_floor })
+    }
+
+    pub fn begin(
+        pairwise:[u8;16], group:[u8;16], index:u8, rsc:Option<u64>,
+        previous:Option<GroupReplay>,
+    )->Option<Self>{
+        let mut next=Self::new(pairwise,group,index,rsc)?;
+        if let Some(old)=previous.filter(|p|p.key_tag==group_tag(&group)){
+            next.group_floor=next.group_floor.max(old.floor);
+        }
+        Some(next)
+    }
+
+    pub fn group_replay(&self)->GroupReplay {
+        GroupReplay{key_tag:group_tag(&self.group),floor:self.group_floor}
+    }
+
+    pub fn rotate_group(&mut self,group:[u8;16],index:u8,rsc:Option<u64>)->bool{
+        let Some(next)=Self::begin(self.pairwise,group,index,rsc,Some(self.group_replay())) else{
+            return false;
+        };
+        self.group=next.group;
+        self.group_index=next.group_index;
+        self.group_floor=next.group_floor;
+        true
     }
 
     /// Authenticate in a private scratch copy before consuming or exposing
@@ -136,6 +172,21 @@ mod tests {
         assert_eq!(r.receive(&mut out, &mut { fresh }, &STA, &AP), None);
         assert_eq!(r.receive(&mut out, &mut frame(&NEW, 1, 0, STA), &STA, &AP),
                    Some((RxEthAction::Deliver, 60)));
+    }
+
+    #[test]
+    fn same_group_key_retains_the_higher_floor_on_reconnect_and_rekey() {
+        let mut out=[0u8;1600];
+        let mut old=ReconnectRx::new(OLD,GROUP,2,Some(20)).unwrap();
+        let last=frame(&GROUP,24,2,[255;6]);
+        assert!(old.receive(&mut out,&mut { last },&STA,&AP).is_some());
+        let mut new=ReconnectRx::begin(NEW,GROUP,2,Some(21),Some(old.group_replay())).unwrap();
+        assert!(new.receive(&mut out,&mut { last },&STA,&AP).is_none());
+        assert!(new.rotate_group(GROUP,3,Some(22)));
+        assert!(new.receive(&mut out,&mut frame(&GROUP,24,3,[255;6]),&STA,&AP).is_none());
+        assert!(new.receive(&mut out,&mut frame(&GROUP,25,3,[255;6]),&STA,&AP).is_some());
+        assert!(!new.rotate_group(GROUP,2,None));
+        assert!(new.receive(&mut out,&mut frame(&GROUP,26,3,[255;6]),&STA,&AP).is_some());
     }
 
     #[test]
