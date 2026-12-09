@@ -49,6 +49,11 @@ mcopy -i "$tmp/base.img" out/FRES.JLM out/I8255X.JLM out/ETHINIT.COM out/NTEST.C
 mcopy -i "$tmp/base.img" out/FD01CHK.COM out/FERRIC.JLM ::/
 printf 'DEVICE=JEMMEX.EXE NOEMS D=64\r\nFILES=20\r\nBUFFERS=10\r\nLASTDRIVE=E\r\nSHELL=COMMAND.COM /P\r\n' > "$tmp/CONFIG.SYS"
 mcopy -i "$tmp/base.img" "$tmp/CONFIG.SYS" ::/
+if [ "${FERRIC_PACKET_BENCH:-0}" = 1 ]; then
+    mcopy -i "$tmp/base.img" out/ATHPKT.COM ::/ATHPKT.COM
+    python3 scripts/ethernet-qemu.py "$tmp/base.img" out/ethernet-qemu --packet-bench
+    exit
+fi
 if [ "${FERRIC_PREP_ONLY_SMOKE:-0}" = 1 ]; then
     mcopy -i "$tmp/base.img" out/ATHPREP.COM ::/ATHPREP.COM
     python3 scripts/ethernet-qemu.py "$tmp/base.img" out/ethernet-qemu --prepare-only

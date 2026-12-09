@@ -55,6 +55,18 @@ jobs:
             out/ATH5K-CHECKPOINT-REVIEW.zip
             out/ath5k-checkpoint-qemu/*.log
           if-no-files-found: error
+      - name: Build isolated ATH5K packet-driver bench
+        if: github.head_ref == 'agent/brocolli/ath5k-packet-bench'
+        run: docker run --rm -e FERRIC_CONNECT_CHECKPOINTS=1 -e FERRIC_PACKET_BENCH=1 -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/build-ath5k-local-bench.sh
+      - name: Upload isolated ATH5K packet-driver bench separately
+        if: github.head_ref == 'agent/brocolli/ath5k-packet-bench'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ath5k-packet-review-${{ github.sha }}
+          path: |
+            out/ATH5K-PACKET-REVIEW.zip
+            out/ath5k-packet-qemu/*.log
+          if-no-files-found: error
       - name: Upload driver binaries and runtime logs
         if: always()
         uses: actions/upload-artifact@v4

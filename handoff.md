@@ -1,5 +1,10 @@
 # Ferric Drivers — living handoff
 
+## Standalone ATH5K packet-driver bench
+
+- {completed} [v7 Option 2 hardware](https://github.com/kevsthabest/ferric-drivers/pull/70#issuecomment-7561415737): exact checkpoint head `40e2764`, CI run 48364543650 and artifact 16314697344. Same AP/location on confirmed channel 1 returned ATHCONN status 0 plus ATHSTATE connected. The missing INT 60h driver prevented mTCP setup; no DHCP/IP/traffic or same-boot reconnect proven.
+- {review} Separate packet-bench candidate on that baseline: manual connect unchanged; ATHINIT installs only after connected; ATHPKT checks the resident's live INT 60h ownership and probes the signature, driver_info and MAC via the real-mode stub. Private Rust packet TX and RX polling stacks are separate; Jemm callback reflection uses its original stack. No automatic install, automatic discovery here, change to stock/Option 1, release gate, forced unload or reconnect bypass. Local DOS stub/ABI mocks and build only; hosted no-card QEMU verifies refusal, not callbacks or traffic. Exact artifact pins and independent review pending before any device action.
+
 ## ATH5K selected-channel radio initialization
 
 - {completed} [PR #68 v5 hardware](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7558604181): `4679873`, run 48348528365, artifact 16308586045. Option 2 returned to DOS with `status=7 detail=80211-auth auth-tx=04 auth-rx=00 auth-s0=B84C0A02`. TX status reports retry exhaustion, no filtering or underrun; RX was not polled. RF emission and the cause of the missing TX success are not independently established. No repetition or unload.
