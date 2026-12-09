@@ -1,5 +1,5 @@
 //! Polled AR2413 management/data transport. Caller owns the DMA lease.
-//! Never reuse a descriptor until QCU idle is observed.
+//! Reuse a submitted TX descriptor only after both DONE and QCU idle.
 use crate::{registers::RegisterIo,engine,scan::ScanIo,dma::{Region,TX_DESC_OFF,TX_BUF_OFF,WIFI_DMA_SIZE,RX_DESC_COUNT,RX_DESC_STRIDE,RX_BUF_BASE,RX_BUF_SIZE},build_5212_tx_ctl,decode_5212_rx_status,encode_ccmp_key_words,connection::{LinkIo,Error}};
 const AR5K_STA_ID1: usize = 0x8004;
 const AR5K_STA_ID1_AP: u32 = 0x0001_0000;
@@ -43,6 +43,15 @@ const AR5K_DCU_MISC_0: usize = 0x1100;
 const AR5K_DCU_MISC_FRAG_WAIT: u32 = 0x0000_0100;
 const AR5K_DCU_QCUMASK_0: usize = 0x1000;
 const AR5K_QUEUE_TXDP_0: usize = 0x0800;
+const TX_DATA: usize = TX_DESC_OFF + 4;
+const TX_STATUS0: usize = TX_DESC_OFF + 24;
+const TX_STATUS1: usize = TX_DESC_OFF + 28;
+const TX_DONE: u32 = 1;
+const TX_OK: u32 = 1;
+
+fn tx_completed(status: u32) -> bool {
+    status != u32::MAX && status & TX_DONE != 0
+}
 pub fn ar2413_set_sta_bssid(
     io: &mut impl RegisterIo,
     sta_mac: &[u8; 6],
@@ -174,16 +183,26 @@ impl<T:TransportIo> Transport<'_,T>{
     pub fn transmit(&mut self,frame:&[u8],rate:u8)->bool{
         if frame.is_empty()||frame.len()>WIFI_DMA_SIZE-TX_BUF_OFF||rate&31==0{return false;}
         if engine::wait_tx_idle(self.io).is_err(){return false;}
+        let data = self.region.physical + TX_BUF_OFF as u32;
+        // The arena is zeroed on its first allocation, never on reconnect.
+        // A timed-out submission leaves its buffer pointer installed. Queue
+        // idle alone cannot prove its status write made it back to this slot.
+        let previous = self.io.dma_read(TX_DATA);
+        if previous != 0 && (previous != data || !tx_completed(self.io.dma_read(TX_STATUS1))) {
+            return false;
+        }
         if !self.io.copy_tx(TX_BUF_OFF,frame){return false;}
         let ctl=build_5212_tx_ctl(frame.len(),rate,None,false);
-        let words=[0,self.region.physical+TX_BUF_OFF as u32,ctl.ctl0,ctl.ctl1,ctl.ctl2,ctl.ctl3,0,0];
+        let words=[0,data,ctl.ctl0,ctl.ctl1,ctl.ctl2,ctl.ctl3,0,0];
         for (i,v) in words.into_iter().enumerate(){self.io.dma_write(TX_DESC_OFF+i*4,v);}
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         self.io.write(AR5K_QUEUE_TXDP_0,self.region.physical+TX_DESC_OFF as u32);
         self.io.write(0x0840,1);
         for _ in 0..100{
-            let s=self.io.dma_read(TX_DESC_OFF+28);
-            if s&1!=0{return self.io.dma_read(TX_DESC_OFF+24)&1!=0;}
+            if tx_completed(self.io.dma_read(TX_STATUS1)) {
+                let status = self.io.dma_read(TX_STATUS0);
+                return status != u32::MAX && status & TX_OK != 0;
+            }
             if !self.io.delay_ms(1){break;}
         }
         let _=engine::stop_tx(self.io);
@@ -232,10 +251,10 @@ impl<T:TransportIo> LinkIo for Transport<'_,T>{
 #[cfg(test)]
 mod tests{
     use super::*;
-    struct Mock{dma:[u32;4096],busy:bool,pending:u32,tx_copy:u32}
+    struct Mock{dma:[u32;4096],busy:bool,pending:u32,tx_copy:u32,complete:bool}
     impl RegisterIo for Mock{
         fn read(&mut self,o:usize)->u32{match o{0x0840 if self.busy=>1,0x0a00=>self.pending,_=>0}}
-        fn write(&mut self,o:usize,v:u32){if o==0x840&&v==1{self.dma[(TX_DESC_OFF+24)/4]=1;self.dma[(TX_DESC_OFF+28)/4]=1;}}
+        fn write(&mut self,o:usize,v:u32){if o==0x840&&v==1&&self.complete{self.dma[(TX_DESC_OFF+24)/4]=1;self.dma[(TX_DESC_OFF+28)/4]=1;}}
         fn delay_ms(&mut self,_:u32)->bool{true}
     }
     impl ScanIo for Mock{
@@ -245,19 +264,55 @@ mod tests{
     }
     impl TransportIo for Mock{fn copy_tx(&mut self,_:usize,_:&[u8])->bool{self.tx_copy+=1;true}}
     #[test]fn busy_queue_never_touches_descriptor(){
-        let mut m=Mock{dma:[0;4096],busy:true,pending:0,tx_copy:0};
+        let mut m=Mock{dma:[0;4096],busy:true,pending:0,tx_copy:0,complete:true};
         let mut t=Transport{io:&mut m,region:Region::new(0x20000,0x40000).unwrap(),sta:[2;6],ap:[4;6],rx_index:0};
         assert!(!t.transmit(&[1;60],0x1b));assert_eq!(m.tx_copy,0);
     }
     #[test]fn disabled_queue_with_pending_frames_cannot_reuse_dma_storage(){
-        let mut m=Mock{dma:[0xfeed;4096],busy:false,pending:1,tx_copy:0};
+        let mut m=Mock{dma:[0xfeed;4096],busy:false,pending:1,tx_copy:0,complete:true};
         let mut t=Transport{io:&mut m,region:Region::new(0x20000,0x40000).unwrap(),sta:[2;6],ap:[4;6],rx_index:0};
         assert!(!t.transmit(&[1;60],0x1b));
         assert_eq!(m.tx_copy,0);
         assert_eq!(m.dma[(TX_DESC_OFF+4)/4],0xfeed);
     }
+    #[test]
+    fn timeout_remains_owned_across_sessions_until_a_valid_done() {
+        let region = Region::new(0x20000, 0x40000).unwrap();
+        let mut m = Mock { dma: [0; 4096], busy: false, pending: 0, tx_copy: 0, complete: false };
+        let mut t = Transport { io: &mut m, region, sta: [2; 6], ap: [4; 6], rx_index: 0 };
+        assert!(!t.transmit(&[1; 60], 0x1b));
+        assert_eq!(m.tx_copy, 1);
+        let original = m.dma;
+        // A fresh Transport for another association borrows the same arena.
+        for status in [0, u32::MAX] {
+            m.dma[TX_STATUS1 / 4] = status;
+            let mut t = Transport { io: &mut m, region, sta: [2; 6], ap: [6; 6], rx_index: 0 };
+            assert!(!t.transmit(&[2; 60], 0x1b));
+            assert_eq!(m.tx_copy, 1);
+            assert_eq!(m.dma[TX_DATA / 4], original[TX_DATA / 4]);
+            assert_eq!(m.dma[TX_DESC_OFF / 4..TX_STATUS1 / 4],
+                       original[TX_DESC_OFF / 4..TX_STATUS1 / 4]);
+        }
+        m.dma[TX_STATUS1 / 4] = TX_DONE;
+        m.complete = true;
+        let mut t = Transport { io: &mut m, region, sta: [2; 6], ap: [6; 6], rx_index: 0 };
+        assert!(t.transmit(&[2; 60], 0x1b));
+        assert_eq!(m.tx_copy, 2);
+    }
+
+    #[test]
+    fn foreign_descriptor_pointer_is_not_valid_even_with_done() {
+        let region = Region::new(0x20000, 0x40000).unwrap();
+        let mut m = Mock { dma: [0; 4096], busy: false, pending: 0, tx_copy: 0, complete: true };
+        m.dma[TX_DATA / 4] = region.physical;
+        m.dma[TX_STATUS1 / 4] = TX_DONE;
+        let mut t = Transport { io: &mut m, region, sta: [2; 6], ap: [4; 6], rx_index: 0 };
+        assert!(!t.transmit(&[2; 60], 0x1b));
+        assert_eq!(m.tx_copy, 0);
+    }
+
     #[test]fn transmit_completion(){
-        let mut m=Mock{dma:[0;4096],busy:false,pending:0,tx_copy:0};
+        let mut m=Mock{dma:[0;4096],busy:false,pending:0,tx_copy:0,complete:true};
         let mut t=Transport{io:&mut m,region:Region::new(0x20000,0x40000).unwrap(),sta:[2;6],ap:[4;6],rx_index:0};
         assert!(t.transmit(&[1;60],0x1b));assert_eq!(m.tx_copy,1);assert_eq!(m.dma[(TX_DESC_OFF+4)/4],0x43800);
     }

@@ -1,5 +1,12 @@
 # Ferric Drivers — living handoff
 
+## Standalone ATH5K reconnect
+
+- {completed} Brocolli traced the integrated teardown and fixed standalone polled TX so idle QCU alone cannot recycle a timed-out descriptor. Local host suite: 315 Rust and 17 Python tests passed, including timeout across association objects, absent DONE and a foreign-pointer control. No hardware/runner invocation, no DMA or interlock change.
+- {open} Keep the same arena across disconnect/reconnect. Implement resident association transition, fresh authentication and the RX boundary that rejects stale packets even on the same AP. Test connect, packet, disconnect, reconnect, packet on one boot. [Design](docs/ath5k-reconnect.md).
+- {released} Draft #56's one-connection-per-boot model is superseded and is not a merge or hardware candidate.
+
+
 ## Gate D: saved BAR cache evidence
 
 - {completed} Added a [host-only cache-evidence decoder](docs/gate-d-mmio-evidence.md) for the pin's SREV page, with tests that reject PTE-only history, write-combining overrides, invalid ranges and unsafe or unsupported mappings.
