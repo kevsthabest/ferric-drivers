@@ -1,0 +1,214 @@
+//! Target-only Jemm fixed-page mapping for the isolated rehearsal.
+//! VDMAD here verifies physical translation, not ownership or page retention.
+//! Ownership instead depends on the separate DOS VCPI reservation, retained
+//! for the whole boot. No decommit, PageFree, unlock, device I/O or engine entry point.
+
+use core::{cell::UnsafeCell, ptr};
+use crate::buffers::{self, Descriptor, Layout, PAGE_BYTES};
+use crate::pte;
+
+struct Attempted(UnsafeCell<bool>);
+// Access is serialized by the unsafe resident-only entry contract.
+unsafe impl Sync for Attempted {}
+static ATTEMPTED: Attempted = Attempted(UnsafeCell::new(false));
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    AlreadyAttempted,
+    Reserve,
+    Commit,
+    Translation,
+    Binding(u32),
+    Offset,
+    Evidence(buffers::Error),
+}
+
+pub struct WritablePage {
+    linear: u32,
+    layout: Layout,
+}
+
+pub struct SealedPage {
+    linear: u32,
+    layout: Layout,
+    expected_tx: [u32; 8],
+    tx_len: usize,
+}
+
+fn valid_base(base: u32) -> bool {
+    base != 0 && base % PAGE_BYTES as u32 == 0
+        && base.checked_add(PAGE_BYTES as u32 - 1).is_some()
+}
+
+impl WritablePage {
+    /// Bind a page already held by the separate boot owner, not by this fixture.
+    ///
+    /// # Safety
+    /// A trusted coordinator must independently authenticate the owner, receipt,
+    /// and boot, and confirm the retained VCPI allocation is exclusively owned.
+    /// Entry conditions: pinned Jemm v5.87, its normal non-PAE page-map region,
+    /// ring 0, serialized outside IRQs, no bus mastering and no other writer.
+    /// The frame must not be freed or remapped for the entire boot.
+    pub unsafe fn bind_owned_once(physical: u32) -> Result<Self, Error> {
+        if !valid_base(physical) {
+            return Err(Error::Evidence(buffers::Error::Address));
+        }
+        unsafe {
+            let marker = ATTEMPTED.0.get();
+            if ptr::read_volatile(marker) {
+                return Err(Error::AlreadyAttempted);
+            }
+            ptr::write_volatile(marker, true);
+            let linear = reserve();
+            let slot = pte::system_slot(linear).ok_or(Error::Reserve)? as *mut u32;
+            // Jemm seeds even the PR_SYSTEM reservation with USER set.
+            // Tighten this exact fresh, non-present reservation *before*
+            // PageCommitPhys preserves its low flag byte. Do not edit a live
+            // translation. IRQs and other actors are excluded by the caller.
+            let reserved = ptr::read_volatile(slot);
+            let tightened = pte::tighten_reserved(reserved).ok_or(Error::Binding(reserved))?;
+            ptr::write_volatile(slot, tightened);
+            let checked = ptr::read_volatile(slot);
+            if checked != tightened {
+                return Err(Error::Binding(checked));
+            }
+            if !bind_fixed(linear >> 12, physical >> 12) {
+                return Err(Error::Commit);
+            }
+            // Nothing touches the mapped frame until both readbacks agree.
+            let pte = read_pte(linear);
+            if pte & !0x60 != (physical | 0x603) {
+                return Err(Error::Binding(pte));
+            }
+            let translated = translate(linear).filter(|&addr| addr == physical)
+                .ok_or(Error::Translation)?;
+            let layout = Layout::new(translated, physical).map_err(Error::Evidence)?;
+            Ok(Self { linear, layout })
+        }
+    }
+
+    pub fn layout(&self) -> Layout { self.layout }
+
+    /// Byte writes are bounded to the one committed supervisor page.
+    pub fn write(&mut self, offset: usize, byte: u8) -> Result<(), Error> {
+        if offset >= PAGE_BYTES {
+            return Err(Error::Offset);
+        }
+        unsafe { ptr::write_volatile((self.linear as usize + offset) as *mut u8, byte) };
+        Ok(())
+    }
+
+    /// Consume write access and check live bytes as well as the translation.
+    /// Failure intentionally leaves the page resident and unusable.
+    pub fn seal(self, expected_tx: [u32; 8], tx_len: usize)
+        -> Result<(SealedPage, [Descriptor; 2]), Error>
+    {
+        let page = SealedPage { linear: self.linear, layout: self.layout, expected_tx, tx_len };
+        let snapshot = page.verify_before_start()?;
+        Ok((page, snapshot))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Observation {
+    pub linear: u32,
+    pub pte: u32,
+    pub translated: u32,
+}
+
+impl SealedPage {
+    pub(crate) fn layout(&self) -> Layout { self.layout }
+
+    pub(crate) fn read(&self, offset: usize) -> Option<u8> {
+        if offset >= PAGE_BYTES { return None; }
+        Some(unsafe { ptr::read_volatile((self.linear as usize + offset) as *const u8) })
+    }
+
+    pub(crate) fn observe(&self) -> Result<Observation, Error> {
+        let physical = self.layout.bus_base();
+        let pte = unsafe { read_pte(self.linear) };
+        if pte & !0x60 != (physical | 0x603) {
+            return Err(Error::Binding(pte));
+        }
+        let translated = unsafe { translate(self.linear) }
+            .filter(|&addr| addr == physical).ok_or(Error::Translation)?;
+        Ok(Observation { linear: self.linear, pte, translated })
+    }
+
+    pub(crate) fn verify_translation(&self) -> Result<(), Error> {
+        self.observe().map(|_| ())
+    }
+
+    /// Call again before a separately authorized start while engines are still
+    /// off. No token, master enable or transfer action is implemented here.
+    pub fn verify_before_start(&self) -> Result<[Descriptor; 2], Error> {
+        self.verify_translation()?;
+        let snapshots = self.layout.verify(|i| self.read(i), self.expected_tx, self.tx_len)
+            .map_err(Error::Evidence)?;
+        self.verify_translation()?;
+        Ok(snapshots)
+    }
+}
+
+// Ordinals match the pinned Jemm JLM.INC / VMM.ASM implementation. VMM stack
+// services are caller-cleanup; preserve the x86 callee-saved set on the Jemm side.
+unsafe fn reserve() -> u32 {
+    let linear: u32;
+    unsafe {
+        core::arch::asm!(
+            "push 0",
+            "push 1",
+            "push 0x80080000", // PR_SYSTEM: reserve supervisor address space
+            "int 0x20",
+            ".word 0x27, 1",  // VMM _PageReserve
+            "add esp, 12",
+            lateout("eax") linear, lateout("ecx") _, lateout("edx") _,
+        );
+    }
+    linear
+}
+
+unsafe fn translate(linear: u32) -> Option<u32> {
+    let failed: u32;
+    let physical: u32;
+    unsafe {
+        core::arch::asm!(
+            "push esi",
+            "mov esi,eax",
+            "int 0x20",
+            ".word 1, 4", // VDMAD_Lock_DMA_Region, a translation check in Jemm
+            "sbb eax,eax",
+            "pop esi",
+            inlateout("eax") linear => failed,
+            inlateout("ecx") PAGE_BYTES as u32 => _,
+            inlateout("edx") 0u32 => physical,
+        );
+    }
+    if failed == 0 && valid_base(physical) { Some(physical) } else { None }
+}
+
+// v5.87 _PageCommitPhys installs a PTE but does not reserve the frame.
+unsafe fn bind_fixed(linear_page: u32, physical_page: u32) -> bool {
+    let result: u32;
+    unsafe {
+        core::arch::asm!(
+            "push 0x00020000", // PC_WRITEABLE only
+            "push edx",
+            "push 1",
+            "push eax",
+            "int 0x20",
+            ".word 0x2a, 1", // VMM _PageCommitPhys
+            "add esp, 16",
+            inlateout("eax") linear_page => result,
+            inlateout("edx") physical_page => _,
+            lateout("ecx") _,
+        );
+    }
+    result != 0
+}
+
+// Jemm v5.87 non-PAE recursive PTE region.
+unsafe fn read_pte(linear: u32) -> u32 {
+    let pte = 0xff80_0000u32 + ((linear >> 12) << 2);
+    unsafe { ptr::read_volatile(pte as *const u32) }
+}
