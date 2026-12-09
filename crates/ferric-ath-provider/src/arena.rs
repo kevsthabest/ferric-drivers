@@ -59,16 +59,21 @@ fn candidate(start: u32, end: u32, mut pte: impl FnMut(u32) -> u32) -> Result<Re
 }
 
 #[cfg(not(test))]
+fn owned_candidate()->Result<Region,u32>{
+    let (mut start,mut end)=(0,0);
+    unsafe{ath_arena_bounds(&mut start,&mut end)};
+    if unsafe{ath_vmm_version()}!=PINNED_VMM{return Err(1);}
+    candidate(start,end,|linear|unsafe{ath_owned_pte(linear)}).map_err(|error|error as u32)
+}
+#[cfg(not(test))]
+pub fn owned_region()->Option<Region>{owned_candidate().ok()}
+#[cfg(test)]
+pub fn owned_region()->Option<Region>{None}
+
+#[cfg(not(test))]
 #[unsafe(no_mangle)]
-pub extern "C" fn ath_arena_check() -> u32 {
-    // The stub bounds refer to BSS between two fixed internal labels.
-    let (mut start, mut end)=(0,0);
-    unsafe { ath_arena_bounds(&mut start,&mut end) };
-    if unsafe { ath_vmm_version() }!=PINNED_VMM { return 1; }
-    match candidate(start,end,|linear|unsafe { ath_owned_pte(linear) }) {
-        Ok(_)=>0,
-        Err(error)=>error as u32,
-    }
+pub extern "C" fn ath_arena_check()->u32{
+    match owned_candidate(){Ok(_)=>0,Err(code)=>code}
 }
 
 #[cfg(test)]

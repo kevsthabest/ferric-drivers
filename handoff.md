@@ -1,5 +1,11 @@
 # Ferric Drivers — living handoff
 
+## ATH5K module-owned reconnect path
+
+- {completed} #62 target build and verified QEMU log (run 48217688039, artifact 16243093706) returned ATHMEM arena check 0. Added the gated initial-connect path using that fixed arena; no DOS DMA lock/unlock and no freeing after clean or uncertain exit. Reconnect and disconnect re-check the mapping. Full stop/detach refuse early once claimed. 333 Rust, 19 Python and 11 DOS emulator tests passed locally. No physical contact, boot change or lifted gate.
+- {open} Prepare an exact separate live candidate/order with raw RX verification and a retained owner, then ask Kevin for the dispatch. Leave normal boot and PXE settings unchanged. The menu item can be handed to Luna once there is a pinned hardware-test build, not the offline review ZIP.
+
+
 ## ATH5K image-owned arena check
 
 - {completed} #61 target and DOS/QEMU smoke passed in 48216962356. This branch adds a fixed BSS arena and ATHMEM.COM, a no-device-I/O query that refuses out-of-bounds, user/unmapped, fragmented, or unstable translations. Tests are host/emulator only; no physical addresses returned to DOS.

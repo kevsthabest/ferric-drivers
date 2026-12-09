@@ -66,7 +66,7 @@ class ConnectPreflight(unittest.TestCase):
                     vm.reg_write(UC_X86_REG_BX, marker)
                     carry(not supported)
                 elif ax == 0x25 and reconnect_status is not None:
-                    self.assertEqual(vm.reg_read(UC_X86_REG_BX), 0)
+                    self.assertEqual(vm.reg_read(UC_X86_REG_BX), 0xffff if policy==8 else 0)
                     vm.reg_write(UC_X86_REG_AX, reconnect_status)
                     carry(reconnect_carry)
                 else:
@@ -135,6 +135,14 @@ class ConnectPreflight(unittest.TestCase):
                                                    reconnect_carry=carry)
                 self.assertEqual((code,calls), (expected,[0x0E,0x26,"open",0x25]))
                 self.assertIn(f"ATHCONN: status={expected}".encode(), msg)
+
+    def test_image_mode_neither_allocates_nor_stays_resident(self):
+        for status, carry, expected in ((0,False,0),(7,False,7),(0,True,7)):
+            with self.subTest(status=status, carry=carry):
+                code,calls,msg=self.run_client(policy=8,reconnect_status=status,
+                                               reconnect_carry=carry)
+                self.assertEqual((code,calls),(expected,[0x0E,0x26,"open",0x25]))
+                self.assertIn(f"ATHCONN: status={expected}".encode(),msg)
 
     def test_logical_disconnect_does_not_fall_back_to_full_stop(self):
         for status in (0, 2, 7):
