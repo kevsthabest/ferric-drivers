@@ -19,6 +19,7 @@
 #![deny(warnings)]
 
 pub mod caps;
+pub mod halt;
 pub mod queue;
 pub mod regs;
 pub mod routing;
