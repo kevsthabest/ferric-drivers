@@ -30,12 +30,19 @@ nasm -f bin -o out/PNPEVID.COM crates/ferric-ath-provider/asm/pnpevid.asm
 
 
 echo "[ferric-ath-provider] 1/5 Building freestanding 32-bit Rust Atheros module (i386-unknown-none)..."
-case "${FERRIC_RETAINED_BENCH:-0}:${FERRIC_PREP_ONLY:-0}:${FERRIC_CONNECT_CHECKPOINTS:-0}" in
-    0:0:0) set -- ;;
-    1:0:0) set -- --features retained-bench ;;
-    1:0:1) set -- --features connect-checkpoints ;;
-    0:1:0) set -- --features prepare-only
+BEACON_EXPORT=
+BEACON_DEFINE=
+case "${FERRIC_RETAINED_BENCH:-0}:${FERRIC_PREP_ONLY:-0}:${FERRIC_CONNECT_CHECKPOINTS:-0}:${FERRIC_PASSIVE_BENCH:-0}" in
+    0:0:0:0) set -- ;;
+    1:0:0:0) set -- --features retained-bench ;;
+    1:0:1:0) set -- --features connect-checkpoints ;;
+    0:1:0:0) set -- --features prepare-only
          nasm -f bin -o out/ATHPREP.COM crates/ferric-ath-provider/asm/athprep.asm ;;
+    1:0:0:1) set -- --features passive-bench
+         BEACON_EXPORT=ath_dos_beacons
+         BEACON_DEFINE=-DPASSIVE_BENCH=1
+         nasm -f bin -o out/ATHBCN.COM crates/ferric-ath-provider/asm/athbcn.asm
+         python3 scripts/check_asm_purity.py crates/ferric-ath-provider/asm/athbcn.asm ;;
     *) echo "Invalid retained bench build mode" >&2; exit 2 ;;
 esac
 cargo build --release -p ferric-ath-provider --target targets/i386-unknown-none.json "$@"
@@ -48,12 +55,12 @@ JLM_DLL="${OUT_DIR}/ATH5K.DLL"
 JLM_PX="${OUT_DIR}/ATH5K.JLM"
 
 echo "[ferric-ath-provider] 2/5 Partial-linking Rust object and verifying 386 purity..."
-ld -m elf_i386 -r --gc-sections -T crates/gate1-svc/jlm_merge.ld     -u ath_version -u ath_probe -u ath_shutdown -u ath_query -u ath_trace -u ath_map_trace -u ath_positive_control -u ath_localize -u ath_dma_start -u ath_scan -u ath_connect_internal -u ath_send_internal -u ath_receive_internal -u ath_packet_api -u ath_upcall_next -u ath_upcall_after -u ath_packet_busy -u ath_packet_ready -u ath_stub_validate -u ath_dos_scan -u ath_dos_connect -u ath_connect_policy -u ath_disconnect -u ath_connection_state -u ath_arena_check -u ath_image_retained -u ath_prepare_only "${LIB_A}" -o "${JLM_RUST_OBJ}"
+ld -m elf_i386 -r --gc-sections -T crates/gate1-svc/jlm_merge.ld     -u ath_version -u ath_probe -u ath_shutdown -u ath_query -u ath_trace -u ath_map_trace -u ath_positive_control -u ath_localize -u ath_dma_start -u ath_scan -u ath_connect_internal -u ath_send_internal -u ath_receive_internal -u ath_packet_api -u ath_upcall_next -u ath_upcall_after -u ath_packet_busy -u ath_packet_ready -u ath_stub_validate -u ath_dos_scan -u ath_dos_connect -u ath_connect_policy -u ath_disconnect -u ath_connection_state -u ath_arena_check -u ath_image_retained -u ath_prepare_only ${BEACON_EXPORT:+-u "$BEACON_EXPORT"} "${LIB_A}" -o "${JLM_RUST_OBJ}"
 python3 scripts/check_386_purity.py --require-code "${JLM_RUST_OBJ}"
 
 echo "[ferric-ath-provider] 3/5 Converting ELF32->COFF and assembling ath_jlm.asm..."
 python3 crates/gate1-svc/elf32_to_coff.py "${JLM_RUST_OBJ}" "${JLM_RUST_COFF}"
-nasm -f win32 -o "${JLM_STUB_OBJ}" crates/ferric-ath-provider/asm/ath_jlm.asm
+nasm ${BEACON_DEFINE:+"$BEACON_DEFINE"} -f win32 -o "${JLM_STUB_OBJ}" crates/ferric-ath-provider/asm/ath_jlm.asm
 python3 scripts/check_asm_purity.py crates/ferric-ath-provider/asm/ath_jlm.asm crates/ferric-ath-provider/asm/athstub.asm crates/ferric-ath-provider/asm/athdiag.asm crates/ferric-ath-provider/asm/athprobe.asm crates/ferric-ath-provider/asm/mmioctrl.asm crates/ferric-ath-provider/asm/maplocal.asm crates/ferric-ath-provider/asm/athinit.asm crates/ferric-ath-provider/asm/athscan.asm crates/ferric-ath-provider/asm/athconn.asm crates/ferric-ath-provider/asm/athstop.asm crates/ferric-ath-provider/asm/athdisc.asm crates/ferric-ath-provider/asm/athstate.asm crates/ferric-ath-provider/asm/athmem.asm crates/ferric-ath-provider/asm/pcievid.asm crates/ferric-ath-provider/asm/pnpevid.asm crates/ferric-ath-provider/asm/athprep.asm
 
 echo "[ferric-ath-provider] 4/5 Linking relocatable PE32 JLM out/ATH5K.DLL and PX-patching..."

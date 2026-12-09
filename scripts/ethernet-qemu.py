@@ -77,6 +77,27 @@ def main():
     base, output = map(Path, sys.argv[1:3])
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    if sys.argv[3:] == ["--passive-bench"]:
+        commands = []
+        def expect(command, status):
+            commands.extend([f"{command} > COM1", f"IF ERRORLEVEL {status+1} GOTO BAD",
+                             f"IF NOT ERRORLEVEL {status} GOTO BAD"])
+        expect("ATHBCN 12", 1)
+        expect("ATHBCN 6", 9)
+        for module in ("FRES", "CARDBUS", "ATH5K"):
+            commands.extend([f"JLOAD {module}.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD"])
+        expect("ATHBCN 6", 5)
+        expect("ATHBCN ALL", 5)
+        commands += ["ECHO PASSIVE-REFUSALS-OK > COM1", "GOTO DONE",
+                     ":BAD", "ECHO PASSIVE-REFUSALS-BAD > COM1", ":DONE"]
+        run(base, output, "passive-bench", commands, False, lambda s: [
+            ("bad arguments refused", "Usage: ATHBCN" in s),
+            ("missing resident refused", "ATHBCN: status=9" in s),
+            ("no card refused for either mode", s.count("ATHBCN: status=5") == 2),
+            ("no invented scan rows", "ssid=" not in s and "beacons=" not in s),
+            ("all DOS exit codes matched", "PASSIVE-REFUSALS-OK" in s),
+        ])
+        return
     if sys.argv[3:] == ["--prepare-only"]:
         run(base, output, "prepare-only", [
             "ATHPREP bogus > COM1",

@@ -55,6 +55,18 @@ jobs:
             out/ATH5K-CHECKPOINT-REVIEW.zip
             out/ath5k-checkpoint-qemu/*.log
           if-no-files-found: error
+      - name: Build isolated passive ATH5K scanner
+        if: github.head_ref == 'agent/brocolli/ath5k-passive-bench'
+        run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/build-ath5k-passive.sh
+      - name: Upload passive ATH5K review package separately
+        if: github.head_ref == 'agent/brocolli/ath5k-passive-bench'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ath5k-passive-review-${{ github.sha }}
+          path: |
+            out/ATH5K-PASSIVE-REVIEW.zip
+            out/ath5k-passive-qemu.log
+          if-no-files-found: error
       - name: Upload driver binaries and runtime logs
         if: always()
         uses: actions/upload-artifact@v4

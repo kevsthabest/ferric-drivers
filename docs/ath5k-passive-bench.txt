@@ -1,0 +1,33 @@
+FERRIC SS2000M RETAINED PASSIVE BENCH v1
+Standalone AR2413, Option 2 bench only. Not a menu installer or production build.
+
+ATHBCN 6   One fixed channel, 500 ms nominal dwell (also the default).
+ATHBCN ALL Channels 1 through 11, 150 ms nominal dwell per channel.
+ATHBCN N   Other single channels in the 1-11 range.
+
+The fixed channel is initialized before PCI master enable. The passive image
+requires the existing slot/revision/arena admission and uses only its own
+reserved DMA memory. It masks interrupts and verifies the beacon filter plus
+automatic ACK/CTS disable before master enable. It sends no probe requests,
+takes no password/nonce, does not associate, and installs no packet hook.
+The ordinary connect path is closed in this image. Do not mix its modules
+with either the connect-checkpoint bundle or the production installation.
+
+The source/CI package is for review before any physical run. On the first
+approved hardware run take the channel-6 measurement only, not the sweep.
+The separate clean bench needs the existing Ferric-core absence, arena, bridge
+and ATHPROBE preparation gates. See the operator handoff for the exact pins.
+
+stage=5 means the listen loop and its RX stop returned; stage=4 means incomplete.
+rx counts completed descriptors, ok counts accepted RX descriptors, and beacons
+counts parsed beacons (not probe responses). Rows contain the advertised AP
+channel when available or the listen channel otherwise, raw hardware RSSI (not
+dBm), BSSID, and SSID. Hidden names print as <hidden>; non-printable bytes are
+replaced with ?. At most 16 BSSIDs are listed, even if more beacons exist.
+No matching beacon is inconclusive, even with stage=5. A beacon with the expected
+BSSID on the fixed listen channel is positive standalone RX evidence only.
+
+status=7 indicates the image/bridge remain retained, including after a completed
+scan. The tool requests stop and master-off but never claims DMA drain. Do not
+unload, hot-pull or rerun in the same boot. Fully power off before another run.
+No provision here for staging, boot-profile changes, or hardware qualification.
