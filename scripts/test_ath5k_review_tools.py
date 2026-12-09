@@ -150,6 +150,30 @@ class ReviewTools(unittest.TestCase):
                         *bench.PACKET_NAMES, "ATHNET.COM", "BENCH.ID", "README.TXT", "SHA256.TXT"
                     })
 
+    def test_reconnect_package_requires_athdisc_and_has_distinct_identity(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            stage = root / "stage"
+            stage.mkdir()
+            for name in (*bench.PACKET_NAMES, "ATHNET.COM"):
+                (stage / name).write_bytes(name.encode())
+            readme = Path(__file__).resolve().parents[1] / "docs" / "ath5k-reconnect.txt"
+            out = root / "resume.zip"
+            with self.assertRaises(ValueError):
+                bench.pack(stage, readme, out, reconnect=True)
+            (stage / "ATHDISC.COM").write_bytes(b"disconnect tool")
+            with self.assertRaises(ValueError):
+                bench.pack(stage, readme, out, reconnect=True)
+            (stage / "ATHJOIN.COM").write_bytes(b"rejoin tool")
+            bench.pack(stage, readme, out, reconnect=True)
+            with ZipFile(out) as z:
+                identity = b"FERRIC SS2000M ISOLATED REJOIN v2 RXFILTER"
+                self.assertEqual(z.read("BENCH.ID"), identity + b"\r\n")
+                self.assertEqual(z.read("README.TXT").splitlines()[0], identity)
+                self.assertEqual(set(z.namelist()), {
+                    *bench.PACKET_NAMES, "ATHNET.COM", "ATHDISC.COM", "ATHJOIN.COM", "BENCH.ID", "README.TXT", "SHA256.TXT"
+                })
+
     def test_seed_is_32_bytes_and_cannot_overwrite_an_existing_seed(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)

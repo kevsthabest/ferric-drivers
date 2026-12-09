@@ -1,5 +1,12 @@
 # Ferric Drivers — living handoff
 
+## Isolated ATH5K rejoin, superseding bench PR #76
+
+The physical #76 record reports seven fresh boots, zero links and two logs truncated after ATHPROBE; the observed reset returned to Toshiba POST. It never reached a rejoin. No further #76 runs. #75 at cb240f8 remains the standalone connect/DHCP/traffic baseline; Option 1 stays untouched.
+
+This candidate forks #75, keeps its initial DOS entry and resident state layouts, and adds a separate manual ATHJOIN command for the same parked BSSID/channel after ATHDISC. No boot, controller order, staging or hardware run. Next: source CI and exact package review before even considering another boot. Hardware read of raw encrypted RX after rejoin is still unproven.
+
+
 ## ATH5K auto-beacon with the working packet path
 
 - {completed} [Option 2 RXFILTER result](https://github.com/kevsthabest/ferric-drivers/pull/74#issuecomment-7565113864): first-attempt lease on the reviewed v2 build at `44dd625`, hosted run 48396077491, artifact 16332825426. Owner reports AGENTD running. Reconnect remains untested.

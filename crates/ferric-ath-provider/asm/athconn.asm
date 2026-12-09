@@ -3,6 +3,13 @@
 cpu 386
 bits 16
 org 0x100
+%ifdef REJOIN_ONLY
+ %define CONNECT_NAME 'ATHJOIN: '
+ %define CONNECT_CALL 0x2e
+%else
+ %define CONNECT_NAME 'ATHCONN: '
+ %define CONNECT_CALL 0x25
+%endif
 start:
  cld
  mov sp,stack_top
@@ -41,6 +48,13 @@ start:
  jc .policy_unknown
  cmp bx,0x5746
  jne .policy_unknown
+%ifdef REJOIN_ONLY
+ ; Await a real park. Refuse before opening the seed or accepting credentials.
+ cmp ax,4
+ jne .policy_refused
+ cmp byte [0x80],0
+ jne .invalid
+%endif
  cmp ax,6
  je .dma_blocked
  cmp ax,5
@@ -174,6 +188,9 @@ start:
  cmp ax,8
  jb .invalid
  mov [request+1],al
+%ifdef REJOIN_ONLY
+ jmp .reuse
+%else
  cmp byte [mode],4
  je .reuse
  cmp byte [mode],8
@@ -202,13 +219,14 @@ start:
 %endif
  mov bx,0xffff
  jmp .connect
+%endif
 .reuse:
  xor bx,bx
 .connect:
  push cs
  pop es
  mov di,request
- mov ax,0x25
+ mov ax,CONNECT_CALL
  call far [entry]
  pushf
  cmp byte [mode],0
@@ -688,12 +706,12 @@ msg_ssid: db 'SSID (hidden input): $'
 msg_channel: db 'Channel 1-11: $'
 msg_bssid: db 'BSSID (12 hex digits): $'
 msg_pass: db 'WPA2 passphrase (hidden): $'
-msg_dma_blocked: db 'ATHCONN: Standalone Wi-Fi DMA is disabled in this driver.',13,10,'$'
-msg_policy_unknown: db 'ATHCONN: Cannot verify Wi-Fi DMA policy; use matching driver and client.',13,10,'$'
-msg_query_fail: db 'ATHCONN: Could not read probe state.',13,10,'$'
-msg_unready: db 'ATHCONN: No active probe. Run ATHPROBE after CBSTART; ATHDIAG stops its probe.',13,10,'$'
-msg_policy_refused: db 'ATHCONN: The resident refused this connection state.',13,10,'$'
-msg_status: db 'ATHCONN: status=$'
+msg_dma_blocked: db CONNECT_NAME,'Standalone Wi-Fi DMA is disabled in this driver.',13,10,'$'
+msg_policy_unknown: db CONNECT_NAME,'Cannot verify Wi-Fi DMA policy; use matching driver and client.',13,10,'$'
+msg_query_fail: db CONNECT_NAME,'Could not read probe state.',13,10,'$'
+msg_unready: db CONNECT_NAME,'No active probe. Run ATHPROBE after CBSTART; ATHDIAG stops its probe.',13,10,'$'
+msg_policy_refused: db CONNECT_NAME,'The resident refused this connection state.',13,10,'$'
+msg_status: db CONNECT_NAME,'status=$'
 crlf: db 13,10,'$'
 align 2
 times 512 db 0
