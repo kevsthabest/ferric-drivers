@@ -11,6 +11,7 @@ use ferric_ath5k::registers::RegisterIo;
 mod registers;
 mod arena;
 mod dma_platform;
+mod checkpoint;
 #[cfg(all(feature="retained-bench",feature="prepare-only"))]
 compile_error!("prepare-only and retained-bench are mutually exclusive");
 mod session;
@@ -118,7 +119,7 @@ pub extern "C" fn ath_dma_start(seg:u32)->u32{
     let Some(slot)=s.slot else{return 5;};
     if s.link.is_some()||!s.dma.can_unload(){return 2;}
     if s.linear==0||s.info.stage!=4||s.info.mac_ok==0||!dos::valid_dma_segment(seg){return 1;}
-    let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0};
+    let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0,radio_plan:dma_platform::RadioPlan::Legacy};
     match s.dma.start(&mut io,seg<<4){Ok(_)=>0,Err(_)=>if s.dma.can_unload(){9}else{7}}
 }
 // Non-address DOS request tag; outside every admissible DOS segment.
@@ -140,19 +141,19 @@ pub extern "C" fn ath_prepare_only()->u32{
         if !verified_bench_endpoint(s)||!s.dma.can_unload()||s.link.is_some()
             ||!matches!(s.pause,session::Pause::None){return 2;}
         let Some(region)=arena::owned_region()else{return 3;};
-        let mut io=dma_platform::Platform{slot:0,mmio:registers::Mmio(s.linear),fail:0};
+        let mut io=dma_platform::Platform{slot:0,mmio:registers::Mmio(s.linear),fail:0,radio_plan:dma_platform::RadioPlan::Legacy};
         dma_platform::prepare_only(&mut io,region)
     }
 }
 
-fn ath_dma_start_image()->u32{
+fn ath_dma_start_image(radio_plan:dma_platform::RadioPlan)->u32{
     if !RETAINED_BENCH{return 6;}
     let s=state();
     let Some(slot)=s.slot else{return 5;};
     if s.link.is_some()||!s.dma.can_unload(){return 2;}
     if !verified_bench_endpoint(s){return 5;}
     let Some(region)=arena::owned_region()else{return 5;};
-    let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0};
+    let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0,radio_plan};
     match s.dma.start_image(&mut io,region){Ok(_)=>0,Err(_)=>if s.dma.can_unload(){9}else{7}}
 }
 
@@ -169,7 +170,7 @@ pub extern "C" fn ath_scan(seg:u32)->u32{
     if status!=0{return status;}
     let s=state();
     let (Some(slot),Some(region))=(s.slot,s.dma.region())else{return 7;};
-    let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0};
+    let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0,radio_plan:dma_platform::RadioPlan::Legacy};
     let result={
         let mut scan_io=dma_platform::ScanAdapter{mmio:&mut io.mmio,region};
         ferric_ath5k::scan::passive_scan(&mut scan_io,region,&mut s.scan)
@@ -177,33 +178,49 @@ pub extern "C" fn ath_scan(seg:u32)->u32{
     if s.dma.shutdown(&mut io).is_err(){return 7;}
     if result.is_ok(){0}else{8}
 }
+#[derive(Clone, Copy)]
+enum RetainReason { Unknown, Start, SessionCleanup(session::SessionFailure, ferric_ath5k::connection::AuthTrace), State }
+
 /// Internal connection path. Explicit AP selection and externally supplied
-/// fresh SNonce; no DOS or Jemm service exports this entry yet.
+/// fresh SNonce. Preserve the existing raw entry's status ABI.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ath_connect_internal(seg:u32,req:*mut ferric_ath5k::connection::WifiConnectReq,nonce:*const [u8;32])->u32{
     if req.is_null()||nonce.is_null(){return 1;}
     let r=unsafe{core::ptr::read_unaligned(req)};
     let sn=unsafe{core::ptr::read_unaligned(nonce)};
-    if !session::valid(&r,&sn){return 1;}
+    connect_internal(seg,&r,&sn,&mut RetainReason::Unknown)
+}
+fn connect_internal(seg:u32,r:&ferric_ath5k::connection::WifiConnectReq,sn:&[u8;32],reason:&mut RetainReason)->u32{
+    if !session::valid(r,sn){return 1;}
     if state().info.aes_hw==0{return 5;}
     if seg==IMAGE_ARENA_TAG {
         if !RETAINED_BENCH{return 6;}
     }else if !dos::valid_dma_segment(seg){return 1;}
     let s=state();
-    let Some(sn)=s.nonce.issue(&sn,&s.info.mac,&r.bssid)else{return 1;};
-    let status=if seg==IMAGE_ARENA_TAG{ath_dma_start_image()}else{ath_dma_start(seg)};
-    if status!=0{return status;}
+    let Some(sn)=s.nonce.issue(sn,&s.info.mac,&r.bssid)else{return 1;};
+    let radio_plan=dma_platform::RadioPlan::for_connect(seg==IMAGE_ARENA_TAG,r.channel);
+    let status=if seg==IMAGE_ARENA_TAG{ath_dma_start_image(radio_plan)}else{ath_dma_start(seg)};
+    if status!=0{
+        if status==7{*reason=RetainReason::Start;}
+        return status;
+    }
     let s=state();
-    let (Some(slot),Some(region))=(s.slot,s.dma.region())else{return 7;};
-    let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0};
+    let (Some(slot),Some(region))=(s.slot,s.dma.region())else{
+        *reason=RetainReason::State;
+        return 7;
+    };
+    let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0,radio_plan:dma_platform::RadioPlan::Legacy};
+    let mut trace=ferric_ath5k::connection::AuthTrace::default();
     let result={
         let mut adapter=dma_platform::ScanAdapter{mmio:&mut io.mmio,region};
-        session::establish(&mut adapter,region,s.info.mac,&r,sn)
+        session::establish(&mut adapter,region,s.info.mac,r,sn,&mut trace,radio_plan)
     };
+    checkpoint::mark(checkpoint::Stage::SessionReturned);
     match result{
         Ok(link)=>{s.link=Some(link);0}
-        Err(_)=>{
-            if s.dma.shutdown(&mut io).is_err(){7}else{8}
+        Err(failure)=>{
+            checkpoint::mark(checkpoint::Stage::Cleanup);
+            if s.dma.shutdown(&mut io).is_err(){*reason=RetainReason::SessionCleanup(failure,trace);7}else{8}
         }
     }
 }
@@ -368,7 +385,7 @@ pub extern "C" fn ath_shutdown()->u32{
     // A partially completed shutdown must never permit another DMA start.
     s.info.stage=0;
     if !s.dma.can_unload(){
-        let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0};
+        let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0,radio_plan:dma_platform::RadioPlan::Legacy};
         if s.dma.shutdown(&mut io).is_err(){return 7;}
     }
     if unsafe{ath_cb_master(slot,0)}!=0{return 7;}

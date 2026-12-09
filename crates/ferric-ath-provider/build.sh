@@ -15,7 +15,11 @@ nasm -f bin -o out/ATHPROBE.COM crates/ferric-ath-provider/asm/athprobe.asm
 nasm -f bin -o out/ATHDIAG.COM crates/ferric-ath-provider/asm/athdiag.asm
 nasm -f bin -o out/ATHINIT.COM crates/ferric-ath-provider/asm/athinit.asm
 nasm -f bin -o out/ATHSCAN.COM crates/ferric-ath-provider/asm/athscan.asm
-nasm -f bin -o out/ATHCONN.COM crates/ferric-ath-provider/asm/athconn.asm
+if [ "${FERRIC_CONNECT_CHECKPOINTS:-0}" = 1 ]; then
+    nasm -DCONNECT_RESULT=1 -f bin -o out/ATHCONN.COM crates/ferric-ath-provider/asm/athconn.asm
+else
+    nasm -f bin -o out/ATHCONN.COM crates/ferric-ath-provider/asm/athconn.asm
+fi
 nasm -f bin -o out/ATHMEM.COM crates/ferric-ath-provider/asm/athmem.asm
 nasm -f bin -o out/ATHSTATE.COM crates/ferric-ath-provider/asm/athstate.asm
 nasm -f bin -o out/ATHDISC.COM crates/ferric-ath-provider/asm/athdisc.asm
@@ -26,10 +30,11 @@ nasm -f bin -o out/PNPEVID.COM crates/ferric-ath-provider/asm/pnpevid.asm
 
 
 echo "[ferric-ath-provider] 1/5 Building freestanding 32-bit Rust Atheros module (i386-unknown-none)..."
-case "${FERRIC_RETAINED_BENCH:-0}:${FERRIC_PREP_ONLY:-0}" in
-    0:0) set -- ;;
-    1:0) set -- --features retained-bench ;;
-    0:1) set -- --features prepare-only
+case "${FERRIC_RETAINED_BENCH:-0}:${FERRIC_PREP_ONLY:-0}:${FERRIC_CONNECT_CHECKPOINTS:-0}" in
+    0:0:0) set -- ;;
+    1:0:0) set -- --features retained-bench ;;
+    1:0:1) set -- --features connect-checkpoints ;;
+    0:1:0) set -- --features prepare-only
          nasm -f bin -o out/ATHPREP.COM crates/ferric-ath-provider/asm/athprep.asm ;;
     *) echo "Invalid retained bench build mode" >&2; exit 2 ;;
 esac

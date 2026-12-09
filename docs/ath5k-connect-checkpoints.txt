@@ -1,0 +1,104 @@
+SS 2000M standalone ATH5K: connect checkpoints (review only)
+Not the production driver, not ATHPREP, and not a boot-menu installer.
+Do not stage or use this ZIP until the exact bundle and physical plan
+are reviewed and separately approved. Keep the working profile intact.
+
+The retained-bench first-connect path can enable DMA just like the
+prior bench build. The channel-setup difference is documented below.
+It does not prove drain, justify unload, or qualify production DMA.
+No ATHINIT, packet hook, reconnect test, or network applications here.
+No credentials, nonce, boot files, or automation are included.
+
+In BIOS color text mode 3, 80 columns, page zero, the marker goes at the
+top right: AT:A through AT:H. The protected-mode writer uses one fixed
+four-cell VGA address, with no DOS calls, cursor changes, or file writes.
+A recording is needed if the machine resets; the marker is not durable.
+A missing/skipped marker does not prove a particular fault: fast stages,
+screen scrolling, the display mapping and the reset can all obscure it.
+
+A  Entered the resident connect path following DOS request validation.
+B  About to request bus-master enable.
+C  Bus-master enable returned success.
+D  About to program and start the RX engine.
+E  RX start returned success; association/handshake follows.
+F  Session function returned, on success or error.
+G  Entering shutdown/retention handling following a session error.
+H  Rust DOS handler finished its credential wipe; Jemm/COM return follows.
+
+A checkpoint before a call shows entry, not which instruction failed.
+A returned checkpoint proves the software operation returned; it does
+not prove posted writes drained, DMA was safe, or the link connected.
+An ordinary return is printed with the unchanged ATHCONN exit status.
+For image-mode status 7 the matching checkpoint client appends one of:
+  stage=start-retained             start returned with the arena retained
+  stage=session-cleanup-retained   session failed and shutdown did not release
+  stage=state-unavailable          start returned but slot or region was absent
+  stage=unknown                    missing/untrusted response; no inference
+The report comes from the branch that produced status 7, not from the
+last screen letter (H would hide the original branch). It can be read
+from ordinary DOS output even when the screen marker has scrolled off.
+It does not persist if the machine resets before the client reports.
+No retries or unload after uncertain state; the reviewed plan owns
+recovery. No automatic retry, hardware run, deploy, or dispatch in CI.
+
+For stage=session-cleanup-retained, v3 adds detail=...:
+  session-input, pre-rx-stop, channel-tune, tx-setup, rx-start:
+    failed during session setup; RX success not established.
+  80211-auth, association, wpa2-handshake, key-install:
+    the corresponding link phase reported an error, not necessarily
+    a rejection sent by the AP (a timeout can yield the same result).
+  post-rx-transport, post-rx-link-input:
+    RX start returned, but the shared session path reported an I/O
+    or input error. This does not prove receipt of a frame.
+  unknown: missing or unsupported detail, including a v2 resident.
+
+Cleanup still attempts hardware stop and isolation. This retained bench
+cannot qualify drain or give the arena back; status 7 alone is not
+evidence of a failed PCI readback or a stuck engine. No retry/unload.
+
+v4 appends auth-tx=HH auth-rx=HH only for detail=80211-auth.
+These are hex masks; multiple bits can be set across the same three
+attempts, not necessarily on the same attempt.
+ TX 01: not submitted; 02: submitted but no valid DONE seen;
+    04: DONE with TX_OK clear; 08: DONE with TX_OK set;
+    10: DONE but status invalid; 20: failure not classified.
+ TX_OK is the card's success report for this ACK-requesting frame; no
+ independent RF or AP capture is implied. TX_OK clear is not an AP rejection.
+ RX 01: at least one frame delivered to the auth response parser;
+    02: an auth frame passed the address/header filters;
+    04: such a candidate was rejected by sequence/status/body checks.
+ RX 00 means none was delivered to this parser, not necessarily RF
+ silence or no completed/errored DMA descriptors. The receive loop
+ still only runs when TX reports success. No data bytes are logged.
+
+
+v5 adds auth-s0=XXXXXXXX if a valid descriptor completed with TX_OK
+clear. This is the raw status0 dword already read in the transmit path,
+from the most recent such completion (not necessarily the final attempt).
+Missing DONE and all-ones status do not supply a word; zero is valid and
+printed explicitly. Interpret the error bits and retry counters from the
+descriptor, not as independent proof of RF transmission or an AP rejection.
+The BSSID/channel prompts and the existing three attempts are unchanged.
+
+
+v6 initializes the radio directly on the requested channel during the
+existing first-connect pre-master preparation. The full init already
+includes a reset: do not move it into the live session. After init,
+the preparation rechecks master-off, masks interrupts, and stops both
+engines before preparing the ring and handing back to lease activation.
+The session then skips the redundant retune. No scanning is added.
+Keep the AP and channel the same as v5 to compare the radio change.
+The v5 status line, retry count limit and retained ownership still apply.
+This is an isolated test of channel initialization, not a proven RF fix.
+
+
+v7 adds a pre-transmit address readback line in ATHCONN.COM (checkpoint
+image mode only):
+
+  ATHCONN: bssid=XX:XX:XX:XX:XX:XX ch=N sta=YY:YY:YY:YY:YY:YY
+
+It formats the decoded 6-byte BSSID and channel byte from the connect
+request buffer plus the station MAC reported by ATHPROBE (or invalid if
+mac_ok is clear) immediately before AX=0x25. SSID, passkey and nonce are
+never printed. Radio initialization, DMA behavior, and Option 1 are
+unchanged from v6.

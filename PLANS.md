@@ -1,5 +1,31 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## ATH5K selected-channel radio initialization
+
+- {completed} [PR #68 v5 hardware](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7558604181): `4679873`, run 48348528365, artifact 16308586045. Option 2 returned to DOS with `status=7 detail=80211-auth auth-tx=04 auth-rx=00 auth-s0=B84C0A02`. TX status reports retry exhaustion, no filtering or underrun; RX was not polled. RF emission and the cause of the missing TX success are not independently established. No repetition or unload.
+- {review} v6 checkpoint image first-connect only: fully initialize the radio on the requested channel before PCI master enable. Recheck master off, mask and stop after reset before ring preparation; do not retune after enable. Keep the same AP, prompts, TX/RX behavior, failure telemetry and retention gates. Neither stock/Option 1, reconnect, standalone scan nor ATHPREP changes. Separate exact review before staging or any live run.
+
+## ATH5K authentication exchange evidence
+
+- {completed} [PR #68 v3 hardware](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7557037854): RX start returned and open-system 802.11 authentication failed before association/WPA2. DOS returned; [AP success log was Option 1 only](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7557125561).
+- {completed} [PR #68 v4 hardware](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7557863809): source `5b5fea1`, CI run 48345176720, artifact 16305557776. Operator's Option 2 returned `status=7 stage=session-cleanup-retained detail=80211-auth auth-tx=04 auth-rx=00`. All three auth TX attempts reached DONE with TX_OK clear; RX was not polled. This does not distinguish filtering, underrun or retry exhaustion and does not prove RF emission. No production release.
+- {review} Brocolli v5 adds the raw status0 word of the most recent valid failed TX completion; no extra hardware access, retries, scan or changed gates. Keep the test on the same AP/channel. Luna reviews exact hosted bytes; staging and a physical run are separate. SSID-only discovery stays a separate usability change (PR #65 prototype).
+
+## ATH5K session failure detail
+
+- {completed} [PR #68 v2 hardware](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7556655561): the image DMA start returned success and DOS remained live after `status=7 stage=session-cleanup-retained`. RX programming is part of the later session, so that label does not establish RX start or reception. The retained build deliberately cannot prove drain or release the arena.
+- {claimed} Brocolli: attach the failing session step to the existing status line (v3). Keep the reviewed hardware sequence unchanged; report only. No new staging or run.
+
+## ATH5K status-7 reporting
+
+- {completed} [PR #68 on hardware](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7555570018): the documented Option 2 bench connect returned status 7 and the DOS prompt survived. The VGA checkpoint scrolled off; neither retention cause is proven.
+- {claimed} Brocolli: report the failing branch in the same line as status 7. Preserve the DOS exit code, retention behavior, and production gate. Build and review only; no target changes.
+
+## ATH5K connect checkpoints
+
+- {completed} [PR #67 hardware result](https://github.com/kevsthabest/ferric-drivers/pull/67#issuecomment-7554627703): operator-run Option 2 returned ATHPREP status 0 at `8f6e8ef`, artifact `16255984101`. This confirms the tested pre-master preparation, not DMA or the exact fault in ATHCONN. Luna reported that BENCH1 held the diagnostic resident; do not reuse the directory as a connect bundle.
+- {claimed} Brocolli: build an isolated, review-only checkpointed connect. Observe master enable, RX start, session return, cleanup and DOS handback without changing the production DMA gate. Hosted QEMU is a no-card refusal test, not a VGA visibility or radio test. No target actions; stage and run remain separate approvals.
+
 ## ATH5K prepare-only diagnostic
 
 - Keep the active-connect builds on hold; isolate ATH5K first-connect preparation before considering another hardware trial.

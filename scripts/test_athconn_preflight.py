@@ -29,9 +29,16 @@ class ConnectPreflight(unittest.TestCase):
                 )
                 cls.binaries[program] = binary.read_bytes()
 
+            diagnostic = Path(out) / "diagnostic.com"
+            subprocess.run(["nasm", "-DCONNECT_RESULT=1", "-f", "bin", "-o", str(diagnostic),
+                            str(ROOT / "crates/ferric-ath-provider/asm/athconn.asm")],check=True)
+            cls.binaries["diagnostic"] = diagnostic.read_bytes()
+
     def run_client(self, *, policy=6, marker=0x5746, stage=4, supported=True,
-                   resident=True, program="athconn", reconnect_status=None, reconnect_carry=False, probe_status=0, query_ok=True):
-        binary = self.binaries[program]
+                   resident=True, program="athconn", reconnect_status=None, reconnect_carry=False, probe_status=0, query_ok=True,
+                   diagnostic=False, response=b"", mac=b"\x00\x13\x46\xd7\x84\x8a", mac_ok=1,
+                   input_keys=b"TestAP\r6\r02060708090A\rtestpassphrase\r", pre_connect=None):
+        binary = self.binaries["diagnostic" if diagnostic else program]
         program_segment, resident_segment = 0x2000, 0x3000
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
         vm.mem_map(0, 0x100000)
@@ -41,7 +48,7 @@ class ConnectPreflight(unittest.TestCase):
         vm.reg_write(UC_X86_REG_CS, program_segment)
         vm.reg_write(UC_X86_REG_SS, program_segment)
         calls, output, exit_codes = [], [], []
-        keys = iter(b"TestAP\r6\r02060708090A\rtestpassphrase\r")
+        keys = iter(input_keys)
 
         def carry(on):
             flags = vm.reg_read(UC_X86_REG_EFLAGS)
@@ -60,6 +67,8 @@ class ConnectPreflight(unittest.TestCase):
                 if ax == 0x0E:
                     buf = (vm.reg_read(UC_X86_REG_ES) << 4) + vm.reg_read(UC_X86_REG_DI)
                     vm.mem_write(buf + 1, bytes([stage]))
+                    vm.mem_write(buf + 34, bytes([mac_ok]))
+                    vm.mem_write(buf + 36, mac)
                     vm.reg_write(UC_X86_REG_AX, 0)
                     carry(not query_ok)
                 elif ax == 0 and program == "athprobe":
@@ -75,7 +84,12 @@ class ConnectPreflight(unittest.TestCase):
                     vm.reg_write(UC_X86_REG_BX, marker)
                     carry(not supported)
                 elif ax == 0x25 and reconnect_status is not None:
+                    if pre_connect is not None:
+                        pre_connect.append(b"".join(output))
                     self.assertEqual(vm.reg_read(UC_X86_REG_BX), 0xffff if policy==8 else 0)
+                    if response:
+                        ptr = (vm.reg_read(UC_X86_REG_ES) << 4) + vm.reg_read(UC_X86_REG_DI)
+                        vm.mem_write(ptr, response)
                     vm.reg_write(UC_X86_REG_AX, reconnect_status)
                     carry(reconnect_carry)
                 else:
@@ -152,6 +166,108 @@ class ConnectPreflight(unittest.TestCase):
                                                reconnect_carry=carry)
                 self.assertEqual((code,calls),(expected,[0x0E,0x26,"open",0x25]))
                 self.assertIn(f"ATHCONN: status={expected}".encode(),msg)
+
+    def test_diagnostic_result_names_retention_without_changing_exit_code(self):
+        for reason, label in enumerate((b"start-retained", b"session-cleanup-retained",
+                                        b"state-unavailable"), 1):
+            with self.subTest(reason=reason):
+                result,calls,msg=self.run_client(
+                    diagnostic=True,policy=8,reconnect_status=7,response=bytes([reason,0x4b,0x52,0xa7]))
+                self.assertEqual((result,calls),(7,[0x0E,0x26,"open",0x25]))
+                self.assertIn(b"ATHCONN: status=7 stage="+label+(b" detail=unknown" if reason==2 else b"")+b"\r\n",msg)
+
+    def test_session_detail_is_versioned_and_does_not_change_exit_status(self):
+        labels = (b"session-input",b"pre-rx-stop",b"channel-tune",b"tx-setup",b"rx-start",
+                  b"80211-auth",b"association",b"wpa2-handshake",b"key-install",
+                  b"post-rx-transport",b"post-rx-link-input")
+        for code, label in enumerate(labels,1):
+            result,_,msg=self.run_client(diagnostic=True,policy=8,reconnect_status=7,
+                                         response=bytes([2,0x4b,0x52,0xa7,code,0xd3]))
+            self.assertEqual(result,7)
+            self.assertIn(b"stage=session-cleanup-retained detail="+label+b"\r\n",msg)
+        for code,tag in [(5,0),(12,0xd3),(0,0xd3)]:
+            result,_,msg=self.run_client(diagnostic=True,policy=8,reconnect_status=7,
+                                         response=bytes([2,0x4b,0x52,0xa7,code,tag]))
+            self.assertEqual(result,7)
+            self.assertIn(b"stage=session-cleanup-retained detail=unknown\r\n",msg)
+
+    def test_auth_masks_are_diagnostic_only_and_versioned(self):
+        for detail,tx,rx,tag,accepted in [(6,0x1a,7,0xd4,True),(6,0,0,0xd4,True),
+                (7,8,0,0xd4,False),(6,0x40,0,0xd4,False),(6,8,8,0xd4,False),(6,8,0,0,False)]:
+            result,_,msg=self.run_client(diagnostic=True,policy=8,reconnect_status=7,
+                response=bytes([2,0x4b,0x52,0xa7,detail,0xd3,tx,rx,tag]))
+            self.assertEqual(result,7)
+            if accepted:
+                self.assertIn(f" auth-tx={tx:02X} auth-rx={rx:02X}\r\n".encode(),msg)
+            else:
+                self.assertNotIn(b" auth-tx=",msg)
+
+    def test_auth_status0_requires_matching_failed_completion_reply(self):
+        for tx,tag,word,carry,expected in [
+            (4,0xd5,0x12345678,False,b"12345678"),
+            (4,0xd5,0,False,b"00000000"),
+            (4,0,0x12345678,False,None),
+            (2,0xd5,0x12345678,False,None),
+            (4,0xd5,1,False,None),
+            (4,0xd5,0xffffffff,False,None),
+            (4,0xd5,0x12345678,True,None),
+        ]:
+            with self.subTest(tx=tx,tag=tag,word=word,carry=carry):
+                _,_,msg=self.run_client(diagnostic=True,policy=8,reconnect_status=7,
+                    reconnect_carry=carry,
+                    response=bytes([2,0x4b,0x52,0xa7,6,0xd3,tx,0,0xd4,tag])+word.to_bytes(4,"little"))
+                if expected is None:
+                    self.assertNotIn(b"auth-s0=",msg)
+                else:
+                    self.assertIn(b"auth-s0="+expected+b"\r\n",msg)
+
+    def test_diagnostic_result_never_interprets_missing_invalid_or_carry_reply(self):
+        good=b"\x02KR\xa7"
+        for response,carry in [(b"",False),(b"\x02KR\0",False),
+                               (b"\x04KR\xa7",False),(good,True)]:
+            with self.subTest(response=response,carry=carry):
+                result,_,msg=self.run_client(diagnostic=True,policy=8,reconnect_status=7,
+                                             response=response,reconnect_carry=carry)
+                self.assertEqual(result,7)
+                self.assertIn(b"ATHCONN: status=7 stage=unknown\r\n",msg)
+        for diagnostic,policy,status in [(True,8,0),(False,8,7),(True,4,7)]:
+            result,_,msg=self.run_client(diagnostic=diagnostic,policy=policy,
+                                         reconnect_status=status,response=good)
+            self.assertEqual(result,status)
+            self.assertNotIn(b" stage=",msg)
+
+    def test_diagnostic_prints_decoded_target_and_station_mac_before_connect(self):
+        pre_connect = []
+        result, calls, msg = self.run_client(
+            diagnostic=True, policy=8, reconnect_status=7,
+            mac=b"\x00\x13\x46\xd7\x84\x8a", mac_ok=1,
+            input_keys=b"SecretSSID\r6\r02060708090a\rSuperSecretPass\r",
+            pre_connect=pre_connect,
+        )
+        self.assertEqual((result, calls), (7, [0x0E, 0x26, "open", 0x25]))
+        expected = b"ATHCONN: bssid=02:06:07:08:09:0A ch=6 sta=00:13:46:D7:84:8A\r\n"
+        self.assertEqual(len(pre_connect), 1)
+        self.assertIn(expected, pre_connect[0])
+        self.assertNotIn(b"ATHCONN: status=", pre_connect[0])
+        self.assertIn(expected, msg)
+        self.assertNotIn(b"SecretSSID", msg)
+        self.assertNotIn(b"SuperSecretPass", msg)
+
+        pre_connect_11 = []
+        _, _, msg11 = self.run_client(
+            diagnostic=True, policy=8, reconnect_status=0,
+            mac=b"\xaa\xbb\xcc\xdd\xee\xff", mac_ok=0,
+            input_keys=b"TestAP\r11\r123456789ABC\rtestpassphrase\r",
+            pre_connect=pre_connect_11,
+        )
+        expected11 = b"ATHCONN: bssid=12:34:56:78:9A:BC ch=11 sta=invalid\r\n"
+        self.assertEqual(len(pre_connect_11), 1)
+        self.assertIn(expected11, pre_connect_11[0])
+        self.assertIn(expected11, msg11)
+
+        for diagnostic, policy in [(False, 8), (True, 4)]:
+            _, _, other = self.run_client(diagnostic=diagnostic, policy=policy, reconnect_status=0)
+            self.assertNotIn(b"ATHCONN: bssid=", other)
 
     def test_logical_disconnect_does_not_fall_back_to_full_stop(self):
         for status in (0, 2, 7):
