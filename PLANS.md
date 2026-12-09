@@ -11,7 +11,10 @@ Do not change the known-good integrated profile or enable production DMA
 on the strength of this host-only stage. The logical disconnect command,
 `ATHDISC`, now differs from full `ATHSTOP`: it leaves the driver, packet
 registrations, CardBus claim and arena resident. The same-boot reconnect
-and its receive boundary are still open.
+is still open. The offline receive boundary now authenticates with the
+current pairwise key and checks the authenticated GTK sequence floor;
+wiring original encrypted frames and same-key group rekey handling into
+the resident remains open.
 
 
 ## Gate D: offline shutdown evidence

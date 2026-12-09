@@ -1354,6 +1354,7 @@ pub mod handshake {
         anonce: [u8; 32],
         ptk: Option<Ptk>,
         last_replay: u64,
+        group_rsc: Option<u64>,
         // Set once M4 has been produced. From then on the pairwise exchange
         // is closed: the machine only accepts group-key rotations, and any
         // further M1/M3 is ignored rather than re-deriving keys from the
@@ -1376,8 +1377,19 @@ pub mod handshake {
                 anonce: [0u8; 32],
                 ptk: None,
                 last_replay: 0,
+                group_rsc: None,
                 completed: false,
             }
+        }
+
+        /// CCMP receive sequence counter for the latest authenticated GTK.
+        /// It is independent of the EAPOL message replay counter.
+        pub fn group_rsc(&self) -> Option<u64> { self.group_rsc }
+
+        fn extract_ccmp_rsc(eapol: &[u8]) -> Option<u64> {
+            let bytes: [u8; 8] = eapol.get(65..73)?.try_into().ok()?;
+            if bytes[6..] != [0, 0] { return None; }
+            Some(u64::from_le_bytes(bytes))
         }
 
         /// Process an incoming 802.1X EAPOL PDU (without Ethernet/SNAP header).
@@ -1491,6 +1503,7 @@ pub mod handshake {
                 }
                 self.last_replay = replay;
                 self.completed = true;
+                self.group_rsc = Self::extract_ccmp_rsc(eapol);
 
                 reply_out[..M4_LEN].fill(0);
                 reply_out[0] = 0x01; // 802.1X-2001
@@ -1561,6 +1574,7 @@ pub mod handshake {
                 let gm2_mic = eapol_key_mic(&ptk.kck, &reply_out[..M4_LEN]);
                 reply_out[81..97].copy_from_slice(&gm2_mic);
                 self.last_replay = replay;
+                self.group_rsc = Self::extract_ccmp_rsc(eapol);
                 return HandshakeStep::RotateGtk {
                     gtk,
                     gtk_idx,
@@ -2164,8 +2178,14 @@ mod tests {
         m3[17..49].copy_from_slice(&anonce);
         m3[97..99].copy_from_slice(&(kd_wrapped.len() as u16).to_be_bytes());
         m3[99..].copy_from_slice(&kd_wrapped);
+        m3[65..73].copy_from_slice(&0x0605_0403_0201u64.to_le_bytes());
         let m3_mic = eapol_key_mic(&ap_ptk.kck, &m3);
         m3[81..97].copy_from_slice(&m3_mic);
+
+        let mut bad_rsc = m3.clone();
+        bad_rsc[65] ^= 1; // the RSC must not be accepted without its MIC
+        assert_eq!(hs.process_eapol(&bad_rsc, &mut reply), HandshakeStep::Failed);
+        assert_eq!(hs.group_rsc(), None);
 
         // Step 2: Process M3 -> SendM4 with TK, GTK, GTK index
         match hs.process_eapol(&m3, &mut reply) {
@@ -2189,6 +2209,8 @@ mod tests {
             }
             other => panic!("expected SendM4, got {other:?}"),
         }
+
+        assert_eq!(hs.group_rsc(), Some(0x0605_0403_0201));
 
         // Replaying the same M3 (replay <= last_replay) must be ignored
         assert_eq!(hs.process_eapol(&m3, &mut reply), HandshakeStep::Ignore);
@@ -2273,6 +2295,7 @@ mod tests {
             g[5..7].copy_from_slice(&0x1382u16.to_be_bytes());
             g[7..9].copy_from_slice(&16u16.to_be_bytes());
             g[9..17].copy_from_slice(&replay.to_be_bytes());
+            g[65..73].copy_from_slice(&0x0504_0302_0100u64.to_le_bytes());
             g[97..99].copy_from_slice(&(kd_wrapped.len() as u16).to_be_bytes());
             g[99..].copy_from_slice(&kd_wrapped);
             let mic = eapol_key_mic(&ap_ptk.kck, &g);
@@ -2345,6 +2368,8 @@ mod tests {
             }
             other => panic!("expected RotateGtk, got {other:?}"),
         }
+
+        assert_eq!(hs.group_rsc(), Some(0x0504_0302_0100));
 
         // Replaying the same group frame is ignored (replay not > floor).
         assert_eq!(
