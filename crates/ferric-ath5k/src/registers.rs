@@ -3,6 +3,8 @@ pub trait RegisterIo {
     fn read(&mut self,offset:usize)->u32;
     fn write(&mut self,offset:usize,value:u32);
     fn delay_ms(&mut self,ms:u32)->bool;
+    /// Short (~1 us) spin hint for fast TX completion polling before sleeping 1 ms.
+    fn spin_us_hint(&mut self){}
 }
 const AR5K_STA_ID1: usize = 0x8004;
 const AR5K_STA_ID1_PWR_SV: u32 = 0x0004_0000;

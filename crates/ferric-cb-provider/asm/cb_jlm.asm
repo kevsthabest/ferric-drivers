@@ -13,7 +13,7 @@ extern cb_version, cb_probe_count, cb_query, cb_acquire, cb_release, cb_shutdown
 %endmacro
 %macro FRESCall 1
  int 0x20
- dw %1,0xFD07
+ dw %1,0xFD0B
 %endmacro
 section .data align=4
 services: dd cb_version,query,acquire,release,dma_master
@@ -238,10 +238,14 @@ DllMain:
  test ecx,ecx
  jnz .fail
  xor edi,edi
- mov eax,0xFD07
+ mov eax,0xFD0B
  VMMCall 48
  test ecx,ecx
  jz .fail
+ cmp dword [ecx+12],'FRES'
+ jne .fail
+ cmp dword [ecx+16],'    '
+ jne .fail
  cmp dword [ecx+48],0
  je .fail
  cmp dword [ecx+52],5

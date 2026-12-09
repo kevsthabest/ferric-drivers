@@ -50,26 +50,3 @@ pub unsafe fn write32(bus: u8, dev: u8, func: u8, off: u8, value: u32) {
     #[cfg(not(target_arch = "x86"))]
     { let _ = (addr, value); }
 }
-
-/// Write a configuration byte directly, avoiding dword read-modify-write and
-/// accidental writes to adjacent W1C status bits.
-/// # Safety
-/// Same ownership and privilege requirements as write32.
-pub unsafe fn write8(bus: u8, dev: u8, func: u8, off: u8, value: u8) {
-    let Some(addr) = super::pci_config_address(bus, dev, func, off & !3) else { return; };
-    let port = 0xCFCu16 + (off & 3) as u16;
-    #[cfg(target_arch = "x86")]
-    unsafe {
-        core::arch::asm!(
-            "pushfd", "cli",
-            "mov dx, 0xcf8", "in eax, dx", "push eax",
-            "mov eax, {addr:e}", "out dx, eax",
-            "mov dx, {port:x}", "mov eax, {value:e}", "out dx, al",
-            "pop eax", "mov dx, 0xcf8", "out dx, eax", "popfd",
-            addr = in(reg) addr, port = in(reg) port, value = in(reg) value as u32,
-            out("eax") _, out("edx") _,
-        );
-    }
-    #[cfg(not(target_arch = "x86"))]
-    { let _ = (addr, port, value); }
-}

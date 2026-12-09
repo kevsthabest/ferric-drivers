@@ -203,6 +203,7 @@ impl RegisterIo for ScanAdapter<'_>{
     fn read(&mut self,o:usize)->u32{self.mmio.read(o)}
     fn write(&mut self,o:usize,v:u32){self.mmio.write(o,v)}
     fn delay_ms(&mut self,ms:u32)->bool{self.mmio.delay_ms(ms)}
+    fn spin_us_hint(&mut self){self.mmio.spin_us_hint()}
 }
 impl ferric_ath5k::scan::ScanIo for ScanAdapter<'_>{
     fn dma_read(&mut self,o:usize)->u32{
@@ -214,7 +215,8 @@ impl ferric_ath5k::scan::ScanIo for ScanAdapter<'_>{
     }
     fn copy_frame(&mut self,o:usize,dst:&mut [u8])->bool{
         if o.checked_add(dst.len()).is_none_or(|end|end>WIFI_DMA_SIZE){return false;}
-        for (i,v) in dst.iter_mut().enumerate(){*v=unsafe{core::ptr::read_volatile((self.region.linear as usize+o+i)as *const u8)};}
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+        unsafe{core::ptr::copy_nonoverlapping((self.region.linear as usize+o) as *const u8,dst.as_mut_ptr(),dst.len());}
         true
     }
 }
@@ -228,7 +230,8 @@ impl ferric_ath5k::transport::TransportIo for ScanAdapter<'_>{
     fn observe_rx_poll(&mut self){crate::net_diag::poll()}
     fn copy_tx(&mut self,o:usize,src:&[u8])->bool{
         if o.checked_add(src.len()).is_none_or(|e|e>WIFI_DMA_SIZE){return false;}
-        for (i,v) in src.iter().enumerate(){unsafe{core::ptr::write_volatile((self.region.linear as usize+o+i)as *mut u8,*v)}}
+        unsafe{core::ptr::copy_nonoverlapping(src.as_ptr(),(self.region.linear as usize+o) as *mut u8,src.len());}
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         true
     }
 }

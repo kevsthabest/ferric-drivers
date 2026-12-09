@@ -6,13 +6,36 @@ pub enum Error{Absent,Unsupported,Active,Range,Readback}
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
 pub struct Child {pub vendor:u16,pub device:u16,pub revision:u8,pub subsystem:u32,pub bar:u32,pub irq:u8}
 pub const AR2413_MMIO_BYTES:u32=65536;
-// Verify the exact PM capability layout observed on the qualified AR2413.
-// Do not write PMCSR: a D-state transition is a separate experiment.
+/// Walk the PCI capability list (up to 16 entries) to find PM cap 0x01.
+fn find_pm_cap(io:&mut impl ConfigIo)->Option<u8>{
+    if io.read(4)&0x00100000==0{return None;}
+    let mut ptr=(io.read(0x34)&0xfc) as u8;
+    for _ in 0..16 {
+        if ptr<0x40 || ptr==0xfc { return None; }
+        let cap=io.read(ptr);
+        if cap==u32::MAX { return None; }
+        if cap&0xff==1 { return Some(ptr); }
+        let next=((cap>>8)&0xfc) as u8;
+        if next==0 || next==ptr { return None; }
+        ptr=next;
+    }
+    None
+}
 fn power_d0(io:&mut impl ConfigIo)->bool{
-    if io.read(4)&0x00100000==0{return false;}
-    if io.read(0x34)&0xff!=0x44{return false;}
-    let cap=io.read(0x44);let csr=io.read(0x48);
-    cap!=u32::MAX&&cap&0xff==1&&csr!=u32::MAX&&csr&3==0
+    let Some(pm)=find_pm_cap(io) else { return false; };
+    let csr=io.read(pm+4);
+    csr!=u32::MAX && csr&3==0
+}
+fn ensure_power_d0(io:&mut impl ConfigIo)->bool{
+    let Some(pm)=find_pm_cap(io) else { return false; };
+    let csr=io.read(pm+4);
+    if csr==u32::MAX { return false; }
+    if csr&3!=0 {
+        io.write(pm+4, csr&!3);
+        let after=io.read(pm+4);
+        if after==u32::MAX || after&3!=0 { return false; }
+    }
+    true
 }
 pub fn enumerate(io:&mut impl ConfigIo,r:SlotResources)->Result<Child,Error>{
     let id=io.read(0);
@@ -37,10 +60,13 @@ impl ChildConfig{
         if cmd==u32::MAX||cmd&7!=0{return Err(Error::Active);}
         let bar=io.read(0x10);let irq=io.read(0x3c);
         if bar!=0||irq==u32::MAX{return Err(Error::Active);}
-        if !power_d0(io){return Err(Error::Unsupported);}
+        if !ensure_power_d0(io){return Err(Error::Unsupported);}
         let timing=io.read(0x0c);
-        if timing==u32::MAX{return Err(Error::Absent);}
+        let rto=io.read(0x40);
+        if timing==u32::MAX||rto==u32::MAX{return Err(Error::Absent);}
         let old=Self{command:cmd as u16,bar,irq,timing};
+        // Clear PCI RETRY_TIMEOUT (config byte 0x41) per Linux ath5k/pci.c.
+        if rto&0xff00!=0 { io.write(0x40, rto&!0xff00); }
         io.write(0x0c,(timing&0xffff0000)|PCI_TIMING);
         io.write(0x10,c.bar);
         io.write(0x3c,(irq&0xffffff00)|u32::from(c.irq));
@@ -83,10 +109,14 @@ mod tests{
         assert_eq!(m.read(4)&7,2);assert_eq!(m.read(0x0c)&0xffff,PCI_TIMING);
         s.restore(&mut m).unwrap();assert_eq!(m.read(4)&7,0);assert_eq!(m.read(0x0c),0);
     }
-    #[test]fn reject_non_d0_without_configuring(){
+    #[test]fn wakes_non_d0_and_clears_retry_timeout(){
         let mut m=fixture();let c=enumerate(&mut m,crate::slot_resources(0).unwrap()).unwrap();
-        m.regs[18]=3;assert!(matches!(ChildConfig::prepare(&mut m,c),Err(Error::Unsupported)));
-        assert_eq!(m.read(4)&7,0);assert_eq!(m.read(0x10),0);assert_eq!(m.read(0x0c),0);
+        m.regs[18]=3;m.regs[16]=0x0000_8000;
+        let s=ChildConfig::prepare(&mut m,c).unwrap();
+        ChildConfig::verify(&mut m,c).unwrap();
+        assert_eq!(m.read(0x48)&3,0);
+        assert_eq!(m.read(0x40)&0xff00,0);
+        s.restore(&mut m).unwrap();
     }
     #[test]fn reject_wrong_card_and_active_dma(){
         let mut m=fixture();let r=crate::slot_resources(0).unwrap();m.regs[1]|=4;
@@ -131,7 +161,9 @@ impl ChildLease {
         let c=self.child.ok_or(Error::Active)?;
         if !self.held||self.snapshot.is_none(){return Err(Error::Active);}
         ChildConfig::verify(io,c)?;
-        if io.read(4)&0xffff!=2||io.read(0x40)==u32::MAX||io.read(0x40)&0xff00!=0{return Err(Error::Unsupported);}
+        let rto=io.read(0x40);
+        if io.read(4)&0xffff!=2||rto==u32::MAX{return Err(Error::Unsupported);}
+        if rto&0xff00!=0{io.write(0x40,rto&!0xff00);}
         let timing=io.read(0x0c);
         io.write(0x0c,(timing&0xffff0000)|PCI_TIMING);
         io.write(0x10,c.bar);
@@ -142,11 +174,13 @@ impl ChildLease {
     }
     pub fn cleanup(&mut self,io:&mut (impl ConfigIo+Broker))->Result<(),Error>{
         if let Some(s)=&self.snapshot{
-            // Do not tear down an active bus master. If removed, the
-            // platform must prove isolation before releasing its claim.
             let cmd=io.read(4);
-            if cmd==u32::MAX || cmd&4!=0{return Err(Error::Active);}
-            s.restore(io)?;
+            // If the card was hot-ejected (0xFFFFFFFF), skip child config writes
+            // so the caller can still cut 3.3 V socket power and release claims.
+            if cmd!=u32::MAX {
+                if cmd&4!=0{return Err(Error::Active);}
+                s.restore(io)?;
+            }
             self.snapshot=None;
             self.child=None;
         }
@@ -181,8 +215,8 @@ mod lease_tests {
         l.setup(&mut m,r).unwrap();let active=m.regs;
         l.reassert_stage5(&mut m).unwrap();assert_eq!(m.regs,active);
         m.regs[1]|=4;let bad=m.regs;assert!(l.reassert_stage5(&mut m).is_err());assert_eq!(m.regs,bad);
-        m.regs[1]&=!4;m.regs[16]=0x100;assert!(l.reassert_stage5(&mut m).is_err());
-        m.regs[16]=0;l.cleanup(&mut m).unwrap();assert_eq!(m.regs[4],0);assert_eq!(m.regs[1]&7,0);assert!(!m.held);
+        m.regs[1]&=!4;m.regs[16]=0x100;l.reassert_stage5(&mut m).unwrap();assert_eq!(m.regs[16]&0xff00,0);
+        l.cleanup(&mut m).unwrap();assert_eq!(m.regs[4],0);assert_eq!(m.regs[1]&7,0);assert!(!m.held);
     }
     #[test]fn active_dma_and_failed_release_pin_claim(){
         let mut m=fixture();let r=crate::slot_resources(0).unwrap();let mut l=ChildLease::new(r.sec_bus);

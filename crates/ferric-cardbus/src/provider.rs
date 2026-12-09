@@ -13,8 +13,6 @@ pub trait Platform: Broker + ConfigIo + SocketIo {
     /// Prepare and release the bridge-owned child claim, with retryable cleanup.
     fn prepare_child(&mut self) -> bool;
     fn release_child(&mut self) -> bool;
-    fn isolate_sibling(&mut self)->bool{true}
-    fn restore_sibling(&mut self)->bool{true}
     fn reassert_memory_after_power(&mut self)->bool{true}
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,14 +37,14 @@ pub struct Session {
     snapshot: Option<Snapshot>,
     socket_attempted: bool,
     socket_open: bool,
+    socket_powered: bool,
     ready: bool,
     child_attempted: bool,
-    sibling_attempted: bool,
 }
 impl Session {
     pub fn new(slot:u8,r:SlotResources,occupied:&[Range],buses:&[u8])->Result<Self,Error> {
         Ok(Self { trace:StartTrace::EMPTY, lease:Lease::new(slot,r,occupied,buses).map_err(|_|Error::Resources)?,
-            resources:r,slot,snapshot:None,socket_attempted:false,socket_open:false,ready:false,child_attempted:false,sibling_attempted:false })
+            resources:r,slot,snapshot:None,socket_attempted:false,socket_open:false,socket_powered:false,ready:false,child_attempted:false })
     }
     pub fn start(&mut self,io:&mut impl Platform,rev:u8)->Result<u32,Error> {
         self.trace=StartTrace::EMPTY;
@@ -67,8 +65,6 @@ impl Session {
     fn start_claimed(&mut self,io:&mut impl Platform,r:SlotResources,rev:u8)->Result<u32,Error> {
         self.trace.phase=2; // snapshot
         self.snapshot=Some(Snapshot::capture_dynabook(io,self.slot).map_err(|_|Error::Config)?);
-        self.sibling_attempted=true;
-        if !io.isolate_sibling(){return Err(Error::Resources);}
         self.trace.phase=3; // bridge stage/readback
         let staged=self.snapshot.as_ref().ok_or(Error::Config)?.stage(io,r,rev);
         self.trace.timing=io.read(0x0c);
@@ -81,7 +77,11 @@ impl Session {
         if !io.validate_socket(){return Err(Error::Mapping);}
         self.socket_open=true;
         self.trace.phase=5; // socket power
-        let state=power::power_on(io).map_err(|_|Error::Power)?;
+        let state=match power::power_on(io) {
+            Ok(s)=>{self.socket_powered=true;s}
+            Err(power::Error::Cleanup)=>{self.socket_powered=true;return Err(Error::Cleanup);}
+            Err(_)=>return Err(Error::Power),
+        };
         self.trace.phase=6; // child preparation
         if !io.reassert_memory_after_power(){return Err(Error::Config);}
         self.child_attempted=true;
@@ -106,7 +106,10 @@ impl Session {
         }
         if self.socket_open {
             if !io.child_idle(){return Err(Error::Cleanup);}
-            power::power_off(io).map_err(|_|Error::Cleanup)?;
+            if self.socket_powered {
+                power::power_off(io).map_err(|_|Error::Cleanup)?;
+                self.socket_powered=false;
+            }
             // The accepted baseline is zero for every writable ExCA control
             // touched by this transaction. Keep the lease if readback differs.
             if !io.validate_socket(){return Err(Error::Cleanup);}
@@ -119,10 +122,6 @@ impl Session {
         if let Some(s)=&self.snapshot {
             s.restore(io).map_err(|_|Error::Cleanup)?;
             self.snapshot=None;
-        }
-        if self.sibling_attempted {
-            if !io.restore_sibling(){return Err(Error::Cleanup);}
-            self.sibling_attempted=false;
         }
         self.lease.release(io).map_err(|_|Error::Cleanup)
     }
@@ -175,8 +174,6 @@ mod tests{
   fn child_idle(&mut self)->bool{self.hardware_calls+=1;true}
   fn prepare_child(&mut self)->bool{self.hardware_calls+=1;self.child=true;!self.fail_child}
   fn release_child(&mut self)->bool{self.hardware_calls+=1;self.child=false;true}
-  fn isolate_sibling(&mut self)->bool{self.hardware_calls+=1;true}
-  fn restore_sibling(&mut self)->bool{self.hardware_calls+=1;true}
   fn reassert_memory_after_power(&mut self)->bool{self.hardware_calls+=1;true}
  }
  fn fixture()->Mock{

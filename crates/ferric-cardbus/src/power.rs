@@ -39,20 +39,28 @@ pub fn power_off(io: &mut impl SocketIo) -> Result<(), Error> {
 }
 fn start(io: &mut impl SocketIo) -> Result<u32, Error> {
     if io.state() == u32::MAX || io.control() == u32::MAX { return Err(Error::Absent); }
+    let was_powered = io.control() != 0;
     if io.historical_unpowered_reset_order() {
         // The integrated driver released CRST before its initial ExCA
         // power-disable writes. Only reproduce that order with Vcc/Vpp
         // already off; never release a powered card as an experiment.
-        if io.control()!=0 { return Err(Error::Voltage); }
+        if was_powered { return Err(Error::Voltage); }
         io.mask_events();
         if !io.set_reset(false) { return Err(Error::Reset); }
         io.disable_exca_power();
         io.set_control(0);
         io.clear_events();
-        delay(io,250)?;
         if io.control()!=0 { return Err(Error::Voltage); }
-    } else {
+    } else if was_powered {
         power_off(io)?;
+        if !io.set_reset(false) { return Err(Error::Reset); }
+    } else {
+        if !io.set_reset(true) { return Err(Error::Reset); }
+        io.mask_events();
+        io.disable_exca_power();
+        io.set_control(0);
+        io.clear_events();
+        if io.control() != 0 { return Err(Error::Voltage); }
         if !io.set_reset(false) { return Err(Error::Reset); }
     }
     let mut sensed = false;
@@ -87,11 +95,8 @@ fn start(io: &mut impl SocketIo) -> Result<u32, Error> {
     if !stable { return Err(Error::Timeout); }
     delay(io, 100)?;
     if !io.set_reset(false) { return Err(Error::Reset); }
-    // C4.8b: isolate additional post-reset settling before child PCI setup.
-    // The reference integrated path used 100 ms nominally, but its PIT
-    // arithmetic differs; this conservative experiment changes only the
-    // post-reset interval. All voltage, power-good and rollback gates stay.
-    delay(io, 500)?;
+    // Match integrated gate1-svc post-reset settle interval (100 ms).
+    delay(io, 100)?;
     let s = io.state();
     if s == u32::MAX { return Err(Error::Absent); }
     if !decode_socket_state(s).card_present { return Err(Error::Empty); }
@@ -148,12 +153,12 @@ mod tests {
         power_off(&mut m).unwrap(); assert_eq!(m.ctrl,0); assert!(m.reset);
     }
     #[test]
-    fn extended_post_reset_settle_only() {
+    fn cold_boot_uses_fast_settle_sequence() {
         let mut m=fixture();
         power_on(&mut m).unwrap();
-        assert_eq!(&m.delays[..m.delay_count], &[250,25,10,100,500]);
+        assert_eq!(&m.delays[..m.delay_count], &[25,10,100,100]);
         power_off(&mut m).unwrap();
-        assert_eq!(m.delays[5],250);
+        assert_eq!(m.delays[4],250);
         assert!(m.reset);
         assert_eq!(m.ctrl,0);
     }
@@ -162,7 +167,7 @@ mod tests {
         let mut m=fixture();m.historical=true;m.reset=true;
         assert!(power_on(&mut m).is_ok());
         assert_eq!(m.exca_count,1);assert!(!m.exca_reset[0]);
-        assert_eq!(&m.delays[..m.delay_count], &[250,25,10,100,500]);
+        assert_eq!(&m.delays[..m.delay_count], &[25,10,100,100]);
         power_off(&mut m).unwrap();
         assert!(m.exca_reset[1]&&m.reset);assert_eq!(m.ctrl,0);
         let mut normal=fixture();power_on(&mut normal).unwrap();
