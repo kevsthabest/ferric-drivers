@@ -90,3 +90,15 @@ The session then skips the redundant retune. No scanning is added.
 Keep the AP and channel the same as v5 to compare the radio change.
 The v5 status line, retry count limit and retained ownership still apply.
 This is an isolated test of channel initialization, not a proven RF fix.
+
+
+v7 adds a pre-transmit address readback line in ATHCONN.COM (checkpoint
+image mode only):
+
+  ATHCONN: bssid=XX:XX:XX:XX:XX:XX ch=N sta=YY:YY:YY:YY:YY:YY
+
+It formats the decoded 6-byte BSSID and channel byte from the connect
+request buffer plus the station MAC reported by ATHPROBE (or invalid if
+mac_ok is clear) immediately before AX=0x25. SSID, passkey and nonce are
+never printed. Radio initialization, DMA behavior, and Option 1 are
+unchanged from v6.

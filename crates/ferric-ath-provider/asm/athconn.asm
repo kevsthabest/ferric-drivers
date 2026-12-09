@@ -152,6 +152,9 @@ start:
  mov bx,ax
  jmp .connect
 .image:
+%ifdef CONNECT_RESULT
+ call report_target
+%endif
  mov bx,0xffff
  jmp .connect
 .reuse:
@@ -438,6 +441,68 @@ report:
  call puts
  ret
 %ifdef CONNECT_RESULT
+; Print non-secret decoded request BSSID/channel and probed station MAC
+; before AX=0x25 so blind-input typos are visible without exposing secrets.
+report_target:
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ mov dx,msg_target_bssid
+ call puts
+ mov si,request+4
+ call print_mac
+ mov dx,msg_target_ch
+ call puts
+ mov al,[request+3]
+ cmp al,10
+ jb .ch_one
+ sub al,10
+ push ax
+ mov dl,'1'
+ mov ah,2
+ int 0x21
+ pop ax
+.ch_one:
+ add al,'0'
+ mov dl,al
+ mov ah,2
+ int 0x21
+ mov dx,msg_target_sta
+ call puts
+ cmp byte [probe+34],1
+ jne .sta_invalid
+ mov si,probe+36
+ call print_mac
+ jmp .target_done
+.sta_invalid:
+ mov dx,msg_sta_invalid
+ call puts
+.target_done:
+ mov dx,crlf
+ call puts
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ ret
+
+print_mac:
+ mov cx,6
+.mac_next:
+ lodsb
+ call hex_byte
+ dec cx
+ jz .mac_done
+ mov dl,':'
+ mov ah,2
+ int 0x21
+ jmp .mac_next
+.mac_done:
+ ret
+
 hex_byte:
  push ax
  shr al,4
@@ -467,6 +532,10 @@ auth_tx: db 0
 auth_rx: db 0
 auth_s0_valid: db 0
 auth_s0: dd 0
+msg_target_bssid: db 'ATHCONN: bssid=$'
+msg_target_ch: db ' ch=$'
+msg_target_sta: db ' sta=$'
+msg_sta_invalid: db 'invalid$'
 msg_auth_s0: db ' auth-s0=$'
 msg_auth_tx: db ' auth-tx=$'
 msg_auth_rx: db ' auth-rx=$'
