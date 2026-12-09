@@ -10,5 +10,4 @@ crate-type = ["rlib", "staticlib"]
 [dependencies]
 abi = { path = "../abi" }
 wifi-core = { path = "../wifi-core" }
-ferric-ehci = { path = "../ferric-ehci" }
-ferric-usb-core = { path = "../ferric-usb-core" }
+ferric-usb-host = { path = "../ferric-usb-host" }

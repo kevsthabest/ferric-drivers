@@ -1,0 +1,13 @@
+[package]
+name = "ferric-usb-host"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-only"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+abi = { path = "../abi" }
+ferric-ehci = { path = "../ferric-ehci" }
+ferric-usb-core = { path = "../ferric-usb-core" }

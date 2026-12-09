@@ -465,7 +465,7 @@ unsafe fn bar_window_taken(candidate: u32, size: u32, skip: (u8, u8, u8)) -> boo
 /// that no populated BAR overlaps, aligned to at least 4 KiB (and to
 /// the BAR's own size when that is larger), and program it into the
 /// EHCI function's BAR0.
-pub(crate) unsafe fn assign_mmio_bar(bus: u8, dev: u8, func: u8, size: u32) -> Option<u32> {
+pub unsafe fn assign_mmio_bar(bus: u8, dev: u8, func: u8, size: u32) -> Option<u32> {
     unsafe { assign_ehci_bar(bus, dev, func, size) }
 }
 

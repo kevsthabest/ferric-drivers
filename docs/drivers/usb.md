@@ -14,7 +14,7 @@ The OHCI core is a derivative of **USBDDOS** and is
 **GPL-2.0-only**, whatever the workspace metadata says. See
 `NOTICES.md` for the full statement.
 
-## OHCI stack — `crates/gate1-svc/src/ohci.rs`
+## OHCI stack — `crates/ferric-usb-host/src/ohci.rs`
 
 Host-controller driver, root hub and external-hub enumeration, and
 two device classes:
@@ -40,7 +40,7 @@ Clients (in `crates/cbprobe`): **USBPROBE.COM**, **USBDRV.SYS**
 (a DOS block device over the MSC verbs), **USBCP.COM**,
 **USBEJECT.COM**.
 
-## EHCI — `crates/ferric-ehci` + `crates/gate1-svc/src/ehci.rs`
+## EHCI — `crates/ferric-ehci` + `crates/ferric-usb-host/src/ehci.rs`
 
 - **`ferric-ehci`** is a portable, host-testable protocol core
   (capability decoding, queue/qTD construction, port-routing

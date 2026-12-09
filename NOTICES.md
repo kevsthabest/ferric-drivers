@@ -136,7 +136,7 @@ for the ToPIC95-family bridge.
 The extracted descriptor, boot-mouse, and USB-storage helpers in `crates/ferric-usb-core`
 retain the source component's GPL-2.0-only terms.
 
-The OHCI host-controller core in `crates/gate1-svc/src/ohci.rs` is a
+The OHCI host-controller core in `crates/ferric-usb-host/src/ohci.rs` is a
 port and derivative of **USBDDOS** by crazii, which is licensed
 **GPL-2.0-only**. Its header records the verification sources
 (USBDDOS `HCD/ohci.h` & `ohci.c`, `CLASS/hub.h` & `hub.c`).
