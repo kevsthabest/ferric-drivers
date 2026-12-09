@@ -11,6 +11,8 @@ use ferric_ath5k::registers::RegisterIo;
 mod registers;
 mod arena;
 mod dma_platform;
+#[cfg(all(feature="retained-bench",feature="prepare-only"))]
+compile_error!("prepare-only and retained-bench are mutually exclusive");
 mod session;
 mod nonce;
 mod packet_api;
@@ -125,6 +127,22 @@ const RETAINED_BENCH:bool=cfg!(feature="retained-bench");
 fn verified_bench_endpoint(s:&Resident)->bool{
     s.slot==Some(0)&&s.linear!=0&&s.info.stage==4&&s.info.mac_ok!=0&&
         s.info.srev==0x78&&s.info.pci_vid==0x168c&&s.info.pci_did==0x001a
+}
+
+/// Fixed diagnostic entry. No request/credential, packet hook, engine start or DMA lease.
+#[unsafe(no_mangle)]
+pub extern "C" fn ath_prepare_only()->u32{
+    #[cfg(not(feature="prepare-only"))]
+    { 6 }
+    #[cfg(feature="prepare-only")]
+    {
+        let s=state();
+        if !verified_bench_endpoint(s)||!s.dma.can_unload()||s.link.is_some()
+            ||!matches!(s.pause,session::Pause::None){return 2;}
+        let Some(region)=arena::owned_region()else{return 3;};
+        let mut io=dma_platform::Platform{slot:0,mmio:registers::Mmio(s.linear),fail:0};
+        dma_platform::prepare_only(&mut io,region)
+    }
 }
 
 fn ath_dma_start_image()->u32{

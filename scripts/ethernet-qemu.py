@@ -74,9 +74,44 @@ def run(base, output, name, commands, nic, checks, plain=False):
         print(f"{name}: PASS")
 
 def main():
-    base, output = map(Path, sys.argv[1:])
+    base, output = map(Path, sys.argv[1:3])
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    if sys.argv[3:] == ["--prepare-only"]:
+        run(base, output, "prepare-only", [
+            "ATHPREP bogus > COM1",
+            "IF ERRORLEVEL 2 GOTO BAD",
+            "IF NOT ERRORLEVEL 1 GOTO BAD",
+            "ATHPREP > COM1",
+            "IF ERRORLEVEL 10 GOTO BAD",
+            "IF NOT ERRORLEVEL 9 GOTO BAD",
+            "JLOAD FRES.JLM > COM1",
+            "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD CARDBUS.JLM > COM1",
+            "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD ATH5K.JLM > COM1",
+            "IF ERRORLEVEL 1 GOTO BAD",
+            "ATHPREP > COM1",
+            "IF ERRORLEVEL 3 GOTO BAD",
+            "IF NOT ERRORLEVEL 2 GOTO BAD",
+            "ATHCONN > COM1",
+            "IF ERRORLEVEL 6 GOTO BAD",
+            "IF NOT ERRORLEVEL 5 GOTO BAD",
+            "ECHO PREP-REFUSALS-OK > COM1",
+            "GOTO DONE",
+            ":BAD",
+            "ECHO PREP-REFUSALS-BAD > COM1",
+            ":DONE",
+        ], False, lambda s: [
+            ("bad operands refused before dispatch", "ATHPREP: status=1" in s),
+            ("missing resident refused", "ATHPREP: status=9" in s),
+            ("real diagnostic resident refuses without card", "ATHPREP: status=2" in s),
+            ("ordinary connect stays gated", "ATHCONN: status=5" in s and "WPA2 passphrase" not in s),
+            ("all DOS exit codes matched", "PREP-REFUSALS-OK" in s and "PREP-REFUSALS-BAD" not in s),
+        ])
+        return
+    if sys.argv[3:]:
+        raise SystemExit("Unexpected QEMU mode")
     run(base, output, "fd01-preflight", [
         "FD01CHK > COM1",
         "IF ERRORLEVEL 1 GOTO BAD",
