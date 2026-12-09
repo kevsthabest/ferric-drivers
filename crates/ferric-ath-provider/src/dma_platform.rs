@@ -2,7 +2,23 @@
 //! false until real ToPIC95 teardown has been validated.
 use ferric_ath5k::{dma::{Region,initialize_rx,WIFI_DMA_SIZE},dma_lease::DmaPlatform,engine,radio,registers::RegisterIo};
 use crate::{ath_cb_master,registers::Mmio};
-pub struct Platform{pub slot:u32,pub mmio:Mmio,pub fail:u32}
+pub struct Platform{pub slot:u32,pub mmio:Mmio,pub fail:u32,pub radio_plan:RadioPlan}
+/// Only the checkpoint image's first connect brings the entire radio up on
+/// the requested channel. All other entry points keep the legacy setup.
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+pub enum RadioPlan{Legacy,Direct(u16)}
+impl RadioPlan{
+    pub fn for_connect(image:bool,channel:u8)->Self{
+        if cfg!(feature="connect-checkpoints")&&image&&(1..=11).contains(&channel){
+            Self::Direct(2407+5*u16::from(channel))
+        }else{Self::Legacy}
+    }
+    fn initial_mhz(self)->u16{match self{Self::Legacy=>2412,Self::Direct(freq)=>freq}}
+    pub fn finish(self,channel:u8,mut tune:impl FnMut(u16)->bool)->bool{
+        let expected=2407+5*u16::from(channel);
+        match self{Self::Legacy=>tune(expected),Self::Direct(actual)=>actual==expected}
+    }
+}
 const DRAIN_QUALIFIED:bool=false;
 
 /// Read-only DOS preflight; startup still enforces both real DMA gates.
@@ -13,7 +29,7 @@ pub extern "C" fn ath_dma_policy() -> u32 {
 impl DmaPlatform for Platform{
     fn lock(&mut self,l:u32,n:u32)->Option<u32>{lock(l,n)}
     fn unlock(&mut self,l:u32,n:u32)->bool{unlock(l,n)}
-    fn initialize(&mut self,r:Region)->bool{prepare(self,r,false)==0}
+    fn initialize(&mut self,r:Region)->bool{prepare(self,r,false,self.radio_plan)==0}
     fn enable_master(&mut self)->bool{!cfg!(feature="prepare-only")&&DRAIN_QUALIFIED&&unsafe{ath_cb_master(self.slot,1)}==0}
     fn isolate_before_image_start(&mut self)->bool{
         #[cfg(feature="retained-bench")]
@@ -55,14 +71,14 @@ trait PrepareIo{
     fn master_off(&mut self)->bool;
     fn mask(&mut self)->bool;
     fn stop(&mut self)->bool;
-    fn radio(&mut self)->bool;
+    fn radio(&mut self,freq:u16)->bool;
     fn ring(&mut self,r:Region);
 }
-fn prepare(io:&mut impl PrepareIo,r:Region,diagnostic:bool)->u32{
+fn prepare(io:&mut impl PrepareIo,r:Region,diagnostic:bool,plan:RadioPlan)->u32{
     if diagnostic&&!io.master_off(){return 4;}
     if !io.mask()||!io.stop(){return 5;}
-    if !io.radio(){return 7;}
-    if !io.master_off()||!io.mask()||(diagnostic&&!io.stop()){return 8;}
+    if !io.radio(plan.initial_mhz()){return 7;}
+    if !io.master_off()||!io.mask()||((diagnostic||matches!(plan,RadioPlan::Direct(_)))&&!io.stop()){return 8;}
     io.ring(r);
     0
 }
@@ -70,7 +86,7 @@ impl PrepareIo for Platform{
     fn master_off(&mut self)->bool{(unsafe{ath_cb_master(self.slot,0)})==0}
     fn mask(&mut self)->bool{engine::mask_irqs(&mut self.mmio)}
     fn stop(&mut self)->bool{engine::stop_all(&mut self.mmio).is_ok()}
-    fn radio(&mut self)->bool{radio::ar2413_radio_init_11g(&mut self.mmio,2412,&mut self.fail)}
+    fn radio(&mut self,freq:u16)->bool{radio::ar2413_radio_init_11g(&mut self.mmio,freq,&mut self.fail)}
     fn ring(&mut self,r:Region){
         unsafe{core::ptr::write_bytes(r.linear as *mut u8,0,WIFI_DMA_SIZE);}
         initialize_rx(r,|o,v|unsafe{core::ptr::write_volatile((r.linear as usize+o)as *mut u32,v)});
@@ -79,12 +95,12 @@ impl PrepareIo for Platform{
 #[cfg(feature="prepare-only")]
 pub fn prepare_only(io:&mut Platform,r:Region)->u32{
     if io.slot!=0||io.mmio.read(0x4020)!=0x78{return 2;}
-    prepare(io,r,true)
+    prepare(io,r,true,RadioPlan::Legacy)
 }
 #[cfg(test)]
 mod prepare_tests{
     use super::*;
-    struct Mock{calls:std::vec::Vec<u8>,fail_at:usize}
+    struct Mock{calls:std::vec::Vec<u8>,fail_at:usize,frequency:Option<u16>}
     impl Mock{
         fn check(&mut self,step:u8)->bool{self.calls.push(step);self.calls.len()!=self.fail_at}
     }
@@ -92,7 +108,7 @@ mod prepare_tests{
         fn master_off(&mut self)->bool{self.check(1)}
         fn mask(&mut self)->bool{self.check(2)}
         fn stop(&mut self)->bool{self.check(3)}
-        fn radio(&mut self)->bool{self.check(4)}
+        fn radio(&mut self,freq:u16)->bool{self.frequency=Some(freq);self.check(4)}
         fn ring(&mut self,_:Region){assert!(self.check(5));}
     }
     #[test]
@@ -100,17 +116,41 @@ mod prepare_tests{
         let r=Region::new(0x20000,0x40000).unwrap();
         let checks=[1,2,3,4,1,2,3,5];
         for (n,status) in [(1,4),(2,5),(3,5),(4,7),(5,8),(6,8),(7,8),(0,0)]{
-            let mut mock=Mock{calls:std::vec::Vec::new(),fail_at:n};
-            assert_eq!(prepare(&mut mock,r,true),status);
+            let mut mock=Mock{calls:std::vec::Vec::new(),fail_at:n,frequency:None};
+            assert_eq!(prepare(&mut mock,r,true,RadioPlan::Legacy),status);
             assert_eq!(mock.calls,checks[..if n==0{8}else{n}]);
         }
     }
     #[test]
     fn connect_preparation_keeps_original_order(){
         let r=Region::new(0x20000,0x40000).unwrap();
-        let mut mock=Mock{calls:std::vec::Vec::new(),fail_at:0};
-        assert_eq!(prepare(&mut mock,r,false),0);
+        let mut mock=Mock{calls:std::vec::Vec::new(),fail_at:0,frequency:None};
+        assert_eq!(prepare(&mut mock,r,false,RadioPlan::Legacy),0);
         assert_eq!(mock.calls,[2,3,4,1,2,5]);
+        assert_eq!(mock.frequency,Some(2412));
+    }
+    #[test]
+    fn direct_init_uses_target_then_rechecks_isolation_and_stops_before_ring(){
+        let r=Region::new(0x20000,0x40000).unwrap();
+        for (fail_at,status,calls) in [(0,0,7),(3,7,3),(4,8,4),(5,8,5),(6,8,6)]{
+            let mut m=Mock{calls:std::vec::Vec::new(),fail_at,frequency:None};
+            assert_eq!(prepare(&mut m,r,false,RadioPlan::Direct(2437)),status);
+            assert_eq!(m.frequency,Some(2437));
+            assert_eq!(m.calls,[2,3,4,1,2,3,5][..calls]);
+        }
+    }
+    #[test]
+    fn only_checkpoint_image_selects_direct_and_never_retunes(){
+        use RadioPlan::*;
+        for (channel,freq) in [(1,2412),(6,2437),(11,2462)]{
+            assert_eq!(RadioPlan::for_connect(true,channel),
+                if cfg!(feature="connect-checkpoints"){Direct(freq)}else{Legacy});
+            assert_eq!(RadioPlan::for_connect(false,channel),Legacy);
+            assert!(Direct(freq).finish(channel,|_|panic!("direct path must not retune")));
+            assert!(!Direct(freq).finish(0,|_|panic!("mismatch must fail closed")));
+            assert!(Legacy.finish(channel,|observed|observed==freq));
+        }
+        for channel in [0,12,255]{assert_eq!(RadioPlan::for_connect(true,channel),Legacy);}
     }
 }
 

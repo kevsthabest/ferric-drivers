@@ -1,5 +1,10 @@
 # Ferric Drivers — living handoff
 
+## ATH5K selected-channel radio initialization
+
+- {completed} [PR #68 v5 hardware](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7558604181): `4679873`, run 48348528365, artifact 16308586045. Option 2 returned to DOS with `status=7 detail=80211-auth auth-tx=04 auth-rx=00 auth-s0=B84C0A02`. TX status reports retry exhaustion, no filtering or underrun; RX was not polled. RF emission and the cause of the missing TX success are not independently established. No repetition or unload.
+- {review} v6 checkpoint image first-connect only: fully initialize the radio on the requested channel before PCI master enable. Recheck master off, mask and stop after reset before ring preparation; do not retune after enable. Keep the same AP, prompts, TX/RX behavior, failure telemetry and retention gates. Neither stock/Option 1, reconnect, standalone scan nor ATHPREP changes. Separate exact review before staging or any live run.
+
 ## ATH5K authentication exchange evidence
 
 - {completed} [PR #68 v3 hardware](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7557037854): RX start returned and open-system 802.11 authentication failed before association/WPA2. DOS returned; [AP success log was Option 1 only](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7557125561).

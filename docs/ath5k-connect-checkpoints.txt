@@ -3,8 +3,8 @@ Not the production driver, not ATHPREP, and not a boot-menu installer.
 Do not stage or use this ZIP until the exact bundle and physical plan
 are reviewed and separately approved. Keep the working profile intact.
 
-The retained-bench first-connect path is unchanged except for a guarded
-text-screen marker. It can enable DMA just like the prior bench build.
+The retained-bench first-connect path can enable DMA just like the
+prior bench build. The channel-setup difference is documented below.
 It does not prove drain, justify unload, or qualify production DMA.
 No ATHINIT, packet hook, reconnect test, or network applications here.
 No credentials, nonce, boot files, or automation are included.
@@ -79,3 +79,14 @@ Missing DONE and all-ones status do not supply a word; zero is valid and
 printed explicitly. Interpret the error bits and retry counters from the
 descriptor, not as independent proof of RF transmission or an AP rejection.
 The BSSID/channel prompts and the existing three attempts are unchanged.
+
+
+v6 initializes the radio directly on the requested channel during the
+existing first-connect pre-master preparation. The full init already
+includes a reset: do not move it into the live session. After init,
+the preparation rechecks master-off, masks interrupts, and stops both
+engines before preparing the ring and handing back to lease activation.
+The session then skips the redundant retune. No scanning is added.
+Keep the AP and channel the same as v5 to compare the radio change.
+The v5 status line, retry count limit and retained ownership still apply.
+This is an isolated test of channel initialization, not a proven RF fix.

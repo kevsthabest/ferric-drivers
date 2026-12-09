@@ -19,12 +19,14 @@ impl From<Error> for SessionFailure{
         }
     }
 }
-pub(crate) fn establish(io:&mut impl TransportIo,region:Region,sta:[u8;6],req:&WifiConnectReq,snonce:[u8;32],trace:&mut connection::AuthTrace)->Result<Link,SessionFailure>{
+pub(crate) fn establish(io:&mut impl TransportIo,region:Region,sta:[u8;6],req:&WifiConnectReq,snonce:[u8;32],trace:&mut connection::AuthTrace,radio_plan:crate::dma_platform::RadioPlan)->Result<Link,SessionFailure>{
     if !valid(req,&snonce){return Err(SessionFailure::Check);}
     if !engine::mask_irqs(io)||engine::stop_all(io).is_err(){return Err(SessionFailure::Quiesce);}
-    // DMA is already leased. Use channel tuning, not another PCI reset
-    // which could invalidate the verified master/bridge configuration.
-    if !radio::ar2413_set_channel_2g(io,2407+5*u16::from(req.channel)){return Err(SessionFailure::Tune);}
+    // No reset after master enable. Direct init already calibrated the
+    // selected channel; legacy paths still only retune here.
+    if !radio_plan.finish(req.channel,|freq|radio::ar2413_set_channel_2g(io,freq)){
+        return Err(SessionFailure::Tune);
+    }
     if !transport::ar2413_init_tx_q0(io){return Err(SessionFailure::TxSetup);}
     transport::ar2413_clear_keycache(io);
     transport::ar2413_set_sta_bssid(io,&sta,&req.bssid,0);
