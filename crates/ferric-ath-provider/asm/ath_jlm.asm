@@ -3,7 +3,7 @@ cpu 386
 bits 32
 extern ath_version,ath_probe,ath_shutdown,ath_query,ath_trace,ath_map_trace,ath_positive_control,ath_localize
 extern ath_packet_api,ath_packet_ready,ath_packet_busy,ath_upcall_next,ath_upcall_after
-extern ath_stub_validate,ath_dos_scan,ath_dos_connect,ath_dma_policy,ath_disconnect
+extern ath_stub_validate,ath_dos_scan,ath_dos_connect,ath_connect_policy,ath_disconnect
 %define PKT_BRIDGE_VECTOR 0xF1
 %define TIMER_VECTOR 0x1C
 %define VMM_SIMULATE_FAR_RET 13
@@ -446,7 +446,7 @@ dispatch:
  jmp .done
 .dma_policy:
  ; No caller buffer, port I/O, socket operation or DMA allocation.
- call ath_dma_policy
+ call ath_connect_policy
  mov [ebp+CLIENT_EAX],eax
  mov word [ebp+CLIENT_EBX],0x5746 ; response marker to the policy query
  jmp .done

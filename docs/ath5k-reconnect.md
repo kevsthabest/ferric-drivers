@@ -59,8 +59,8 @@ evidence, not a general bridge drain or permission to release memory.
 `ATHDISC.COM` uses FD0A verb 0x27. Status 0 is a clean logical disconnect
 or no active session; 2 is an active callback; 5 means unsupported
 resident; 7 is uncertain state (memory stays owned); 9 means no resident.
-It never falls back to ATHSTOP. This does not yet reconnect: it retains
-the RX cursor and original arena, but a future association must
+It never falls back to ATHSTOP. The disconnect retains
+the RX cursor and original arena, and the subsequent association must
 establish the receive boundary above before re-exposing the link.
 
 The command gates packet delivery before validating TX retirement and
@@ -89,3 +89,23 @@ pair the floor with the exact accepted GTK, and retain any higher
 observed floor if a GTK is reused. Wire authenticated group-key rotation
 before use. The first software path only covers legacy non-QoS,
 unfragmented Data frames; the existing integrated path is unchanged.
+
+
+## Gated resident reconnect
+
+With compatible modules the new ATHCONN policy result 4 reserves no
+new DOS memory. The caller sends the credentials and external fresh
+nonce with segment zero; it exits normally even after success or an
+uncertain response, because the prior resident still owns the arena.
+The original allocator path is unchanged. The resident rejects a
+different AP/channel/region, requires the parked RX cursor and retired
+TX slot, authenticates again, and leaves its existing packet registration
+in place. Software receive carries forward the higher replay floor for
+the same GTK when known and applies it at group rekey.
+
+The build still refuses live use: raw reconnect and production DMA are
+gated off. The ready-format gate must prove the NIC delivers original
+ciphertext and the MIC together, the allocation remains physically
+contiguous and retained, and a fresh unpredictable nonce is supplied.
+This first attempt does not roam; after an uncertain failure it does
+not rearm the ring or automatically retry.

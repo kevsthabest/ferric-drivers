@@ -1,6 +1,6 @@
 //! Resident WPA2 connection over the shared polled transport.
-use ferric_ath5k::{connection::{self,WifiConnectReq,Connected,Error},dma::{Region,initialize_rx},engine,radio,transport::{self,Transport,TransportIo}};
-pub struct Link{pub channel:u8,pub connected:Connected,pub sta:[u8;6],pub ap:[u8;6],pub rx_index:usize,pub pn:u64}
+use ferric_ath5k::{connection::{self,WifiConnectReq,Connected,Error,LinkIo},dma::{Region,initialize_rx},engine,radio,transport::{self,Transport,TransportIo},reconnect_rx::{GroupReplay,ReconnectRx}};
+pub struct Link{pub channel:u8,pub connected:Connected,pub sta:[u8;6],pub ap:[u8;6],pub rx_index:usize,pub pn:u64,pub raw_rx:Option<ReconnectRx>}
 pub fn valid(r:&WifiConnectReq,n:&[u8;32])->bool{
     (1..=32).contains(&r.ssid_len)&&(8..=63).contains(&r.pass_len)&&(1..=11).contains(&r.channel)&&r.bssid!=[0;6]&&r.bssid[0]&1==0&&*n!=[0;32]
 }
@@ -17,7 +17,7 @@ pub fn establish(io:&mut impl TransportIo,region:Region,sta:[u8;6],req:&WifiConn
     if !engine::start_rx(io,region.physical){return Err(Error::Transport);}
     let mut t=Transport{io,region,sta,ap:req.bssid,rx_index:0};
     let connected=connection::connect(&mut t,sta,req.bssid,&req.ssid[..usize::from(req.ssid_len)],&req.passphrase[..usize::from(req.pass_len)],snonce)?;
-    Ok(Link{channel:req.channel,connected,sta,ap:req.bssid,rx_index:t.rx_index,pn:1})
+    Ok(Link{channel:req.channel,connected,sta,ap:req.bssid,rx_index:t.rx_index,pn:1,raw_rx:None})
 }
 impl Link{
     pub fn send(&mut self,io:&mut impl TransportIo,region:Region,eth:&[u8])->bool{
@@ -31,14 +31,26 @@ impl Link{
         let mut raw=[0u8;1600];let mut t=Transport{io,region,sta:self.sta,ap:self.ap,rx_index:self.rx_index};
         let result=t.receive_raw(&mut raw,1);self.rx_index=t.rx_index;
         let Some(n)=result?else{return Ok(None);};
-        match ferric_ath5k::packet::receive_eth(out,&raw[..n],&self.sta,&self.ap,true){
+        let decoded=match &mut self.raw_rx {
+            Some(rx)=>rx.receive(out,&mut raw[..n],&self.sta,&self.ap),
+            None=>ferric_ath5k::packet::receive_eth(out,&raw[..n],&self.sta,&self.ap,true),
+        };
+        match decoded {
             Some((ferric_ath5k::packet::RxEthAction::Deliver,n))=>Ok(Some(n)),
             Some((ferric_ath5k::packet::RxEthAction::Eapol,n))=>{
                 let mut reply=[0u8;256];
                 let mut group=self.sta;group[0]|=1;
+                let mut rotation=None;
                 let step=connection::group_rekey(&mut self.connected,&out[14..n],&mut reply,|key,index|{
-                    transport::install_group_checked(io,index,key,&group)
+                    if self.raw_rx.is_some(){rotation=Some((*key,index));true}
+                    else{transport::install_group_checked(io,index,key,&group)}
                 })?;
+                if let Some((key,index))=rotation{
+                    let rx=self.raw_rx.as_mut().ok_or(Error::KeyInstall)?;
+                    if !rx.rotate_group(key,index,self.connected.handshake.group_rsc()){
+                        return Err(Error::KeyInstall);
+                    }
+                }
                 if let connection::Rekey::Reply(n)=step{
                     let mut eth=[0u8;270];eth[..6].copy_from_slice(&self.ap);
                     eth[6..12].copy_from_slice(&self.sta);eth[12..14].copy_from_slice(&[0x88,0x8e]);
@@ -61,6 +73,52 @@ pub struct PausePoint {
     pub bssid: [u8;6],
     pub channel: u8,
     pub rx_index: usize,
+    pub group_replay: Option<GroupReplay>,
+}
+
+struct RawHandshake<'a,T:TransportIo>{
+    transport:Transport<'a,T>,
+    previous:Option<GroupReplay>,
+    rx:Option<ReconnectRx>,
+}
+impl<T:TransportIo> LinkIo for RawHandshake<'_,T>{
+    fn send(&mut self,f:&[u8])->bool{self.transport.send(f)}
+    fn receive(&mut self,dst:&mut [u8],ms:u32)->Result<Option<usize>,Error>{
+        self.transport.receive(dst,ms)
+    }
+    fn set_aid(&mut self,aid:u16)->bool{
+        transport::set_retained_aid(self.transport.io,&self.transport.ap,aid)
+    }
+    fn install_keys(&mut self,_:&[u8;16],_:&[u8;16],_:u8)->bool{false}
+    fn install_keys_with_rsc(&mut self,tk:&[u8;16],gtk:&[u8;16],index:u8,rsc:Option<u64>)->bool{
+        self.rx=ReconnectRx::begin(*tk,*gtk,index,rsc,self.previous);
+        self.rx.is_some()
+    }
+}
+
+impl PausePoint{
+    pub fn matches(&self,region:Region,req:&WifiConnectReq)->bool{
+        self.region==region&&self.bssid==req.bssid&&self.channel==req.channel
+            &&self.rx_index<ferric_ath5k::dma::RX_DESC_COUNT
+    }
+}
+
+pub fn resume(
+    io:&mut impl TransportIo,point:PausePoint,sta:[u8;6],req:&WifiConnectReq,
+    snonce:[u8;32],srev:u32,
+)->Result<Link,Error>{
+    if !valid(req,&snonce)||!point.matches(point.region,req){return Err(Error::Invalid);}
+    if srev==0||srev==u32::MAX||io.read(0x4020)!=srev
+        ||!transport::tx_slot_retired(io,point.region)||!transport::enable_raw_rx(io,srev){
+        return Err(Error::Transport);
+    }
+    let t=Transport{io,region:point.region,sta,ap:req.bssid,rx_index:point.rx_index};
+    let mut raw=RawHandshake{transport:t,previous:point.group_replay,rx:None};
+    let connected=connection::connect(&mut raw,sta,req.bssid,
+        &req.ssid[..usize::from(req.ssid_len)],&req.passphrase[..usize::from(req.pass_len)],snonce)?;
+    let rx=raw.rx.ok_or(Error::KeyInstall)?;
+    if !transport::enable_raw_rx(raw.transport.io,srev){return Err(Error::Transport);}
+    Ok(Link{channel:req.channel,connected,sta,ap:req.bssid,rx_index:raw.transport.rx_index,pn:1,raw_rx:Some(rx)})
 }
 
 pub enum Pause { None, Fault, Parked(PausePoint) }
@@ -80,10 +138,22 @@ impl Pause {
 mod tests {
     use super::*;
     #[test]
+    fn resume_accepts_only_the_retained_bssid_channel_and_region(){
+        let region=Region::new(0x20000,0x40000).unwrap();
+        let point=PausePoint{region,bssid:[2;6],channel:6,rx_index:7,group_replay:None};
+        let mut r=WifiConnectReq{ssid_len:1,pass_len:8,status:0,channel:6,bssid:[2;6],
+            sta_mac:[4;6],ssid:[0;32],passphrase:[0;64],reserved:[0;48]};
+        assert!(point.matches(region,&r));
+        assert!(!point.matches(Region::new(0x24000,0x44000).unwrap(),&r));
+        r.bssid=[6;6]; assert!(!point.matches(region,&r));
+        r.bssid=[2;6]; r.channel=11; assert!(!point.matches(region,&r));
+    }
+
+    #[test]
     fn parked_status_requires_the_original_lease() {
         let region = Region::new(0x20000,0x40000).unwrap();
         let other = Region::new(0x24000,0x44000).unwrap();
-        let p = Pause::Parked(PausePoint{region,bssid:[2;6],channel:6,rx_index:7});
+        let p = Pause::Parked(PausePoint{region,bssid:[2;6],channel:6,rx_index:7,group_replay:None});
         assert_eq!(p.status(Some(region)),0);
         assert_eq!(p.status(None),7);
         assert_eq!(p.status(Some(other)),7);

@@ -173,6 +173,28 @@ pub fn ar2413_init_tx_q0(io: &mut impl RegisterIo) -> bool {
     true
 }
 
+/// Experimental raw receive mode. Verify the pinned endpoint and readback;
+/// this is not a proof that silicon preserves ciphertext and its MIC.
+pub fn enable_raw_rx(io:&mut impl RegisterIo,srev:u32)->bool{
+    if srev==0||srev==u32::MAX||io.read(AR5K_SREV)!=srev{return false;}
+    let diag=io.read(AR5K_DIAG_SW_5211);
+    if diag==u32::MAX{return false;}
+    io.write(AR5K_DIAG_SW_5211,diag|AR5K_DIAG_SW_DIS_DEC);
+    io.read(AR5K_DIAG_SW_5211)==diag|AR5K_DIAG_SW_DIS_DEC&&io.read(AR5K_SREV)==srev
+}
+
+/// Update only the AID on the currently selected AP, without tuning or reset.
+pub fn set_retained_aid(io:&mut impl RegisterIo,ap:&[u8;6],aid:u16)->bool{
+    if aid>2007{return false;}
+    let low=u32::from_le_bytes([ap[0],ap[1],ap[2],ap[3]]);
+    let high=u32::from(u16::from_le_bytes([ap[4],ap[5]]));
+    let current=io.read(AR5K_BSS_ID1);
+    if current==u32::MAX||io.read(AR5K_BSS_ID0)!=low||current&0xffff!=high{return false;}
+    let value=high|(u32::from(aid)<<AR5K_BSS_ID1_AID_S);
+    io.write(AR5K_BSS_ID1,value);
+    io.read(AR5K_BSS_ID1)==value
+}
+
 /// Prove the TX slot can be touched without assuming that idle QCU implies
 /// completion. Does not write the slot or touch RX.
 pub fn tx_slot_retired(io: &mut impl ScanIo, region: Region) -> bool {
@@ -301,6 +323,7 @@ mod tests{
         done: bool,
         fail_invalidate: bool,
         bssid: u32,
+        diag: u32,
         keys: [[u32; 8]; 4],
         writes: usize,
     }
@@ -308,7 +331,7 @@ mod tests{
     impl ParkMock {
         fn new() -> Self {
             Self { srev: 0x78, pending: false, done: true, fail_invalidate: false,
-                   bssid: 0x0123_4567, keys: [[0x99; 8]; 4], writes: 0 }
+                   bssid: 0x0123_4567, diag: 0x40, keys: [[0x99; 8]; 4], writes: 0 }
         }
     }
 
@@ -317,6 +340,8 @@ mod tests{
             match o {
                 AR5K_SREV => self.srev,
                 AR5K_BSS_ID1 => self.bssid,
+                AR5K_BSS_ID0 => 0x0403_0202,
+                AR5K_DIAG_SW_5211 => self.diag,
                 0x0840 | 0x0880 => 0,
                 0x0a00 => u32::from(self.pending),
                 0x0a04..=0x0a24 => 0,
@@ -332,6 +357,8 @@ mod tests{
             self.writes += 1;
             if o == AR5K_BSS_ID1 {
                 self.bssid = v;
+            } else if o==AR5K_DIAG_SW_5211{
+                self.diag=v;
             } else {
                 assert!((AR5K_KEYTABLE_0 + 32..AR5K_KEYTABLE_0 + 160).contains(&o));
                 let index = o - AR5K_KEYTABLE_0 - 32;
@@ -354,6 +381,19 @@ mod tests{
         }
         fn dma_write(&mut self, _: usize, _: u32) { panic!("disconnect rewrote DMA") }
         fn copy_frame(&mut self, _: usize, _: &mut [u8]) -> bool { panic!("disconnect received a packet") }
+    }
+
+    #[test]
+    fn retained_ap_and_raw_receive_setup_touch_only_intended_registers(){
+        let mut m=ParkMock::new();
+        assert!(!enable_raw_rx(&mut m,0x79));
+        assert!(!set_retained_aid(&mut m,&[4,2,3,4,0x67,0x45],17));
+        assert_eq!(m.writes,0);
+        assert!(enable_raw_rx(&mut m,0x78));
+        assert_eq!(m.diag,0x50);
+        assert!(set_retained_aid(&mut m,&[2,2,3,4,0x67,0x45],17));
+        assert_eq!(m.bssid,0x0011_4567);
+        assert_eq!(m.writes,2);
     }
 
     #[test]
