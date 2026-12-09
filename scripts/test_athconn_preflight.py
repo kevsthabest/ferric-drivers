@@ -34,16 +34,23 @@ class ConnectPreflight(unittest.TestCase):
                             str(ROOT / "crates/ferric-ath-provider/asm/athconn.asm")],check=True)
             cls.binaries["diagnostic"] = diagnostic.read_bytes()
 
+            auto = Path(out) / "auto.com"
+            subprocess.run(["nasm", "-DCONNECT_RESULT=1", "-DAUTO_BEACON=1", "-f", "bin",
+                            "-o", str(auto), str(ROOT / "crates/ferric-ath-provider/asm/athconn.asm")],check=True)
+            cls.binaries["auto"] = auto.read_bytes()
+
     def run_client(self, *, policy=6, marker=0x5746, stage=4, supported=True,
                    resident=True, program="athconn", reconnect_status=None, reconnect_carry=False, probe_status=0, query_ok=True,
                    diagnostic=False, response=b"", mac=b"\x00\x13\x46\xd7\x84\x8a", mac_ok=1,
-                   input_keys=b"TestAP\r6\r02060708090A\rtestpassphrase\r", pre_connect=None):
-        binary = self.binaries["diagnostic" if diagnostic else program]
+                   input_keys=b"TestAP\r6\r02060708090A\rtestpassphrase\r", pre_connect=None,
+                   auto=False, tail=b"", requests=None):
+        binary = self.binaries["auto" if auto else "diagnostic" if diagnostic else program]
         program_segment, resident_segment = 0x2000, 0x3000
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
         vm.mem_map(0, 0x100000)
         start = (program_segment << 4) + 0x100
         vm.mem_write(start, binary)
+        vm.mem_write(start-0x80, bytes([len(tail)])+tail+b"\r")
         vm.mem_write(resident_segment << 4, b"\xcd\xfe\xcb")  # mock far service
         vm.reg_write(UC_X86_REG_CS, program_segment)
         vm.reg_write(UC_X86_REG_SS, program_segment)
@@ -87,8 +94,10 @@ class ConnectPreflight(unittest.TestCase):
                     if pre_connect is not None:
                         pre_connect.append(b"".join(output))
                     self.assertEqual(vm.reg_read(UC_X86_REG_BX), 0xffff if policy==8 else 0)
+                    ptr = (vm.reg_read(UC_X86_REG_ES) << 4) + vm.reg_read(UC_X86_REG_DI)
+                    if requests is not None:
+                        requests.append(bytes(vm.mem_read(ptr,192)))
                     if response:
-                        ptr = (vm.reg_read(UC_X86_REG_ES) << 4) + vm.reg_read(UC_X86_REG_DI)
                         vm.mem_write(ptr, response)
                     vm.reg_write(UC_X86_REG_AX, reconnect_status)
                     carry(reconnect_carry)
@@ -268,6 +277,39 @@ class ConnectPreflight(unittest.TestCase):
         for diagnostic, policy in [(False, 8), (True, 4)]:
             _, _, other = self.run_client(diagnostic=diagnostic, policy=policy, reconnect_status=0)
             self.assertNotIn(b"ATHCONN: bssid=", other)
+
+    def test_auto_uses_two_prompts_and_reports_resolved_address_only(self):
+        req=[]
+        bssid=bytes.fromhex("0c ac 8a 8a e0 af")
+        response=bytes(14)+b"\xb1\x01"+bssid
+        code,calls,msg=self.run_client(auto=True,policy=8,reconnect_status=0,requests=req,
+            input_keys=b"PrivateSSID\rSecretPassphrase\r",response=response)
+        self.assertEqual((code,calls),(0,[0x0E,0x26,"open",0x25]))
+        self.assertEqual(req[0][:10],bytes([11,16])+bytes(8))
+        self.assertEqual(req[0][16:27],b"PrivateSSID")
+        self.assertEqual(req[0][48:64],b"SecretPassphrase")
+        self.assertIn(b"bssid=0C:AC:8A:8A:E0:AF ch=1 sta=00:13:46:D7:84:8A",msg)
+        for text in (b"PrivateSSID",b"SecretPassphrase",b"Channel",b"BSSID"):
+            self.assertNotIn(text,msg)
+
+    def test_auto_manual_override_keeps_bssid_and_channel_input(self):
+        req=[]
+        code,calls,msg=self.run_client(auto=True,policy=8,reconnect_status=0,
+            tail=b" /m ",requests=req)
+        self.assertEqual((code,calls),(0,[0x0E,0x26,"open",0x25]))
+        self.assertEqual(req[0][3:10],bytes([6,2,6,7,8,9,10]))
+        self.assertIn(b"bssid=02:06:07:08:09:0A ch=6",msg)
+        self.assertNotIn(b"selecting AP",msg)
+
+    def test_scan_refusals_retain_and_never_report_prereply_garbage(self):
+        for reason,out in [(4,b"no-matching-wpa2-ap-retained"),(5,b"scan-incomplete-retained")]:
+            code,_,msg=self.run_client(auto=True,policy=8,reconnect_status=7,
+                input_keys=b"TestAP\rtestpassphrase\r",response=bytes([reason])+b"KR\xa7")
+            self.assertEqual(code,7)
+            self.assertIn(b"ATHCONN: status=7 stage="+out,msg)
+            self.assertNotIn(b"bssid=",msg)
+        code,calls,_=self.run_client(auto=True,policy=8,tail=b" /MM",reconnect_status=0)
+        self.assertEqual((code,calls),(1,[0x0E,0x26]))
 
     def test_logical_disconnect_does_not_fall_back_to_full_stop(self):
         for status in (0, 2, 7):
