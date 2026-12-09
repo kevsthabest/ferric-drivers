@@ -1,6 +1,6 @@
 # DynaBook SS 2000M: standalone CardBus and ATH5K delivery status
 
-## Ready as diagnostics
+## Standalone CardBus diagnostic milestone complete
 
 [C4.12 hardware run 47171808698](https://github.com/kevsthabest/ferric-drivers/issues/13#issuecomment-7387999206)
 proved slot-zero CardBus bring-up for the DWL-G630 Rev C2 without
@@ -11,6 +11,11 @@ was compared offline against the controller's order: the archive's size
 and SHA-256 and all nine staged member hashes match. This is the
 historical diagnostic build, not the latest branch head. Its original
 order was one-shot; the artifact is not approval to run it again.
+
+[PR #53](https://github.com/kevsthabest/ferric-drivers/pull/53) landed as `f2cb4f4` after the
+[hosted driver build and DOS smoke tests passed](https://github.com/kevsthabest/ferric-drivers/actions/runs/48193839224). It makes
+ATHCONN explain the existing DMA hold before accepting credentials; it
+does not extend the hardware result or enable Wi-Fi.
 
 ## Why standalone Wi-Fi cannot connect yet
 
