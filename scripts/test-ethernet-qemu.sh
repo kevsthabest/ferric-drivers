@@ -53,7 +53,9 @@ if [ "${FERRIC_PACKET_BENCH:-0}" = 1 ]; then
     mcopy -i "$tmp/base.img" out/ATHPKT.COM ::/ATHPKT.COM
     if [ "${FERRIC_PACKET_TELEMETRY:-0}" = 1 ]; then
         mcopy -i "$tmp/base.img" out/ATHNET.COM ::/ATHNET.COM
-        python3 scripts/ethernet-qemu.py "$tmp/base.img" out/ethernet-qemu --packet-telemetry
+        mode=--packet-telemetry
+        if [ "${FERRIC_RECONNECT_BENCH:-0}" = 1 ]; then mode=--reconnect; fi
+        python3 scripts/ethernet-qemu.py "$tmp/base.img" out/ethernet-qemu "$mode"
     else
         python3 scripts/ethernet-qemu.py "$tmp/base.img" out/ethernet-qemu --packet-bench
     fi

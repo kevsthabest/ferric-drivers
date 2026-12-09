@@ -77,9 +77,12 @@ def main():
     base, output = map(Path, sys.argv[1:3])
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    if sys.argv[3:] in (["--packet-bench"], ["--packet-telemetry"]):
-        telemetry = sys.argv[3:] == ["--packet-telemetry"]
+    if sys.argv[3:] in (["--packet-bench"], ["--packet-telemetry"], ["--reconnect"]):
+        reconnect = sys.argv[3:] == ["--reconnect"]
+        telemetry = reconnect or sys.argv[3:] == ["--packet-telemetry"]
         run(base, output, "packet-bench-no-card", [
+            *(["ATHDISC > COM1", "IF ERRORLEVEL 10 GOTO BAD",
+               "IF NOT ERRORLEVEL 9 GOTO BAD"] if reconnect else []),
             "ATHPKT > COM1",
             "IF ERRORLEVEL 10 GOTO BAD",
             "IF NOT ERRORLEVEL 9 GOTO BAD",
@@ -98,6 +101,8 @@ def main():
             "ATHPKT > COM1",
             "IF ERRORLEVEL 6 GOTO BAD",
             "IF NOT ERRORLEVEL 5 GOTO BAD",
+            *(["ATHDISC > COM1", "IF ERRORLEVEL 6 GOTO BAD",
+               "IF NOT ERRORLEVEL 5 GOTO BAD"] if reconnect else []),
             *(["ATHNET > COM1",
                "IF ERRORLEVEL 6 GOTO BAD",
                "IF NOT ERRORLEVEL 5 GOTO BAD"] if telemetry else []),
@@ -114,6 +119,8 @@ def main():
             ("absence of packet-driver signature", "NTEST: found=0" in s),
             ("telemetry refuses without owner", not telemetry or
              ("ATHNET: status=5" in s and "rx-poll=" not in s)),
+            ("disconnect requires resident and owned vector", not reconnect or
+             ("ATHDISC: status=9" in s and "ATHDISC: status=5" in s)),
             ("all exit codes matched", "PACKET-REFUSALS-OK" in s and "PACKET-REFUSALS-BAD" not in s),
         ])
         return

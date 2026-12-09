@@ -34,6 +34,9 @@ pub extern "C" fn ath_dos_netdiag(seg:u32,off:u32)->u32{
     unsafe { core::ptr::write_unaligned(dst as *mut crate::net_diag::Stats,crate::net_diag::snapshot()) };
     0
 }
+fn checkpoint_connect_allowed(dma:u32, good_page:bool)->bool{
+    good_page&&(dma==IMAGE_ARENA_TAG||(cfg!(feature="reconnect-bench")&&dma==0))
+}
 /// Combined 192-byte request: existing 160-byte ABI followed by 32 random
 /// bytes of private seed from a trusted external generator. Wipe credentials in
 /// caller memory on every accepted buffer, including a gated attempt.
@@ -50,9 +53,9 @@ pub extern "C" fn ath_dos_connect(dma:u32,seg:u32,off:u32)->u32{
     let mut reason=RetainReason::Unknown;
     #[cfg(feature="auto-beacon")]
     let auto=dma==IMAGE_ARENA_TAG&&req.channel==0&&req.bssid==[0;6];
-    let status=if cfg!(feature="connect-checkpoints")&&(dma!=IMAGE_ARENA_TAG||!crate::checkpoint::eligible()){
+    let status=if cfg!(feature="connect-checkpoints")&&!checkpoint_connect_allowed(dma,crate::checkpoint::eligible()){
         5
-    }else if dma==0{ath_reconnect(&req,nonce)}else{
+    }else if dma==0{ath_reconnect(&mut req,nonce)}else{
         crate::checkpoint::mark(crate::checkpoint::Stage::Enter);
         #[cfg(feature="auto-beacon")]
         if auto{
@@ -65,6 +68,14 @@ pub extern "C" fn ath_dos_connect(dma:u32,seg:u32,off:u32)->u32{
     };
     for b in &mut req.passphrase{unsafe{core::ptr::write_volatile(b,0)}}
     for b in &mut nonce{unsafe{core::ptr::write_volatile(b,0)}}
+    #[cfg(feature="reconnect-bench")]
+    if dma==0&&status==0&&!state().dma.region().is_some_and(|r|overlap(src,22,r.linear,WIFI_DMA_SIZE as u32)){
+        // Print the retained target only after success and only after caller wipe.
+        for (i,value) in core::iter::once(req.channel).chain(req.bssid).enumerate(){
+            unsafe{core::ptr::write_volatile((src as usize+15+i)as *mut u8,value)}
+        }
+        unsafe{core::ptr::write_volatile((src as usize+14)as *mut u8,0xb1)}
+    }
     if dma==IMAGE_ARENA_TAG{
         // Versioned diagnostics only. The existing number/flags ABI and the
         // rest of the wiped request are untouched. Do not write into an arena
@@ -133,6 +144,13 @@ mod tests{
     #[test]fn distinguish_scan_miss_and_failure_without_claiming_release(){
         assert_eq!(&retain_response(RetainReason::NoAp).unwrap()[..4],b"\x04KR\xa7");
         assert_eq!(&retain_response(RetainReason::ScanIo).unwrap()[..4],b"\x05KR\xa7");
+    }
+    #[test]fn checkpoint_gate_remains_narrow(){
+        assert!(checkpoint_connect_allowed(IMAGE_ARENA_TAG,true));
+        assert_eq!(checkpoint_connect_allowed(0,true),cfg!(feature="reconnect-bench"));
+        assert!(!checkpoint_connect_allowed(0x2000,true));
+        assert!(!checkpoint_connect_allowed(0,false));
+        assert!(!checkpoint_connect_allowed(IMAGE_ARENA_TAG,false));
     }
     #[test]fn conventional_and_nonwrapping(){
         assert!(valid_dma_segment(0x2000));assert!(!valid_dma_segment(0));assert!(!valid_dma_segment(0x9c01));

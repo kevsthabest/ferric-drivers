@@ -5,6 +5,11 @@ set -eu
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "${ROOT_DIR}"
 
+case "${FERRIC_RECONNECT_BENCH:-0}" in
+    0) ;;
+    1) test "${FERRIC_PACKET_BENCH:-0}:${FERRIC_PACKET_TELEMETRY:-0}:${FERRIC_AUTO_BEACON:-0}:${FERRIC_CONNECT_CHECKPOINTS:-0}:${FERRIC_RETAINED_BENCH:-0}" = 1:1:1:1:1 ;;
+    *) exit 2 ;;
+esac
 OUT_DIR="${ROOT_DIR}/out"
 mkdir -p "${OUT_DIR}"
 cp crates/ferric-ath-provider/asm/wifigate.bat out/WIFIGATE.BAT
@@ -17,7 +22,9 @@ nasm -f bin -o out/ATHINIT.COM crates/ferric-ath-provider/asm/athinit.asm
 nasm -f bin -o out/ATHSCAN.COM crates/ferric-ath-provider/asm/athscan.asm
 if [ "${FERRIC_CONNECT_CHECKPOINTS:-0}" = 1 ]; then
     if [ "${FERRIC_AUTO_BEACON:-0}" = 1 ]; then
-        nasm -DCONNECT_RESULT=1 -DAUTO_BEACON=1 -f bin -o out/ATHCONN.COM crates/ferric-ath-provider/asm/athconn.asm
+        resume_define=
+        if [ "${FERRIC_RECONNECT_BENCH:-0}" = 1 ]; then resume_define=-DRECONNECT_BENCH=1; fi
+        nasm -DCONNECT_RESULT=1 -DAUTO_BEACON=1 ${resume_define:+$resume_define} -f bin -o out/ATHCONN.COM crates/ferric-ath-provider/asm/athconn.asm
     else
         nasm -DCONNECT_RESULT=1 -f bin -o out/ATHCONN.COM crates/ferric-ath-provider/asm/athconn.asm
     fi
@@ -53,6 +60,7 @@ case "${FERRIC_PACKET_TELEMETRY:-0}" in
        python3 scripts/check_asm_purity.py crates/ferric-ath-provider/asm/athnet.asm ;;
     *) echo "Invalid packet telemetry mode" >&2; exit 2 ;;
 esac
+if [ "${FERRIC_RECONNECT_BENCH:-0}" = 1 ]; then set -- "$@" --features reconnect-bench; fi
 cargo build --release -p ferric-ath-provider --target targets/i386-unknown-none.json "$@"
 
 LIB_A="target/i386-unknown-none/release/libferric_ath_provider.a"
@@ -77,6 +85,7 @@ case "${FERRIC_PACKET_BENCH:-0}" in
     *) echo "Invalid packet bench mode" >&2; exit 2 ;;
 esac
 if [ "${FERRIC_PACKET_TELEMETRY:-0}" = 1 ]; then set -- "$@" -DPACKET_TELEMETRY=1; fi
+if [ "${FERRIC_RECONNECT_BENCH:-0}" = 1 ]; then set -- "$@" -DRECONNECT_BENCH=1; fi
 nasm "$@" -f win32 -o "${JLM_STUB_OBJ}" crates/ferric-ath-provider/asm/ath_jlm.asm
 python3 scripts/check_asm_purity.py crates/ferric-ath-provider/asm/ath_jlm.asm crates/ferric-ath-provider/asm/athstub.asm crates/ferric-ath-provider/asm/athdiag.asm crates/ferric-ath-provider/asm/athprobe.asm crates/ferric-ath-provider/asm/mmioctrl.asm crates/ferric-ath-provider/asm/maplocal.asm crates/ferric-ath-provider/asm/athinit.asm crates/ferric-ath-provider/asm/athscan.asm crates/ferric-ath-provider/asm/athconn.asm crates/ferric-ath-provider/asm/athstop.asm crates/ferric-ath-provider/asm/athdisc.asm crates/ferric-ath-provider/asm/athstate.asm crates/ferric-ath-provider/asm/athmem.asm crates/ferric-ath-provider/asm/pcievid.asm crates/ferric-ath-provider/asm/pnpevid.asm crates/ferric-ath-provider/asm/athprep.asm
 

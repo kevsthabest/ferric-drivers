@@ -55,8 +55,15 @@ start:
  mov [mode],al
 %ifdef AUTO_BEACON
  cmp al,8
+%ifdef RECONNECT_BENCH
+ je .choose
+ cmp al,4
  jne .read_seed
- ; No switches selects discovery. /M is an explicit manual override.
+.choose:
+%else
+ jne .read_seed
+%endif
+ ; No switches selects discovery or the parked AP. /M supplies exact coordinates.
  xor cx,cx
  mov cl,[0x80]
  cmp cx,127

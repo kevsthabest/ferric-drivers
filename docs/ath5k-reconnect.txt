@@ -1,0 +1,15 @@
+FERRIC SS2000M RETAINED RECONNECT v1 RXFILTER
+Option 2 review-only; never replace the working Option 1 installation.
+After separate review and staging, boot cold and auto-connect as in #75.
+Install the packet driver once. Check DHCP, gateway ping and a short transfer.
+Close AGENTD and other packet clients locally before disconnect. ATHDISC
+refuses while a packet client holds a registration or INT 60h ownership is
+lost. Keep the driver resident. Require ATHDISC status 0 and ATHSTATE parked.
+Run ATHCONN again with the same SSID and passphrase. It reuses the exact
+parked AP and channel, not another scan. /M must match those too. Use the
+same fresh-per-load nonce seed; the resident derives a new per-attempt nonce.
+Do not rerun ATHINIT. Verify ATHPKT, ping and repeat the short transfer.
+Stop on any refusal and retain the logs. No retries, hot pulls or unloads.
+No ring restart, reuse of released pages or new DMA ownership. The resume
+candidate authenticates original ciphertext in software and requires an
+authenticated GTK replay floor; silicon ciphertext compatibility is unproven.

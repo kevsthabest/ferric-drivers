@@ -91,6 +91,18 @@ jobs:
             out/ATH5K-AUTO-PACKET-REVIEW.zip
             out/ath5k-auto-packet-qemu/*.log
           if-no-files-found: error
+      - name: Build retained same-boot reconnect bench
+        if: github.head_ref == 'agent/brocolli/ath5k-reconnect-packet'
+        run: docker run --rm -e FERRIC_CONNECT_CHECKPOINTS=1 -e FERRIC_AUTO_BEACON=1 -e FERRIC_PACKET_BENCH=1 -e FERRIC_PACKET_TELEMETRY=1 -e FERRIC_RECONNECT_BENCH=1 -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/build-ath5k-local-bench.sh
+      - name: Upload retained reconnect bench separately
+        if: github.head_ref == 'agent/brocolli/ath5k-reconnect-packet'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ath5k-reconnect-packet-${{ github.sha }}
+          path: |
+            out/ATH5K-RECONNECT-REVIEW.zip
+            out/ath5k-reconnect-qemu/*.log
+          if-no-files-found: error
       - name: Upload driver binaries and runtime logs
         if: always()
         uses: actions/upload-artifact@v4

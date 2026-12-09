@@ -300,13 +300,17 @@ pub extern "C" fn ath_connection_state()->u32{
     phase|((u32::from(flags!=0))<<8)
 }
 
-fn ath_reconnect(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32])->u32{
+fn ath_reconnect(r:&mut ferric_ath5k::connection::WifiConnectReq,sn:[u8;32])->u32{
     if packet_api::ath_packet_callback_active()!=0{return 2;}
-    if ath_connect_policy()!=4||!session::valid(r,&sn){return 5;}
+    if ath_connect_policy()!=4{return 5;}
+    #[cfg(feature="reconnect-bench")]
+    if packet_api::ath_packet_busy()!=0{return 2;}
     let s=state();
     let Some(region)=s.dma.region()else{return 7;};
     let session::Pause::Parked(ref point)=s.pause else{return 7;};
-    if !point.matches(region,r)||s.slot.is_none()||s.linear==0{return 5;}
+    #[cfg(feature="reconnect-bench")]
+    if !point.resolve_same_network(r){return 5;}
+    if !session::valid(r,&sn)||!point.matches(region,r)||s.slot.is_none()||s.linear==0{return 5;}
     if s.dma.image_owned()&&arena::owned_region()!=Some(region){
         s.pause=session::Pause::Fault;return 7;
     }
@@ -393,6 +397,8 @@ pub unsafe extern "C" fn ath_localize(dst:*mut u32)->u32{
 /// bridge claim, packet registrations, MMIO mapping and DMA lease intact.
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_disconnect()->u32{
+    #[cfg(feature="reconnect-bench")]
+    if packet_api::ath_packet_busy()!=0{return 2;}
     if packet_api::ath_packet_callback_active()!=0{return 2;}
     let s=state();
     let held=s.dma.region();
@@ -408,6 +414,8 @@ pub extern "C" fn ath_disconnect()->u32{
     if s.dma.image_owned()&&arena::owned_region()!=Some(region){return 7;}
     let point=session::PausePoint{
         region,bssid:link.ap,channel:link.channel,rx_index:link.rx_index,
+        #[cfg(feature="reconnect-bench")]
+        ssid:link.ssid,
         group_replay:link.raw_rx.as_ref().map(ferric_ath5k::reconnect_rx::ReconnectRx::group_replay),
     };
     drop(link);

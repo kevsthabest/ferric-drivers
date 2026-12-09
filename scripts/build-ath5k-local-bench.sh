@@ -23,6 +23,11 @@ case "${FERRIC_CONNECT_CHECKPOINTS:-0}:${FERRIC_PACKET_BENCH:-0}" in
          esac ;;
     *) echo "Invalid checkpoint build mode" >&2; exit 2 ;;
 esac
+if [ "${FERRIC_RECONNECT_BENCH:-0}" = 1 ]; then
+    test "${FERRIC_AUTO_BEACON:-0}:${FERRIC_CONNECT_CHECKPOINTS:-0}:${FERRIC_PACKET_BENCH:-0}:${FERRIC_PACKET_TELEMETRY:-0}" = 1:1:1:1
+    bundle=ATH5K-RECONNECT-REVIEW
+    logdir=ath5k-reconnect-qemu
+fi
 # The default production build must have completed first.
 for name in FRES.JLM FD01CHK.COM CBPROBE.COM; do test -s "$output/$name"; done
 mkdir -p "$tmp/build" "$tmp/stage"
@@ -64,12 +69,14 @@ done
 mkdir -p "$output/$logdir"
 cp "$tmp/build"/out/ethernet-qemu/*.log "$output/$logdir/"
 if [ "${FERRIC_PACKET_BENCH:-0}" = 1 ]; then
-    rm "$tmp/stage/ATHDISC.COM" "$tmp/stage/ATHDIAG.COM" "$tmp/stage/CBPROBE.COM"
+    rm "$tmp/stage/ATHDIAG.COM" "$tmp/stage/CBPROBE.COM"
+    if [ "${FERRIC_RECONNECT_BENCH:-0}" != 1 ]; then rm "$tmp/stage/ATHDISC.COM"; fi
     cp "$tmp/build/out/ATHPKT.COM" "$tmp/stage/ATHPKT.COM"
     if [ "${FERRIC_PACKET_TELEMETRY:-0}" = 1 ]; then
         cp "$tmp/build/out/ATHNET.COM" "$tmp/stage/ATHNET.COM"
         mode=packet-telemetry
         if [ "${FERRIC_AUTO_BEACON:-0}" = 1 ]; then mode=auto-packet; fi
+        if [ "${FERRIC_RECONNECT_BENCH:-0}" = 1 ]; then mode=reconnect; fi
         python3 scripts/pack-ath5k-local-bench.py "$tmp/stage" "$output/$bundle.zip" "$mode"
     else
         python3 scripts/pack-ath5k-local-bench.py "$tmp/stage" "$output/$bundle.zip" packet
