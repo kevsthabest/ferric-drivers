@@ -1,5 +1,11 @@
 # Ferric Drivers — living handoff
 
+## ATH5K receive boundary after reconnect
+
+- {completed} #58's target and FreeDOS/QEMU checks passed in 48214010861. Added offline software CCMP receive with separate pairwise and group replay floors, recording the group RSC only from authenticated EAPOL. 322 Rust and 17 Python checks passed, including stale traffic from the same AP, retained GTK, and corrupted RSC. No production RX path, hardware access or DMA gate change.
+- {open} Wire the resident reassociation and original encrypted MPDU path. Before use, verify the AR2413 delivers ciphertext and MIC, preserve the higher floor when a GTK is reused, and bind the saved sequence floor to the installed key. Then run same-boot connection, traffic, disconnect, reconnect and traffic.
+
+
 ## ATHDISC logical disconnect
 
 - {completed} #57 target build and QEMU smoke passed in run 48212017823. This branch adds ATHDISC (FD0A 0x27), which makes the link unavailable before checking completion and clearing association key controls. It does not call ATHSTOP, remove packet registrations, touch the RX ring or release the DMA arena.

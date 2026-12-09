@@ -69,3 +69,23 @@ registered so clients can release them while disconnected. The old WPA2
 object is discarded and no keys from it are stored in the pause point.
 This is not a promise of physical erasure from old stack locations.
 No production DMA guard, existing FERRIC path, or boot profile changes.
+
+
+## Receive boundary candidate
+
+The software RX candidate authenticates original encrypted frames with
+the new connection's key before delivery. Old unicast from the same AP
+fails the new pairwise MIC. Broadcast is different: the AP may keep the
+same GTK across reconnect, so an old broadcast may still authenticate.
+The new supplicant accessor records the CCMP Key RSC only after
+authenticating and unwrapping M3 or a later group-key message; the
+candidate requires this floor for group RX and tracks it separately
+from the pairwise packet number. No association with an unavailable
+floor can use this receive path.
+
+This is an offline check, not a change to active RX. The resident
+adapter must prove the AR2413 supplies original ciphertext and MIC,
+pair the floor with the exact accepted GTK, and retain any higher
+observed floor if a GTK is reused. Wire authenticated group-key rotation
+before use. The first software path only covers legacy non-QoS,
+unfragmented Data frames; the existing integrated path is unchanged.
