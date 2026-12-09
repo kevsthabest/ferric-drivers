@@ -1,20 +1,49 @@
-//! Explicitly supplied 256-bit random seed. No pretend entropy from RTC/PIT.
-//! A qualified external random source must provide a fresh seed per boot.
-//! This guard rejects accidental reuse within a loaded resident instance.
-pub struct Guard{last:[u8;32],used:bool}
-impl Guard{
-    pub const fn new()->Self{Self{last:[0;32],used:false}}
-    pub fn accept(&mut self,n:[u8;32])->bool{
-        if n==[0;32]||n.iter().all(|b|*b==n[0])||(self.used&&self.last==n){return false;}
-        self.last=n;self.used=true;true
+//! Derive a fresh SNonce for every attempt from a private 256-bit seed.
+//! Generate a new seed for every driver load (including a cold boot).
+//! The same seed file can be used for multiple attempts in that load.
+pub struct Guard {
+    counter: u64,
+}
+
+impl Guard {
+    pub const fn new() -> Self {
+        Self { counter: 0 }
+    }
+
+    pub fn issue(&mut self, seed: &[u8;32], sta: &[u8;6], ap: &[u8;6]) -> Option<[u8;32]> {
+        if seed.iter().all(|b| *b == seed[0]) {
+            return None;
+        }
+        self.counter = self.counter.checked_add(1)?;
+        Some(ferric_ath5k::connection::snonce_for_attempt(seed, sta, ap, self.counter))
     }
 }
+
 #[cfg(test)]
-mod tests{
+mod tests {
     use super::*;
-    #[test]fn refuses_reuse_and_constant_seed(){
-        let mut g=Guard::new();let mut n=[0;32];n[0]=1;
-        assert!(!g.accept([0;32]));assert!(!g.accept([7;32]));
-        assert!(g.accept(n));assert!(!g.accept(n));n[1]=2;assert!(g.accept(n));
+
+    #[test]
+    fn repeated_seed_and_interleaved_ap_never_repeat_an_attempt_nonce() {
+        let mut g = Guard::new();
+        let mut seed = [0;32];
+        seed[0] = 1;
+        assert_eq!(g.issue(&[0;32], &[2;6], &[4;6]), None);
+        assert_eq!(g.issue(&[7;32], &[2;6], &[4;6]), None);
+        let a = g.issue(&seed, &[2;6], &[4;6]).unwrap();
+        let b = g.issue(&seed, &[2;6], &[6;6]).unwrap();
+        let c = g.issue(&seed, &[2;6], &[4;6]).unwrap();
+        assert_ne!(a, b);
+        assert_ne!(a, c);
+        assert_ne!(b, c);
+    }
+
+    #[test]
+    fn counter_never_wraps() {
+        let mut g = Guard { counter: u64::MAX };
+        let mut seed = [0;32];
+        seed[0] = 1;
+        assert_eq!(g.issue(&seed, &[2;6], &[4;6]), None);
+        assert_eq!(g.counter, u64::MAX);
     }
 }

@@ -144,7 +144,8 @@ pub unsafe extern "C" fn ath_connect_internal(seg:u32,req:*mut ferric_ath5k::con
     if !session::valid(&r,&sn){return 1;}
     if state().info.aes_hw==0{return 5;}
     if !dos::valid_dma_segment(seg){return 1;}
-    if !state().nonce.accept(sn){return 1;}
+    let s=state();
+    let Some(sn)=s.nonce.issue(&sn,&s.info.mac,&r.bssid)else{return 1;};
     let status=ath_dma_start(seg);if status!=0{return status;}
     let s=state();
     let (Some(slot),Some(region))=(s.slot,s.dma.region())else{return 7;};
@@ -177,6 +178,22 @@ pub extern "C" fn ath_connect_policy()->u32{
     }
 }
 
+/// Read-only local state: no MMIO, transport, credentials, or address data.
+#[unsafe(no_mangle)]
+pub extern "C" fn ath_connection_state()->u32{
+    let s=state();
+    let flags=dma_platform::ath_dma_policy();
+    let phase=if s.link.is_some(){2}
+        else if matches!(s.pause,session::Pause::Parked(_)){
+            if s.pause.status(s.dma.region())==0{3}else{4}
+        }
+        else if matches!(s.pause,session::Pause::Fault)||!s.dma.can_unload(){4}
+        else if s.info.stage==4&&s.linear!=0&&s.slot.is_some(){1}
+        else{0};
+    // Bit 8 records the global DMA gate; phase 3 alone is not permission.
+    phase|((u32::from(flags!=0))<<8)
+}
+
 fn ath_reconnect(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32])->u32{
     if packet_api::ath_packet_callback_active()!=0{return 2;}
     if ath_connect_policy()!=4||!session::valid(r,&sn){return 5;}
@@ -184,7 +201,7 @@ fn ath_reconnect(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32])->u32{
     let Some(region)=s.dma.region()else{return 7;};
     let session::Pause::Parked(ref point)=s.pause else{return 7;};
     if !point.matches(region,r)||s.slot.is_none()||s.linear==0{return 5;}
-    if !s.nonce.accept(sn){return 1;}
+    let Some(sn)=s.nonce.issue(&sn,&s.info.mac,&r.bssid)else{return 1;};
     let session::Pause::Parked(point)=core::mem::replace(&mut s.pause,session::Pause::Fault)
         else{return 7;};
     let mut mmio=registers::Mmio(s.linear);

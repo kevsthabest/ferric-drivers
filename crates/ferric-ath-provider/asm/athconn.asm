@@ -1,4 +1,4 @@
-; Experimental connector. Read 32 fresh random bytes from NONCE.BIN,
+; Experimental connector. Read 32 private seed bytes from NONCE.BIN,
 ; prompt without echo for credentials; never pass secrets on command line.
 cpu 386
 bits 16

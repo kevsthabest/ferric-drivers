@@ -109,3 +109,14 @@ ciphertext and the MIC together, the allocation remains physically
 contiguous and retained, and a fresh unpredictable nonce is supplied.
 This first attempt does not roam; after an uncertain failure it does
 not rearm the ring or automatically retry.
+
+
+## Review tools
+
+Hosted builds generate `ATH5K-OFFLINE-REVIEW.zip` with an exact file
+list and `SHA256.TXT`. It excludes the integrated driver, private seed
+and boot commands. `ATHSTATE` is read-only and names the resident's
+phase plus the closed DMA gate; it isn't a test of card responsiveness.
+The host seed tool refuses overwrite and never prints a seed. Supply
+32 bytes of fresh secret entropy before each module load; reconnect in
+that load uses a new derived nonce without replacing the seed file.

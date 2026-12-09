@@ -26,7 +26,7 @@ pub extern "C" fn ath_dos_scan(dma:u32,seg:u32,off:u32)->u32{
     status
 }
 /// Combined 192-byte request: existing 160-byte ABI followed by 32 random
-/// bytes supplied from a trusted external generator. Wipe credentials in
+/// bytes of private seed from a trusted external generator. Wipe credentials in
 /// caller memory on every accepted buffer, including a gated attempt.
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_dos_connect(dma:u32,seg:u32,off:u32)->u32{

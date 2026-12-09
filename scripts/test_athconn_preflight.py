@@ -20,7 +20,7 @@ class ConnectPreflight(unittest.TestCase):
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as out:
             cls.binaries = {}
-            for program in ("athconn", "athdisc"):
+            for program in ("athconn", "athdisc", "athstate"):
                 binary = Path(out) / f"{program}.com"
                 subprocess.run(
                     ["nasm", "-f", "bin", "-o", str(binary),
@@ -61,7 +61,7 @@ class ConnectPreflight(unittest.TestCase):
                     buf = (vm.reg_read(UC_X86_REG_ES) << 4) + vm.reg_read(UC_X86_REG_DI)
                     vm.mem_write(buf + 1, bytes([stage]))
                     carry(False)
-                elif ax == {"athconn": 0x26, "athdisc": 0x27}[program]:
+                elif ax == {"athconn": 0x26, "athdisc": 0x27, "athstate": 0x28}[program]:
                     vm.reg_write(UC_X86_REG_AX, policy)
                     vm.reg_write(UC_X86_REG_BX, marker)
                     carry(not supported)
@@ -150,6 +150,27 @@ class ConnectPreflight(unittest.TestCase):
                 self.assertEqual(self.run_client(program="athdisc", **values)[:2],
                                  (5, [0x27]))
         self.assertEqual(self.run_client(program="athdisc", resident=False)[:2], (9, []))
+
+
+    def test_state_reports_phase_and_dma_gate_without_other_service_calls(self):
+        for phase, label in enumerate((b"not probed", b"probed, no link", b"connected",
+                                       b"disconnected, buffers retained",
+                                       b"uncertain, do not unload")):
+            for gate in (0, 0x100):
+                with self.subTest(phase=phase, gate=gate):
+                    code,calls,msg=self.run_client(program="athstate",policy=phase|gate,
+                                                    marker=0x5753)
+                    self.assertEqual((code,calls),(0,[0x28]))
+                    self.assertIn(label,msg)
+                    self.assertEqual(b"DMA blocked" in msg,bool(gate))
+
+    def test_state_refuses_unknown_bits_codes_and_older_residents(self):
+        for policy,marker,supported in ((5,0x5753,True),(0x202,0x5753,True),
+                                        (0,0,True),(0,0x5753,False)):
+            with self.subTest(policy=policy,marker=marker,supported=supported):
+                self.assertEqual(self.run_client(program="athstate",policy=policy,
+                    marker=marker,supported=supported)[:2],(5,[0x28]))
+        self.assertEqual(self.run_client(program="athstate",resident=False)[:2],(9,[]))
 
 
 if __name__ == "__main__":
