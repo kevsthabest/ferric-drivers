@@ -1,0 +1,110 @@
+"""Offline DOS-client preflight tests (NASM and Python unicorn required)."""
+
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_INTR
+from unicorn.x86_const import (
+    UC_X86_REG_AX, UC_X86_REG_BX, UC_X86_REG_CS, UC_X86_REG_DI,
+    UC_X86_REG_DS, UC_X86_REG_DX, UC_X86_REG_EFLAGS, UC_X86_REG_ES,
+    UC_X86_REG_SS,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ConnectPreflight(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as out:
+            binary = Path(out) / "ATHCONN.COM"
+            subprocess.run(
+                ["nasm", "-f", "bin", "-o", str(binary),
+                 str(ROOT / "crates/ferric-ath-provider/asm/athconn.asm")],
+                check=True,
+            )
+            cls.binary = binary.read_bytes()
+
+    def run_client(self, *, policy=6, marker=0x5746, stage=4, supported=True,
+                   resident=True):
+        program_segment, resident_segment = 0x2000, 0x3000
+        vm = Uc(UC_ARCH_X86, UC_MODE_16)
+        vm.mem_map(0, 0x100000)
+        start = (program_segment << 4) + 0x100
+        vm.mem_write(start, self.binary)
+        vm.mem_write(resident_segment << 4, b"\xcd\xfe\xcb")  # mock far service
+        vm.reg_write(UC_X86_REG_CS, program_segment)
+        vm.reg_write(UC_X86_REG_SS, program_segment)
+        calls, output, exit_codes = [], [], []
+
+        def carry(on):
+            flags = vm.reg_read(UC_X86_REG_EFLAGS)
+            vm.reg_write(UC_X86_REG_EFLAGS, (flags & ~1) | int(on))
+
+        def interrupt(_, intno, _data):
+            ax = vm.reg_read(UC_X86_REG_AX)
+            ah = ax >> 8
+            if intno == 0x2F:
+                self.assertEqual(ax, 0x1684)
+                self.assertEqual(vm.reg_read(UC_X86_REG_BX), 0xFD0A)
+                vm.reg_write(UC_X86_REG_DI, 0)
+                vm.reg_write(UC_X86_REG_ES, resident_segment if resident else 0)
+            elif intno == 0xFE:
+                calls.append(ax)
+                if ax == 0x0E:
+                    buf = (vm.reg_read(UC_X86_REG_ES) << 4) + vm.reg_read(UC_X86_REG_DI)
+                    vm.mem_write(buf + 1, bytes([stage]))
+                    carry(False)
+                elif ax == 0x26:
+                    vm.reg_write(UC_X86_REG_AX, policy)
+                    vm.reg_write(UC_X86_REG_BX, marker)
+                    carry(not supported)
+                else:
+                    self.fail(f"unexpected resident call {ax:04x}")
+            else:
+                self.assertEqual(intno, 0x21)
+                if ah == 0x4A:
+                    carry(False)  # DOS program-block resize, not a DMA allocation
+                elif ah == 0x09:
+                    ptr = (vm.reg_read(UC_X86_REG_DS) << 4) + vm.reg_read(UC_X86_REG_DX)
+                    output.append(bytes(vm.mem_read(ptr, 256)).split(b"$", 1)[0])
+                elif ah == 0x02:
+                    output.append(bytes([vm.reg_read(UC_X86_REG_DX) & 0xFF]))
+                elif ah == 0x3D:
+                    calls.append("open")
+                    carry(True)  # stop here on an eligible path; no nonce fixture
+                elif ah == 0x4C:
+                    exit_codes.append(ax & 0xFF)
+                    vm.emu_stop()
+                else:
+                    self.fail(f"unexpected DOS call {ah:02x} (prompt or allocation)")
+        vm.hook_add(UC_HOOK_INTR, interrupt)
+        vm.emu_start(start, start + len(self.binary), count=10000)
+        self.assertEqual(len(exit_codes), 1)
+        return exit_codes[0], calls, b"".join(output)
+
+    def test_closed_policy_refuses_before_nonce_and_credentials(self):
+        status, calls, msg = self.run_client()
+        self.assertEqual((status, calls), (6, [0x0E, 0x26]))
+        self.assertIn(b"DMA is disabled", msg)
+
+    def test_older_or_unrecognized_resident_refuses(self):
+        for options in (dict(supported=False), dict(marker=0, policy=0),
+                        dict(policy=2)):
+            with self.subTest(options=options):
+                status, calls, msg = self.run_client(**options)
+                self.assertEqual((status, calls), (5, [0x0E, 0x26]))
+                self.assertIn(b"Cannot verify", msg)
+
+    def test_missing_or_unprobed_card_still_refuses_first(self):
+        self.assertEqual(self.run_client(resident=False)[:2], (9, []))
+        self.assertEqual(self.run_client(stage=2)[:2], (5, [0x0E]))
+
+    def test_matching_eligible_policy_reaches_existing_nonce_step(self):
+        self.assertEqual(self.run_client(policy=0)[:2], (1, [0x0E, 0x26, "open"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

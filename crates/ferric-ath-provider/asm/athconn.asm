@@ -32,6 +32,16 @@ start:
  jc .unready
  cmp byte [probe+1],4
  jne .unready
+ ; Ask before opening the nonce file, accepting credentials or allocating DMA.
+ mov ax,0x26
+ call far [entry]
+ jc .policy_unknown
+ cmp bx,0x5746
+ jne .policy_unknown
+ cmp ax,6
+ je .dma_blocked
+ test ax,ax
+ jnz .policy_unknown
  mov ax,0x3d00
  mov dx,nonce_file
  int 0x21
@@ -159,6 +169,16 @@ start:
 .allocfail:
  mov word [status],3
  jmp .exit
+.dma_blocked:
+ mov dx,msg_dma_blocked
+ call puts
+ mov word [status],6
+ jmp .exit
+.policy_unknown:
+ mov dx,msg_policy_unknown
+ call puts
+ mov word [status],5
+ jmp .exit
 .missing:
  mov word [status],9
 .exit:
@@ -279,6 +299,8 @@ msg_ssid: db 'SSID (hidden input): $'
 msg_channel: db 'Channel 1-11: $'
 msg_bssid: db 'BSSID (12 hex digits): $'
 msg_pass: db 'WPA2 passphrase (hidden): $'
+msg_dma_blocked: db 'ATHCONN: Standalone Wi-Fi DMA is disabled in this driver.',13,10,'$'
+msg_policy_unknown: db 'ATHCONN: Cannot verify Wi-Fi DMA policy; use matching driver and client.',13,10,'$'
 msg_status: db 'ATHCONN: status=$'
 crlf: db 13,10,'$'
 align 2
