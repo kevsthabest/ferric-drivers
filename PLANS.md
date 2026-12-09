@@ -1,5 +1,29 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## Standalone DynaBook Wi-Fi: one session, no warm restart
+
+Use the existing Ferric CardBus/AR2413, WPA2 and packet code. The first
+standalone Wi-Fi target is one explicit BSSID/channel connection per
+cold boot. No pre-scan requirement, live unload, same-boot reconnect,
+production DMA gate change, or new timing work.
+
+The boot-lifetime ownership path never returns the DMA range to DOS or
+reuses it for a second session, even after stop and bus-master readback.
+That removes the **release-to-DOS** requirement for this limited mode;
+it does not prove posted writes drained. A resident adapter must prove
+the allocation is actually reserved outside the foreground PSP, pins
+the real contiguous mapping, and keeps both modules and the controller
+lease held until power-off. A late write must also not land in a buffer
+reused for a different purpose *inside* the session. In particular, do
+not use a generic scan/reconnect sequence to demonstrate this mode:
+review the association RX handoff and descriptor reuse against the
+working integrated path before enabling a hardware candidate.
+
+CardBus detection and cleanup were already demonstrated without
+FERRIC.JLM or DMA. The tested host-side lifetime code does not change
+the standalone modules' closed DMA policy or the working integrated profile.
+
+
 ## Gate D: offline shutdown evidence
 
 Separate [engine idle, isolation and posted-write completion](docs/cardbus-dma-shutdown.md).

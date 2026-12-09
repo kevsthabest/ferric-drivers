@@ -1,5 +1,10 @@
 # Ferric Drivers — living handoff
 
+## Standalone ATH5K boot-lifetime candidate
+
+- {completed} Brocolli added a host-tested one-session DMA lifecycle that retains memory on both clean and uncertain stop; it cannot unlock, reuse the region for another session, or unload. Standalone ATHSCAN now refuses before allocating when the resident's DMA policy is closed or unknown. 317 Rust tests and seven DOS client emulator tests passed locally. No DynaBook contact, interlock change, or change to either DMA gate.
+- {open} Connect the lifecycle to a verified boot-owned contiguous allocation and check the integrated association-to-data ring handoff for in-session reuse. Aim for one explicit AP connection and packet smoke test, without requiring a scan/reconnect or changing the working boot profile. This branch does not contain or authorize a live DMA build.
+
 ## Gate D: saved BAR cache evidence
 
 - {completed} Added a [host-only cache-evidence decoder](docs/gate-d-mmio-evidence.md) for the pin's SREV page, with tests that reject PTE-only history, write-combining overrides, invalid ranges and unsafe or unsupported mappings.

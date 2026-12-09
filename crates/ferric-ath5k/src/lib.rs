@@ -11,6 +11,7 @@ pub use descriptor::*;
 pub mod dma;
 pub mod engine;
 pub mod dma_lease;
+pub mod boot_dma;
 pub mod probe;
 pub mod scan;
 pub mod connection;
