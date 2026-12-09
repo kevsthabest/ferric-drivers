@@ -1,5 +1,12 @@
 # Ferric Drivers — living handoff
 
+## ATHDISC logical disconnect
+
+- {completed} #57 target build and QEMU smoke passed in run 48212017823. This branch adds ATHDISC (FD0A 0x27), which makes the link unavailable before checking completion and clearing association key controls. It does not call ATHSTOP, remove packet registrations, touch the RX ring or release the DMA arena.
+- {completed} Local verification: 319 Rust tests, 17 Python checks, 6 DOS-client emulator tests, both x86 assembly targets built. The QEMU smoke now checks ATHDISC is a no-op with no active Wi-Fi link. No hardware run, DMA policy change, or boot change.
+- {open} Reattach with fresh WPA2 keys on the same resident/arena and exclude any stale receive packets before enabling delivery. The pinned allocation and both DMA gates remain unchanged.
+
+
 ## Standalone ATH5K reconnect
 
 - {completed} Brocolli traced the integrated teardown and fixed standalone polled TX so idle QCU alone cannot recycle a timed-out descriptor. Local host suite: 315 Rust and 17 Python tests passed, including timeout across association objects, absent DONE and a foreign-pointer control. No hardware/runner invocation, no DMA or interlock change.

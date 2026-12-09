@@ -1,6 +1,6 @@
 //! Resident WPA2 connection over the shared polled transport.
 use ferric_ath5k::{connection::{self,WifiConnectReq,Connected,Error},dma::{Region,initialize_rx},engine,radio,transport::{self,Transport,TransportIo}};
-pub struct Link{pub connected:Connected,pub sta:[u8;6],pub ap:[u8;6],pub rx_index:usize,pub pn:u64}
+pub struct Link{pub channel:u8,pub connected:Connected,pub sta:[u8;6],pub ap:[u8;6],pub rx_index:usize,pub pn:u64}
 pub fn valid(r:&WifiConnectReq,n:&[u8;32])->bool{
     (1..=32).contains(&r.ssid_len)&&(8..=63).contains(&r.pass_len)&&(1..=11).contains(&r.channel)&&r.bssid!=[0;6]&&r.bssid[0]&1==0&&*n!=[0;32]
 }
@@ -17,7 +17,7 @@ pub fn establish(io:&mut impl TransportIo,region:Region,sta:[u8;6],req:&WifiConn
     if !engine::start_rx(io,region.physical){return Err(Error::Transport);}
     let mut t=Transport{io,region,sta,ap:req.bssid,rx_index:0};
     let connected=connection::connect(&mut t,sta,req.bssid,&req.ssid[..usize::from(req.ssid_len)],&req.passphrase[..usize::from(req.pass_len)],snonce)?;
-    Ok(Link{connected,sta,ap:req.bssid,rx_index:t.rx_index,pn:1})
+    Ok(Link{channel:req.channel,connected,sta,ap:req.bssid,rx_index:t.rx_index,pn:1})
 }
 impl Link{
     pub fn send(&mut self,io:&mut impl TransportIo,region:Region,eth:&[u8])->bool{
@@ -52,5 +52,43 @@ impl Link{
             },
             _=>Ok(None)
         }
+    }
+}
+
+/// Non-secret reconnect coordinates only. No prior keys, nonce or PN.
+pub struct PausePoint {
+    pub region: Region,
+    pub bssid: [u8;6],
+    pub channel: u8,
+    pub rx_index: usize,
+}
+
+pub enum Pause { None, Fault, Parked(PausePoint) }
+impl Pause {
+    pub fn status(&self, held: Option<Region>) -> u32 {
+        match self {
+            Self::None if held.is_none() => 0,
+            Self::Parked(p) if held == Some(p.region)
+                && p.rx_index < ferric_ath5k::dma::RX_DESC_COUNT
+                && (1..=11).contains(&p.channel) && p.bssid != [0;6] => 0,
+            _ => 7,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn parked_status_requires_the_original_lease() {
+        let region = Region::new(0x20000,0x40000).unwrap();
+        let other = Region::new(0x24000,0x44000).unwrap();
+        let p = Pause::Parked(PausePoint{region,bssid:[2;6],channel:6,rx_index:7});
+        assert_eq!(p.status(Some(region)),0);
+        assert_eq!(p.status(None),7);
+        assert_eq!(p.status(Some(other)),7);
+        assert_eq!(Pause::None.status(None),0);
+        assert_eq!(Pause::None.status(Some(region)),7);
+        assert_eq!(Pause::Fault.status(Some(region)),7);
     }
 }

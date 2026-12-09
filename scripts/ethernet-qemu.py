@@ -154,6 +154,7 @@ def main():
         "ATHINIT > COM1",
         "ATHSCAN > COM1",
         "ATHCONN > COM1",
+        "ATHDISC > COM1",
         "ATHSTOP > COM1",
         "NTEST > COM1",
         "JLOAD -u ATH5K.JLM",
@@ -174,7 +175,8 @@ def main():
         ("positive control refuses non-target machine", "MMIOCTRL: record=0100000005000000" in s),
         ("scan refused without child", "ATHSCAN: status=5" in s),
         ("connect refused before credentials", "ATHCONN: status=5" in s),
-        ("disconnect succeeds", "ATHSTOP: status=0" in s),
+        ("logical disconnect is a no-op without a link", "ATHDISC: status=0" in s),
+        ("full shutdown succeeds", "ATHSTOP: status=0" in s),
         ("no public packet vector", "NTEST: found=0" in s),
         ("clean shutdown", "ATHDIAG: stop=0" in s),
     ])

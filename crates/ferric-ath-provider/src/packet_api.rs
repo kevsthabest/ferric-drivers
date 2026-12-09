@@ -31,6 +31,8 @@ fn error(c:&mut [u32;19],code:u32){c[EDX]=(c[EDX]&!0xff00)|(code<<8);c[FLAGS]|=1
 fn copy_out(dst:u32,src:&[u8]){for (i,b) in src.iter().enumerate(){unsafe{core::ptr::write_volatile((dst as usize+i)as *mut u8,*b)}}}
 fn active(p:&Packet,h:usize)->bool{h>=1&&h<=4&&p.regs[h-1].active}
 #[unsafe(no_mangle)]
+pub extern "C" fn ath_packet_callback_active()->u32{u32::from(packet().phase!=0)}
+#[unsafe(no_mangle)]
 pub extern "C" fn ath_packet_busy()->u32{u32::from(packet().phase!=0||packet().regs.iter().any(|r|r.active))}
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_packet_ready()->u32{u32::from(state().link.is_some())}

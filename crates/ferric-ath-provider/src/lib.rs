@@ -44,10 +44,10 @@ unsafe fn ath_map(_:u32,_:u32)->u32{0}
 unsafe fn ath_unmap(_:u32)->u32{0}
 #[cfg(test)]
 unsafe fn ath_ohci_cfg(_:u32)->u32{u32::MAX}
-struct Resident{slot:Option<u32>,linear:u32,diag_linear:u32,control_linear:u32,map_trace:trace::MapTrace,dma:Lease,info:WifiProbeInfo,trace:trace::Trace,scan:WifiScanResult,link:Option<session::Link>,nonce:nonce::Guard}
+struct Resident{slot:Option<u32>,linear:u32,diag_linear:u32,control_linear:u32,map_trace:trace::MapTrace,dma:Lease,info:WifiProbeInfo,trace:trace::Trace,scan:WifiScanResult,link:Option<session::Link>,pause:session::Pause,nonce:nonce::Guard}
 struct Cell(UnsafeCell<Resident>);
 unsafe impl Sync for Cell{}
-static STATE:Cell=Cell(UnsafeCell::new(Resident{slot:None,linear:0,diag_linear:0,control_linear:0,map_trace:trace::MapTrace::ZERO,dma:Lease::new(),info:WifiProbeInfo::ZERO,trace:trace::Trace::ZERO,scan:WifiScanResult::ZERO,link:None,nonce:nonce::Guard::new()}));
+static STATE:Cell=Cell(UnsafeCell::new(Resident{slot:None,linear:0,diag_linear:0,control_linear:0,map_trace:trace::MapTrace::ZERO,dma:Lease::new(),info:WifiProbeInfo::ZERO,trace:trace::Trace::ZERO,scan:WifiScanResult::ZERO,link:None,pause:session::Pause::None,nonce:nonce::Guard::new()}));
 fn state()->&'static mut Resident{unsafe{&mut *STATE.0.get()}}
 fn eligible(info:&CardBusSlotInfo)->bool{
     info.present!=0&&info.stage==5&&info.card_present!=0&&info.is_cardbus!=0&&info.powered_3v3!=0&&
@@ -227,6 +227,32 @@ pub unsafe extern "C" fn ath_localize(dst:*mut u32)->u32{
     for (i,v) in r.into_iter().enumerate(){unsafe{core::ptr::write_unaligned(dst.add(i),v);}}
     0
 }
+/// Logical disconnect: hide the link and forget its session, but keep the
+/// bridge claim, packet registrations, MMIO mapping and DMA lease intact.
+#[unsafe(no_mangle)]
+pub extern "C" fn ath_disconnect()->u32{
+    if packet_api::ath_packet_callback_active()!=0{return 2;}
+    let s=state();
+    let held=s.dma.region();
+    let Some(link)=s.link.take() else {
+        if !s.dma.can_unload() && held.is_none(){return 7;}
+        return s.pause.status(held);
+    };
+    // Any failure after hiding the link prevents claiming a normal
+    // disconnect. The actual lease is not changed by this operation.
+    s.pause=session::Pause::Fault;
+    let Some(region)=held else{return 7;};
+    if s.slot.is_none()||s.linear==0{return 7;}
+    let point=session::PausePoint{
+        region,bssid:link.ap,channel:link.channel,rx_index:link.rx_index,
+    };
+    drop(link);
+    let mut mmio=registers::Mmio(s.linear);
+    let mut io=dma_platform::ScanAdapter{mmio:&mut mmio,region};
+    if !ferric_ath5k::transport::park_association(&mut io,region,s.info.srev){return 7;}
+    s.pause=session::Pause::Parked(point);
+    s.pause.status(held)
+}
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_shutdown()->u32{
     let s=state();
@@ -261,7 +287,7 @@ pub extern "C" fn ath_shutdown()->u32{
         s.linear=0;
     }
     if unsafe{ath_cb_release(slot)}!=0{return 7;}
-    s.slot=None;s.info=WifiProbeInfo::ZERO;s.scan=WifiScanResult::ZERO;0
+    s.slot=None;s.pause=session::Pause::None;s.info=WifiProbeInfo::ZERO;s.scan=WifiScanResult::ZERO;0
 }
 #[cfg(test)]
 mod tests{
