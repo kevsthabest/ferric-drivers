@@ -38,6 +38,16 @@ case "${FERRIC_RETAINED_BENCH:-0}:${FERRIC_PREP_ONLY:-0}:${FERRIC_CONNECT_CHECKP
          nasm -f bin -o out/ATHPREP.COM crates/ferric-ath-provider/asm/athprep.asm ;;
     *) echo "Invalid retained bench build mode" >&2; exit 2 ;;
 esac
+NET_DIAG_EXPORT=
+case "${FERRIC_PACKET_TELEMETRY:-0}" in
+    0) ;;
+    1) test "${FERRIC_PACKET_BENCH:-0}:${FERRIC_CONNECT_CHECKPOINTS:-0}:${FERRIC_RETAINED_BENCH:-0}:${FERRIC_PREP_ONLY:-0}" = 1:1:1:0
+       set -- --features packet-telemetry
+       NET_DIAG_EXPORT=ath_dos_netdiag
+       nasm -f bin -o out/ATHNET.COM crates/ferric-ath-provider/asm/athnet.asm
+       python3 scripts/check_asm_purity.py crates/ferric-ath-provider/asm/athnet.asm ;;
+    *) echo "Invalid packet telemetry mode" >&2; exit 2 ;;
+esac
 cargo build --release -p ferric-ath-provider --target targets/i386-unknown-none.json "$@"
 
 LIB_A="target/i386-unknown-none/release/libferric_ath_provider.a"
@@ -48,7 +58,7 @@ JLM_DLL="${OUT_DIR}/ATH5K.DLL"
 JLM_PX="${OUT_DIR}/ATH5K.JLM"
 
 echo "[ferric-ath-provider] 2/5 Partial-linking Rust object and verifying 386 purity..."
-ld -m elf_i386 -r --gc-sections -T crates/gate1-svc/jlm_merge.ld     -u ath_version -u ath_probe -u ath_shutdown -u ath_query -u ath_trace -u ath_map_trace -u ath_positive_control -u ath_localize -u ath_dma_start -u ath_scan -u ath_connect_internal -u ath_send_internal -u ath_receive_internal -u ath_packet_api -u ath_upcall_next -u ath_upcall_after -u ath_packet_busy -u ath_packet_ready -u ath_stub_validate -u ath_dos_scan -u ath_dos_connect -u ath_connect_policy -u ath_disconnect -u ath_connection_state -u ath_arena_check -u ath_image_retained -u ath_prepare_only "${LIB_A}" -o "${JLM_RUST_OBJ}"
+ld -m elf_i386 -r --gc-sections -T crates/gate1-svc/jlm_merge.ld     -u ath_version -u ath_probe -u ath_shutdown -u ath_query -u ath_trace -u ath_map_trace -u ath_positive_control -u ath_localize -u ath_dma_start -u ath_scan -u ath_connect_internal -u ath_send_internal -u ath_receive_internal -u ath_packet_api -u ath_upcall_next -u ath_upcall_after -u ath_packet_busy -u ath_packet_ready -u ath_stub_validate -u ath_dos_scan -u ath_dos_connect -u ath_connect_policy -u ath_disconnect -u ath_connection_state -u ath_arena_check -u ath_image_retained -u ath_prepare_only ${NET_DIAG_EXPORT:+-u "$NET_DIAG_EXPORT"} "${LIB_A}" -o "${JLM_RUST_OBJ}"
 python3 scripts/check_386_purity.py --require-code "${JLM_RUST_OBJ}"
 
 echo "[ferric-ath-provider] 3/5 Converting ELF32->COFF and assembling ath_jlm.asm..."
@@ -61,6 +71,7 @@ case "${FERRIC_PACKET_BENCH:-0}" in
        set -- -DPACKET_BENCH=1 ;;
     *) echo "Invalid packet bench mode" >&2; exit 2 ;;
 esac
+if [ "${FERRIC_PACKET_TELEMETRY:-0}" = 1 ]; then set -- "$@" -DPACKET_TELEMETRY=1; fi
 nasm "$@" -f win32 -o "${JLM_STUB_OBJ}" crates/ferric-ath-provider/asm/ath_jlm.asm
 python3 scripts/check_asm_purity.py crates/ferric-ath-provider/asm/ath_jlm.asm crates/ferric-ath-provider/asm/athstub.asm crates/ferric-ath-provider/asm/athdiag.asm crates/ferric-ath-provider/asm/athprobe.asm crates/ferric-ath-provider/asm/mmioctrl.asm crates/ferric-ath-provider/asm/maplocal.asm crates/ferric-ath-provider/asm/athinit.asm crates/ferric-ath-provider/asm/athscan.asm crates/ferric-ath-provider/asm/athconn.asm crates/ferric-ath-provider/asm/athstop.asm crates/ferric-ath-provider/asm/athdisc.asm crates/ferric-ath-provider/asm/athstate.asm crates/ferric-ath-provider/asm/athmem.asm crates/ferric-ath-provider/asm/pcievid.asm crates/ferric-ath-provider/asm/pnpevid.asm crates/ferric-ath-provider/asm/athprep.asm
 

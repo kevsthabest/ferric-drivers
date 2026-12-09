@@ -25,6 +25,15 @@ pub extern "C" fn ath_dos_scan(dma:u32,seg:u32,off:u32)->u32{
     unsafe{core::ptr::write_unaligned(dst as *mut WifiScanResult,state().scan)};
     status
 }
+/// The dispatcher checks link and packet vector ownership first.
+#[cfg(feature="packet-telemetry")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ath_dos_netdiag(seg:u32,off:u32)->u32{
+    let Some(dst)=buffer(seg,off,core::mem::size_of::<crate::net_diag::Stats>() as u32)
+        else{return 1;};
+    unsafe { core::ptr::write_unaligned(dst as *mut crate::net_diag::Stats,crate::net_diag::snapshot()) };
+    0
+}
 /// Combined 192-byte request: existing 160-byte ABI followed by 32 random
 /// bytes of private seed from a trusted external generator. Wipe credentials in
 /// caller memory on every accepted buffer, including a gated attempt.

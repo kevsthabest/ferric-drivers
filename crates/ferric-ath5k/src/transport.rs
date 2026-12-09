@@ -236,6 +236,9 @@ pub fn park_association(io: &mut impl ScanIo, region: Region, srev: u32) -> bool
 
 pub trait TransportIo:ScanIo{
     fn copy_tx(&mut self,offset:usize,src:&[u8])->bool;
+    fn observe_tx(&mut self,_status:AuthTx,_raw:Option<u32>){}
+    fn observe_rx(&mut self,_status:u32){}
+    fn observe_rx_poll(&mut self){}
 }
 pub struct Transport<'a,T:TransportIo>{
     pub io:&'a mut T,pub region:Region,pub sta:[u8;6],pub ap:[u8;6],pub rx_index:usize,
@@ -245,6 +248,11 @@ impl<T:TransportIo> Transport<'_,T>{
         self.transmit_result(frame,rate).0==AuthTx::DoneOk
     }
     fn transmit_result(&mut self,frame:&[u8],rate:u8)->(AuthTx,Option<u32>){
+        let result=self.transmit_inner(frame,rate);
+        self.io.observe_tx(result.0,result.1);
+        result
+    }
+    fn transmit_inner(&mut self,frame:&[u8],rate:u8)->(AuthTx,Option<u32>){
         if frame.is_empty()||frame.len()>WIFI_DMA_SIZE-TX_BUF_OFF||rate&31==0{return (AuthTx::NotSubmitted,None);}
         if !tx_slot_retired(self.io, self.region) { return (AuthTx::NotSubmitted,None); }
         let data = self.region.physical + TX_BUF_OFF as u32;
@@ -268,11 +276,13 @@ impl<T:TransportIo> Transport<'_,T>{
         (AuthTx::NoDone,None)
     }
     pub fn receive_raw(&mut self,out:&mut [u8],ms:u32)->Result<Option<usize>,Error>{
+        self.io.observe_rx_poll();
         for _ in 0..ms.max(1).min(100){
             let start=self.rx_index;
             for step in 0..RX_DESC_COUNT{
                 let idx=(start+step)%RX_DESC_COUNT;let o=idx*RX_DESC_STRIDE;
                 let s=self.io.dma_read(o+20);if s&1==0{continue;}
+                self.io.observe_rx(s);
                 let d=decode_5212_rx_status(self.io.dma_read(o+16),s);
                 let len=usize::from(d.len);
                 let valid=d.ok&&len>=4&&len<=RX_BUF_SIZE&&len<=out.len();

@@ -2,6 +2,9 @@
 cpu 386
 bits 32
 extern ath_version,ath_probe,ath_shutdown,ath_query,ath_trace,ath_map_trace,ath_positive_control,ath_localize
+%ifdef PACKET_TELEMETRY
+extern ath_dos_netdiag
+%endif
 extern ath_packet_api,ath_packet_ready,ath_packet_busy,ath_upcall_next,ath_upcall_after
 extern ath_arena_check,ath_image_retained,ath_prepare_only
 extern ath_stub_validate,ath_dos_scan,ath_dos_connect,ath_connect_policy,ath_disconnect,ath_connection_state
@@ -335,6 +338,10 @@ dispatch:
  cmp eax,0x2c
  je .packet_state
 %endif
+%ifdef PACKET_TELEMETRY
+ cmp eax,0x2d
+ je .packet_diag
+%endif
  jmp .bad
 .ping:
  mov word [ebp+28],1
@@ -474,6 +481,27 @@ dispatch:
 .packet_state_done:
  mov [ebp+CLIENT_EAX],eax
  mov word [ebp+CLIENT_EBX],0x5758
+ jmp .done
+%endif
+%ifdef PACKET_TELEMETRY
+.packet_diag:
+ mov word [ebp+CLIENT_EBX],0x5759
+ call packet_owns_vector
+ test eax,eax
+ jz .packet_diag_refuse
+ call ath_packet_ready
+ test eax,eax
+ jz .packet_diag_refuse
+ movzx eax,word [ebp+CLIENT_EDI]
+ push eax
+ movzx eax,word [ebp+CLIENT_ES]
+ push eax
+ call ath_dos_netdiag
+ add esp,8
+ mov [ebp+CLIENT_EAX],eax
+ jmp .done
+.packet_diag_refuse:
+ mov dword [ebp+CLIENT_EAX],5
  jmp .done
 %endif
 .scan:

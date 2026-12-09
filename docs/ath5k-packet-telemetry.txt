@@ -1,0 +1,31 @@
+FERRIC SS2000M RETAINED PACKET TELEMETRY v1
+Separate Option 2 bench; do not replace Option 1 or mix packages.
+No radio/rate/filter, crypto, ring re-arm, DMA ownership or reconnect policy
+change. Same explicit manual ATHCONN (use the independently verified AP on
+channel 1), ATHSTATE, ATHINIT and ATHPKT before any mTCP call.
+
+After independently reviewed staging and operator approval, keep an isolated
+bench MTCP.CFG with PACKETINT 0x60. No existing Ethernet INT 60h driver should
+be loaded. Save snapshots to disk after ATHPKT and before and after one
+invocation of the known DHCP.EXE by full path. Example transcript plan:
+  ATHNET > DHBEFORE.LOG
+  C:\STACK\DHCP.EXE > DHCP.LOG
+  ATHNET > DHAFTER.LOG
+Check the actual mTCP transcript for lease or timeouts, not a batch closing
+message. If ATHCONN/ATHINIT/ATHPKT or the baseline ATHNET refuses, stop.
+Do not retry or force unload; power off fully after saving evidence.
+
+ATHNET is read-only; it asks the pinned resident for cumulative hex counters
+only while linked and owning the packet vector. It has no MMIO operations,
+register or ring writes, resets, frames, credentials, or payload dumps.
+Use after minus before (mod 2^32). TX ok is the NIC's MAC-level result, not a
+DHCP acknowledgement. TX retries counts excessive-retry completions, not
+actual RF sends. Last TX failure is a raw status word, not a count. RX poll
+is entry into the existing raw receive loop. Done/ok/CRC/PHY/decrypt/MIC/key
+are observations of received descriptors; bad-status isolates all-ones
+reads. RX delivered counts completed client upcall phases, not accepted DHCP
+packets, and includes non-DHCP traffic. Counters do not identify whether a
+specific DHCP REQUEST reached the server or whether the server sent unicast.
+If server evidence is available, compare its REQUEST and ACK/NAK timestamps
+against the bench transcript. No capture or server access is required for
+the reporter itself. The diagnostic claims no production DMA qualification.
