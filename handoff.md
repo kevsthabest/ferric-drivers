@@ -430,3 +430,17 @@ Getting the machine to profile 5 failed twice, and the physical run is PARKED at
 - {completed} Shared ATH5K engine now checks the Q0 pending count, refuses unexpected sibling queue activity and keeps the TX pointer on unproven idle. A pending frame also blocks the transport from rewriting the DMA buffer. Host simulation only; standalone and legacy callers of the shared helper are affected, but separate legacy teardown code is not qualified by this change.
 - {open} Source review, target build and QEMU CI for this slice. Then find a revision-specific witness for endpoint-to-host write completion; no qualified witness yet.
 - The resident DMA gate, profile 8, coordinator and DynaBook were not changed.
+
+- {claimed} Gate D source-only collector: an isolated diagnostic
+  build records the CPU cache state and both live SREV mappings along
+  the existing fixed localization path. No hardware order or profile
+  change; Luna owns independent review and coordinator preparation.
+- {completed} Both assembler variants and the DOS client assemble;
+  default stub text/data match the previous build, and 21 Python tests
+  pass. Target linking, QEMU coverage of the normal build and physical
+  collector behavior are not local results.
+- {completed} PR #19 review follow-up: check the Jemm page-directory
+  alias against the active CR3 frame before dereferencing it, preserve
+  ECX around the diagnostic hook, and enforce the ordinary stub's
+  pre-collector section hashes in the diagnostic build. New CI pins
+  supersede the original candidate only after the follow-up checks pass.
