@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""USBHOST inventory and legacy-core refusal on disposable FreeDOS floppies."""
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+DONE = "USBHOST-DONE"
+OK = "USBHOST-CHECKS-OK"
+
+def run(base: Path, output: Path, name: str, commands: list[str], devices: bool, want: list[str]):
+    with tempfile.TemporaryDirectory(prefix="usbhost-qemu-") as work:
+        work = Path(work)
+        image, log = work / "qemu.img", output / f"{name}.log"
+        if log.exists():
+            log.unlink()
+        shutil.copyfile(base, image)
+        script = ["@ECHO OFF", *commands, f"ECHO {OK} > COM1", "GOTO END",
+                  ":BAD", "ECHO USBHOST-CHECKS-BAD > COM1", ":END", f"ECHO {DONE} > COM1", ""]
+        bat = work / "AUTOEXEC.BAT"
+        bat.write_bytes("\r\n".join(script).encode("ascii"))
+        subprocess.run(["mcopy", "-o", "-i", str(image), str(bat), "::/AUTOEXEC.BAT"], check=True)
+        args = ["qemu-system-i386", "-machine", "pc", "-cpu", "pentium3",
+                "-accel", "tcg", "-m", "64", "-display", "none", "-no-reboot",
+                "-serial", f"file:{log}", "-monitor", "none", "-nic", "none",
+                "-drive", f"file={image},format=raw,if=floppy", "-boot", "a"]
+        if devices:
+            args += ["-device", "pci-ohci", "-device", "usb-ehci"]
+        serial = ""
+        with (output / f"{name}-stderr.txt").open("wb") as stderr:
+            proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr)
+            try:
+                stop = time.monotonic() + 70
+                while time.monotonic() < stop:
+                    if log.exists():
+                        serial = log.read_text(errors="replace")
+                    if DONE in serial or proc.poll() is not None:
+                        break
+                    time.sleep(0.2)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+        print(f"--- {name} serial ---\n{serial}", flush=True)
+        missing = [line for line in [*want, OK, DONE] if line not in serial]
+        if missing or "USBHOST-CHECKS-BAD" in serial:
+            raise SystemExit(f"{name}: FAIL; missing {missing}")
+        print(f"{name}: PASS", flush=True)
+
+def main():
+    base, output = map(Path, sys.argv[1:])
+    output = output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    run(base, output, "inventory", [
+        "USBINFO > COM1", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
+        "JLOAD USBHOST.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        "USBINFO > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        "JLOAD -u USBHOST.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        "USBINFO > COM1", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
+    ], True, ["USBINFO: status=9", "USBINFO: status=0 ohci=0001 ehci=0001"])
+    run(base, output, "no-controller", [
+        "JLOAD USBHOST.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        "USBINFO > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+    ], False, ["USBINFO: status=0 ohci=0000 ehci=0000"])
+    run(base, output, "legacy-refusal", [
+        "JLOAD FERRIC.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        "JLOAD USBHOST.JLM > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+        "USBINFO > COM1", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
+    ], True, ["USBINFO: status=9"])
+    run(base, output, "late-legacy-refusal", [
+        "JLOAD USBHOST.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        "USBINFO > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        "JLOAD FERRIC.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        "USBINFO > COM1", "IF ERRORLEVEL 6 GOTO BAD", "IF NOT ERRORLEVEL 5 GOTO BAD",
+    ], True, ["USBINFO: status=0 ohci=0001 ehci=0001", "USBINFO: status=5"])
+
+if __name__ == "__main__":
+    main()

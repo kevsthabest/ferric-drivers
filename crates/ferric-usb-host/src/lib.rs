@@ -6,6 +6,7 @@
 
 pub mod ehci;
 pub mod fat_ro;
+pub mod inventory;
 pub mod ohci;
 mod platform;
 
