@@ -400,6 +400,31 @@ pub fn ar2413_radio_init_11g(io: &mut impl RegisterIo, freq_mhz: u16, last_fail:
 }
 
 
+/// Configure only beacon reception, with hardware-generated ACK and CTS
+/// disabled, before authorizing the auto-scan's master enable.
+pub fn ar2413_beacon_only(io:&mut impl RegisterIo)->bool{
+    const DIS_ACK_CTS:u32=6;
+    let diag=io.read(AR5K_DIAG_SW_5211);
+    if diag==u32::MAX{return false;}
+    io.write(AR5K_DIAG_SW_5211,diag|DIS_ACK_CTS);
+    io.write(AR5K_RX_FILTER_5211,AR5K_RX_FILTER_BEACON);
+    io.read(AR5K_DIAG_SW_5211)==diag|DIS_ACK_CTS
+        &&io.read(AR5K_RX_FILTER_5211)==AR5K_RX_FILTER_BEACON
+}
+
+/// Undo the limited discovery-only RX policy after a verified all-engine
+/// stop, before starting the ordinary connected path.
+pub fn ar2413_leave_beacon_only(io:&mut impl RegisterIo)->bool{
+    const DIS_ACK_CTS:u32=6;
+    let diag=io.read(AR5K_DIAG_SW_5211);
+    if diag==u32::MAX||diag&DIS_ACK_CTS!=DIS_ACK_CTS
+        ||io.read(AR5K_RX_FILTER_5211)!=AR5K_RX_FILTER_BEACON{return false;}
+    let filter=AR5K_RX_FILTER_BEACON|AR5K_RX_FILTER_BCAST|AR5K_RX_FILTER_MCAST|AR5K_RX_FILTER_UCAST;
+    io.write(AR5K_RX_FILTER_5211,filter);
+    io.write(AR5K_DIAG_SW_5211,diag&!DIS_ACK_CTS);
+    io.read(AR5K_RX_FILTER_5211)==filter&&io.read(AR5K_DIAG_SW_5211)==diag&!DIS_ACK_CTS
+}
+
 pub fn ar2413_set_channel_2g(io: &mut impl RegisterIo, freq_mhz: u16) -> bool {
     let Some((rf_lo, rf_hi)) = rf5112_channel_regs(freq_mhz) else {
         return false;

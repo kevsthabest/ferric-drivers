@@ -9,6 +9,7 @@ crate-type = ["staticlib"]
 retained-bench = []
 prepare-only = []
 connect-checkpoints = ["retained-bench"]
+auto-beacon = ["connect-checkpoints"]
 
 [dependencies]
 ferric-ath5k = { path = "../ferric-ath5k" }

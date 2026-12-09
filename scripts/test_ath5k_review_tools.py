@@ -85,6 +85,24 @@ class ReviewTools(unittest.TestCase):
                 bench.pack(stage, readme, root / "refused.zip", checkpoints=True)
             self.assertFalse((root / "refused.zip").exists())
 
+    def test_auto_beacon_has_distinct_version_and_excludes_packet_tools(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            stage = root / "stage"
+            stage.mkdir()
+            for name in bench.CHECKPOINT_NAMES:
+                (stage / name).write_bytes(name.encode())
+            readme = root / "readme.txt"
+            readme.write_text("review only")
+            output = root / "auto.zip"
+            bench.pack(stage, readme, output, auto_beacon=True)
+            with ZipFile(output) as z:
+                self.assertEqual(z.read("BENCH.ID"), b"FERRIC SS2000M RETAINED AUTO BEACON v1\r\n")
+                self.assertEqual(set(z.namelist()), {*bench.CHECKPOINT_NAMES,"BENCH.ID","README.TXT","SHA256.TXT"})
+            (stage / "ATHINIT.COM").write_bytes(b"unexpected")
+            with self.assertRaises(ValueError):
+                bench.pack(stage, readme, root / "bad.zip", auto_beacon=True)
+
     def test_seed_is_32_bytes_and_cannot_overwrite_an_existing_seed(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)

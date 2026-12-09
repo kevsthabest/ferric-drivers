@@ -1,5 +1,10 @@
 # Ferric Drivers — living handoff
 
+## ATH5K beacon-selected first connect
+
+- {completed} [v7 channel-1 hardware result](https://github.com/kevsthabest/ferric-drivers/pull/70#issuecomment-7561415737): source 40e2764, run 48364543650, artifact 16314697344, ATHCONN 0 and ATHSTATE connected; no INT 60h hook was in that bench. [Separate passive receive evidence](https://github.com/kevsthabest/ferric-drivers/pull/70#issuecomment-7561101617) records a beacon reporting the target's channel as 1 during a channel-6 dwell.
+- {review} Automatic first-connect bench, separate from packet-driver work: bounded beacon-only sweep in the existing image-owned lease; verified engine stop then lightweight tune, no second full reset. Exact SSID/passphrase by default, ATHCONN /M preserves v7 manual flow. Distinct retained scan miss and incomplete statuses, no physical action or Option 1 change. Publish exact CI run/hash pins before any hardware review.
+
 ## ATH5K selected-channel radio initialization
 
 - {completed} [PR #68 v5 hardware](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7558604181): `4679873`, run 48348528365, artifact 16308586045. Option 2 returned to DOS with `status=7 detail=80211-auth auth-tx=04 auth-rx=00 auth-s0=B84C0A02`. TX status reports retry exhaustion, no filtering or underrun; RX was not polled. RF emission and the cause of the missing TX success are not independently established. No repetition or unload.

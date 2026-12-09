@@ -6,17 +6,18 @@ pub struct Platform{pub slot:u32,pub mmio:Mmio,pub fail:u32,pub radio_plan:Radio
 /// Only the checkpoint image's first connect brings the entire radio up on
 /// the requested channel. All other entry points keep the legacy setup.
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
-pub enum RadioPlan{Legacy,Direct(u16)}
+pub enum RadioPlan{Legacy,Direct(u16),#[cfg(feature="auto-beacon")] Discover}
 impl RadioPlan{
     pub fn for_connect(image:bool,channel:u8)->Self{
         if cfg!(feature="connect-checkpoints")&&image&&(1..=11).contains(&channel){
             Self::Direct(2407+5*u16::from(channel))
         }else{Self::Legacy}
     }
-    fn initial_mhz(self)->u16{match self{Self::Legacy=>2412,Self::Direct(freq)=>freq}}
+    fn initial_mhz(self)->u16{match self{Self::Legacy=>2412,Self::Direct(freq)=>freq,#[cfg(feature="auto-beacon")] Self::Discover=>2412}}
     pub fn finish(self,channel:u8,mut tune:impl FnMut(u16)->bool)->bool{
         let expected=2407+5*u16::from(channel);
-        match self{Self::Legacy=>tune(expected),Self::Direct(actual)=>actual==expected}
+        match self{Self::Legacy=>tune(expected),Self::Direct(actual)=>actual==expected,
+            #[cfg(feature="auto-beacon")] Self::Discover=>tune(expected)}
     }
 }
 const DRAIN_QUALIFIED:bool=false;
@@ -73,12 +74,15 @@ trait PrepareIo{
     fn stop(&mut self)->bool;
     fn radio(&mut self,freq:u16)->bool;
     fn ring(&mut self,r:Region);
+    #[cfg(feature="auto-beacon")] fn beacon_only(&mut self)->bool;
 }
 fn prepare(io:&mut impl PrepareIo,r:Region,diagnostic:bool,plan:RadioPlan)->u32{
     if diagnostic&&!io.master_off(){return 4;}
     if !io.mask()||!io.stop(){return 5;}
     if !io.radio(plan.initial_mhz()){return 7;}
-    if !io.master_off()||!io.mask()||((diagnostic||matches!(plan,RadioPlan::Direct(_)))&&!io.stop()){return 8;}
+    if !io.master_off()||!io.mask()||((diagnostic||!matches!(plan,RadioPlan::Legacy))&&!io.stop()){return 8;}
+    #[cfg(feature="auto-beacon")]
+    if matches!(plan,RadioPlan::Discover)&&!io.beacon_only(){return 8;}
     io.ring(r);
     0
 }
@@ -87,6 +91,7 @@ impl PrepareIo for Platform{
     fn mask(&mut self)->bool{engine::mask_irqs(&mut self.mmio)}
     fn stop(&mut self)->bool{engine::stop_all(&mut self.mmio).is_ok()}
     fn radio(&mut self,freq:u16)->bool{radio::ar2413_radio_init_11g(&mut self.mmio,freq,&mut self.fail)}
+    #[cfg(feature="auto-beacon")] fn beacon_only(&mut self)->bool{radio::ar2413_beacon_only(&mut self.mmio)}
     fn ring(&mut self,r:Region){
         unsafe{core::ptr::write_bytes(r.linear as *mut u8,0,WIFI_DMA_SIZE);}
         initialize_rx(r,|o,v|unsafe{core::ptr::write_volatile((r.linear as usize+o)as *mut u32,v)});
@@ -110,6 +115,7 @@ mod prepare_tests{
         fn stop(&mut self)->bool{self.check(3)}
         fn radio(&mut self,freq:u16)->bool{self.frequency=Some(freq);self.check(4)}
         fn ring(&mut self,_:Region){assert!(self.check(5));}
+        #[cfg(feature="auto-beacon")] fn beacon_only(&mut self)->bool{self.check(6)}
     }
     #[test]
     fn diagnostic_checks_isolation_first_and_checks_engines_after_radio(){
@@ -138,6 +144,18 @@ mod prepare_tests{
             assert_eq!(m.frequency,Some(2437));
             assert_eq!(m.calls,[2,3,4,1,2,3,5][..calls]);
         }
+    }
+    #[cfg(feature="auto-beacon")]
+    #[test]
+    fn discovery_verifies_rx_only_before_ring_and_reuses_lightweight_tune(){
+        let r=Region::new(0x20000,0x40000).unwrap();
+        for (fail,status,seq) in [(0,0,&[2,3,4,1,2,3,6,5][..]),(7,8,&[2,3,4,1,2,3,6][..])]{
+            let mut m=Mock{calls:std::vec::Vec::new(),fail_at:fail,frequency:None};
+            assert_eq!(prepare(&mut m,r,false,RadioPlan::Discover),status);
+            assert_eq!(m.frequency,Some(2412));assert_eq!(m.calls,seq);
+        }
+        assert!(RadioPlan::Discover.finish(1,|mhz|mhz==2412));
+        assert!(!RadioPlan::Discover.finish(1,|_|false));
     }
     #[test]
     fn only_checkpoint_image_selects_direct_and_never_retunes(){

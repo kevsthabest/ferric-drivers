@@ -1,0 +1,29 @@
+FERRIC SS2000M RETAINED AUTO BEACON v1
+Separate Option 2 lab candidate, not an installer or a production driver.
+
+ATHCONN on a fresh bench image prompts for only SSID and passphrase.
+ATHCONN /M instead asks for the channel and 12-digit BSSID as in v7.
+After review, use only the exact package's files and fresh NONCE.BIN on an
+isolated clean bench; do not mix with the existing checkpoint, passive-only,
+or production bundles. Nothing here installs an INT 60h packet driver.
+
+Auto mode prepares the radio on channel 1 with master off. The admission
+check verifies beacon-only RX and automatic ACK/CTS disabled. It listens on
+channels 1-11 for up to 150 ms each in the same image-owned DMA lease.
+No directed probe, association, or app traffic is sent during discovery.
+The driver considers exact-SSID, unicast WPA2 PSK/CCMP beacons, ranks by raw
+RSSI and breaks ties deterministically. It uses a valid advertised channel
+even if the beacon was heard during a different dwell; only an absent DS
+channel falls back to the listen channel. Invalid advertised channels refuse.
+
+Success at discovery is followed by a verified stop, lightweight retune to
+the chosen channel and restoration of normal RX/machine-response settings,
+never another full reset with a potentially active lease. The non-secret
+resolved BSSID/channel are reported after the request returns. SSID, passkey
+and nonce are not echoed. Manual mode retains v7's full selected-channel
+init before master and pre-call address readback.
+
+A scan miss or incomplete scan reports status 7 with its own reason, not a
+release verdict. Any retained image must not be unloaded, hot-pulled, or
+retried in this boot. Power off fully before a new trial. Successful link
+establishment is not proof of packet traffic, reconnect, or DMA drain.
