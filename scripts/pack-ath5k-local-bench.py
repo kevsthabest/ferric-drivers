@@ -31,7 +31,7 @@ def pack(stage: Path, readme: Path, output: Path, *, checkpoints: bool = False, 
     files = {name: (stage / name).read_bytes() for name in names}
     if any(not data for data in files.values()):
         raise ValueError("empty candidate payload")
-    files["BENCH.ID"] = (b"FERRIC SS2000M RETAINED PACKET TELEMETRY v1\r\n" if telemetry
+    files["BENCH.ID"] = (b"FERRIC SS2000M RETAINED PACKET TELEMETRY v2 RXFILTER\r\n" if telemetry
                          else b"FERRIC SS2000M RETAINED PACKET BENCH v1\r\n" if packet
                          else b"FERRIC SS2000M RETAINED CONNECT CHECKPOINTS v7\r\n" if checkpoints
                          else b"FERRIC SS2000M RETAINED LOCAL BENCH v1\r\n")

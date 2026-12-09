@@ -36,6 +36,14 @@ pub(crate) fn establish(io:&mut impl TransportIo,region:Region,sta:[u8;6],req:&W
     crate::checkpoint::mark(crate::checkpoint::Stage::RxReturned);
     let mut t=Transport{io,region,sta,ap:req.bssid,rx_index:0};
     let connected=connection::connect_observed(&mut t,sta,req.bssid,&req.ssid[..usize::from(req.ssid_len)],&req.passphrase[..usize::from(req.pass_len)],snonce,trace)?;
+    // Match Option 1 only after the first bench association and key install.
+    // The retained ring, packet poller and all stock paths stay as they were.
+    #[cfg(feature="packet-telemetry")]
+    if matches!(radio_plan,crate::dma_platform::RadioPlan::Direct(_))
+        && !radio::ar2413_set_connected_rx_filter(t.io)
+    {
+        return Err(SessionFailure::LinkTransport);
+    }
     Ok(Link{channel:req.channel,connected,sta,ap:req.bssid,rx_index:t.rx_index,pn:1,raw_rx:None})
 }
 impl Link{
