@@ -25,7 +25,12 @@ nasm -f bin -o out/PNPEVID.COM crates/ferric-ath-provider/asm/pnpevid.asm
 
 
 echo "[ferric-ath-provider] 1/5 Building freestanding 32-bit Rust Atheros module (i386-unknown-none)..."
-cargo build --release -p ferric-ath-provider --target targets/i386-unknown-none.json
+case "${FERRIC_RETAINED_BENCH:-0}" in
+    0) set -- ;;
+    1) set -- --features retained-bench ;;
+    *) echo "Invalid retained bench build mode" >&2; exit 2 ;;
+esac
+cargo build --release -p ferric-ath-provider --target targets/i386-unknown-none.json "$@"
 
 LIB_A="target/i386-unknown-none/release/libferric_ath_provider.a"
 JLM_RUST_OBJ="${OUT_DIR}/ferric_ath_provider_jlm.o"

@@ -20,9 +20,19 @@ jobs:
       - name: Build pinned toolchain image
         run: docker build -t ferric-drivers-build .
       - name: Host tests and target module builds
-        run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-drivers.sh
+        run: docker run --rm -e FERRIC_TEST_RETAINED_BENCH=1 -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-drivers.sh
       - name: Standalone Ethernet and wireless gate QEMU smoke tests
         run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-ethernet-qemu.sh
+      - name: Compile isolated local ATH5K review candidate
+        run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/build-ath5k-local-bench.sh
+      - name: Upload local bench review package separately
+        uses: actions/upload-artifact@v4
+        with:
+          name: ath5k-local-bench-review-${{ github.sha }}
+          path: |
+            out/ATH5K-LOCAL-BENCH-REVIEW.zip
+            out/ath5k-local-bench-qemu/*.log
+          if-no-files-found: error
       - name: Upload driver binaries and runtime logs
         if: always()
         uses: actions/upload-artifact@v4

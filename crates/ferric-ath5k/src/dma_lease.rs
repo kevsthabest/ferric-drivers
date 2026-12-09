@@ -11,6 +11,10 @@ pub trait DmaPlatform {
     fn initialize(&mut self,region:Region)->bool;
     /// Enable child PCI mastering, with readback.
     fn enable_master(&mut self)->bool;
+    /// Pre-start, image-lifetime-only admission. Never used for release.
+    fn isolate_before_image_start(&mut self)->bool{self.isolate()}
+    /// Start against the already reserved image, not a DOS-supplied block.
+    fn enable_image_master(&mut self)->bool{self.enable_master()}
     /// Mask interrupts and stop all engines, with bounded polling.
     fn stop_engines(&mut self)->bool;
     /// Disable child mastering, verify and drain outstanding DMA.
@@ -39,8 +43,8 @@ impl Lease{
             ||Region::new(r.linear,r.physical)!=Some(r){
             return Err(Error::Invalid);
         }
-        // Same pre-start isolation guard as on the ordinary DOS path.
-        if !io.isolate(){return Err(Error::Cleanup);}
+        // The retained-only pre-start check is never used as release proof.
+        if !io.isolate_before_image_start(){return Err(Error::Cleanup);}
         self.image_owned=true;
         self.linear=r.linear;
         self.state=State::Locked;
@@ -68,7 +72,8 @@ impl Lease{
         }
         // Even failure may have enabled the PCI command bit.
         self.state=State::PossiblyActive;
-        if !io.enable_master(){
+        let enabled=if self.image_owned{io.enable_image_master()}else{io.enable_master()};
+        if !enabled{
             return if self.shutdown(io).is_ok(){Err(Error::Enable)}else{Err(Error::Cleanup)};
         }
         Ok(region)
@@ -92,16 +97,19 @@ impl Lease{
 #[cfg(test)]
 mod tests{
     use super::*;
-    struct Mock{lock:bool,master:bool,fail_enable:bool,fail_stop:bool,fail_isolate:bool,fail_unlock:bool,initialized:bool,fail_initialize:bool,fail_drain:bool,unlock_calls:u8,lock_calls:u8,image:bool}
+    struct Mock{lock:bool,master:bool,fail_enable:bool,fail_stop:bool,fail_isolate:bool,fail_unlock:bool,initialized:bool,fail_initialize:bool,fail_drain:bool,unlock_calls:u8,lock_calls:u8,image:bool,bench_only:bool}
     impl DmaPlatform for Mock{
         fn lock(&mut self,_:u32,_:u32)->Option<u32>{assert!(!self.master);self.lock_calls+=1;self.lock=true;Some(0x40000)}
         fn unlock(&mut self,_:u32,_:u32)->bool{self.unlock_calls+=1;assert!(!self.master);if self.fail_unlock{return false;}self.lock=false;true}
         fn initialize(&mut self,_:Region)->bool{assert!((self.lock||self.image)&&!self.master);self.initialized=true;!self.fail_initialize}
         fn enable_master(&mut self)->bool{assert!(self.initialized&&(self.lock||self.image));self.master=true;!self.fail_enable}
+        fn isolate_before_image_start(&mut self)->bool{
+            if self.bench_only{!self.master&&!self.fail_isolate}else{self.isolate()}
+        }
         fn stop_engines(&mut self)->bool{!self.fail_stop}
         fn isolate(&mut self)->bool{if self.fail_isolate{return false;}self.master=false;!self.fail_drain}
     }
-    fn mock()->Mock{Mock{lock:false,master:false,fail_enable:false,fail_stop:false,fail_isolate:false,fail_unlock:false,initialized:false,fail_initialize:false,fail_drain:false,unlock_calls:0,lock_calls:0,image:false}}
+    fn mock()->Mock{Mock{lock:false,master:false,fail_enable:false,fail_stop:false,fail_isolate:false,fail_unlock:false,initialized:false,fail_initialize:false,fail_drain:false,unlock_calls:0,lock_calls:0,image:false,bench_only:false}}
     #[test]fn normal_and_duplicate_start(){let mut m=mock();let mut l=Lease::new();assert!(l.start(&mut m,0x20000).is_ok());assert_eq!(l.start(&mut m,0x30000),Err(Error::Busy));assert!(!l.can_unload());l.shutdown(&mut m).unwrap();assert!(l.can_unload()&&!m.lock);}
     #[test]fn failed_stop_and_isolation_keep_lock(){let mut m=mock();let mut l=Lease::new();l.start(&mut m,0x20000).unwrap();m.fail_stop=true;assert_eq!(l.shutdown(&mut m),Err(Error::Cleanup));assert!(m.lock&&!l.can_unload());m.fail_stop=false;m.fail_isolate=true;assert!(l.shutdown(&mut m).is_err());assert!(m.lock);m.fail_isolate=false;l.shutdown(&mut m).unwrap();}
     #[test]fn uncertain_enable_and_unlock_retry(){let mut m=mock();m.fail_enable=true;m.fail_unlock=true;let mut l=Lease::new();assert_eq!(l.start(&mut m,0x20000),Err(Error::Cleanup));assert_eq!(l.state(),State::Isolated);assert!(m.lock&&!m.master);m.fail_unlock=false;l.shutdown(&mut m).unwrap();assert!(l.can_unload());}
@@ -171,6 +179,17 @@ mod tests{
         let mut m=mock();m.image=true;m.fail_initialize=true;m.fail_stop=true;
         let mut l=Lease::new();
         assert_eq!(l.start_image(&mut m,IMAGE),Err(Error::Cleanup));
+        assert_eq!(l.region(),Some(IMAGE));
+        assert!(l.image_owned()&&!l.can_unload());
+        assert_eq!((m.lock_calls,m.unlock_calls),(0,0));
+    }
+    #[test]
+    fn retained_only_start_does_not_qualify_release_or_dos_start(){
+        let mut m=mock();m.image=true;m.bench_only=true;m.fail_drain=true;
+        let mut l=Lease::new();
+        assert_eq!(l.start(&mut m,0x20000),Err(Error::Cleanup));
+        assert_eq!(l.start_image(&mut m,IMAGE),Ok(IMAGE));
+        assert_eq!(l.shutdown(&mut m),Err(Error::Cleanup));
         assert_eq!(l.region(),Some(IMAGE));
         assert!(l.image_owned()&&!l.can_unload());
         assert_eq!((m.lock_calls,m.unlock_calls),(0,0));

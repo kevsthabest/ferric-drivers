@@ -16,6 +16,7 @@ def load(script):
 
 bundle = load("pack-ath5k-review")
 seeds = load("make-ath5k-seed")
+bench = load("pack-ath5k-local-bench")
 
 
 class ReviewTools(unittest.TestCase):
@@ -44,6 +45,22 @@ class ReviewTools(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 bundle.pack(root, doc, root / "refused.zip")
             self.assertFalse((root / "refused.zip").exists())
+
+    def test_local_bench_archive_cannot_pick_up_boot_files_or_stock_core(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            for name in (*bench.NAMES, "AUTOEXEC.BAT", "CONFIG.SYS", "FERRIC.JLM", "NONCE.BIN"):
+                (root / name).write_bytes(name.encode())
+            readme = root / "readme.txt"
+            readme.write_text("review only")
+            output = root / "bench.zip"
+            bench.pack(root, readme, output)
+            with ZipFile(output) as z:
+                self.assertEqual(set(z.namelist()), {*bench.NAMES, "BENCH.ID", "README.TXT", "SHA256.TXT"})
+                rows = [line.split("  ", 1) for line in z.read("SHA256.TXT").decode().splitlines()]
+                self.assertEqual({name for _,name in rows},set(z.namelist())-{"SHA256.TXT"})
+                for digest,name in rows:
+                    self.assertEqual(sha256(z.read(name)).hexdigest(),digest)
 
     def test_seed_is_32_bytes_and_cannot_overwrite_an_existing_seed(self):
         with tempfile.TemporaryDirectory() as scratch:

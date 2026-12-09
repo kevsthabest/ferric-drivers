@@ -13,7 +13,12 @@ nasm -f bin -o out/CBSTOP.COM crates/ferric-cb-provider/asm/cbstop.asm
 
 
 echo "[ferric-cb-provider] 1/5 Building freestanding 32-bit Rust CardBus module (i386-unknown-none)..."
-cargo build --release -p ferric-cb-provider --target targets/i386-unknown-none.json
+case "${FERRIC_RETAINED_BENCH:-0}" in
+    0) set -- ;;
+    1) set -- --features retained-bench ;;
+    *) echo "Invalid retained bench build mode" >&2; exit 2 ;;
+esac
+cargo build --release -p ferric-cb-provider --target targets/i386-unknown-none.json "$@"
 
 LIB_A="target/i386-unknown-none/release/libferric_cb_provider.a"
 JLM_RUST_OBJ="${OUT_DIR}/ferric_cb_provider_jlm.o"

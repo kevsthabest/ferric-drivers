@@ -121,14 +121,18 @@ pub extern "C" fn ath_dma_start(seg:u32)->u32{
 }
 // Non-address DOS request tag; outside every admissible DOS segment.
 const IMAGE_ARENA_TAG:u32=0xffff;
-const IMAGE_DMA_QUALIFIED:bool=false;
+const RETAINED_BENCH:bool=cfg!(feature="retained-bench");
+fn verified_bench_endpoint(s:&Resident)->bool{
+    s.slot==Some(0)&&s.linear!=0&&s.info.stage==4&&s.info.mac_ok!=0&&
+        s.info.srev==0x78&&s.info.pci_vid==0x168c&&s.info.pci_did==0x001a
+}
 
 fn ath_dma_start_image()->u32{
-    if !IMAGE_DMA_QUALIFIED||dma_platform::ath_dma_policy()!=0{return 6;}
+    if !RETAINED_BENCH{return 6;}
     let s=state();
     let Some(slot)=s.slot else{return 5;};
     if s.link.is_some()||!s.dma.can_unload(){return 2;}
-    if s.linear==0||s.info.stage!=4||s.info.mac_ok==0{return 5;}
+    if !verified_bench_endpoint(s){return 5;}
     let Some(region)=arena::owned_region()else{return 5;};
     let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0};
     match s.dma.start_image(&mut io,region){Ok(_)=>0,Err(_)=>if s.dma.can_unload(){9}else{7}}
@@ -165,7 +169,7 @@ pub unsafe extern "C" fn ath_connect_internal(seg:u32,req:*mut ferric_ath5k::con
     if !session::valid(&r,&sn){return 1;}
     if state().info.aes_hw==0{return 5;}
     if seg==IMAGE_ARENA_TAG {
-        if !IMAGE_DMA_QUALIFIED||dma_platform::ath_dma_policy()!=0{return 6;}
+        if !RETAINED_BENCH{return 6;}
     }else if !dos::valid_dma_segment(seg){return 1;}
     let s=state();
     let Some(sn)=s.nonce.issue(&sn,&s.info.mac,&r.bssid)else{return 1;};
@@ -185,18 +189,14 @@ pub unsafe extern "C" fn ath_connect_internal(seg:u32,req:*mut ferric_ath5k::con
         }
     }
 }
-// The raw-RX silicon behavior and retained allocation must be qualified
-// separately. Neither this flag nor the two existing DMA gates is opened.
-const RAW_RECONNECT_QUALIFIED:bool=false;
-
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_connect_policy()->u32{
     let s=state();
-    let baseline=dma_platform::ath_dma_policy();
-    if baseline!=0{return baseline;}
+    if !RETAINED_BENCH{return dma_platform::ath_dma_policy();}
+    if !verified_bench_endpoint(s){return 6;}
     match s.pause{
-        session::Pause::None if s.dma.can_unload()&&s.link.is_none()=>if IMAGE_DMA_QUALIFIED{8}else{0},
-        session::Pause::Parked(_) if RAW_RECONNECT_QUALIFIED
+        session::Pause::None if s.dma.can_unload()&&s.link.is_none()=>8,
+        session::Pause::Parked(_) if s.dma.image_owned()
             &&s.link.is_none()&&s.pause.status(s.dma.region())==0=>4,
         _=>5,
     }
@@ -206,7 +206,7 @@ pub extern "C" fn ath_connect_policy()->u32{
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_connection_state()->u32{
     let s=state();
-    let flags=dma_platform::ath_dma_policy();
+    let flags=if RETAINED_BENCH&&verified_bench_endpoint(s){0}else{dma_platform::ath_dma_policy()};
     let phase=if s.link.is_some(){2}
         else if matches!(s.pause,session::Pause::Parked(_)){
             if s.pause.status(s.dma.region())==0{3}else{4}
