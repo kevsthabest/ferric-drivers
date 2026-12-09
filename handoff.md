@@ -1,5 +1,11 @@
 # Ferric Drivers — living handoff
 
+## Gate D: host-visibility observation model
+
+- {claimed} Brocolli: host-only observation model, unit controls, and a bench acceptance note; no coordinator, DOS, or runtime edits.
+- {completed} Ten Python tests passed, including all 12 write/completion/sample schedules. Visible by sample without completion evidence is indeterminate. See [the model and hardware boundaries](docs/gate-d-host-visibility.md).
+- {released} Ready for offline review. Physical observation and standalone DMA qualification remain open; DMA remains disabled.
+
 ## Gate D: saved BAR cache evidence
 
 - {completed} Added a [host-only cache-evidence decoder](docs/gate-d-mmio-evidence.md) for the pin's SREV page, with tests that reject PTE-only history, write-combining overrides, invalid ranges and unsafe or unsupported mappings.
