@@ -120,3 +120,14 @@ phase plus the closed DMA gate; it isn't a test of card responsiveness.
 The host seed tool refuses overwrite and never prints a seed. Supply
 32 bytes of fresh secret entropy before each module load; reconnect in
 that load uses a new derived nonce without replacing the seed file.
+
+
+## Image-owned memory candidate
+
+`ATHMEM` verifies that the aligned 16 KiB inside ATH5K's resident image
+maps to four consecutive writable supervisor pages on the supported
+JLOAD version. It never accepts an address from DOS, reads packet RAM
+or programs bus mastering. It reports only a verdict. The rest of the
+driver still doesn't use this arena for DMA. In particular, a physically
+contiguous snapshot at startup does not demonstrate retention through
+disconnect or make full unload safe.

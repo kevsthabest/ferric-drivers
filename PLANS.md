@@ -18,7 +18,8 @@ the resident has a gated candidate. Admission still requires verification
 of the original encrypted AR2413 receive format and DMA allocation.
 No laptop run or boot change is implied by host tests. The review ZIP and
 ATHSTATE show which step is actually ready; neither enables firmware or
-hardware access. See [review checklist](docs/ath5k-review.txt).
+hardware access. ATHMEM reports whether the module's own candidate
+arena is contiguous before a live DMA test is considered. See [review checklist](docs/ath5k-review.txt).
 
 
 ## Gate D: offline shutdown evidence

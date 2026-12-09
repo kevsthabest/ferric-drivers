@@ -9,6 +9,7 @@ use ferric_ath5k::scan::WifiScanResult;
 use ferric_ath5k::probe::{WifiProbeInfo,read_revision,probe_mapped};
 use ferric_ath5k::registers::RegisterIo;
 mod registers;
+mod arena;
 mod dma_platform;
 mod session;
 mod nonce;

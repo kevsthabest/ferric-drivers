@@ -3,6 +3,7 @@ cpu 386
 bits 32
 extern ath_version,ath_probe,ath_shutdown,ath_query,ath_trace,ath_map_trace,ath_positive_control,ath_localize
 extern ath_packet_api,ath_packet_ready,ath_packet_busy,ath_upcall_next,ath_upcall_after
+extern ath_arena_check
 extern ath_stub_validate,ath_dos_scan,ath_dos_connect,ath_connect_policy,ath_disconnect,ath_connection_state
 %define PKT_BRIDGE_VECTOR 0xF1
 %define TIMER_VECTOR 0x1C
@@ -67,7 +68,17 @@ _ddb:
  dd 0,0,0,0
  dd services,1
  dd 0,0,80,0,0,0
+section .bss align=16
+owned_arena: resb 0x4fff ; 16 KiB plus up to a page of alignment padding
+owned_arena_end:
 section .text align=4
+global ath_arena_bounds
+ath_arena_bounds:
+ mov eax,[esp+4]
+ mov dword [eax],owned_arena
+ mov eax,[esp+8]
+ mov dword [eax],owned_arena_end
+ ret
 global ath_packet_stub_segment
 ath_packet_stub_segment:
  mov eax,[stub_segment]
@@ -294,6 +305,8 @@ dispatch:
  je .disconnect
  cmp eax,0x28
  je .connection_state
+ cmp eax,0x29
+ je .arena_check
  jmp .bad
 .ping:
  mov word [ebp+28],1
@@ -451,6 +464,11 @@ dispatch:
  call ath_connect_policy
  mov [ebp+CLIENT_EAX],eax
  mov word [ebp+CLIENT_EBX],0x5746 ; response marker to the policy query
+ jmp .done
+.arena_check:
+ call ath_arena_check
+ mov [ebp+CLIENT_EAX],eax
+ mov word [ebp+CLIENT_EBX],0x5741
  jmp .done
 .connection_state:
  call ath_connection_state

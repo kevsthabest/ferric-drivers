@@ -1,5 +1,11 @@
 # Ferric Drivers — living handoff
 
+## ATH5K image-owned arena check
+
+- {completed} #61 target and DOS/QEMU smoke passed in 48216962356. This branch adds a fixed BSS arena and ATHMEM.COM, a no-device-I/O query that refuses out-of-bounds, user/unmapped, fragmented, or unstable translations. Tests are host/emulator only; no physical addresses returned to DOS.
+- {open} Verify the emitted image on the pinned loader, then wire a genuine retained owner into a separately reviewed test driver. This is not a DMA activation build, retention proof or approval to run on the DynaBook.
+
+
 ## Standalone Wi-Fi review bundle and status tools
 
 - {completed} #60’s driver build and DOS/QEMU smoke passed in 48215708003. This branch adds read-only ATHSTATE (no card I/O), per-attempt nonce derivation from a private load seed, and a hash-manifested review ZIP for the CardBus/ATH5K binaries. Excludes FERRIC.JLM, seeds and boot/autorun files. Local suites: 326 Rust tests, 19 Python host checks and nine DOS-client emulator tests.

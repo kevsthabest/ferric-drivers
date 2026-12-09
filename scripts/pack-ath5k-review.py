@@ -7,7 +7,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parents[1]
 DRIVERS = (
     "FRES.JLM", "CARDBUS.JLM", "ATH5K.JLM", "FD01CHK.COM", "CBSTART.COM",
-    "CBSTOP.COM", "CBPROBE.COM", "ATHDIAG.COM", "ATHSTATE.COM",
+    "CBSTOP.COM", "CBPROBE.COM", "ATHDIAG.COM", "ATHSTATE.COM", "ATHMEM.COM",
     "ATHCONN.COM", "ATHINIT.COM", "ATHDISC.COM", "ATHSTOP.COM",
 )
 

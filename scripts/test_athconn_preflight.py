@@ -20,7 +20,7 @@ class ConnectPreflight(unittest.TestCase):
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as out:
             cls.binaries = {}
-            for program in ("athconn", "athdisc", "athstate"):
+            for program in ("athconn", "athdisc", "athstate", "athmem"):
                 binary = Path(out) / f"{program}.com"
                 subprocess.run(
                     ["nasm", "-f", "bin", "-o", str(binary),
@@ -61,7 +61,7 @@ class ConnectPreflight(unittest.TestCase):
                     buf = (vm.reg_read(UC_X86_REG_ES) << 4) + vm.reg_read(UC_X86_REG_DI)
                     vm.mem_write(buf + 1, bytes([stage]))
                     carry(False)
-                elif ax == {"athconn": 0x26, "athdisc": 0x27, "athstate": 0x28}[program]:
+                elif ax == {"athconn": 0x26, "athdisc": 0x27, "athstate": 0x28, "athmem": 0x29}[program]:
                     vm.reg_write(UC_X86_REG_AX, policy)
                     vm.reg_write(UC_X86_REG_BX, marker)
                     carry(not supported)
@@ -171,6 +171,18 @@ class ConnectPreflight(unittest.TestCase):
                 self.assertEqual(self.run_client(program="athstate",policy=policy,
                     marker=marker,supported=supported)[:2],(5,[0x28]))
         self.assertEqual(self.run_client(program="athstate",resident=False)[:2],(9,[]))
+
+
+    def test_arena_client_only_queries_own_resident(self):
+        for code in range(6):
+            with self.subTest(code=code):
+                result,calls,msg=self.run_client(program="athmem",policy=code,marker=0x5741)
+                self.assertEqual((result,calls),(code,[0x29]))
+                self.assertIn(f"ATHMEM: arena check={code}".encode(),msg)
+        self.assertEqual(self.run_client(program="athmem",policy=0,marker=0)[:2],
+                         (6,[0x29]))
+        self.assertEqual(self.run_client(program="athmem",resident=False)[:2],
+                         (9,[]))
 
 
 if __name__ == "__main__":
