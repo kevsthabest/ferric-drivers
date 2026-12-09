@@ -4,6 +4,12 @@ use ferric_ath5k::{dma::{Region,initialize_rx,WIFI_DMA_SIZE},dma_lease::DmaPlatf
 use crate::{ath_cb_master,registers::Mmio};
 pub struct Platform{pub slot:u32,pub mmio:Mmio,pub fail:u32}
 const DRAIN_QUALIFIED:bool=false;
+
+/// Read-only DOS preflight; startup still enforces both real DMA gates.
+#[unsafe(no_mangle)]
+pub extern "C" fn ath_dma_policy() -> u32 {
+    if DRAIN_QUALIFIED { 0 } else { 6 }
+}
 impl DmaPlatform for Platform{
     fn lock(&mut self,l:u32,n:u32)->Option<u32>{lock(l,n)}
     fn unlock(&mut self,l:u32,n:u32)->bool{unlock(l,n)}

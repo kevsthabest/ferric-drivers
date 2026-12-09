@@ -3,7 +3,7 @@ cpu 386
 bits 32
 extern ath_version,ath_probe,ath_shutdown,ath_query,ath_trace,ath_map_trace,ath_positive_control,ath_localize
 extern ath_packet_api,ath_packet_ready,ath_packet_busy,ath_upcall_next,ath_upcall_after
-extern ath_stub_validate,ath_dos_scan,ath_dos_connect
+extern ath_stub_validate,ath_dos_scan,ath_dos_connect,ath_dma_policy
 %define PKT_BRIDGE_VECTOR 0xF1
 %define TIMER_VECTOR 0x1C
 %define VMM_SIMULATE_FAR_RET 13
@@ -288,6 +288,8 @@ dispatch:
  je .scan
  cmp eax,0x25
  je .connect
+ cmp eax,0x26
+ je .dma_policy
  jmp .bad
 .ping:
  mov word [ebp+28],1
@@ -439,6 +441,12 @@ dispatch:
  call ath_dos_connect
  add esp,12
  mov [ebp+CLIENT_EAX],eax
+ jmp .done
+.dma_policy:
+ ; No caller buffer, port I/O, socket operation or DMA allocation.
+ call ath_dma_policy
+ mov [ebp+CLIENT_EAX],eax
+ mov word [ebp+CLIENT_EBX],0x5746 ; response marker to the policy query
  jmp .done
 .stop:
  call packet_remove
