@@ -11,6 +11,8 @@ prepare-only = []
 connect-checkpoints = ["retained-bench"]
 packet-telemetry = ["connect-checkpoints"]
 
+auto-beacon = ["connect-checkpoints"]
+
 [dependencies]
 ferric-ath5k = { path = "../ferric-ath5k" }
 ferric-cardbus = { path = "../ferric-cardbus" }

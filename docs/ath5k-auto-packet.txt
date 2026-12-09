@@ -1,0 +1,11 @@
+FERRIC SS2000M AUTO-BEACON PACKET v1 RXFILTER
+Separate Option 2 bench; do not replace Option 1 or mix packages.
+ATHCONN prompts for SSID and passphrase. It selects a compatible WPA2 AP
+using the advertised channel. ATHCONN /M retains explicit BSSID and channel.
+After WPA2 and key install, both paths apply the v2 connected RX filter,
+keeping unicast and broadcast while dropping beacons and multicast.
+Use ATHSTATE then ATHINIT and ATHPKT to verify the packet driver. Run mTCP
+DHCP and ping the gateway if leased. ATHNET may record before/after counters.
+Use an isolated bench MTCP.CFG with PACKETINT 0x60. No Ethernet packet resident.
+No change to ring ownership, production DMA, or same-boot reconnect.
+If any gate refuses, save evidence and stop; no hot unload or repeated run.

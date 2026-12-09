@@ -53,6 +53,35 @@ start:
  jnz .policy_unknown
 .save_mode:
  mov [mode],al
+%ifdef AUTO_BEACON
+ cmp al,8
+ jne .read_seed
+ ; No switches selects discovery. /M is an explicit manual override.
+ xor cx,cx
+ mov cl,[0x80]
+ cmp cx,127
+ ja .invalid
+ mov si,0x81
+ call tail_spaces
+ jcxz .auto_select
+ cmp cx,2
+ jb .invalid
+ cmp byte [si],'/'
+ jne .invalid
+ mov al,[si+1]
+ and al,0xdf
+ cmp al,'M'
+ jne .invalid
+ add si,2
+ sub cx,2
+ call tail_spaces
+ test cx,cx
+ jnz .invalid
+ jmp .read_seed
+.auto_select:
+ mov byte [auto],1
+.read_seed:
+%endif
  mov ax,0x3d00
  mov dx,nonce_file
  int 0x21
@@ -81,6 +110,10 @@ start:
  test ax,ax
  jz .invalid
  mov [request],al
+%ifdef AUTO_BEACON
+ cmp byte [auto],1
+ je .password
+%endif
  mov dx,msg_channel
  call puts
  mov di,small
@@ -131,6 +164,7 @@ start:
  or al,bl
  stosb
  loop .hexloop
+.password:
  mov dx,msg_pass
  call puts
  mov di,request+48
@@ -153,7 +187,18 @@ start:
  jmp .connect
 .image:
 %ifdef CONNECT_RESULT
+%ifdef AUTO_BEACON
+ cmp byte [auto],1
+ je .discover_notice
+%endif
  call report_target
+%ifdef AUTO_BEACON
+ jmp .image_call
+.discover_notice:
+ mov dx,msg_discover
+ call puts
+.image_call:
+%endif
 %endif
  mov bx,0xffff
  jmp .connect
@@ -182,7 +227,29 @@ start:
  jmp .exit
 .reconnect_result:
  popf
+%ifdef AUTO_BEACON
+ jc .reconnect_carry
+ cmp byte [auto],1
+ jne .reconnect_exit
+ ; Read the separately tagged resolved AP without altering retained diagnostics.
+ cmp byte [request+14],0xb1
+ jne .reconnect_exit
+ cmp byte [request+15],1
+ jb .reconnect_exit
+ cmp byte [request+15],11
+ ja .reconnect_exit
+ test byte [request+16],1
+ jnz .reconnect_exit
+ push ax
+ mov al,[request+15]
+ mov si,request+16
+ call report_at
+ pop ax
+ jmp .reconnect_exit
+.reconnect_carry:
+%else
  jnc .reconnect_exit
+%endif
  mov ax,7
 %ifdef CONNECT_RESULT
  jmp .store_result
@@ -202,7 +269,11 @@ start:
  mov dl,[request]
  cmp dl,1
  jb .store_result
+%ifdef AUTO_BEACON
+ cmp dl,5
+%else
  cmp dl,3
+%endif
  ja .store_result
  mov [retain_stage],dl
  cmp dl,2
@@ -346,6 +417,20 @@ line:
  pop dx
  pop bx
  ret
+%ifdef AUTO_BEACON
+tail_spaces:
+ jcxz .done
+ cmp byte [si],' '
+ je .next
+ cmp byte [si],9
+ jne .done
+.next:
+ inc si
+ dec cx
+ jmp tail_spaces
+.done:
+ ret
+%endif
 hex:
  cmp al,'0'
  jb .bad
@@ -405,6 +490,16 @@ report:
  jne .stage_text
  mov dx,msg_state
 .stage_text:
+%ifdef AUTO_BEACON
+ cmp byte [retain_stage],4
+ jne .not_scan_miss
+ mov dx,msg_scan_miss
+.not_scan_miss:
+ cmp byte [retain_stage],5
+ jne .not_scan_io
+ mov dx,msg_scan_io
+.not_scan_io:
+%endif
  call puts
  cmp byte [retain_stage],2
  jne .newline
@@ -444,18 +539,39 @@ report:
 ; Print non-secret decoded request BSSID/channel and probed station MAC
 ; before AX=0x25 so blind-input typos are visible without exposing secrets.
 report_target:
+%ifdef AUTO_BEACON
+ ; report_at takes the channel in AL and decoded BSSID at DS:SI.
+ push ax
+ push si
+ mov al,[request+3]
+ mov si,request+4
+ call report_at
+ pop si
+ pop ax
+ ret
+report_at:
+%endif
  push ax
  push bx
  push cx
  push dx
  push si
+%ifdef AUTO_BEACON
+ push ax
+%endif
  mov dx,msg_target_bssid
  call puts
+%ifndef AUTO_BEACON
  mov si,request+4
+%endif
  call print_mac
  mov dx,msg_target_ch
  call puts
+%ifdef AUTO_BEACON
+ pop ax
+%else
  mov al,[request+3]
+%endif
  cmp al,10
  jb .ch_one
  sub al,10
@@ -519,6 +635,12 @@ hex_digit:
  mov ah,2
  int 0x21
  ret
+%endif
+%ifdef AUTO_BEACON
+auto: db 0
+msg_discover: db 'ATHCONN: selecting AP from beacons',13,10,'$'
+msg_scan_miss: db ' stage=no-matching-wpa2-ap-retained$'
+msg_scan_io: db ' stage=scan-incomplete-retained$'
 %endif
 entry: dd 0
 mode: db 0

@@ -27,6 +27,10 @@ pub(crate) fn establish(io:&mut impl TransportIo,region:Region,sta:[u8;6],req:&W
     if !radio_plan.finish(req.channel,|freq|radio::ar2413_set_channel_2g(io,freq)){
         return Err(SessionFailure::Tune);
     }
+    #[cfg(feature="auto-beacon")]
+    if matches!(radio_plan,crate::dma_platform::RadioPlan::Discover)&&!radio::ar2413_leave_beacon_only(io){
+        return Err(SessionFailure::Quiesce);
+    }
     if !transport::ar2413_init_tx_q0(io){return Err(SessionFailure::TxSetup);}
     transport::ar2413_clear_keycache(io);
     transport::ar2413_set_sta_bssid(io,&sta,&req.bssid,0);
@@ -39,7 +43,7 @@ pub(crate) fn establish(io:&mut impl TransportIo,region:Region,sta:[u8;6],req:&W
     // Match Option 1 only after the first bench association and key install.
     // The retained ring, packet poller and all stock paths stay as they were.
     #[cfg(feature="packet-telemetry")]
-    if matches!(radio_plan,crate::dma_platform::RadioPlan::Direct(_))
+    if radio_plan.uses_connected_filter()
         && !radio::ar2413_set_connected_rx_filter(t.io)
     {
         return Err(SessionFailure::LinkTransport);

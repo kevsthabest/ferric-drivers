@@ -1,5 +1,10 @@
 # Ferric Drivers — living handoff
 
+## ATH5K auto-beacon with the working packet path
+
+- {completed} [Option 2 RXFILTER result](https://github.com/kevsthabest/ferric-drivers/pull/74#issuecomment-7565113864): first-attempt lease on the reviewed v2 build at `44dd625`, hosted run 48396077491, artifact 16332825426. Owner reports AGENTD running. Reconnect remains untested.
+- {review} Bring reviewed #72 discovery (`bff84de`) into the #74 packet bench without changing its manual override, packet hooks, or retained DMA gates. Both paths apply the same post-key verified connected filter. Distinct auto-packet bundle; exact hosted artifact and Luna review before staging. One end-to-end auto-connect, DHCP and gateway ping on Option 2. Option 1 and the current live session are untouched.
+
 ## ATH5K standalone connected receive filter
 
 - {completed} [Option 2 telemetry v1](https://github.com/kevsthabest/ferric-drivers/pull/73#issuecomment-7564182372) on `c51152b`, run 48382044715, artifact 16323746890: connected, verified INT 60h, and received a DHCP OFFER but no lease. MAC TX OK and aggregate RX errors do not prove the DHCP server sent an ACK or identify its fate.

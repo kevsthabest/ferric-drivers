@@ -133,6 +133,23 @@ class ReviewTools(unittest.TestCase):
                     *bench.PACKET_NAMES, "ATHNET.COM", "BENCH.ID", "README.TXT", "SHA256.TXT"
                 })
 
+    def test_combined_auto_packet_has_expected_tools_and_identity(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            for name in (*bench.PACKET_NAMES, "ATHNET.COM"):
+                (root / name).write_bytes(name.encode())
+            readme = Path(__file__).resolve().parents[1] / "docs" / "ath5k-auto-packet.txt"
+            with tempfile.TemporaryDirectory() as result:
+                out = Path(result) / "auto.zip"
+                bench.pack(root, readme, out, auto_packet=True)
+                with ZipFile(out) as z:
+                    identity = b"FERRIC SS2000M AUTO-BEACON PACKET v1 RXFILTER"
+                    self.assertEqual(z.read("BENCH.ID"), identity + b"\r\n")
+                    self.assertEqual(z.read("README.TXT").splitlines()[0], identity)
+                    self.assertEqual(set(z.namelist()), {
+                        *bench.PACKET_NAMES, "ATHNET.COM", "BENCH.ID", "README.TXT", "SHA256.TXT"
+                    })
+
     def test_seed_is_32_bytes_and_cannot_overwrite_an_existing_seed(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
