@@ -19,7 +19,8 @@ CHECKPOINT_NAMES = ("FRES.JLM", "CARDBUS.JLM", "ATH5K.JLM", "FD01CHK.COM",
 PACKET_NAMES = CHECKPOINT_NAMES + ("ATHSTATE.COM", "ATHINIT.COM", "ATHPKT.COM")
 
 
-def pack(stage: Path, readme: Path, output: Path, *, checkpoints: bool = False, packet: bool = False, telemetry: bool = False) -> None:
+def pack(stage: Path, readme: Path, output: Path, *, checkpoints: bool = False, packet: bool = False, telemetry: bool = False, auto_packet: bool = False) -> None:
+    telemetry = telemetry or auto_packet
     packet = packet or telemetry
     if checkpoints and packet:
         raise ValueError("incompatible package modes")
@@ -31,7 +32,8 @@ def pack(stage: Path, readme: Path, output: Path, *, checkpoints: bool = False, 
     files = {name: (stage / name).read_bytes() for name in names}
     if any(not data for data in files.values()):
         raise ValueError("empty candidate payload")
-    files["BENCH.ID"] = (b"FERRIC SS2000M RETAINED PACKET TELEMETRY v2 RXFILTER\r\n" if telemetry
+    files["BENCH.ID"] = (b"FERRIC SS2000M AUTO-BEACON PACKET v1 RXFILTER\r\n" if auto_packet
+                         else b"FERRIC SS2000M RETAINED PACKET TELEMETRY v2 RXFILTER\r\n" if telemetry
                          else b"FERRIC SS2000M RETAINED PACKET BENCH v1\r\n" if packet
                          else b"FERRIC SS2000M RETAINED CONNECT CHECKPOINTS v7\r\n" if checkpoints
                          else b"FERRIC SS2000M RETAINED LOCAL BENCH v1\r\n")
@@ -46,12 +48,13 @@ def pack(stage: Path, readme: Path, output: Path, *, checkpoints: bool = False, 
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] not in {"checkpoints", "packet", "packet-telemetry"}):
-        raise SystemExit("expected STAGE OUTPUT [checkpoints|packet|packet-telemetry]")
+    if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] not in {"checkpoints", "packet", "packet-telemetry", "auto-packet"}):
+        raise SystemExit("expected STAGE OUTPUT [checkpoints|packet|packet-telemetry|auto-packet]")
     checkpoints = sys.argv[3:] == ["checkpoints"]
     packet = sys.argv[3:] == ["packet"]
     telemetry = sys.argv[3:] == ["packet-telemetry"]
-    readme = ("ath5k-packet-telemetry.txt" if telemetry else "ath5k-packet-bench.txt" if packet
+    auto_packet = sys.argv[3:] == ["auto-packet"]
+    readme = ("ath5k-auto-packet.txt" if auto_packet else "ath5k-packet-telemetry.txt" if telemetry else "ath5k-packet-bench.txt" if packet
               else "ath5k-connect-checkpoints.txt" if checkpoints else "ath5k-local-bench.txt")
     pack(Path(sys.argv[1]), Path(__file__).resolve().parents[1] / "docs" / readme,
-         Path(sys.argv[2]), checkpoints=checkpoints, packet=packet, telemetry=telemetry)
+         Path(sys.argv[2]), checkpoints=checkpoints, packet=packet, telemetry=telemetry, auto_packet=auto_packet)

@@ -48,10 +48,19 @@ pub extern "C" fn ath_dos_connect(dma:u32,seg:u32,off:u32)->u32{
     let mut nonce=unsafe{core::ptr::read_unaligned((src+160)as *const [u8;32])};
     for i in 0..192{unsafe{core::ptr::write_volatile((src+i)as *mut u8,0)}}
     let mut reason=RetainReason::Unknown;
+    #[cfg(feature="auto-beacon")]
+    let auto=dma==IMAGE_ARENA_TAG&&req.channel==0&&req.bssid==[0;6];
     let status=if cfg!(feature="connect-checkpoints")&&(dma!=IMAGE_ARENA_TAG||!crate::checkpoint::eligible()){
         5
     }else if dma==0{ath_reconnect(&req,nonce)}else{
         crate::checkpoint::mark(crate::checkpoint::Stage::Enter);
+        #[cfg(feature="auto-beacon")]
+        if auto{
+            crate::connect_auto(&mut req,&nonce,&mut reason)
+        }else{
+            connect_internal(dma,&req,&nonce,&mut reason)
+        }
+        #[cfg(not(feature="auto-beacon"))]
         connect_internal(dma,&req,&nonce,&mut reason)
     };
     for b in &mut req.passphrase{unsafe{core::ptr::write_volatile(b,0)}}
@@ -69,6 +78,16 @@ pub extern "C" fn ath_dos_connect(dma:u32,seg:u32,off:u32)->u32{
                 }
             }
         }
+        #[cfg(feature="auto-beacon")]
+        if auto&&(1..=11).contains(&req.channel)&&req.bssid!=[0;6]&&req.bssid[0]&1==0
+            &&!state().dma.region().is_some_and(|r|overlap(src,22,r.linear,WIFI_DMA_SIZE as u32)){
+            // Independent readback of the resolved target in an untouched
+            // part of the wiped request; mark it valid only after writing.
+            for (i,value) in core::iter::once(req.channel).chain(req.bssid).enumerate(){
+                unsafe{core::ptr::write_volatile((src as usize+15+i)as *mut u8,value);}
+            }
+            unsafe{core::ptr::write_volatile((src as usize+14)as *mut u8,0xb1);}
+        }
         crate::checkpoint::mark(crate::checkpoint::Stage::DosReturn);
     }
     status
@@ -83,6 +102,8 @@ fn retain_response(reason:RetainReason)->Option<[u8;RETAIN_RESPONSE_LEN]>{
         RetainReason::SessionCleanup(SessionFailure::Auth,t)=>(2,6,t.tx,t.rx,0xd4,t.last_failed_status0),
         RetainReason::SessionCleanup(failure,_)=>(2,failure as u8,0,0,0,None),
         RetainReason::State=>(3,0,0,0,0,None),
+        #[cfg(feature="auto-beacon")] RetainReason::NoAp=>(4,0,0,0,0,None),
+        #[cfg(feature="auto-beacon")] RetainReason::ScanIo=>(5,0,0,0,0,None),
     };
     let mut r=[class,0x4b,0x52,0xa7,detail,0xd3,tx,rx,tag,0,0,0,0,0];
     if let Some(word)=status0.filter(|w|tx&4!=0&&*w!=u32::MAX&&w&1==0){
@@ -107,6 +128,11 @@ mod tests{
                            if i==5{0x34}else{0},if i==5{0x12}else{0}]));
         }
         assert_eq!(retain_response(RetainReason::State),Some([3,0x4b,0x52,0xa7,0,0xd3,0,0,0,0,0,0,0,0]));
+    }
+    #[cfg(feature="auto-beacon")]
+    #[test]fn distinguish_scan_miss_and_failure_without_claiming_release(){
+        assert_eq!(&retain_response(RetainReason::NoAp).unwrap()[..4],b"\x04KR\xa7");
+        assert_eq!(&retain_response(RetainReason::ScanIo).unwrap()[..4],b"\x05KR\xa7");
     }
     #[test]fn conventional_and_nonwrapping(){
         assert!(valid_dma_segment(0x2000));assert!(!valid_dma_segment(0));assert!(!valid_dma_segment(0x9c01));

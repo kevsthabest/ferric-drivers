@@ -6,12 +6,19 @@ cd "$(dirname "$0")/.."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 output="$PWD/out"
+if [ "${FERRIC_AUTO_BEACON:-0}" = 1 ]; then
+    test "${FERRIC_CONNECT_CHECKPOINTS:-0}:${FERRIC_PACKET_BENCH:-0}:${FERRIC_PACKET_TELEMETRY:-0}" = 1:1:1
+fi
 case "${FERRIC_CONNECT_CHECKPOINTS:-0}:${FERRIC_PACKET_BENCH:-0}" in
     0:0) bundle=ATH5K-LOCAL-BENCH-REVIEW; logdir=ath5k-local-bench-qemu ;;
     1:0) bundle=ATH5K-CHECKPOINT-REVIEW; logdir=ath5k-checkpoint-qemu ;;
     1:1) case "${FERRIC_PACKET_TELEMETRY:-0}" in
             0) bundle=ATH5K-PACKET-REVIEW; logdir=ath5k-packet-qemu ;;
-            1) bundle=ATH5K-PACKET-TELEMETRY-REVIEW; logdir=ath5k-packet-telemetry-qemu ;;
+            1) case "${FERRIC_AUTO_BEACON:-0}" in
+                    0) bundle=ATH5K-PACKET-TELEMETRY-REVIEW; logdir=ath5k-packet-telemetry-qemu ;;
+                    1) bundle=ATH5K-AUTO-PACKET-REVIEW; logdir=ath5k-auto-packet-qemu ;;
+                    *) exit 2 ;;
+               esac ;;
             *) exit 2 ;;
          esac ;;
     *) echo "Invalid checkpoint build mode" >&2; exit 2 ;;
@@ -61,7 +68,9 @@ if [ "${FERRIC_PACKET_BENCH:-0}" = 1 ]; then
     cp "$tmp/build/out/ATHPKT.COM" "$tmp/stage/ATHPKT.COM"
     if [ "${FERRIC_PACKET_TELEMETRY:-0}" = 1 ]; then
         cp "$tmp/build/out/ATHNET.COM" "$tmp/stage/ATHNET.COM"
-        python3 scripts/pack-ath5k-local-bench.py "$tmp/stage" "$output/$bundle.zip" packet-telemetry
+        mode=packet-telemetry
+        if [ "${FERRIC_AUTO_BEACON:-0}" = 1 ]; then mode=auto-packet; fi
+        python3 scripts/pack-ath5k-local-bench.py "$tmp/stage" "$output/$bundle.zip" "$mode"
     else
         python3 scripts/pack-ath5k-local-bench.py "$tmp/stage" "$output/$bundle.zip" packet
     fi

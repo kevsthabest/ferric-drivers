@@ -181,7 +181,10 @@ pub extern "C" fn ath_scan(seg:u32)->u32{
     if result.is_ok(){0}else{8}
 }
 #[derive(Clone, Copy)]
-enum RetainReason { Unknown, Start, SessionCleanup(session::SessionFailure, ferric_ath5k::connection::AuthTrace), State }
+enum RetainReason { Unknown, Start, SessionCleanup(session::SessionFailure, ferric_ath5k::connection::AuthTrace), State,
+    #[cfg(feature="auto-beacon")] NoAp,
+    #[cfg(feature="auto-beacon")] ScanIo,
+}
 
 /// Internal connection path. Explicit AP selection and externally supplied
 /// fresh SNonce. Preserve the existing raw entry's status ABI.
@@ -206,6 +209,48 @@ fn connect_internal(seg:u32,r:&ferric_ath5k::connection::WifiConnectReq,sn:&[u8;
         if status==7{*reason=RetainReason::Start;}
         return status;
     }
+    complete_session(r,sn,reason,radio_plan)
+}
+
+#[cfg(feature="auto-beacon")]
+fn connect_auto(r:&mut ferric_ath5k::connection::WifiConnectReq,seed:&[u8;32],reason:&mut RetainReason)->u32{
+    if !(1..=32).contains(&r.ssid_len)||!(8..=63).contains(&r.pass_len)
+        ||seed.iter().all(|b|*b==seed[0]){return 1;}
+    let s=state();
+    if s.info.aes_hw==0{return 5;}
+    if !matches!(s.pause,session::Pause::None){return 2;}
+    let plan=dma_platform::RadioPlan::Discover;
+    let status=ath_dma_start_image(plan);
+    if status!=0{
+        if status==7{*reason=RetainReason::Start;}
+        return status;
+    }
+    let s=state();
+    let (Some(slot),Some(region))=(s.slot,s.dma.region())else{
+        *reason=RetainReason::State;
+        return 7;
+    };
+    let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0,radio_plan:plan};
+    let target=ferric_ath5k::scan::find_wpa2_target(
+        &mut dma_platform::ScanAdapter{mmio:&mut io.mmio,region},region,&r.ssid[..r.ssid_len as usize]);
+    match target{
+        Ok(Some(t))=>{
+            r.bssid=t.bssid;r.channel=t.channel;
+            if let Some(sn)=s.nonce.issue(seed,&s.info.mac,&r.bssid){
+                return complete_session(r,sn,reason,plan);
+            }
+            *reason=RetainReason::State;
+        }
+        Ok(None)=>*reason=RetainReason::NoAp,
+        Err(_)=>*reason=RetainReason::ScanIo,
+    }
+    checkpoint::mark(checkpoint::Stage::Cleanup);
+    let _=s.dma.shutdown(&mut io);
+    7 // Never claim releasable cleanup or retry for an image-owned arena.
+}
+
+fn complete_session(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32],reason:&mut RetainReason,
+                    radio_plan:dma_platform::RadioPlan)->u32{
     let s=state();
     let (Some(slot),Some(region))=(s.slot,s.dma.region())else{
         *reason=RetainReason::State;
