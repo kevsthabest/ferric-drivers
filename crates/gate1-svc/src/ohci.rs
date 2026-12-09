@@ -13,6 +13,12 @@
 use core::cell::UnsafeCell;
 
 pub use ferric_usb_core::{decode_usb_mouse_report, parse_usb_config_desc, ParsedConfig};
+pub use ferric_usb_core::msc::{
+    BotDirection, TurOutcome, build_msc_cbw, build_scsi_read10_cdb,
+    build_scsi_start_stop_unit_cdb, build_scsi_sync_cache10_cdb,
+    build_scsi_test_unit_ready_cdb, build_scsi_write10_cdb,
+    classify_tur_sense, validate_msc_lba_and_len,
+};
 
 use crate::{
     cardbus, fat_ro, inb, mouse_feed_usb, mouse_set_present, outb, pci_read32,
@@ -357,37 +363,12 @@ unsafe fn read_pit0_raw() -> u16 {
 // (verified against vendor/ref/usbddos/USBDDOS/CLASS/msc.h and SBC-3).
 // Gate 3 enables Bulk-Out writes ONLY for this qualified USB MSC backend;
 // BIOS INT 13h and ATA/IDE ports remain strictly read-only.
-const USB_MSC_CBW_SIG: u32 = 0x4342_5355;
 const USB_MSC_CSW_SIG: u32 = 0x5342_5355;
-const SCSI_TEST_UNIT_READY: u8 = 0x00;
 const SCSI_REQUEST_SENSE: u8 = 0x03;
 const SCSI_INQUIRY: u8 = 0x12;
-const SCSI_START_STOP_UNIT: u8 = 0x1B;
 const SCSI_READ_CAPACITY10: u8 = 0x25;
-const SCSI_READ10: u8 = 0x28;
-const SCSI_WRITE10: u8 = 0x2A;
-const SCSI_SYNCHRONIZE_CACHE10: u8 = 0x35;
 
-const SCSI_SENSE_NOT_READY: u8 = 0x02;
 const SCSI_SENSE_ILLEGAL_REQ: u8 = 0x05;
-const SCSI_SENSE_UNIT_ATTENTION: u8 = 0x06;
-
-/// Bulk-Only Transport data-stage direction.
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub enum BotDirection {
-    None,
-    DataIn,
-    DataOut,
-}
-
-/// Classification of a SCSI `TEST UNIT READY` + `REQUEST SENSE` probe.
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub enum TurOutcome {
-    Ready,
-    MediaChanged,
-    MediaRemoved,
-    Error,
-}
 
 /// Result of a Gate 3 USB MSC media-check probe.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -395,114 +376,6 @@ pub enum MediaCheckResult {
     Unchanged(u16),
     Changed(u16),
     NotReady,
-}
-
-/// Build a 31-byte USB Mass Storage Bulk-Only Transport Command Block Wrapper (CBW).
-pub fn build_msc_cbw(
-    tag: u32,
-    data_len: u32,
-    dir: BotDirection,
-    cdb: &[u8],
-) -> Option<[u8; 31]> {
-    if cdb.is_empty() || cdb.len() > 16 {
-        return None;
-    }
-    if dir == BotDirection::None && data_len != 0 {
-        return None;
-    }
-    let mut cbw = [0u8; 31];
-    cbw[0..4].copy_from_slice(&USB_MSC_CBW_SIG.to_le_bytes());
-    cbw[4..8].copy_from_slice(&tag.to_le_bytes());
-    cbw[8..12].copy_from_slice(&data_len.to_le_bytes());
-    cbw[12] = match dir {
-        BotDirection::DataIn if data_len > 0 => 0x80,
-        _ => 0x00,
-    };
-    cbw[13] = 0; // LUN 0
-    cbw[14] = cdb.len() as u8;
-    cbw[15..15 + cdb.len()].copy_from_slice(cdb);
-    Some(cbw)
-}
-
-/// Validate LBA range and 512-byte sector alignment using checked 64-bit arithmetic
-/// (Gate 3 large-drive contract).
-pub const fn validate_msc_lba_and_len(
-    lba: u32,
-    sector_count: u16,
-    total_sectors: u32,
-    sector_size: u32,
-    buf_len: usize,
-) -> bool {
-    if sector_size != 512 || total_sectors == 0 || sector_count == 0 {
-        return false;
-    }
-    let expected_bytes = (sector_count as usize) * 512;
-    if buf_len != expected_bytes {
-        return false;
-    }
-    let end_lba = (lba as u64) + (sector_count as u64);
-    end_lba <= (total_sectors as u64)
-}
-
-/// Pack a 10-byte SCSI `READ(10)` (`0x28`) CDB (386-pure, avoids `BSWAP`).
-pub fn build_scsi_read10_cdb(lba: u32, blocks: u16) -> [u8; 10] {
-    [
-        SCSI_READ10,
-        0,
-        ((core::hint::black_box(lba) >> 24) & 0xFF) as u8,
-        ((lba >> 16) & 0xFF) as u8,
-        ((lba >> 8) & 0xFF) as u8,
-        (lba & 0xFF) as u8,
-        0,
-        ((blocks >> 8) & 0xFF) as u8,
-        (blocks & 0xFF) as u8,
-        0,
-    ]
-}
-
-/// Pack a 10-byte SCSI `WRITE(10)` (`0x2A`) CDB (386-pure, avoids `BSWAP`).
-pub fn build_scsi_write10_cdb(lba: u32, blocks: u16) -> [u8; 10] {
-    [
-        SCSI_WRITE10,
-        0,
-        ((core::hint::black_box(lba) >> 24) & 0xFF) as u8,
-        ((lba >> 16) & 0xFF) as u8,
-        ((lba >> 8) & 0xFF) as u8,
-        (lba & 0xFF) as u8,
-        0,
-        ((blocks >> 8) & 0xFF) as u8,
-        (blocks & 0xFF) as u8,
-        0,
-    ]
-}
-
-/// Pack a 10-byte SCSI `SYNCHRONIZE CACHE(10)` (`0x35`) CDB (LBA=0, blocks=0 => flush all).
-pub const fn build_scsi_sync_cache10_cdb() -> [u8; 10] {
-    [SCSI_SYNCHRONIZE_CACHE10, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-}
-
-/// Pack a 6-byte SCSI `START STOP UNIT` (`0x1B`) CDB.
-/// Safe eject sets `eject=true, start=false` (`LoEj=1, Start=0` => byte 4 = `0x02`).
-pub const fn build_scsi_start_stop_unit_cdb(eject: bool, start: bool) -> [u8; 6] {
-    let flags = ((eject as u8) << 1) | (start as u8);
-    [SCSI_START_STOP_UNIT, 0, 0, 0, flags, 0]
-}
-
-/// Pack a 6-byte SCSI `TEST UNIT READY` (`0x00`) CDB.
-pub const fn build_scsi_test_unit_ready_cdb() -> [u8; 6] {
-    [SCSI_TEST_UNIT_READY, 0, 0, 0, 0, 0]
-}
-
-/// Classify a `TEST UNIT READY` result + `REQUEST SENSE` key/ASC into a media-check outcome.
-pub const fn classify_tur_sense(tur_ok: bool, sense_key: u8, _asc: u8) -> TurOutcome {
-    if tur_ok {
-        return TurOutcome::Ready;
-    }
-    match sense_key & 0x0F {
-        SCSI_SENSE_UNIT_ATTENTION => TurOutcome::MediaChanged,
-        SCSI_SENSE_NOT_READY => TurOutcome::MediaRemoved,
-        _ => TurOutcome::Error,
-    }
 }
 
 pub const MAX_USB_DEVICES: usize = 16;
@@ -2745,7 +2618,7 @@ unsafe fn msc_init_drive(base: u32, dma_lin: u32, dma_phys: u32) {
     }
 
     // 2. SCSI TEST UNIT READY (up to 4 retries with REQUEST SENSE for Unit Attention)
-    let cdb_tur = [SCSI_TEST_UNIT_READY, 0, 0, 0, 0, 0];
+    let cdb_tur = build_scsi_test_unit_ready_cdb();
     let cdb_rs = [SCSI_REQUEST_SENSE, 0, 0, 0, 18, 0];
     let mut sense = [0u8; 18];
     for _ in 0..4 {
@@ -3527,7 +3400,7 @@ mod tests {
         assert_eq!(cdb, [0x2A, 0x00, 0x00, 0x45, 0x67, 0x89, 0x00, 0x00, 0x01, 0x00]);
 
         let cbw = build_msc_cbw(0x1122_3344, 512, BotDirection::DataOut, &cdb).unwrap();
-        assert_eq!(&cbw[0..4], &USB_MSC_CBW_SIG.to_le_bytes());
+        assert_eq!(&cbw[0..4], b"USBC");
         assert_eq!(&cbw[4..8], &0x1122_3344u32.to_le_bytes());
         assert_eq!(&cbw[8..12], &512u32.to_le_bytes());
         assert_eq!(cbw[12], 0x00); // Bulk-Out direction flag
