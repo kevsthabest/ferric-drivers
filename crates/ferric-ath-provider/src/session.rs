@@ -19,7 +19,7 @@ impl From<Error> for SessionFailure{
         }
     }
 }
-pub(crate) fn establish(io:&mut impl TransportIo,region:Region,sta:[u8;6],req:&WifiConnectReq,snonce:[u8;32])->Result<Link,SessionFailure>{
+pub(crate) fn establish(io:&mut impl TransportIo,region:Region,sta:[u8;6],req:&WifiConnectReq,snonce:[u8;32],trace:&mut connection::AuthTrace)->Result<Link,SessionFailure>{
     if !valid(req,&snonce){return Err(SessionFailure::Check);}
     if !engine::mask_irqs(io)||engine::stop_all(io).is_err(){return Err(SessionFailure::Quiesce);}
     // DMA is already leased. Use channel tuning, not another PCI reset
@@ -33,7 +33,7 @@ pub(crate) fn establish(io:&mut impl TransportIo,region:Region,sta:[u8;6],req:&W
     if !engine::start_rx(io,region.physical){return Err(SessionFailure::RxStart);}
     crate::checkpoint::mark(crate::checkpoint::Stage::RxReturned);
     let mut t=Transport{io,region,sta,ap:req.bssid,rx_index:0};
-    let connected=connection::connect(&mut t,sta,req.bssid,&req.ssid[..usize::from(req.ssid_len)],&req.passphrase[..usize::from(req.pass_len)],snonce)?;
+    let connected=connection::connect_observed(&mut t,sta,req.bssid,&req.ssid[..usize::from(req.ssid_len)],&req.passphrase[..usize::from(req.pass_len)],snonce,trace)?;
     Ok(Link{channel:req.channel,connected,sta,ap:req.bssid,rx_index:t.rx_index,pn:1,raw_rx:None})
 }
 impl Link{

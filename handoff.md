@@ -1,5 +1,10 @@
 # Ferric Drivers — living handoff
 
+## ATH5K authentication exchange evidence
+
+- {completed} [PR #68 v3 hardware](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7557037854): RX start returned and open-system 802.11 authentication failed before association/WPA2. DOS returned; [AP success log was Option 1 only](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7557125561).
+- {claimed} Brocolli: report TX descriptor outcome and auth-parser receive observations as v4. Keep identical hardware operation order and all retention gates. No staging, hardware execution or boot changes.
+
 ## ATH5K session failure detail
 
 - {completed} [PR #68 v2 hardware](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7556655561): the image DMA start returned success and DOS remained live after `status=7 stage=session-cleanup-retained`. RX programming is part of the later session, so that label does not establish RX start or reception. The retained build deliberately cannot prove drain or release the arena.

@@ -179,7 +179,7 @@ pub extern "C" fn ath_scan(seg:u32)->u32{
     if result.is_ok(){0}else{8}
 }
 #[derive(Clone, Copy)]
-enum RetainReason { Unknown, Start, SessionCleanup(session::SessionFailure), State }
+enum RetainReason { Unknown, Start, SessionCleanup(session::SessionFailure, ferric_ath5k::connection::AuthTrace), State }
 
 /// Internal connection path. Explicit AP selection and externally supplied
 /// fresh SNonce. Preserve the existing raw entry's status ABI.
@@ -209,16 +209,17 @@ fn connect_internal(seg:u32,r:&ferric_ath5k::connection::WifiConnectReq,sn:&[u8;
         return 7;
     };
     let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0};
+    let mut trace=ferric_ath5k::connection::AuthTrace::default();
     let result={
         let mut adapter=dma_platform::ScanAdapter{mmio:&mut io.mmio,region};
-        session::establish(&mut adapter,region,s.info.mac,r,sn)
+        session::establish(&mut adapter,region,s.info.mac,r,sn,&mut trace)
     };
     checkpoint::mark(checkpoint::Stage::SessionReturned);
     match result{
         Ok(link)=>{s.link=Some(link);0}
         Err(failure)=>{
             checkpoint::mark(checkpoint::Stage::Cleanup);
-            if s.dma.shutdown(&mut io).is_err(){*reason=RetainReason::SessionCleanup(failure);7}else{8}
+            if s.dma.shutdown(&mut io).is_err(){*reason=RetainReason::SessionCleanup(failure,trace);7}else{8}
         }
     }
 }

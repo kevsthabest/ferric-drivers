@@ -210,6 +210,19 @@ start:
  cmp dl,11
  ja .store_result
  mov [session_detail],dl
+ cmp dl,6
+ jne .store_result
+ cmp byte [request+8],0xd4
+ jne .store_result
+ cmp byte [request+6],0x3f
+ ja .store_result
+ cmp byte [request+7],7
+ ja .store_result
+ mov dl,[request+6]
+ mov [auth_tx],dl
+ mov dl,[request+7]
+ mov [auth_rx],dl
+ mov byte [auth_valid],1
 .store_result:
 %endif
  mov [status],ax ; existing resident owns the DMA block, not this process
@@ -386,11 +399,39 @@ report:
  shl bx,1
  mov dx,[details+bx]
  call puts
+ cmp byte [auth_valid],1
+ jne .newline
+ mov dx,msg_auth_tx
+ call puts
+ mov al,[auth_tx]
+ call hex_byte
+ mov dx,msg_auth_rx
+ call puts
+ mov al,[auth_rx]
+ call hex_byte
 .newline:
 %endif
  mov dx,crlf
  call puts
  ret
+%ifdef CONNECT_RESULT
+hex_byte:
+ push ax
+ shr al,4
+ call hex_digit
+ pop ax
+ and al,15
+hex_digit:
+ add al,'0'
+ cmp al,'9'
+ jbe .ready
+ add al,7
+.ready:
+ mov dl,al
+ mov ah,2
+ int 0x21
+ ret
+%endif
 entry: dd 0
 mode: db 0
 dma: dw 0
@@ -398,6 +439,11 @@ status: dw 0
 %ifdef CONNECT_RESULT
 retain_stage: db 0
 session_detail: db 0
+auth_valid: db 0
+auth_tx: db 0
+auth_rx: db 0
+msg_auth_tx: db ' auth-tx=$'
+msg_auth_rx: db ' auth-rx=$'
 details: dw det_unknown,det_check,det_quiesce,det_tune,det_tx,det_rx,det_auth
          dw det_assoc,det_handshake,det_key,det_transport,det_input
 det_unknown: db ' detail=unknown$'

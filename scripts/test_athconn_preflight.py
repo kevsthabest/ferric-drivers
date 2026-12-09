@@ -186,6 +186,17 @@ class ConnectPreflight(unittest.TestCase):
             self.assertEqual(result,7)
             self.assertIn(b"stage=session-cleanup-retained detail=unknown\r\n",msg)
 
+    def test_auth_masks_are_diagnostic_only_and_versioned(self):
+        for detail,tx,rx,tag,accepted in [(6,0x1a,7,0xd4,True),(6,0,0,0xd4,True),
+                (7,8,0,0xd4,False),(6,0x40,0,0xd4,False),(6,8,8,0xd4,False),(6,8,0,0,False)]:
+            result,_,msg=self.run_client(diagnostic=True,policy=8,reconnect_status=7,
+                response=bytes([2,0x4b,0x52,0xa7,detail,0xd3,tx,rx,tag]))
+            self.assertEqual(result,7)
+            if accepted:
+                self.assertIn(f" auth-tx={tx:02X} auth-rx={rx:02X}\r\n".encode(),msg)
+            else:
+                self.assertNotIn(b" auth-tx=",msg)
+
     def test_diagnostic_result_never_interprets_missing_invalid_or_carry_reply(self):
         good=b"\x02KR\xa7"
         for response,carry in [(b"",False),(b"\x02KR\0",False),
