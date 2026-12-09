@@ -1,5 +1,16 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## Standalone wireless acceptance
+
+The DynaBook driver must disconnect and reconnect in the same DOS boot.
+Use the integrated radio, WPA2 and packet logic as the baseline, but do
+not use the integrated full teardown for an ordinary disconnect. Keep
+ownership of the socket and arena, and make descriptor reuse and old
+receive traffic explicit. See [standalone reconnect](docs/ath5k-reconnect.md).
+Do not change the known-good integrated profile or enable production DMA
+on the strength of this host-only stage.
+
+
 ## Gate D: offline shutdown evidence
 
 Separate [engine idle, isolation and posted-write completion](docs/cardbus-dma-shutdown.md).
