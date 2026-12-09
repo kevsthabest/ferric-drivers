@@ -153,6 +153,7 @@ def main():
         "MMIOCTRL > COM1",
         "ATHINIT > COM1",
         "ATHSCAN > COM1",
+        "ATHPROBE > COM1",
         "ATHCONN > COM1",
         "ATHSTATE > COM1",
         "ATHMEM > COM1",
@@ -176,7 +177,9 @@ def main():
         ("diagnostic ABI", "ATHDIAG: info_hex=" in s and "ATHDIAG: trace_hex=02000000" in s and "ATHDIAG: map_hex=0100000000000000FFFFFFFFFFFFFFFF" in s),
         ("positive control refuses non-target machine", "MMIOCTRL: record=0100000005000000" in s),
         ("scan refused without child", "ATHSCAN: status=5" in s),
-        ("connect refused before credentials", "ATHCONN: status=5" in s),
+        ("explicit probe refused without a CardBus child", "ATHPROBE: status=5" in s),
+        ("connect refused before credentials", "ATHCONN: status=5" in s and
+         "ATHCONN: No active probe." in s),
         ("state exposes blocked DMA with no card", "ATHSTATE: not probed; DMA blocked" in s),
         ("arena check reported a supported result", any(f"ATHMEM: arena check={code}" in s for code in range(6))),
         ("logical disconnect is a no-op without a link", "ATHDISC: status=0" in s),

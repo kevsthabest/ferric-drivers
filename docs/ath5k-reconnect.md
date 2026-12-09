@@ -149,3 +149,13 @@ disconnect without release, reconnect on the same AP/channel and pass
 Wi-Fi traffic again. A separate exact hardware order is required before
 an image that can enable DMA is built for dispatch. Keep the existing
 working profile untouched.
+
+
+## First association requires an active probe
+
+`CBSTART` readies the CardBus bridge. `ATHPROBE` then probes slot zero
+and leaves the ATH5K resident ready for `ATHCONN`; it does not start
+DMA. `ATHDIAG` deliberately tears down its temporary probe, so a
+stage-4 diagnostic line is not evidence of current connection readiness.
+A query error, an unprobed driver and a policy refusal have distinct
+console messages and never prompt for credentials.

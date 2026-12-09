@@ -10,6 +10,8 @@ The test target is one boot with the same access point and channel:
      candidate allocation. Neither touches the card. ATHMEM status 0
      means contiguous, not DMA ready. All other statuses stop the bench
      plan until the location or loader issue is understood.
+     Run ATHPROBE after CBSTART before ATHCONN, and require status 0.
+     ATHDIAG is not a substitute: it stops the probe before exiting.
      ATHCONN connects; ATHINIT installs packet service the first time.
   4. Verify actual traffic through Wi-Fi on the selected access point.
   5. ATHDISC disconnects. ATHSTATE must report disconnected with buffers

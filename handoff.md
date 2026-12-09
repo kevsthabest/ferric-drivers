@@ -1,5 +1,11 @@
 # Ferric Drivers — living handoff
 
+## Local bench first-boot probe correction
+
+- {completed} On reviewed PR #64 head 2df6c21 the operator saw ATHCONN refuse before credentials. The reported sequence omitted a persistent ATH5K probe: CBSTART starts CardBus, and ATHDIAG executes its own stop after the stage-4 dump. Added explicit slot-zero ATHPROBE and separate ATHCONN messages before any seed access. No JLM source, DMA policy, boot file or hardware change. Thirteen DOS emulator tests and three archive-tool checks passed.
+- {review} CI must rebuild and verify the replacement archive. Review new hashes before any retry; use CBSTART -> ATHPROBE status 0 -> ATHSTATE -> ATHCONN without ATHDIAG in between. Earlier transient callback report, if reproduced on the corrected sequence, remains a separate diagnostic.
+
+
 ## Local FreeDOS ATH5K reconnect bench
 
 - {completed} Prepared a distinct local-menu bench build, not a PXE image. Stock CardBus/ATH5K gates remain closed. The lab build's only active DMA path is the first pinned slot-zero admission with the permanent image owner; normal DOS DMA remains refused. No fresh enable after uncertain state and no release or JLOAD detach after a possible enable. The separate ZIP excludes boot files, private seed and the core.

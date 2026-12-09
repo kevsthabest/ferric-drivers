@@ -22,8 +22,10 @@ Menu setup, once separately reviewed and approved:
 Acceptance, after the fixed test order and hashes are reviewed:
 1. Confirm the exact machine/card/loader, empty driver baseline and
    absence of FD01. Load the matching FRES, CARDBUS and ATH5K together.
-   ATHMEM must return 0 before CBSTART. Then check slot zero and the
-   live AR2413 SREV before submitting the first association.
+   ATHMEM must return 0 before CBSTART. CBSTART starts the bridge only.
+   Run ATHPROBE once after CBSTART; require ATHPROBE: status=0, then
+   ATHSTATE: probed, no link. Use neither ATHDIAG nor ATHSTOP between
+   ATHPROBE and ATHCONN. ATHDIAG stops its probe before returning.
 2. Connect and install the packet bridge once. Prove packet traffic
    to the local controlled peer, not just a connected status.
 3. Close traffic clients, use ATHDISC, confirm the parked state and no

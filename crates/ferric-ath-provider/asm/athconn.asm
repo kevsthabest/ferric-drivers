@@ -30,7 +30,9 @@ start:
  mov di,probe
  mov ax,0x0e
  call far [entry]
- jc .unready
+ jc .query_fail
+ test ax,ax
+ jnz .query_fail
  cmp byte [probe+1],4
  jne .unready
  ; Ask before opening the nonce file, accepting credentials or allocating DMA.
@@ -41,6 +43,8 @@ start:
  jne .policy_unknown
  cmp ax,6
  je .dma_blocked
+ cmp ax,5
+ je .policy_refused
  cmp ax,4
  je .save_mode
  cmp ax,8
@@ -192,7 +196,19 @@ start:
 .invalid:
  mov word [status],1
  jmp .exit
+.query_fail:
+ mov dx,msg_query_fail
+ call puts
+ mov word [status],5
+ jmp .exit
 .unready:
+ mov dx,msg_unready
+ call puts
+ mov word [status],5
+ jmp .exit
+.policy_refused:
+ mov dx,msg_policy_refused
+ call puts
  mov word [status],5
  jmp .exit
 .allocfail:
@@ -331,6 +347,9 @@ msg_bssid: db 'BSSID (12 hex digits): $'
 msg_pass: db 'WPA2 passphrase (hidden): $'
 msg_dma_blocked: db 'ATHCONN: Standalone Wi-Fi DMA is disabled in this driver.',13,10,'$'
 msg_policy_unknown: db 'ATHCONN: Cannot verify Wi-Fi DMA policy; use matching driver and client.',13,10,'$'
+msg_query_fail: db 'ATHCONN: Could not read probe state.',13,10,'$'
+msg_unready: db 'ATHCONN: No active probe. Run ATHPROBE after CBSTART; ATHDIAG stops its probe.',13,10,'$'
+msg_policy_refused: db 'ATHCONN: The resident refused this connection state.',13,10,'$'
 msg_status: db 'ATHCONN: status=$'
 crlf: db 13,10,'$'
 align 2

@@ -22,7 +22,8 @@ hardware access. ATHMEM reports whether the module's own candidate
 arena is contiguous before a live DMA test is considered. The gated connector now uses it
 without any foreground DOS DMA allocation; hardware admission remains open. See [review checklist](docs/ath5k-review.txt). The planned hardware
 trial uses a [separate local FreeDOS menu item](docs/ath5k-local-bench.txt),
-not PXE; no incumbent network driver or boot-default change.
+not PXE; no incumbent network driver or boot-default change. The bench sequence
+explicitly probes ATH5K after CardBus startup; ATHDIAG does not keep a live probe.
 
 
 ## Gate D: offline shutdown evidence
