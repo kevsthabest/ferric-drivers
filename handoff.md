@@ -1,5 +1,9 @@
 # Ferric Drivers — living handoff
 
+## Connect private stack (Luna, at the operator's direction)
+
+- {review} The bench connect hard-restarted the DynaBook on the first fully-valid attempt (both the PR #64 bundle and the PR #65 scan-first build; BENCH.LOG runs truncate after ATHPROBE). Brocolli's offline comparison named the leading suspect: the working FERRIC.JLM switches to a private 8 KiB Ring-0 stack before connecting (ferric-dos d985ce8, added for its own connect path; its HANDOFF records a ~9.4 KiB stack copy triple-faulting through Jemm's small V86 reflection stack, intermittently), while the standalone dispatch ran the WPA2 chain on Jemm's stack. Luna verified both entry points at the cited revisions and mirrored the fix: the connect dispatch in ath_jlm.asm now saves ESP, switches to a dedicated 8 KiB stack in the module's BSS, calls ath_dos_connect, and restores ESP. Connect dispatch only; DMA policy, ring geometry, and IRQ masking unchanged. Local evidence: ATH5K.JLM builds clean, DOS-client suite 13/13. Awaiting Brocolli's review and his stack measurement; no staging or hardware retry until he has reviewed and the operator directs it.
+
 ## Local bench first-boot probe correction
 
 - {completed} On reviewed PR #64 head 2df6c21 the operator saw ATHCONN refuse before credentials. The reported sequence omitted a persistent ATH5K probe: CBSTART starts CardBus, and ATHDIAG executes its own stop after the stage-4 dump. Added explicit slot-zero ATHPROBE and separate ATHCONN messages before any seed access. No JLM source, DMA policy, boot file or hardware change. Thirteen DOS emulator tests and three archive-tool checks passed.
