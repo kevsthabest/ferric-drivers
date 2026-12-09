@@ -81,7 +81,7 @@ struct EhciState {
     legsup_off: u8,
     brought_up: bool,
     comp1_running: bool,
-    comp1_bar_phys: u32,
+    comp1_lin: u32,
     dma_lin: u32,
     dma_phys: u32,
 }
@@ -107,7 +107,7 @@ impl EhciState {
             legsup_off: 0,
             brought_up: false,
             comp1_running: false,
-            comp1_bar_phys: 0,
+            comp1_lin: 0,
             dma_lin: 0,
             dma_phys: 0,
         }
@@ -1583,9 +1583,14 @@ unsafe fn ehci_enumerate_msc(w: &mut EhciOut) {
 unsafe fn ehci_enable_companion1(w: &mut EhciOut) {
     let (bus, dev) = {
         let st = ehci_state();
-        if st.comp1_running {
+        if st.comp1_running && st.comp1_lin != 0
+            && unsafe { mmio_r32(st.comp1_lin, 0x04) } & 0xc0 == 0x80
+            && unsafe { mmio_r32(st.comp1_lin, 0x08) } & 1 == 0
+        {
             return;
         }
+        st.comp1_running = false;
+        st.comp1_lin = 0;
         (st.bus, st.dev)
     };
     let id = unsafe { pci_read32(bus, dev, 1, 0) };
@@ -1652,19 +1657,29 @@ unsafe fn ehci_enable_companion1(w: &mut EhciOut) {
     // (HcRhStatus.LPSC = bit 16) so handed-over full/low-speed ports stay live.
     unsafe {
         mmio_w32(lin, 0x08, 0x0000_0001);
+        let mut reset_done = false;
         for _ in 0..20 {
             if (mmio_r32(lin, 0x08) & 1) == 0 {
+                reset_done = true;
                 break;
             }
             cardbus::delay_ms(1);
         }
+        if !reset_done {
+            w.push_bytes(b"EHCI: companion reset timeout\r\n");
+            return;
+        }
         mmio_w32(lin, 0x04, 0x0000_0080); // USBOPERATIONAL
+        if mmio_r32(lin, 0x04) & 0xc0 != 0x80 {
+            w.push_bytes(b"EHCI: companion not operational\r\n");
+            return;
+        }
         mmio_w32(lin, 0x50, 0x0001_0000); // HcRhStatus: SetGlobalPower (LPSC)
     }
 
     let st = ehci_state();
     st.comp1_running = true;
-    st.comp1_bar_phys = bar;
+    st.comp1_lin = lin;
     w.push_bytes(b"EHCI: comp1 ");
     w.push_hex(vid as u32, 4);
     w.push_byte(b':');
@@ -1740,13 +1755,31 @@ pub unsafe extern "C" fn gate1_ehci_bringup(dma_seg: u32, dst_lin: u32, cap: u32
     if ehci_state().brought_up {
         w.push_bytes(b"EHCI: already up\r\n");
     } else {
+        // Establish NEC companion coverage before allocating a new EHCI DMA
+        // block or starting the schedule. Keep other controllers' original
+        // preparation order.
+        let (vid, did, params) = {
+            let st = ehci_state();
+            (st.vid, st.did, HcsParams::from_raw(st.hcsparams))
+        };
+        let nec = (vid, did) == (0x1033, 0x00e0);
+        if nec {
+            unsafe { ehci_enable_companion1(&mut w) };
+            let ready = [ohci::ohci_running(), ehci_state().comp1_running];
+            if !ferric_ehci::routing::may_claim_configflag(vid, did, &params, &ready) {
+                w.push_bytes(b"EHCI: NEC companion coverage not verified; routing unchanged\r\n");
+                return w.pos as u32;
+            }
+        }
         unsafe { ehci_bios_handoff(&mut w) };
         let mut ok = unsafe { ehci_setup_dma(&mut w, dma_seg) };
         if ok {
             ok = unsafe { ehci_reset_and_run(&mut w) };
         }
         if ok {
-            unsafe { ehci_enable_companion1(&mut w) };
+            if !nec {
+                unsafe { ehci_enable_companion1(&mut w) };
+            }
             // Claim routing only once the async schedule is live:
             // before that, flipping CONFIGFLAG would take ports away
             // from the companions with nothing ready to serve the

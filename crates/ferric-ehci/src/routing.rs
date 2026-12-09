@@ -109,6 +109,17 @@ pub fn configflag_safe(params: &HcsParams, companion_enabled: &[bool]) -> bool {
     })
 }
 
+/// Admission for the known NEC routing layout. Other controllers keep
+/// their existing policy; this patch does not infer their companion liveness.
+pub fn may_claim_configflag(vendor: u16, device: u16, params: &HcsParams, ready: &[bool]) -> bool {
+    if (vendor, device) != (0x1033, 0x00e0) {
+        return true;
+    }
+    (params.n_ports(), params.n_companions(), params.n_ports_per_companion(), params.routing_rules())
+        == (5, 2, 3, 1)
+        && configflag_safe(params, ready)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +190,33 @@ mod tests {
         // And CONFIGFLAG must stay clear until companion 1 is up.
         assert!(!configflag_safe(&p, &[true, false]));
         assert!(configflag_safe(&p, &[true, true]));
+    }
+
+    #[test]
+    fn nec_refuses_either_failed_or_unreported_companion() {
+        let p = dynabook();
+        for ready in [[true, false], [false, true], [false, false]] {
+            assert!(!may_claim_configflag(0x1033, 0x00e0, &p, &ready));
+        }
+        assert!(!may_claim_configflag(0x1033, 0x00e0, &p, &[true]));
+        assert!(may_claim_configflag(0x1033, 0x00e0, &p, &[true, true]));
+    }
+
+    #[test]
+    fn nec_reload_must_obtain_fresh_companion_readiness() {
+        let p = dynabook();
+        assert!(may_claim_configflag(0x1033, 0x00e0, &p, &[true, true]));
+        // Companion 2 failed between shutdown and the next attempt.
+        assert!(!may_claim_configflag(0x1033, 0x00e0, &p, &[true, false]));
+        // Recovery permits retry, but only with complete observations.
+        assert!(may_claim_configflag(0x1033, 0x00e0, &p, &[true, true]));
+    }
+
+    #[test]
+    fn nec_unrecognized_layout_refuses_without_changing_other_controllers() {
+        let unknown = HcsParams::from_raw(0x0000_2306);
+        assert!(!may_claim_configflag(0x1033, 0x00e0, &unknown, &[true, true]));
+        assert!(may_claim_configflag(0x8086, 0x293a, &unknown, &[]));
     }
 
     #[test]

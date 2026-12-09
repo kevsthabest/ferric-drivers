@@ -1,5 +1,9 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## NEC EHCI companion admission
+
+- {review} Known NEC layout now checks both confirmed OHCI companions before EHCI DMA setup or claiming global port routing. Host cases cover failed coverage, readiness loss on a retry and compatibility for other controllers. No target run or claim of physical unload/reload qualification. WINUSB informed the test scenarios only, with no upstream code copied.
+
 ## Gate D: offline shutdown evidence
 
 Separate [engine idle, isolation and posted-write completion](docs/cardbus-dma-shutdown.md).

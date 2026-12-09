@@ -1,5 +1,9 @@
 # Ferric Drivers — living handoff
 
+## NEC EHCI companion admission
+
+- {review} Known NEC layout now checks both confirmed OHCI companions before EHCI DMA setup or claiming global port routing. Host cases cover failed coverage, readiness loss on a retry and compatibility for other controllers. No target run or claim of physical unload/reload qualification. WINUSB informed the test scenarios only, with no upstream code copied.
+
 ## Gate D: saved BAR cache evidence
 
 - {completed} Added a [host-only cache-evidence decoder](docs/gate-d-mmio-evidence.md) for the pin's SREV page, with tests that reject PTE-only history, write-combining overrides, invalid ranges and unsafe or unsupported mappings.
