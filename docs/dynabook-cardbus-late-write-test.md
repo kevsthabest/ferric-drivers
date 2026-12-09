@@ -82,6 +82,11 @@ a negative control.
 
 ## What is ready now
 
+- The [RAMSNAP offline fixture](../fixtures/ath5k-ramsnap/) rehearses three
+  bounded snapshots and the synthetic early, late, unchanged and partial
+  controls. It has no hardware path, is not a full RAM dump, and cannot
+  close the live observation or DMA release gate.
+
 - Reuse [PR #37's synthetic ordering model](https://github.com/kevsthabest/ferric-drivers/blob/020109bc0ea4f5617947b7afbf0325c79f98a0e4/scripts/model_gate_d_visibility.py)
   for offline controls: ordered data, data arriving between the witness
   and first CPU sample, and data arriving after that sample. Include the
