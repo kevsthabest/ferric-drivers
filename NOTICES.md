@@ -133,6 +133,9 @@ for the ToPIC95-family bridge.
 
 ## USB core: derivative of USBDDOS — GPL-2.0-only
 
+The extracted descriptor and boot-mouse helpers in `crates/ferric-usb-core`
+retain the source component's GPL-2.0-only terms.
+
 The OHCI host-controller core in `crates/gate1-svc/src/ohci.rs` is a
 port and derivative of **USBDDOS** by crazii, which is licensed
 **GPL-2.0-only**. Its header records the verification sources

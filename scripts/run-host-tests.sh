@@ -1,12 +1,12 @@
 #!/bin/sh
 set -eu
 
-# Run the abi and ferric-vbe host test suites.
+# Run the abi, ferric-vbe and ferric-usb-core host test suites.
 #
 # The workspace .cargo/config.toml pins every Cargo invocation to the
 # custom i386 target and its build-std core, which is what the JLM
 # builds need but leaves no std/test crates for host tests. Copy the
-# two crates into a throwaway workspace outside this tree (so the
+# crates into a throwaway workspace outside this tree (so the
 # config does not follow) and run the suites there with the pinned
 # toolchain from rust-toolchain.toml.
 
@@ -38,11 +38,12 @@ trap 'exit 143' TERM
 mkdir -p "${TMP_DIR}/crates"
 cp -R "${ROOT_DIR}/crates/abi" "${TMP_DIR}/crates/abi"
 cp -R "${ROOT_DIR}/crates/ferric-vbe" "${TMP_DIR}/crates/ferric-vbe"
+cp -R "${ROOT_DIR}/crates/ferric-usb-core" "${TMP_DIR}/crates/ferric-usb-core"
 
 cat > "${TMP_DIR}/Cargo.toml" <<'EOF'
 [workspace]
 resolver = "2"
-members = ["crates/abi", "crates/ferric-vbe"]
+members = ["crates/abi", "crates/ferric-vbe", "crates/ferric-usb-core"]
 
 [workspace.package]
 edition = "2024"
@@ -56,6 +57,6 @@ codegen-units = 1
 panic = "abort"
 EOF
 
-echo "[host-tests] Running abi + ferric-vbe host tests (toolchain: ${TOOLCHAIN_CHANNEL:-default})..."
+echo "[host-tests] Running abi + ferric-vbe + ferric-usb-core host tests (toolchain: ${TOOLCHAIN_CHANNEL:-default})..."
 cd "${TMP_DIR}"
-cargo test -p abi -p ferric-vbe "$@"
+cargo test -p abi -p ferric-vbe -p ferric-usb-core "$@"
