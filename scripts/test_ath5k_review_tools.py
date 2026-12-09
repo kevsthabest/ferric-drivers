@@ -79,7 +79,7 @@ class ReviewTools(unittest.TestCase):
                     "CBSTART.COM", "ATHMEM.COM", "ATHPROBE.COM", "ATHCONN.COM",
                     "BENCH.ID", "README.TXT", "SHA256.TXT",
                 })
-                self.assertIn(b"CONNECT CHECKPOINTS", z.read("BENCH.ID"))
+                self.assertEqual(b"FERRIC SS2000M RETAINED CONNECT CHECKPOINTS v5\r\n", z.read("BENCH.ID"))
             (stage / "ATHINIT.COM").write_bytes(b"unexpected")
             with self.assertRaises(ValueError):
                 bench.pack(stage, readme, root / "refused.zip", checkpoints=True)

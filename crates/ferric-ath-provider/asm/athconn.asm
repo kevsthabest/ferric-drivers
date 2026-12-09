@@ -223,6 +223,17 @@ start:
  mov dl,[request+7]
  mov [auth_rx],dl
  mov byte [auth_valid],1
+ test byte [auth_tx],4
+ jz .store_result
+ cmp byte [request+9],0xd5
+ jne .store_result
+ test byte [request+10],1
+ jnz .store_result
+ mov dx,[request+10]
+ mov [auth_s0],dx
+ mov dx,[request+12]
+ mov [auth_s0+2],dx
+ mov byte [auth_s0_valid],1
 .store_result:
 %endif
  mov [status],ax ; existing resident owns the DMA block, not this process
@@ -409,6 +420,18 @@ report:
  call puts
  mov al,[auth_rx]
  call hex_byte
+ cmp byte [auth_s0_valid],1
+ jne .newline
+ mov dx,msg_auth_s0
+ call puts
+ mov al,[auth_s0+3]
+ call hex_byte
+ mov al,[auth_s0+2]
+ call hex_byte
+ mov al,[auth_s0+1]
+ call hex_byte
+ mov al,[auth_s0]
+ call hex_byte
 .newline:
 %endif
  mov dx,crlf
@@ -442,6 +465,9 @@ session_detail: db 0
 auth_valid: db 0
 auth_tx: db 0
 auth_rx: db 0
+auth_s0_valid: db 0
+auth_s0: dd 0
+msg_auth_s0: db ' auth-s0=$'
 msg_auth_tx: db ' auth-tx=$'
 msg_auth_rx: db ' auth-rx=$'
 details: dw det_unknown,det_check,det_quiesce,det_tune,det_tx,det_rx,det_auth

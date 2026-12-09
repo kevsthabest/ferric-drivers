@@ -29,7 +29,7 @@ A checkpoint before a call shows entry, not which instruction failed.
 A returned checkpoint proves the software operation returned; it does
 not prove posted writes drained, DMA was safe, or the link connected.
 An ordinary return is printed with the unchanged ATHCONN exit status.
-For image-mode status 7 the matching v4 client appends one of:
+For image-mode status 7 the matching checkpoint client appends one of:
   stage=start-retained             start returned with the arena retained
   stage=session-cleanup-retained   session failed and shutdown did not release
   stage=state-unavailable          start returned but slot or region was absent
@@ -70,3 +70,12 @@ attempts, not necessarily on the same attempt.
  RX 00 means none was delivered to this parser, not necessarily RF
  silence or no completed/errored DMA descriptors. The receive loop
  still only runs when TX reports success. No data bytes are logged.
+
+
+v5 adds auth-s0=XXXXXXXX if a valid descriptor completed with TX_OK
+clear. This is the raw status0 dword already read in the transmit path,
+from the most recent such completion (not necessarily the final attempt).
+Missing DONE and all-ones status do not supply a word; zero is valid and
+printed explicitly. Interpret the error bits and retry counters from the
+descriptor, not as independent proof of RF transmission or an AP rejection.
+The BSSID/channel prompts and the existing three attempts are unchanged.

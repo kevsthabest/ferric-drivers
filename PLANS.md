@@ -3,7 +3,8 @@
 ## ATH5K authentication exchange evidence
 
 - {completed} [PR #68 v3 hardware](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7557037854): RX start returned and open-system 802.11 authentication failed before association/WPA2. DOS returned; [AP success log was Option 1 only](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7557125561).
-- {claimed} Brocolli: report TX descriptor outcome and auth-parser receive observations as v4. Keep identical hardware operation order and all retention gates. No staging, hardware execution or boot changes.
+- {completed} [PR #68 v4 hardware](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7557863809): source `5b5fea1`, CI run 48345176720, artifact 16305557776. Operator's Option 2 returned `status=7 stage=session-cleanup-retained detail=80211-auth auth-tx=04 auth-rx=00`. All three auth TX attempts reached DONE with TX_OK clear; RX was not polled. This does not distinguish filtering, underrun or retry exhaustion and does not prove RF emission. No production release.
+- {review} Brocolli v5 adds the raw status0 word of the most recent valid failed TX completion; no extra hardware access, retries, scan or changed gates. Keep the test on the same AP/channel. Luna reviews exact hosted bytes; staging and a physical run are separate. SSID-only discovery stays a separate usability change (PR #65 prototype).
 
 ## ATH5K session failure detail
 

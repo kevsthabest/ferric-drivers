@@ -52,10 +52,10 @@ pub extern "C" fn ath_dos_connect(dma:u32,seg:u32,off:u32)->u32{
         // rest of the wiped request are untouched. Do not write into an arena
         // acquired during this call.
         if cfg!(feature="connect-checkpoints")&&status==7&&
-            !state().dma.region().is_some_and(|r|overlap(src,9,r.linear,WIFI_DMA_SIZE as u32)){
+            !state().dma.region().is_some_and(|r|overlap(src,RETAIN_RESPONSE_LEN as u32,r.linear,WIFI_DMA_SIZE as u32)){
             if let Some(response)=retain_response(reason){
                 // Write magic last so validation cannot see incomplete detail.
-                for i in [0,1,2,4,5,6,7,8,3]{
+                for i in (0..RETAIN_RESPONSE_LEN).filter(|&i|i!=3).chain(core::iter::once(3)){
                     unsafe{core::ptr::write_volatile((src as usize+i)as *mut u8,response[i])}
                 }
             }
@@ -64,32 +64,40 @@ pub extern "C" fn ath_dos_connect(dma:u32,seg:u32,off:u32)->u32{
     }
     status
 }
-fn retain_response(reason:RetainReason)->Option<[u8;9]>{
+const RETAIN_RESPONSE_LEN:usize=14;
+fn retain_response(reason:RetainReason)->Option<[u8;RETAIN_RESPONSE_LEN]>{
     // Byte 3 was the channel (1..11) in the incoming request.
     use crate::session::SessionFailure;
-    let (class,detail,tx,rx,tag)=match reason{
+    let (class,detail,tx,rx,tag,status0)=match reason{
         RetainReason::Unknown=>return None,
-        RetainReason::Start=>(1,0,0,0,0),
-        RetainReason::SessionCleanup(SessionFailure::Auth,t)=>(2,6,t.tx,t.rx,0xd4),
-        RetainReason::SessionCleanup(failure,_)=>(2,failure as u8,0,0,0),
-        RetainReason::State=>(3,0,0,0,0),
+        RetainReason::Start=>(1,0,0,0,0,None),
+        RetainReason::SessionCleanup(SessionFailure::Auth,t)=>(2,6,t.tx,t.rx,0xd4,t.last_failed_status0),
+        RetainReason::SessionCleanup(failure,_)=>(2,failure as u8,0,0,0,None),
+        RetainReason::State=>(3,0,0,0,0,None),
     };
-    Some([class,0x4b,0x52,0xa7,detail,0xd3,tx,rx,tag])
+    let mut r=[class,0x4b,0x52,0xa7,detail,0xd3,tx,rx,tag,0,0,0,0,0];
+    if let Some(word)=status0.filter(|w|tx&4!=0&&*w!=u32::MAX&&w&1==0){
+        r[9]=0xd5;
+        r[10..14].copy_from_slice(&word.to_le_bytes());
+    }
+    Some(r)
 }
 #[cfg(test)]
 mod tests{
     use super::*;
     #[test]fn retained_reply_has_distinct_nonsecret_codes(){
         assert_eq!(retain_response(RetainReason::Unknown),None);
-        assert_eq!(retain_response(RetainReason::Start),Some([1,0x4b,0x52,0xa7,0,0xd3,0,0,0]));
+        assert_eq!(retain_response(RetainReason::Start),Some([1,0x4b,0x52,0xa7,0,0xd3,0,0,0,0,0,0,0,0]));
         use crate::session::SessionFailure::*;
         for (i,failure) in [Check,Quiesce,Tune,TxSetup,RxStart,Auth,Association,Handshake,
                             KeyInstall,LinkTransport,LinkInput].into_iter().enumerate(){
-            assert_eq!(retain_response(RetainReason::SessionCleanup(failure,ferric_ath5k::connection::AuthTrace{tx:9,rx:7})),
+            assert_eq!(retain_response(RetainReason::SessionCleanup(failure,ferric_ath5k::connection::AuthTrace{tx:12,rx:7,last_failed_status0:Some(0x12345678)})),
                        Some([2,0x4b,0x52,0xa7,1+i as u8,0xd3,
-                           if i==5{9}else{0},if i==5{7}else{0},if i==5{0xd4}else{0}]));
+                           if i==5{12}else{0},if i==5{7}else{0},if i==5{0xd4}else{0},
+                           if i==5{0xd5}else{0},if i==5{0x78}else{0},if i==5{0x56}else{0},
+                           if i==5{0x34}else{0},if i==5{0x12}else{0}]));
         }
-        assert_eq!(retain_response(RetainReason::State),Some([3,0x4b,0x52,0xa7,0,0xd3,0,0,0]));
+        assert_eq!(retain_response(RetainReason::State),Some([3,0x4b,0x52,0xa7,0,0xd3,0,0,0,0,0,0,0,0]));
     }
     #[test]fn conventional_and_nonwrapping(){
         assert!(valid_dma_segment(0x2000));assert!(!valid_dma_segment(0));assert!(!valid_dma_segment(0x9c01));

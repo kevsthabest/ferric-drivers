@@ -197,6 +197,25 @@ class ConnectPreflight(unittest.TestCase):
             else:
                 self.assertNotIn(b" auth-tx=",msg)
 
+    def test_auth_status0_requires_matching_failed_completion_reply(self):
+        for tx,tag,word,carry,expected in [
+            (4,0xd5,0x12345678,False,b"12345678"),
+            (4,0xd5,0,False,b"00000000"),
+            (4,0,0x12345678,False,None),
+            (2,0xd5,0x12345678,False,None),
+            (4,0xd5,1,False,None),
+            (4,0xd5,0xffffffff,False,None),
+            (4,0xd5,0x12345678,True,None),
+        ]:
+            with self.subTest(tx=tx,tag=tag,word=word,carry=carry):
+                _,_,msg=self.run_client(diagnostic=True,policy=8,reconnect_status=7,
+                    reconnect_carry=carry,
+                    response=bytes([2,0x4b,0x52,0xa7,6,0xd3,tx,0,0xd4,tag])+word.to_bytes(4,"little"))
+                if expected is None:
+                    self.assertNotIn(b"auth-s0=",msg)
+                else:
+                    self.assertIn(b"auth-s0="+expected+b"\r\n",msg)
+
     def test_diagnostic_result_never_interprets_missing_invalid_or_carry_reply(self):
         good=b"\x02KR\xa7"
         for response,carry in [(b"",False),(b"\x02KR\0",False),

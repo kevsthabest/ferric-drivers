@@ -27,12 +27,18 @@ pub enum Error{Invalid,Authentication,Association,Handshake,Transport,KeyInstall
 #[repr(u8)]
 pub enum AuthTx{ NotSubmitted=1, NoDone=2, DoneNotOk=4, DoneOk=8, BadStatus=16, Unclassified=32 }
 #[derive(Clone,Copy,Debug,Default,Eq,PartialEq)]
-pub struct AuthTrace{pub tx:u8,pub rx:u8}
+pub struct AuthTrace{
+    pub tx:u8,
+    pub rx:u8,
+    /// Last valid completion with TX_OK clear, not necessarily the last attempt.
+    pub last_failed_status0:Option<u32>,
+}
 pub trait LinkIo{
     /// Send a management or unencrypted EAPOL frame and report ACK.
     fn send(&mut self,frame:&[u8])->bool;
-    fn send_auth(&mut self,frame:&[u8])->AuthTx{
-        if self.send(frame){AuthTx::DoneOk}else{AuthTx::Unclassified}
+    /// Return the outcome and, on a valid failed completion, the raw TX status0.
+    fn send_auth(&mut self,frame:&[u8])->(AuthTx,Option<u32>){
+        (if self.send(frame){AuthTx::DoneOk}else{AuthTx::Unclassified},None)
     }
     /// Receive one FCS-stripped frame; None is timeout, Err is I/O fault.
     fn receive(&mut self,dst:&mut [u8],timeout_ms:u32)->Result<Option<usize>,Error>;
@@ -91,8 +97,11 @@ pub fn connect_observed(io:&mut impl LinkIo,sta:[u8;6],ap:[u8;6],ssid:&[u8],pass
     let mut authenticated=false;
     for _ in 0..3{
         let n=frame::build_auth(&mut tx,&sta,&ap,seq);seq=(seq+1)&0xfff;
-        let sent=if n==0{AuthTx::NotSubmitted}else{io.send_auth(&tx[..n])};
+        let (sent,status0)=if n==0{(AuthTx::NotSubmitted,None)}else{io.send_auth(&tx[..n])};
         trace.tx|=sent as u8;
+        if let (AuthTx::DoneNotOk,Some(word))=(sent,status0){
+            if word!=u32::MAX&&word&1==0{trace.last_failed_status0=Some(word);}
+        }
         if sent!=AuthTx::DoneOk{continue;}
         if response(io,&mut rx,&sta,&ap,true,Some(trace))?.is_some(){authenticated=true;break;}
     }
@@ -149,10 +158,16 @@ mod tests{
         fn set_aid(&mut self,_:u16)->bool{panic!()}
         fn install_keys(&mut self,_:&[u8;16],_:&[u8;16],_:u8)->bool{panic!()}
     }
-    struct Observed{tx:AuthTx,reply:Option<[u8;30]>,polls:u32}
+    struct Observed{tx:AuthTx,reply:Option<[u8;30]>,polls:u32,sends:u32}
     impl LinkIo for Observed{
         fn send(&mut self,_:&[u8])->bool{panic!("association not expected")}
-        fn send_auth(&mut self,_:&[u8])->AuthTx{self.tx}
+        fn send_auth(&mut self,_:&[u8])->(AuthTx,Option<u32>){
+            self.sends+=1;
+            (self.tx,if self.tx==AuthTx::DoneNotOk{
+                // Later unclassifiable words must not replace the last valid word.
+                Some([0x12,0x24,u32::MAX][self.sends as usize-1])
+            }else{None})
+        }
         fn receive(&mut self,dst:&mut [u8],_:u32)->Result<Option<usize>,Error>{
             self.polls+=1;
             Ok(self.reply.take().map(|f|{dst[..f.len()].copy_from_slice(&f);f.len()}))
@@ -171,9 +186,11 @@ mod tests{
                 (AuthTx::NoDone,None,0,0),(AuthTx::DoneNotOk,None,0,0),
                 (AuthTx::BadStatus,None,0,0),(AuthTx::DoneOk,None,0,120),
                 (AuthTx::DoneOk,Some(unrelated),1,120),(AuthTx::DoneOk,Some(reject),7,120)]{
-            let mut mock=Observed{tx,reply,polls:0};let mut trace=AuthTrace{tx:255,rx:255};
+            let mut mock=Observed{tx,reply,polls:0,sends:0};let mut trace=AuthTrace{tx:255,rx:255,last_failed_status0:Some(0xfffe)};
             assert!(matches!(connect_observed(&mut mock,sta,ap,b"test",b"password",[1;32],&mut trace),Err(Error::Authentication)));
-            assert_eq!(trace,AuthTrace{tx:tx as u8,rx});assert_eq!(mock.polls,polls);
+            assert_eq!(trace,AuthTrace{tx:tx as u8,rx,last_failed_status0:
+                if tx==AuthTx::DoneNotOk{Some(0x24)}else{None}});
+            assert_eq!((mock.polls,mock.sends),(polls,3));
         }
     }
     #[test]fn no_ap_has_bounded_retries(){let mut m=Mock{tx:0,rx:0};assert!(matches!(connect(&mut m,[2,1,2,3,4,5],[2,6,7,8,9,10],b"test",b"password",[1;32]),Err(Error::Authentication)));assert_eq!((m.tx,m.rx),(3,120));}
