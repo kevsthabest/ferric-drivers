@@ -37,3 +37,9 @@ DMA resources, does not report a safe handoff, and forbids unload.
 OHCI also needs its own stop evidence; its legacy fixed wait is not a
 portable completion witness. This change does not modify either legacy
 shutdown path.
+
+The portable EHCI halt helper now returns positive evidence only after
+HCHalted is set and both schedules are off. It does not release DMA,
+unhook interrupts or transfer ports, and is not a memory-drain proof.
+The next standalone JLM must own that decision and retain resources on
+any error. Existing FERRIC.JLM still uses its legacy teardown.
