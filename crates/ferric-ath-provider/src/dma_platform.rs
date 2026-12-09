@@ -28,8 +28,13 @@ impl DmaPlatform for Platform{
     }
     fn enable_image_master(&mut self)->bool{
         #[cfg(feature="retained-bench")]
-        { self.slot==0&&self.mmio.read(0x4020)==0x78
-                &&unsafe{ath_cb_master(self.slot,1)}==0 }
+        {
+            if self.slot!=0||self.mmio.read(0x4020)!=0x78{return false;}
+            crate::checkpoint::mark(crate::checkpoint::Stage::MasterCall);
+            let enabled=unsafe{ath_cb_master(self.slot,1)}==0;
+            if enabled{crate::checkpoint::mark(crate::checkpoint::Stage::MasterReturned);}
+            enabled
+        }
         #[cfg(not(feature="retained-bench"))]
         { self.enable_master() }
     }

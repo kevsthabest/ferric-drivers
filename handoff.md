@@ -1,5 +1,10 @@
 # Ferric Drivers — living handoff
 
+## ATH5K connect checkpoints
+
+- {completed} [PR #67 hardware result](https://github.com/kevsthabest/ferric-drivers/pull/67#issuecomment-7554627703): operator-run Option 2 returned ATHPREP status 0 at `8f6e8ef`, artifact `16255984101`. This confirms the tested pre-master preparation, not DMA or the exact fault in ATHCONN. Luna reported that BENCH1 held the diagnostic resident; do not reuse the directory as a connect bundle.
+- {claimed} Brocolli: build an isolated, review-only checkpointed connect. Observe master enable, RX start, session return, cleanup and DOS handback without changing the production DMA gate. Hosted QEMU is a no-card refusal test, not a VGA visibility or radio test. No target actions; stage and run remain separate approvals.
+
 ## ATH5K prepare-only diagnostic
 
 - {review} Prepare-only ATHPREP: same initial radio and CPU ring preparation, no live RX, association, credentials or enable. Separate hosted artifact, stock CardBus, no physical staging. No-card smoke is not a successful hardware preparation.

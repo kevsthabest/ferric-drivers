@@ -38,9 +38,15 @@ pub extern "C" fn ath_dos_connect(dma:u32,seg:u32,off:u32)->u32{
     let mut req=unsafe{core::ptr::read_unaligned(src as *const WifiConnectReq)};
     let mut nonce=unsafe{core::ptr::read_unaligned((src+160)as *const [u8;32])};
     for i in 0..192{unsafe{core::ptr::write_volatile((src+i)as *mut u8,0)}}
-    let status=if dma==0{ath_reconnect(&req,nonce)}else{unsafe{ath_connect_internal(dma,&mut req,&nonce)}};
+    let status=if cfg!(feature="connect-checkpoints")&&(dma!=IMAGE_ARENA_TAG||!crate::checkpoint::eligible()){
+        5
+    }else if dma==0{ath_reconnect(&req,nonce)}else{
+        crate::checkpoint::mark(crate::checkpoint::Stage::Enter);
+        unsafe{ath_connect_internal(dma,&mut req,&nonce)}
+    };
     for b in &mut req.passphrase{unsafe{core::ptr::write_volatile(b,0)}}
     for b in &mut nonce{unsafe{core::ptr::write_volatile(b,0)}}
+    if dma==IMAGE_ARENA_TAG{crate::checkpoint::mark(crate::checkpoint::Stage::DosReturn);}
     status
 }
 #[cfg(test)]

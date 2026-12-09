@@ -11,6 +11,7 @@ use ferric_ath5k::registers::RegisterIo;
 mod registers;
 mod arena;
 mod dma_platform;
+mod checkpoint;
 #[cfg(all(feature="retained-bench",feature="prepare-only"))]
 compile_error!("prepare-only and retained-bench are mutually exclusive");
 mod session;
@@ -200,9 +201,11 @@ pub unsafe extern "C" fn ath_connect_internal(seg:u32,req:*mut ferric_ath5k::con
         let mut adapter=dma_platform::ScanAdapter{mmio:&mut io.mmio,region};
         session::establish(&mut adapter,region,s.info.mac,&r,sn)
     };
+    checkpoint::mark(checkpoint::Stage::SessionReturned);
     match result{
         Ok(link)=>{s.link=Some(link);0}
         Err(_)=>{
+            checkpoint::mark(checkpoint::Stage::Cleanup);
             if s.dma.shutdown(&mut io).is_err(){7}else{8}
         }
     }

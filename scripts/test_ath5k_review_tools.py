@@ -62,6 +62,29 @@ class ReviewTools(unittest.TestCase):
                 for digest,name in rows:
                     self.assertEqual(sha256(z.read(name)).hexdigest(),digest)
 
+    def test_checkpoint_archive_has_distinct_allowlist_and_refuses_extra_files(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            stage = root / "stage"
+            stage.mkdir()
+            for name in bench.CHECKPOINT_NAMES:
+                (stage / name).write_bytes(name.encode())
+            readme = root / "readme.txt"
+            readme.write_text("review only")
+            output = root / "checkpoint.zip"
+            bench.pack(stage, readme, output, checkpoints=True)
+            with ZipFile(output) as z:
+                self.assertEqual(set(z.namelist()), {
+                    "FRES.JLM", "CARDBUS.JLM", "ATH5K.JLM", "FD01CHK.COM",
+                    "CBSTART.COM", "ATHMEM.COM", "ATHPROBE.COM", "ATHCONN.COM",
+                    "BENCH.ID", "README.TXT", "SHA256.TXT",
+                })
+                self.assertIn(b"CONNECT CHECKPOINTS", z.read("BENCH.ID"))
+            (stage / "ATHINIT.COM").write_bytes(b"unexpected")
+            with self.assertRaises(ValueError):
+                bench.pack(stage, readme, root / "refused.zip", checkpoints=True)
+            self.assertFalse((root / "refused.zip").exists())
+
     def test_seed_is_32_bytes_and_cannot_overwrite_an_existing_seed(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)

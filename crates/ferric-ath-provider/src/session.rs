@@ -14,7 +14,9 @@ pub fn establish(io:&mut impl TransportIo,region:Region,sta:[u8;6],req:&WifiConn
     transport::ar2413_clear_keycache(io);
     transport::ar2413_set_sta_bssid(io,&sta,&req.bssid,0);
     initialize_rx(region,|o,v|io.dma_write(o,v));
+    crate::checkpoint::mark(crate::checkpoint::Stage::RxCall);
     if !engine::start_rx(io,region.physical){return Err(Error::Transport);}
+    crate::checkpoint::mark(crate::checkpoint::Stage::RxReturned);
     let mut t=Transport{io,region,sta,ap:req.bssid,rx_index:0};
     let connected=connection::connect(&mut t,sta,req.bssid,&req.ssid[..usize::from(req.ssid_len)],&req.passphrase[..usize::from(req.pass_len)],snonce)?;
     Ok(Link{channel:req.channel,connected,sta,ap:req.bssid,rx_index:t.rx_index,pn:1,raw_rx:None})

@@ -12,11 +12,19 @@ NAMES = (
 )
 
 
-def pack(stage: Path, readme: Path, output: Path) -> None:
-    files = {name: (stage / name).read_bytes() for name in NAMES}
+CHECKPOINT_NAMES = ("FRES.JLM", "CARDBUS.JLM", "ATH5K.JLM", "FD01CHK.COM",
+                    "CBSTART.COM", "ATHMEM.COM", "ATHPROBE.COM", "ATHCONN.COM")
+
+
+def pack(stage: Path, readme: Path, output: Path, *, checkpoints: bool = False) -> None:
+    names = CHECKPOINT_NAMES if checkpoints else NAMES
+    if checkpoints and {p.name for p in stage.iterdir()} != set(names):
+        raise ValueError("checkpoint package staging differs from allowlist")
+    files = {name: (stage / name).read_bytes() for name in names}
     if any(not data for data in files.values()):
         raise ValueError("empty candidate payload")
-    files["BENCH.ID"] = b"FERRIC SS2000M RETAINED LOCAL BENCH v1\r\n"
+    files["BENCH.ID"] = (b"FERRIC SS2000M RETAINED CONNECT CHECKPOINTS v1\r\n" if checkpoints
+                         else b"FERRIC SS2000M RETAINED LOCAL BENCH v1\r\n")
     files["README.TXT"] = readme.read_text().replace("\n", "\r\n").encode("ascii")
     files["SHA256.TXT"] = "".join(
         f"{sha256(data).hexdigest()}  {name}\r\n" for name, data in files.items()
@@ -28,5 +36,9 @@ def pack(stage: Path, readme: Path, output: Path) -> None:
 
 
 if __name__ == "__main__":
-    pack(Path(sys.argv[1]), Path(__file__).resolve().parents[1] / "docs" / "ath5k-local-bench.txt",
-         Path(sys.argv[2]))
+    if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] != "checkpoints"):
+        raise SystemExit("expected STAGE OUTPUT [checkpoints]")
+    checkpoints = len(sys.argv) == 4
+    readme = "ath5k-connect-checkpoints.txt" if checkpoints else "ath5k-local-bench.txt"
+    pack(Path(sys.argv[1]), Path(__file__).resolve().parents[1] / "docs" / readme,
+         Path(sys.argv[2]), checkpoints=checkpoints)

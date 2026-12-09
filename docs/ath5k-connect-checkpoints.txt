@@ -1,0 +1,33 @@
+SS 2000M standalone ATH5K: connect checkpoints (review only)
+Not the production driver, not ATHPREP, and not a boot-menu installer.
+Do not stage or use this ZIP until the exact bundle and physical plan
+are reviewed and separately approved. Keep the working profile intact.
+
+The retained-bench first-connect path is unchanged except for a guarded
+text-screen marker. It can enable DMA just like the prior bench build.
+It does not prove drain, justify unload, or qualify production DMA.
+No ATHINIT, packet hook, reconnect test, or network applications here.
+No credentials, nonce, boot files, or automation are included.
+
+In BIOS color text mode 3, 80 columns, page zero, the marker goes at the
+top right: AT:A through AT:H. The protected-mode writer uses one fixed
+four-cell VGA address, with no DOS calls, cursor changes, or file writes.
+A recording is needed if the machine resets; the marker is not durable.
+A missing/skipped marker does not prove a particular fault: fast stages,
+screen scrolling, the display mapping and the reset can all obscure it.
+
+A  Entered the resident connect path following DOS request validation.
+B  About to request bus-master enable.
+C  Bus-master enable returned success.
+D  About to program and start the RX engine.
+E  RX start returned success; association/handshake follows.
+F  Session function returned, on success or error.
+G  Entering shutdown/retention handling following a session error.
+H  Rust DOS handler finished its credential wipe; Jemm/COM return follows.
+
+A checkpoint before a call shows entry, not which instruction failed.
+A returned checkpoint proves the software operation returned; it does
+not prove posted writes drained, DMA was safe, or the link connected.
+An ordinary return must be interpreted with the ATHCONN exit status.
+No retries or unload after uncertain state; the reviewed plan owns
+recovery. No automatic retry, hardware run, deploy, or dispatch in CI.
