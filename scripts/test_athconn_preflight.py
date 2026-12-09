@@ -37,7 +37,7 @@ class ConnectPreflight(unittest.TestCase):
     def run_client(self, *, policy=6, marker=0x5746, stage=4, supported=True,
                    resident=True, program="athconn", reconnect_status=None, reconnect_carry=False, probe_status=0, query_ok=True,
                    diagnostic=False, response=b"", mac=b"\x00\x13\x46\xd7\x84\x8a", mac_ok=1,
-                   input_keys=b"TestAP\r6\r02060708090A\rtestpassphrase\r"):
+                   input_keys=b"TestAP\r6\r02060708090A\rtestpassphrase\r", pre_connect=None):
         binary = self.binaries["diagnostic" if diagnostic else program]
         program_segment, resident_segment = 0x2000, 0x3000
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
@@ -84,6 +84,8 @@ class ConnectPreflight(unittest.TestCase):
                     vm.reg_write(UC_X86_REG_BX, marker)
                     carry(not supported)
                 elif ax == 0x25 and reconnect_status is not None:
+                    if pre_connect is not None:
+                        pre_connect.append(b"".join(output))
                     self.assertEqual(vm.reg_read(UC_X86_REG_BX), 0xffff if policy==8 else 0)
                     if response:
                         ptr = (vm.reg_read(UC_X86_REG_ES) << 4) + vm.reg_read(UC_X86_REG_DI)
@@ -235,24 +237,33 @@ class ConnectPreflight(unittest.TestCase):
             self.assertNotIn(b" stage=",msg)
 
     def test_diagnostic_prints_decoded_target_and_station_mac_before_connect(self):
+        pre_connect = []
         result, calls, msg = self.run_client(
             diagnostic=True, policy=8, reconnect_status=7,
             mac=b"\x00\x13\x46\xd7\x84\x8a", mac_ok=1,
             input_keys=b"SecretSSID\r6\r02060708090a\rSuperSecretPass\r",
+            pre_connect=pre_connect,
         )
         self.assertEqual((result, calls), (7, [0x0E, 0x26, "open", 0x25]))
         expected = b"ATHCONN: bssid=02:06:07:08:09:0A ch=6 sta=00:13:46:D7:84:8A\r\n"
+        self.assertEqual(len(pre_connect), 1)
+        self.assertIn(expected, pre_connect[0])
+        self.assertNotIn(b"ATHCONN: status=", pre_connect[0])
         self.assertIn(expected, msg)
-        self.assertLess(msg.index(expected), msg.index(b"ATHCONN: status=7"))
         self.assertNotIn(b"SecretSSID", msg)
         self.assertNotIn(b"SuperSecretPass", msg)
 
+        pre_connect_11 = []
         _, _, msg11 = self.run_client(
             diagnostic=True, policy=8, reconnect_status=0,
             mac=b"\xaa\xbb\xcc\xdd\xee\xff", mac_ok=0,
             input_keys=b"TestAP\r11\r123456789ABC\rtestpassphrase\r",
+            pre_connect=pre_connect_11,
         )
-        self.assertIn(b"ATHCONN: bssid=12:34:56:78:9A:BC ch=11 sta=invalid\r\n", msg11)
+        expected11 = b"ATHCONN: bssid=12:34:56:78:9A:BC ch=11 sta=invalid\r\n"
+        self.assertEqual(len(pre_connect_11), 1)
+        self.assertIn(expected11, pre_connect_11[0])
+        self.assertIn(expected11, msg11)
 
         for diagnostic, policy in [(False, 8), (True, 4)]:
             _, _, other = self.run_client(diagnostic=diagnostic, policy=policy, reconnect_status=0)
