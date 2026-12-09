@@ -31,6 +31,12 @@ The DynaBook SS 2000M preview is an **opt-in** standalone DOS build for the
 DWL-G630 Rev C2 / AR2413. See [build, setup and limits](docs/drivers/standalone-wifi-preview.md).
 It does not replace the integrated Wi-Fi path below.
 
+## Standalone Intel 82550 Ethernet preview
+
+An opt-in `I8255X.JLM` build is available separately from the integrated
+network backend. See the [Ethernet preview](docs/drivers/standalone-ethernet-preview.md)
+for the supported ID, build, and evidence limits.
+
 ## Driver index
 
 | Section | Module(s) | What it drives |
