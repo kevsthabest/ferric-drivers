@@ -46,6 +46,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferric-usb-provider"
+version = "0.1.0"
+dependencies = [
+ "ferric-usb-host",
+]
+
+[[package]]
 name = "ferric-vbe"
 version = "0.1.0"
 dependencies = [

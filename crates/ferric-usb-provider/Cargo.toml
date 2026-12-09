@@ -1,0 +1,11 @@
+[package]
+name = "ferric-usb-provider"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-only"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+ferric-usb-host = { path = "../ferric-usb-host" }

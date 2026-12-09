@@ -5,6 +5,9 @@ on:
       - '.github/workflows/usb-core-check.yml'
       - 'crates/ferric-usb-core/**'
       - 'crates/ferric-usb-host/**'
+      - 'crates/ferric-usb-provider/**'
+      - 'scripts/test-usbhost-probe-qemu.sh'
+      - 'scripts/usbhost-probe-qemu.py'
       - 'crates/ferric-ehci/**'
       - 'crates/gate1-svc/**'
       - 'scripts/run-host-tests.sh'
@@ -25,4 +28,13 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build -t ferric-drivers-build .
-      - run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh scripts/run-host-tests.sh && sh crates/gate1-svc/build.sh'
+      - run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh scripts/run-host-tests.sh && sh crates/gate1-svc/build.sh && sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: usbhost-inventory-${{ github.sha }}
+          path: |
+            out/USBHOST.JLM
+            out/USBINFO.COM
+            out/usbhost-qemu/*.log
+          if-no-files-found: warn
