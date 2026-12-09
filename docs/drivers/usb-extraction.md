@@ -60,3 +60,15 @@ implementations. This is a source/library boundary: a standalone JLM
 needs its own adapter, install gate, and exclusive ownership lifecycle.
 The two old controllers must never coexist with new owners on the same
 hardware. Keep the integrated profile as the fallback.
+
+## Standalone OHCI admission
+
+The legacy initializer sets PCI bus mastering before mapping the controller
+and before validating its transfer-memory lock. The standalone path must
+not call it as-is. Its admission helper claims the bus-0 function first,
+checks OHCI identity and a valid memory BAR with mastering off, pins a
+checked 16 KiB conventional arena, and then rechecks PCI state. It never
+starts bus mastering or publishes a pointer. Only unpublished resources
+can be returned through this helper. The next runtime change must use
+that prepared result, and keep the lease if activation or stop is
+uncertain. This does not change the legacy initializer.
