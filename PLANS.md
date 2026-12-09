@@ -16,7 +16,9 @@ current pairwise key and checks the authenticated GTK sequence floor;
 wiring original encrypted frames and same-key group rekey handling into
 the resident has a gated candidate. Admission still requires verification
 of the original encrypted AR2413 receive format and DMA allocation.
-No laptop run or boot change is implied by host tests.
+No laptop run or boot change is implied by host tests. The review ZIP and
+ATHSTATE show which step is actually ready; neither enables firmware or
+hardware access. See [review checklist](docs/ath5k-review.txt).
 
 
 ## Gate D: offline shutdown evidence

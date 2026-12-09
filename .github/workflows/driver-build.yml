@@ -32,6 +32,7 @@ jobs:
             out/*.JLM
             out/*.COM
             out/WIFIGATE.BAT
+            out/ATH5K-OFFLINE-REVIEW.zip
             docs/wireless-qualification.md
             out/ethernet-qemu/*.log
             out/ethernet-qemu/*.txt

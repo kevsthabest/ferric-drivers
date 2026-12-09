@@ -1,0 +1,27 @@
+DynaBook SS 2000M + DWL-G630 Rev C2 standalone Wi-Fi
+OFFLINE REVIEW ONLY: no boot image, no autorun, no permission to run.
+Production DMA and reconnect guards are still closed.
+
+The test target is one boot with the same access point and channel:
+  1. Use the separately approved, clean wired test profile: no FERRIC.JLM.
+  2. Verify the package and prior baseline, then start the CardBus/ATH5K
+     stack using the reviewed coordinator order. Keep control on wired LAN.
+  3. ATHSTATE checks local driver state; it does not touch the card.
+     ATHCONN connects; ATHINIT installs packet service the first time.
+  4. Verify actual traffic through Wi-Fi on the selected access point.
+  5. ATHDISC disconnects. ATHSTATE must report disconnected with buffers
+     retained. There must be no Wi-Fi packet delivery in this phase.
+  6. ATHCONN rejoins the same access point, without ATHSTOP, another
+     ATHINIT, an unload, a reboot, or replacing the DMA buffers.
+  7. Verify actual Wi-Fi traffic again and record whether the adapter's
+     original encrypted frames enter the software RX path correctly.
+
+A private NONCE.BIN must contain exactly 32 bytes from a trusted random
+generator for each driver load (host helper: scripts/make-ath5k-seed.py). Keep it private and outside repo, logs
+and the archive. The resident derives per-attempt nonces from that seed.
+A new module load resets the counter, so never reuse the seed after that.
+
+Stop if state is uncertain, the control lane drops or a gate refuses.
+The test does not permit retries, force-unloads or clearing interlocks.
+ATHSTOP is separate from disconnect and is not part of the reconnect
+test. The reviewed order must specify normal shutdown and recovery.

@@ -1,5 +1,11 @@
 # Ferric Drivers — living handoff
 
+## Standalone Wi-Fi review bundle and status tools
+
+- {completed} #60’s driver build and DOS/QEMU smoke passed in 48215708003. This branch adds read-only ATHSTATE (no card I/O), per-attempt nonce derivation from a private load seed, and a hash-manifested review ZIP for the CardBus/ATH5K binaries. Excludes FERRIC.JLM, seeds and boot/autorun files. Local suites: 326 Rust tests, 19 Python host checks and nine DOS-client emulator tests.
+- {blocked} No hardware dispatch. Qualification still needs the fixed coordinator order, exact hashes, retained allocation and original encrypted RX layout, then real traffic on the same boot across ATHDISC/reconnect. Both DMA gates and raw reconnect guard remain off.
+
+
 ## ATHCONN rejoin on a parked lease
 
 - {completed} #59 target build and QEMU passed in run 48215296951. This branch wires a reconnect request with no DOS allocation, free, or TSR action. The resident checks the same AP, channel, and arena, carries the RX cursor and unchanged GTK's higher replay floor, and installs fresh software RX keys. 325 Rust, 17 Python and seven DOS-client emulator tests passed locally.

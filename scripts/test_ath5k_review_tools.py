@@ -1,0 +1,60 @@
+"""Offline tests: no device access and no real credentials."""
+from hashlib import sha256
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+from zipfile import ZipFile
+
+
+def load(script):
+    spec = importlib.util.spec_from_file_location(script, Path(__file__).with_name(script + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+bundle = load("pack-ath5k-review")
+seeds = load("make-ath5k-seed")
+
+
+class ReviewTools(unittest.TestCase):
+    def test_exact_archive_is_deterministic_and_excludes_boot_and_seeds(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            for name in bundle.DRIVERS:
+                (root / name).write_bytes(name.encode())
+            for name in ("NONCE.BIN", "FERRIC.JLM", "AUTOEXEC.BAT"):
+                (root / name).write_bytes(b"excluded")
+            doc = root / "README.TXT"
+            doc.write_bytes(b"Offline only")
+            a, b = root / "a.zip", root / "b.zip"
+            bundle.pack(root, doc, a)
+            bundle.pack(root, doc, b)
+            self.assertEqual(a.read_bytes(), b.read_bytes())
+            with ZipFile(a) as archive:
+                self.assertIsNone(archive.testzip())
+                self.assertEqual(archive.namelist(), [
+                    *bundle.DRIVERS, "README.TXT", "SHA256.TXT",
+                ])
+                for line in archive.read("SHA256.TXT").decode().splitlines():
+                    digest, name = line.split("  ")
+                    self.assertEqual(digest, sha256(archive.read(name)).hexdigest())
+            (root / "ATHSTATE.COM").unlink()
+            with self.assertRaises(FileNotFoundError):
+                bundle.pack(root, doc, root / "refused.zip")
+            self.assertFalse((root / "refused.zip").exists())
+
+    def test_seed_is_32_bytes_and_cannot_overwrite_an_existing_seed(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            seeds.create_seed(root)
+            original = (root / "NONCE.BIN").read_bytes()
+            self.assertEqual(len(original), 32)
+            with self.assertRaises(FileExistsError):
+                seeds.create_seed(root)
+            self.assertEqual((root / "NONCE.BIN").read_bytes(), original)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -50,6 +50,20 @@ fn response(io:&mut impl LinkIo,buf:&mut [u8],sta:&[u8;6],ap:&[u8;6],auth:bool)-
     }
     Ok(None)
 }
+/// Domain-separated output from a private per-load seed and a never
+/// repeated counter. Does not source entropy or change WPA2's own PRF.
+pub fn snonce_for_attempt(
+    seed:&[u8;32],sta:&[u8;6],ap:&[u8;6],counter:u64,
+)->[u8;32]{
+    let mut input=[0u8;20];
+    input[..6].copy_from_slice(sta);
+    input[6..12].copy_from_slice(ap);
+    input[12..].copy_from_slice(&counter.to_le_bytes());
+    let mut nonce=[0u8;32];
+    wpa::prf(seed,b"Ferric standalone SNonce v1",&input,&mut nonce);
+    nonce
+}
+
 pub fn connect(io:&mut impl LinkIo,sta:[u8;6],ap:[u8;6],ssid:&[u8],pass:&[u8],snonce:[u8;32])->Result<Connected,Error>{
     if ssid.is_empty()||ssid.len()>32||!(8..=63).contains(&pass.len())||snonce==[0;32]||
        sta==[0;6]||ap==[0;6]||sta[0]&1!=0||ap[0]&1!=0{return Err(Error::Invalid);}

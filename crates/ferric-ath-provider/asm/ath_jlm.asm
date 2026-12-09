@@ -3,7 +3,7 @@ cpu 386
 bits 32
 extern ath_version,ath_probe,ath_shutdown,ath_query,ath_trace,ath_map_trace,ath_positive_control,ath_localize
 extern ath_packet_api,ath_packet_ready,ath_packet_busy,ath_upcall_next,ath_upcall_after
-extern ath_stub_validate,ath_dos_scan,ath_dos_connect,ath_connect_policy,ath_disconnect
+extern ath_stub_validate,ath_dos_scan,ath_dos_connect,ath_connect_policy,ath_disconnect,ath_connection_state
 %define PKT_BRIDGE_VECTOR 0xF1
 %define TIMER_VECTOR 0x1C
 %define VMM_SIMULATE_FAR_RET 13
@@ -292,6 +292,8 @@ dispatch:
  je .dma_policy
  cmp eax,0x27
  je .disconnect
+ cmp eax,0x28
+ je .connection_state
  jmp .bad
 .ping:
  mov word [ebp+28],1
@@ -449,6 +451,11 @@ dispatch:
  call ath_connect_policy
  mov [ebp+CLIENT_EAX],eax
  mov word [ebp+CLIENT_EBX],0x5746 ; response marker to the policy query
+ jmp .done
+.connection_state:
+ call ath_connection_state
+ mov [ebp+CLIENT_EAX],eax
+ mov word [ebp+CLIENT_EBX],0x5753
  jmp .done
 .disconnect:
  ; Keep INT 60h and its registrations installed. The Rust path hides the
