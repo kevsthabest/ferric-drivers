@@ -1,5 +1,11 @@
 # Ferric Drivers — living handoff
 
+## Bench ATHCONN resolve-by-SSID (Luna, on the operator's direct instruction)
+
+- {completed} On branch agent/luna/athconn-scan-first (stacked on PR #64 head 978b818): bench-path ATHCONN now prompts only for SSID and passphrase. Channel 0 with a zero BSSID is the resolve sentinel; ath_connect_internal (image path only) runs the existing passive scan inside the same DMA session after start, picks the strongest WPA2 match via ferric-ath5k resolve_ssid, re-validates the completed request, and only then issues the nonce (now issued after start on every path, with shutdown owed on failure). No scan heard = status 4 with a dedicated client message and a clean shutdown. Explicit requests, the DOS path, reconnect, and the DMA policy are unchanged; DRAIN_QUALIFIED untouched.
+- {review} Local evidence: DOS-client Unicorn suite 16/16 (new: sentinel request bytes captured at the connect call, scan-miss message, mode-4 explicit prompts unchanged); ferric-ath5k host tests 51/51 (incl. two resolve_ssid tests); ferric-ath-provider host tests 25/25 in both plain and retained-bench configurations. Hosted CI must rebuild the bench bundle; the new archive needs a fresh review and re-pin before anything is restaged, and the operator's next bench boot is his own step. Why: the operator does not have the AP's BSSID/channel at hand, and the first bench boot's ATHCONN failure could not be attributed from the batch log.
+
+
 ## Local bench first-boot probe correction
 
 - {completed} On reviewed PR #64 head 2df6c21 the operator saw ATHCONN refuse before credentials. The reported sequence omitted a persistent ATH5K probe: CBSTART starts CardBus, and ATHDIAG executes its own stop after the stage-4 dump. Added explicit slot-zero ATHPROBE and separate ATHCONN messages before any seed access. No JLM source, DMA policy, boot file or hardware change. Thirteen DOS emulator tests and three archive-tool checks passed.

@@ -71,7 +71,10 @@ start:
  jc .invalid
  cmp ax,32
  jne .invalid
- ; SSID, channel and BSSID input. Password is never echoed.
+ ; SSID, channel and BSSID input. Password is never echoed. On the bench
+ ; image path (mode 8) only the SSID and passphrase are prompted: channel
+ ; 0 with a zero BSSID is the resolve sentinel, and the resident fills
+ ; both from a passive scan inside the connect session.
  mov dx,msg_ssid
  call puts
  mov di,request+16
@@ -81,6 +84,8 @@ start:
  test ax,ax
  jz .invalid
  mov [request],al
+ cmp byte [mode],8
+ je .bench_target
  mov dx,msg_channel
  call puts
  mov di,small
@@ -131,6 +136,13 @@ start:
  or al,bl
  stosb
  loop .hexloop
+ jmp .pass_prompt
+.bench_target:
+ mov byte [request+3],0
+ mov word [request+4],0
+ mov word [request+6],0
+ mov word [request+8],0
+.pass_prompt:
  mov dx,msg_pass
  call puts
  mov di,request+48
@@ -179,8 +191,16 @@ start:
  jmp .exit
 .reconnect_result:
  popf
- jnc .reconnect_exit
+ jnc .reconnect_check
  mov ax,7
+ jmp .reconnect_exit
+.reconnect_check:
+ cmp ax,4
+ jne .reconnect_exit
+ push ax
+ mov dx,msg_ssid_not_found
+ call puts
+ pop ax
 .reconnect_exit:
  mov [status],ax ; existing resident owns the DMA block, not this process
  jmp .exit
@@ -350,6 +370,7 @@ msg_policy_unknown: db 'ATHCONN: Cannot verify Wi-Fi DMA policy; use matching dr
 msg_query_fail: db 'ATHCONN: Could not read probe state.',13,10,'$'
 msg_unready: db 'ATHCONN: No active probe. Run ATHPROBE after CBSTART; ATHDIAG stops its probe.',13,10,'$'
 msg_policy_refused: db 'ATHCONN: The resident refused this connection state.',13,10,'$'
+msg_ssid_not_found: db 'ATHCONN: No WPA2 AP with that SSID was found in a scan.',13,10,'$'
 msg_status: db 'ATHCONN: status=$'
 crlf: db 13,10,'$'
 align 2

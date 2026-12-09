@@ -97,6 +97,21 @@ pub trait ScanIo:RegisterIo{
     /// Copy a completed DMA frame to a caller-owned buffer before recycling.
     fn copy_frame(&mut self,offset:usize,dst:&mut [u8])->bool;
 }
+/// Pick the AP a resolve-by-SSID connect should use: an exact SSID match
+/// that can actually serve WPA2 (an RSN in its beacons, a usable 2.4 GHz
+/// channel, a unicast BSSID), strongest RSSI when several match. Hidden
+/// entries (ssid_len 0) never match. Returns (bssid, channel).
+pub fn resolve_ssid(res:&WifiScanResult,ssid:&[u8])->Option<([u8;6],u8)>{
+    if ssid.is_empty()||ssid.len()>32{return None;}
+    let count=(res.ap_count as usize).min(res.entries.len());
+    let mut best:Option<&ScanEntry>=None;
+    for e in res.entries.iter().take(count){
+        if usize::from(e.ssid_len)!=ssid.len()||&e.ssid[..ssid.len()]!=ssid{continue;}
+        if e.has_rsn==0||!(1..=11).contains(&e.channel)||e.bssid==[0;6]||e.bssid[0]&1!=0{continue;}
+        if best.is_none_or(|b|e.rssi>b.rssi){best=Some(e);}
+    }
+    best.map(|e|(e.bssid,e.channel))
+}
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
 pub enum Error{Stop,Tune,Start,Timer,Buffer}
 pub fn passive_scan(io:&mut impl ScanIo,r:Region,res:&mut WifiScanResult)->Result<(),Error>{
@@ -154,4 +169,29 @@ mod tests{
     fn fixture()->Mock{Mock{regs:[0;4],dma:[0;4096],starts:0,delay_ok:true}}
     #[test]fn empty_scan_visits_eleven_channels_and_stops(){let mut m=fixture();let mut s=WifiScanResult::ZERO;assert_eq!(passive_scan(&mut m,Region::new(0x20000,0x30000).unwrap(),&mut s),Ok(()));assert_eq!((s.stage,s.ap_count,m.starts,m.regs[0]),(5,0,11,0));}
     #[test]fn timer_failure_stops_rx(){let mut m=fixture();m.delay_ok=false;let mut s=WifiScanResult::ZERO;assert_eq!(passive_scan(&mut m,Region::new(0x20000,0x30000).unwrap(),&mut s),Err(Error::Timer));assert_eq!(m.regs[0],0);}
+    fn entry(bssid:[u8;6],channel:u8,rssi:u8,rsn:u8,ssid:&[u8])->ScanEntry{
+        let mut e=ScanEntry::ZERO;e.bssid=bssid;e.channel=channel;e.rssi=rssi;e.has_rsn=rsn;
+        e.ssid_len=ssid.len() as u8;e.ssid[..ssid.len()].copy_from_slice(ssid);e
+    }
+    fn result(entries:&[ScanEntry])->WifiScanResult{
+        let mut r=WifiScanResult::ZERO;r.ap_count=entries.len() as u8;
+        r.entries[..entries.len()].copy_from_slice(entries);r
+    }
+    #[test]fn resolve_picks_strongest_wpa2_match(){
+        let weak=entry([0x02,0,0,0,0,1],6,40,1,b"HomeAP");
+        let strong=entry([0x02,0,0,0,0,2],11,80,1,b"HomeAP");
+        let other=entry([0x02,0,0,0,0,3],1,99,1,b"OtherAP");
+        let r=result(&[weak,other,strong]);
+        assert_eq!(resolve_ssid(&r,b"HomeAP"),Some(([0x02,0,0,0,0,2],11)));
+    }
+    #[test]fn resolve_skips_unusable_and_hidden_entries(){
+        let open=entry([0x02,0,0,0,0,1],6,90,0,b"HomeAP");
+        let bad_channel=entry([0x02,0,0,0,0,2],36,90,1,b"HomeAP");
+        let multicast=entry([0x03,0,0,0,0,3],6,90,1,b"HomeAP");
+        let hidden=entry([0x02,0,0,0,0,4],6,90,1,b"");
+        let r=result(&[open,bad_channel,multicast,hidden]);
+        assert_eq!(resolve_ssid(&r,b"HomeAP"),None);
+        assert_eq!(resolve_ssid(&r,b""),None);
+        assert_eq!(resolve_ssid(&result(&[]),b"HomeAP"),None);
+    }
 }
