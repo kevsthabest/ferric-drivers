@@ -400,6 +400,21 @@ pub fn ar2413_radio_init_11g(io: &mut impl RegisterIo, freq_mhz: u16, last_fail:
 }
 
 
+/// Match the integrated DOS driver's connected receive filter after WPA2.
+/// This does not stop or restart the engine, or alter any descriptor.
+pub fn ar2413_set_connected_rx_filter(io: &mut impl RegisterIo) -> bool {
+    if io.read(AR5K_RX_FILTER_5211) == u32::MAX {
+        return false;
+    }
+    let filter = AR5K_RX_FILTER_UCAST | AR5K_RX_FILTER_BCAST;
+    io.write(AR5K_MCAST_FILTER0_5211, 0);
+    io.write(AR5K_MCAST_FILTER1_5211, 0);
+    io.write(AR5K_RX_FILTER_5211, filter);
+    io.read(AR5K_RX_FILTER_5211) == filter
+        && io.read(AR5K_MCAST_FILTER0_5211) == 0
+        && io.read(AR5K_MCAST_FILTER1_5211) == 0
+}
+
 pub fn ar2413_set_channel_2g(io: &mut impl RegisterIo, freq_mhz: u16) -> bool {
     let Some((rf_lo, rf_hi)) = rf5112_channel_regs(freq_mhz) else {
         return false;
@@ -420,4 +435,51 @@ pub fn ar2413_set_channel_2g(io: &mut impl RegisterIo, freq_mhz: u16) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod connected_filter_tests {
+    use super::*;
+    struct Mock {
+        regs: [u32; 3],
+        ignore_write: Option<usize>,
+        writes: [(usize, u32); 3],
+        write_count: usize,
+    }
+    impl Mock {
+        fn new(ignore_write: Option<usize>) -> Self {
+            Self { regs: [0x17, u32::MAX, u32::MAX], ignore_write, writes: [(0, 0); 3], write_count: 0 }
+        }
+        fn index(reg: usize) -> usize {
+            match reg { 0x803c => 0, 0x8040 => 1, 0x8044 => 2, _ => panic!("unexpected register") }
+        }
+    }
+    impl RegisterIo for Mock {
+        fn read(&mut self, reg: usize) -> u32 { self.regs[Self::index(reg)] }
+        fn write(&mut self, reg: usize, val: u32) {
+            let idx = Self::index(reg);
+            self.writes[self.write_count] = (reg, val);
+            self.write_count += 1;
+            if self.ignore_write != Some(reg) { self.regs[idx] = val; }
+        }
+        fn delay_ms(&mut self, _: u32) -> bool { panic!("filter must not wait") }
+    }
+    #[test]
+    fn connected_filter_keeps_unicast_and_broadcast_only() {
+        let mut io = Mock::new(None);
+        assert!(ar2413_set_connected_rx_filter(&mut io));
+        assert_eq!(io.writes, [(0x8040, 0), (0x8044, 0), (0x803c, 5)]);
+        assert_eq!(io.regs, [5, 0, 0]);
+    }
+    #[test]
+    fn connected_filter_refuses_unmapped_or_unconfirmed_state() {
+        let mut absent = Mock::new(None);
+        absent.regs[0] = u32::MAX;
+        assert!(!ar2413_set_connected_rx_filter(&mut absent));
+        assert_eq!(absent.write_count, 0);
+        for reg in [0x803c, 0x8040, 0x8044] {
+            let mut ignored = Mock::new(Some(reg));
+            assert!(!ar2413_set_connected_rx_filter(&mut ignored));
+        }
+    }
 }

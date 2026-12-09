@@ -1,8 +1,11 @@
-FERRIC SS2000M RETAINED PACKET TELEMETRY v1
+FERRIC SS2000M RETAINED PACKET TELEMETRY v2 RXFILTER
 Separate Option 2 bench; do not replace Option 1 or mix packages.
-No radio/rate/filter, crypto, ring re-arm, DMA ownership or reconnect policy
-change. Same explicit manual ATHCONN (use the independently verified AP on
-channel 1), ATHSTATE, ATHINIT and ATHPKT before any mTCP call.
+Only after WPA2 succeeds, apply Option 1's connected receive filter:
+unicast and broadcast on, beacons and multicast off. Readback failure
+uses the existing session-failure and retained cleanup path. No change to
+radio calibration, rates, crypto, ring, DMA ownership, timer or reconnect.
+Use the same explicit manual ATHCONN (known AP/channel 1), then ATHSTATE,
+ATHINIT and ATHPKT before mTCP.
 
 After independently reviewed staging and operator approval, keep an isolated
 bench MTCP.CFG with PACKETINT 0x60. No existing Ethernet INT 60h driver should
@@ -11,8 +14,8 @@ invocation of the known DHCP.EXE by full path. Example transcript plan:
   ATHNET > DHBEFORE.LOG
   C:\STACK\DHCP.EXE > DHCP.LOG
   ATHNET > DHAFTER.LOG
-Check the actual mTCP transcript for lease or timeouts, not a batch closing
-message. If ATHCONN/ATHINIT/ATHPKT or the baseline ATHNET refuses, stop.
+Check the actual mTCP transcript, not a batch closing message. If DHCP
+leases, ping the configured gateway during the same boot. If ATHCONN/ATHINIT/ATHPKT or the baseline ATHNET refuses, stop.
 Do not retry or force unload; power off fully after saving evidence.
 
 ATHNET is read-only; it asks the pinned resident for cumulative hex counters

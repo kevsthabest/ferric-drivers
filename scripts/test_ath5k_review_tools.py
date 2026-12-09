@@ -115,6 +115,24 @@ class ReviewTools(unittest.TestCase):
                 extra.unlink()
             self.assertFalse((root / "refused.zip").exists())
 
+    def test_telemetry_filter_candidate_has_distinct_identity(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            stage = root / "stage"
+            stage.mkdir()
+            for name in (*bench.PACKET_NAMES, "ATHNET.COM"):
+                (stage / name).write_bytes(name.encode())
+            readme = Path(__file__).resolve().parents[1] / "docs" / "ath5k-packet-telemetry.txt"
+            out = root / "filter.zip"
+            bench.pack(stage, readme, out, telemetry=True)
+            with ZipFile(out) as z:
+                identity = b"FERRIC SS2000M RETAINED PACKET TELEMETRY v2 RXFILTER"
+                self.assertEqual(identity + b"\r\n", z.read("BENCH.ID"))
+                self.assertEqual(identity, z.read("README.TXT").splitlines()[0])
+                self.assertEqual(set(z.namelist()), {
+                    *bench.PACKET_NAMES, "ATHNET.COM", "BENCH.ID", "README.TXT", "SHA256.TXT"
+                })
+
     def test_seed_is_32_bytes_and_cannot_overwrite_an_existing_seed(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)

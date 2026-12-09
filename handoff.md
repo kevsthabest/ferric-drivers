@@ -1,5 +1,10 @@
 # Ferric Drivers — living handoff
 
+## ATH5K standalone connected receive filter
+
+- {completed} [Option 2 telemetry v1](https://github.com/kevsthabest/ferric-drivers/pull/73#issuecomment-7564182372) on `c51152b`, run 48382044715, artifact 16323746890: connected, verified INT 60h, and received a DHCP OFFER but no lease. MAC TX OK and aggregate RX errors do not prove the DHCP server sent an ACK or identify its fate.
+- {review} Match the [working integrated receive filter](https://github.com/kevsthabest/ferric-dos/blob/a9b1799bbcaba11872343c7ac194c6d58528849b/crates/gate1-svc/src/ath5k.rs#L2751-L2762) after the first standalone checkpoint-image WPA2 success in the telemetry bench. Only verified filter/multicast register writes: keep unicast and broadcast, drop beacons and multicast. Leave the ring, IRQs, radio settings, keys, DMA ownership, and installed Option 1 unchanged. Retain existing fail-closed cleanup. Use the distinct v2 RXFILTER package, and after exact artifact review run one Option 2 DHCP attempt and gateway ping if leased. No staging or hardware action in this change.
+
 ## ATH5K packet telemetry for the missing DHCP lease
 
 - {completed} [Packet/auto logs](https://github.com/kevsthabest/ferric-drivers/pull/71#issuecomment-7562473844): manual channel-1 packet image installed INT 60h; separate auto image plus operator-added ATHINIT delivered an OFFER on attempt 2 but did not finish the lease. The first batch's DHCP OK echo is not evidence. Reconnect remains untested.
