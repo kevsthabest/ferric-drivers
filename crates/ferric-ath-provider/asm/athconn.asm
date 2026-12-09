@@ -181,7 +181,29 @@ start:
  popf
  jnc .reconnect_exit
  mov ax,7
+%ifdef CONNECT_RESULT
+ jmp .store_result
+%endif
 .reconnect_exit:
+%ifdef CONNECT_RESULT
+ ; Preserve the numeric return. Only a matching, carry-clear image
+ ; transaction with status 7 may populate a reason before wipe.
+ cmp byte [mode],8
+ jne .store_result
+ cmp ax,7
+ jne .store_result
+ cmp word [request+1],0x524b
+ jne .store_result
+ cmp byte [request+3],0xa7
+ jne .store_result
+ mov dl,[request]
+ cmp dl,1
+ jb .store_result
+ cmp dl,3
+ ja .store_result
+ mov [retain_stage],dl
+.store_result:
+%endif
  mov [status],ax ; existing resident owns the DMA block, not this process
  jmp .exit
 .retain:
@@ -330,6 +352,27 @@ report:
  add dl,'0'
  mov ah,2
  int 0x21
+%ifdef CONNECT_RESULT
+ cmp byte [mode],8
+ jne .newline
+ cmp word [status],7
+ jne .newline
+ mov dx,msg_unknown
+ cmp byte [retain_stage],1
+ jne .not_start
+ mov dx,msg_start
+.not_start:
+ cmp byte [retain_stage],2
+ jne .not_cleanup
+ mov dx,msg_cleanup
+.not_cleanup:
+ cmp byte [retain_stage],3
+ jne .stage_text
+ mov dx,msg_state
+.stage_text:
+ call puts
+.newline:
+%endif
  mov dx,crlf
  call puts
  ret
@@ -337,6 +380,13 @@ entry: dd 0
 mode: db 0
 dma: dw 0
 status: dw 0
+%ifdef CONNECT_RESULT
+retain_stage: db 0
+msg_unknown: db ' stage=unknown$'
+msg_start: db ' stage=start-retained$'
+msg_cleanup: db ' stage=session-cleanup-retained$'
+msg_state: db ' stage=state-unavailable$'
+%endif
 probe: times 44 db 0
 small: times 12 db 0
 request: times 193 db 0

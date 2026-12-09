@@ -28,6 +28,15 @@ H  Rust DOS handler finished its credential wipe; Jemm/COM return follows.
 A checkpoint before a call shows entry, not which instruction failed.
 A returned checkpoint proves the software operation returned; it does
 not prove posted writes drained, DMA was safe, or the link connected.
-An ordinary return must be interpreted with the ATHCONN exit status.
+An ordinary return is printed with the unchanged ATHCONN exit status.
+For image-mode status 7 the matching v2 client appends one of:
+  stage=start-retained             start returned with the arena retained
+  stage=session-cleanup-retained   session failed and shutdown did not release
+  stage=state-unavailable          start returned but slot or region was absent
+  stage=unknown                    missing/untrusted response; no inference
+The report comes from the branch that produced status 7, not from the
+last screen letter (H would hide the original branch). It can be read
+from ordinary DOS output even when the screen marker has scrolled off.
+It does not persist if the machine resets before the client reports.
 No retries or unload after uncertain state; the reviewed plan owns
 recovery. No automatic retry, hardware run, deploy, or dispatch in CI.

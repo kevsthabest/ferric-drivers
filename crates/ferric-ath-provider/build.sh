@@ -15,7 +15,11 @@ nasm -f bin -o out/ATHPROBE.COM crates/ferric-ath-provider/asm/athprobe.asm
 nasm -f bin -o out/ATHDIAG.COM crates/ferric-ath-provider/asm/athdiag.asm
 nasm -f bin -o out/ATHINIT.COM crates/ferric-ath-provider/asm/athinit.asm
 nasm -f bin -o out/ATHSCAN.COM crates/ferric-ath-provider/asm/athscan.asm
-nasm -f bin -o out/ATHCONN.COM crates/ferric-ath-provider/asm/athconn.asm
+if [ "${FERRIC_CONNECT_CHECKPOINTS:-0}" = 1 ]; then
+    nasm -DCONNECT_RESULT=1 -f bin -o out/ATHCONN.COM crates/ferric-ath-provider/asm/athconn.asm
+else
+    nasm -f bin -o out/ATHCONN.COM crates/ferric-ath-provider/asm/athconn.asm
+fi
 nasm -f bin -o out/ATHMEM.COM crates/ferric-ath-provider/asm/athmem.asm
 nasm -f bin -o out/ATHSTATE.COM crates/ferric-ath-provider/asm/athstate.asm
 nasm -f bin -o out/ATHDISC.COM crates/ferric-ath-provider/asm/athdisc.asm

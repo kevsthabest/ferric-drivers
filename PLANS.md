@@ -1,5 +1,10 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## ATH5K status-7 reporting
+
+- {completed} [PR #68 on hardware](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7555570018): the documented Option 2 bench connect returned status 7 and the DOS prompt survived. The VGA checkpoint scrolled off; neither retention cause is proven.
+- {claimed} Brocolli: report the failing branch in the same line as status 7. Preserve the DOS exit code, retention behavior, and production gate. Build and review only; no target changes.
+
 ## ATH5K connect checkpoints
 
 - {completed} [PR #67 hardware result](https://github.com/kevsthabest/ferric-drivers/pull/67#issuecomment-7554627703): operator-run Option 2 returned ATHPREP status 0 at `8f6e8ef`, artifact `16255984101`. This confirms the tested pre-master preparation, not DMA or the exact fault in ATHCONN. Luna reported that BENCH1 held the diagnostic resident; do not reuse the directory as a connect bundle.

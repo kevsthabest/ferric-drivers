@@ -29,9 +29,15 @@ class ConnectPreflight(unittest.TestCase):
                 )
                 cls.binaries[program] = binary.read_bytes()
 
+            diagnostic = Path(out) / "diagnostic.com"
+            subprocess.run(["nasm", "-DCONNECT_RESULT=1", "-f", "bin", "-o", str(diagnostic),
+                            str(ROOT / "crates/ferric-ath-provider/asm/athconn.asm")],check=True)
+            cls.binaries["diagnostic"] = diagnostic.read_bytes()
+
     def run_client(self, *, policy=6, marker=0x5746, stage=4, supported=True,
-                   resident=True, program="athconn", reconnect_status=None, reconnect_carry=False, probe_status=0, query_ok=True):
-        binary = self.binaries[program]
+                   resident=True, program="athconn", reconnect_status=None, reconnect_carry=False, probe_status=0, query_ok=True,
+                   diagnostic=False, response=b""):
+        binary = self.binaries["diagnostic" if diagnostic else program]
         program_segment, resident_segment = 0x2000, 0x3000
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
         vm.mem_map(0, 0x100000)
@@ -76,6 +82,9 @@ class ConnectPreflight(unittest.TestCase):
                     carry(not supported)
                 elif ax == 0x25 and reconnect_status is not None:
                     self.assertEqual(vm.reg_read(UC_X86_REG_BX), 0xffff if policy==8 else 0)
+                    if response:
+                        ptr = (vm.reg_read(UC_X86_REG_ES) << 4) + vm.reg_read(UC_X86_REG_DI)
+                        vm.mem_write(ptr, response)
                     vm.reg_write(UC_X86_REG_AX, reconnect_status)
                     carry(reconnect_carry)
                 else:
@@ -152,6 +161,30 @@ class ConnectPreflight(unittest.TestCase):
                                                reconnect_carry=carry)
                 self.assertEqual((code,calls),(expected,[0x0E,0x26,"open",0x25]))
                 self.assertIn(f"ATHCONN: status={expected}".encode(),msg)
+
+    def test_diagnostic_result_names_retention_without_changing_exit_code(self):
+        for reason, label in enumerate((b"start-retained", b"session-cleanup-retained",
+                                        b"state-unavailable"), 1):
+            with self.subTest(reason=reason):
+                result,calls,msg=self.run_client(
+                    diagnostic=True,policy=8,reconnect_status=7,response=bytes([reason,0x4b,0x52,0xa7]))
+                self.assertEqual((result,calls),(7,[0x0E,0x26,"open",0x25]))
+                self.assertIn(b"ATHCONN: status=7 stage="+label+b"\r\n",msg)
+
+    def test_diagnostic_result_never_interprets_missing_invalid_or_carry_reply(self):
+        good=b"\x02KR\xa7"
+        for response,carry in [(b"",False),(b"\x02KR\0",False),
+                               (b"\x04KR\xa7",False),(good,True)]:
+            with self.subTest(response=response,carry=carry):
+                result,_,msg=self.run_client(diagnostic=True,policy=8,reconnect_status=7,
+                                             response=response,reconnect_carry=carry)
+                self.assertEqual(result,7)
+                self.assertIn(b"ATHCONN: status=7 stage=unknown\r\n",msg)
+        for diagnostic,policy,status in [(True,8,0),(False,8,7),(True,4,7)]:
+            result,_,msg=self.run_client(diagnostic=diagnostic,policy=policy,
+                                         reconnect_status=status,response=good)
+            self.assertEqual(result,status)
+            self.assertNotIn(b" stage=",msg)
 
     def test_logical_disconnect_does_not_fall_back_to_full_stop(self):
         for status in (0, 2, 7):

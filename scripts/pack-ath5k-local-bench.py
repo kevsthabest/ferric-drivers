@@ -23,7 +23,7 @@ def pack(stage: Path, readme: Path, output: Path, *, checkpoints: bool = False) 
     files = {name: (stage / name).read_bytes() for name in names}
     if any(not data for data in files.values()):
         raise ValueError("empty candidate payload")
-    files["BENCH.ID"] = (b"FERRIC SS2000M RETAINED CONNECT CHECKPOINTS v1\r\n" if checkpoints
+    files["BENCH.ID"] = (b"FERRIC SS2000M RETAINED CONNECT CHECKPOINTS v2\r\n" if checkpoints
                          else b"FERRIC SS2000M RETAINED LOCAL BENCH v1\r\n")
     files["README.TXT"] = readme.read_text().replace("\n", "\r\n").encode("ascii")
     files["SHA256.TXT"] = "".join(
