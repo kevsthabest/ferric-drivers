@@ -1,0 +1,31 @@
+name: Standalone Wi-Fi preview
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/standalone-wifi-preview.yml'
+      - 'scripts/**'
+      - 'crates/**'
+      - 'Cargo*'
+      - 'Dockerfile'
+      - '.cargo/**'
+      - 'rust-toolchain.toml'
+      - 'targets/**'
+      - 'docs/ath5k-reconnect.txt'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: docker build -t ferric-drivers-build .
+      - run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/build-standalone-wifi-preview.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: standalone-wifi-preview-${{ github.sha }}
+          path: out/standalone-wifi-preview/ATH5K-RECONNECT-REVIEW.zip
+          if-no-files-found: error

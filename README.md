@@ -25,6 +25,12 @@ modules plug into the core. Each driver set has its own section under
   [`docs/BUILDING.md`](docs/BUILDING.md). A plain `cargo build` does
   **not** produce a usable module.
 
+## Standalone CardBus + ATH5K preview
+
+The DynaBook SS 2000M preview is an **opt-in** standalone DOS build for the
+DWL-G630 Rev C2 / AR2413. See [build, setup and limits](docs/drivers/standalone-wifi-preview.md).
+It does not replace the integrated Wi-Fi path below.
+
 ## Driver index
 
 | Section | Module(s) | What it drives |
