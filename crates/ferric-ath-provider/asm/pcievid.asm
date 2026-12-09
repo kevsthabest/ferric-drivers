@@ -4,10 +4,17 @@
 cpu 386
 bits 16
 org 100h
+%ifdef OPTION8_PROBE_TIMING
+%include "tests/fixtures/option8_probe_ticks.inc"
+%endif
+
 start:
  push cs
  pop ds
  cld
+%ifdef OPTION8_PROBE_TIMING
+    OPT8_BEGIN
+%endif
  mov dx,title
  call puts
  mov byte [bus],0
@@ -66,6 +73,9 @@ start:
  jb .bus
  mov dx,done
  call puts
+%ifdef OPTION8_PROBE_TIMING
+    OPT8_END
+%endif
  mov ax,4c00h
  int 21h
 ; SI config dword offset. EAX result; preserve CX and DX.
@@ -168,3 +178,7 @@ title: db 'PCIEVID: BEGIN buses=00-04 readonly=1',13,10,'$'
 record: db 'PCI BDF=','$'
 crlf: db 13,10,'$'
 done: db 'PCIEVID: END',13,10,'$'
+
+%ifdef OPTION8_PROBE_TIMING
+    OPT8_STORAGE_AND_EMIT
+%endif

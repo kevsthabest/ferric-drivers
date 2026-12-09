@@ -1,0 +1,27 @@
+name: Option 8 inline timing smoke
+on:
+  push:
+    branches: [agent/brocolli/option8-inline-probe-ticks]
+  pull_request:
+    branches: [stage-i/modularization-foundation]
+    paths:
+      - '.github/workflows/option8-inline-timing-smoke.yml'
+      - 'tests/fixtures/option8_probe_ticks.inc'
+      - 'tests/option8_probe_timing_smoke.py'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare assembler and CPU emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nasm
+          python3 -m venv "$RUNNER_TEMP/probe-smoke"
+          "$RUNNER_TEMP/probe-smoke/bin/python" -m pip install unicorn==2.1.4
+      - run: '"$RUNNER_TEMP/probe-smoke/bin/python" tests/option8_probe_timing_smoke.py'
