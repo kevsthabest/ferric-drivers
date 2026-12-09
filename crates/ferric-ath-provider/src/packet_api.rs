@@ -96,7 +96,11 @@ pub unsafe extern "C" fn ath_upcall_after(out:*const u32){
             copy_out(l,&p.frame[..p.len]);p.dest=((o[4]&65535)<<16)|(o[5]&65535);p.phase=2;
             p.stats[0]=p.stats[0].wrapping_add(1);p.stats[2]=p.stats[2].wrapping_add(p.len as u32);
         }else{p.stats[6]=p.stats[6].wrapping_add(1);p.phase=0;}
-    }else if p.phase==2{p.phase=0;}
+    }else if p.phase==2{
+        #[cfg(feature="packet-telemetry")]
+        crate::net_diag::delivered();
+        p.phase=0;
+    }
 }
 #[cfg(test)]
 mod tests{

@@ -193,6 +193,12 @@ impl ferric_ath5k::scan::ScanIo for ScanAdapter<'_>{
 }
 
 impl ferric_ath5k::transport::TransportIo for ScanAdapter<'_>{
+    #[cfg(feature="packet-telemetry")]
+    fn observe_tx(&mut self,status:ferric_ath5k::connection::AuthTx,raw:Option<u32>){crate::net_diag::tx(status,raw)}
+    #[cfg(feature="packet-telemetry")]
+    fn observe_rx(&mut self,status:u32){crate::net_diag::rx(status)}
+    #[cfg(feature="packet-telemetry")]
+    fn observe_rx_poll(&mut self){crate::net_diag::poll()}
     fn copy_tx(&mut self,o:usize,src:&[u8])->bool{
         if o.checked_add(src.len()).is_none_or(|e|e>WIFI_DMA_SIZE){return false;}
         for (i,v) in src.iter().enumerate(){unsafe{core::ptr::write_volatile((self.region.linear as usize+o+i)as *mut u8,*v)}}

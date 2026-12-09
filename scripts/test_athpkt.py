@@ -25,13 +25,13 @@ class PacketClient(unittest.TestCase):
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as tmp:
             cls.code = {}
-            for name in ("athpkt", "athstub"):
+            for name in ("athpkt", "athstub", "athnet"):
                 out = Path(tmp) / name
                 subprocess.run(["nasm", "-f", "bin", "-o", str(out), str(ASM / f"{name}.asm")], check=True)
                 cls.code[name] = out.read_bytes()
 
     def run_client(self, resident=True, ready=True, marker=0x5758, signature=True,
-                   failing_func=None, mac=b"\x02wxyz\x00"):
+                   failing_func=None, mac=b"\x02wxyz\x00", telemetry=False):
         program, service, stub = 0x2000, 0x3000, 0x4000
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
         vm.mem_map(0, 0x100000)
@@ -39,7 +39,7 @@ class PacketClient(unittest.TestCase):
             vm.reg_write(r, program)
         vm.reg_write(UC_X86_REG_SP, 0xfffe)
         start = (program << 4) + 0x100
-        vm.mem_write(start, self.code["athpkt"])
+        vm.mem_write(start, self.code["athnet" if telemetry else "athpkt"])
         vm.mem_write(service << 4, b"\xcd\xfe\xcb")
         vm.mem_write(stub << 4, self.code["athstub"])
         vm.mem_write((stub << 4) + 0xc, struct.pack("<H", stub))
@@ -57,9 +57,12 @@ class PacketClient(unittest.TestCase):
                 s(UC_X86_REG_ES, service if resident else 0)
                 s(UC_X86_REG_DI, 0)
             elif number == 0xfe:
-                self.assertEqual(ax,0x2c)
+                self.assertEqual(ax,0x2d if telemetry else 0x2c)
                 dot.append("owner-query")
-                s(UC_X86_REG_AX,int(ready))
+                if telemetry and ready:
+                    sample = [15,14,1,1,0,0,0,0xab0a02,25,4,1,3,0,0,0,0,1,0]
+                    vm.mem_write((g(UC_X86_REG_ES)<<4)+g(UC_X86_REG_DI),struct.pack("<18I",*sample))
+                s(UC_X86_REG_AX,(0 if ready else 5) if telemetry else int(ready))
                 s(UC_X86_REG_BX,marker)
                 c(False)
             elif number == 0x60:
@@ -103,9 +106,25 @@ class PacketClient(unittest.TestCase):
         vm.hook_add(UC_HOOK_INTR, interrupt)
         vm.emu_start(start, 0, count=50000)
         self.assertIsInstance(dot[-1],int)
-        self.assertIn(f"ATHPKT: status={dot[-1]}".encode(),output)
+        name = "ATHNET" if telemetry else "ATHPKT"
+        self.assertIn(f"{name}: status={dot[-1]}".encode(),output)
         self.assertEqual(vm.reg_read(UC_X86_REG_SS),program)
-        return dot[-1],funcs
+        return (dot[-1], funcs, bytes(output)) if telemetry else (dot[-1], funcs)
+
+    def test_telemetry_snapshot_values_and_no_packet_driver_calls(self):
+        code, funcs, output = self.run_client(telemetry=True, marker=0x5759)
+        self.assertEqual((code, funcs),(0, []))
+        self.assertIn(b"tx=0000000F ok=0000000E retry=00000001",output)
+        self.assertIn(b"last-fail0=00AB0A02",output)
+        self.assertIn(b"rx-poll=00000019 done=00000004 ok=00000001 crc=00000003",output)
+        self.assertIn(b"rx-delivered=00000001",output)
+
+    def test_telemetry_does_not_print_untrusted_reply_or_no_owner_data(self):
+        for args, code in [({"marker":1},1), ({"marker":0x5759,"ready":False},5),
+                           ({"resident":False},9)]:
+            result, funcs, output = self.run_client(telemetry=True, **args)
+            self.assertEqual((result,funcs),(code,[]))
+            self.assertNotIn(b"rx-poll=",output)
 
     def test_valid_two_calls_via_real_stub(self):
         self.assertEqual(self.run_client(),(0,[0x01ff,0x0600]))

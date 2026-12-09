@@ -17,6 +17,8 @@ compile_error!("prepare-only and retained-bench are mutually exclusive");
 mod session;
 mod nonce;
 mod packet_api;
+#[cfg(feature="packet-telemetry")]
+mod net_diag;
 mod dos;
 mod trace;
 mod positive_control;

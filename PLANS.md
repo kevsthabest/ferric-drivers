@@ -1,5 +1,10 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## ATH5K packet telemetry for the missing DHCP lease
+
+- {completed} [Packet/auto logs](https://github.com/kevsthabest/ferric-drivers/pull/71#issuecomment-7562473844): manual channel-1 packet image installed INT 60h; separate auto image plus operator-added ATHINIT delivered an OFFER on attempt 2 but did not finish the lease. The first batch's DHCP OK echo is not evidence. Reconnect remains untested.
+- {review} Separate packet telemetry build on #71: ATHNET provides read-only pre/post snapshots of TX outcomes, RX descriptor errors and completed callbacks. Preserve the manual channel-1 baseline and save actual DHCP output. No radio, packet policy, restart, or DMA gates changed. No hardware staging or dispatch.
+
 ## Standalone ATH5K packet-driver bench
 
 - {completed} [v7 Option 2 hardware](https://github.com/kevsthabest/ferric-drivers/pull/70#issuecomment-7561415737): exact checkpoint head `40e2764`, CI run 48364543650 and artifact 16314697344. Same AP/location on confirmed channel 1 returned ATHCONN status 0 plus ATHSTATE connected. The missing INT 60h driver prevented mTCP setup; no DHCP/IP/traffic or same-boot reconnect proven.
