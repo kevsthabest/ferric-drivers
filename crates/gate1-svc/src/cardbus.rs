@@ -12,27 +12,9 @@
 
 use core::cell::UnsafeCell;
 
-#[cfg(target_arch = "x86")]
-use crate::{inb, outb};
+// Retained internal names for the legacy Wi-Fi, SD and sound clients.
+pub(crate) use crate::jemm_platform::{delay_ms, map_mmio};
 use crate::{pci_read32, pci_write32};
-
-#[cfg(target_arch = "x86")]
-unsafe extern "C" {
-    /// Ring-0 MMIO mapper in `jlm_stub.asm` (`VMM` `_PageReserve(PR_SYSTEM)` +
-    /// `_PageCommitPhys(..., PC_WRITEABLE | PC_CACHEDIS | PC_INCR)`).
-    /// Returns mapped flat linear address or 0 on failure.
-    fn jlm_map_mmio(phys: u32, npages: u32) -> u32;
-}
-
-#[cfg(not(target_arch = "x86"))]
-unsafe fn jlm_map_mmio(_phys: u32, _npages: u32) -> u32 {
-    0
-}
-
-/// Shared Ring-0 uncached MMIO mapper wrapper for crate-internal drivers.
-pub(crate) unsafe fn map_mmio(phys: u32, npages: u32) -> u32 {
-    unsafe { jlm_map_mmio(phys, npages) }
-}
 
 // ---------------------------------------------------------------------
 // Verified PCI-to-CardBus & Toshiba ToPIC95 register constants
@@ -274,37 +256,6 @@ unsafe fn exca_w8(base: u32, reg: usize, val: u8) {
     }
 }
 
-/// Busy-wait `ms` milliseconds using the hardware PIT Channel 0 counter latch.
-/// Safe in Ring 0 with `IF=0` (where BIOS tick `0040:006C` does not advance)
-/// and bounded by an iteration cap so a stuck timer can never hang the machine.
-#[cfg(target_arch = "x86")]
-pub(crate) fn delay_ms(ms: u32) {
-    unsafe fn pit0_read() -> u16 {
-        unsafe {
-            outb(0x43, 0x00); // latch Channel 0 count without altering mode/reload
-            let lo = inb(0x40) as u16;
-            let hi = inb(0x40) as u16;
-            lo | (hi << 8)
-        }
-    }
-    // PIT runs at 1,193,182 Hz (Mode 3 square-wave decrements by 2 per tick ->
-    // ~2,386 counts/ms; Mode 2 rate-generator -> ~1,193 counts/ms).
-    let target = ms.saturating_mul(2386);
-    let max_iters = ms.saturating_mul(200_000).max(200_000);
-    let mut prev = unsafe { pit0_read() };
-    let mut elapsed: u32 = 0;
-    let mut iters: u32 = 0;
-    while elapsed < target && iters < max_iters {
-        let cur = unsafe { pit0_read() };
-        elapsed = elapsed.saturating_add(prev.wrapping_sub(cur) as u32);
-        prev = cur;
-        iters += 1;
-    }
-}
-
-#[cfg(not(target_arch = "x86"))]
-pub(crate) fn delay_ms(_ms: u32) {}
-
 unsafe fn bring_up_slot(slot: usize) -> CardBusSlotInfo {
     let mut info = CardBusSlotInfo::ZERO;
     let func = slot as u8;
@@ -400,7 +351,7 @@ unsafe fn bring_up_slot(slot: usize) -> CardBusSlotInfo {
         if cached != 0 {
             cached
         } else {
-            let mapped = unsafe { jlm_map_mmio(res.bar0_phys, 1) };
+            let mapped = unsafe { map_mmio(res.bar0_phys, 1) };
             if mapped != 0 {
                 cb_state().bar0_lin_cache[slot] = mapped;
             }
