@@ -152,12 +152,15 @@ class PacketInstall(unittest.TestCase):
             subprocess.run(["nasm", "-DPACKET_BENCH=1", "-f", "elf32", "-o", "driver.o",
                             str(ASM / "ath_jlm.asm")], cwd=d, check=True)
             (d / "mock.asm").write_text(
-                "bits 32\nsection .text\nglobal ath_packet_ready,ath_stub_validate,ath_packet_busy,ath_packet_api,ath_upcall_next\n"
+                "bits 32\nsection .text\nglobal ath_packet_ready,ath_stub_validate,ath_packet_busy,ath_packet_api,ath_upcall_next,ath_irq_enable,ath_timer_tick,ath_irq_ack\n"
                 "ath_packet_ready: mov eax,[0x5000]\nret\n"
                 "ath_stub_validate: mov eax,1\nret\n"
                 "ath_packet_busy: xor eax,eax\nret\n"
                 "ath_packet_api: mov [0x5004],esp\nret\n"
-                "ath_upcall_next: mov [0x5008],esp\nxor eax,eax\nret\n")
+                "ath_upcall_next: mov [0x5008],esp\nxor eax,eax\nret\n"
+                "ath_irq_enable: mov eax,[esp+4]\nmov [0x500c],eax\nret\n"
+                "ath_timer_tick: mov [0x5010],esp\nret\n"
+                "ath_irq_ack: mov eax,[0x5014]\nret\n")
             subprocess.run(["nasm","-f","elf32","-o","mock.o","mock.asm"],cwd=d,check=True)
             subprocess.run(["ld","-m","elf_i386","-e","DllMain","-Ttext=0x20000",
                             "--section-start=.data=0x30000","--unresolved-symbols=ignore-all",
@@ -188,8 +191,8 @@ class PacketInstall(unittest.TestCase):
             eip=vm.reg_read(UC_X86_REG_EIP)
             service,device=struct.unpack("<HH",vm.mem_read(eip,4))
             calls.append((device,service))
-            self.assertIn((device,service),[(1,4),(1,0x24),(0xfd07,3),(0xfd07,4)])
-            if race and calls.count((1,4))==2:
+            self.assertIn((device,service),[(1,4),(1,0x24),(0xfd0b,3),(0xfd0b,4)])
+            if race and calls.count((1,4))==3:
                 vm.mem_write(0x180,struct.pack("<I",0x71000000))
             vm.reg_write(UC_X86_REG_EAX,0)
             vm.reg_write(UC_X86_REG_EFLAGS,vm.reg_read(UC_X86_REG_EFLAGS)&~1)
@@ -206,12 +209,12 @@ class PacketInstall(unittest.TestCase):
 
     def test_owners_are_installed_only_after_both_claims_and_hooks(self):
         self.assertEqual(self.run_install(),(0,0x60000000,0x6000,
-                         [(0xfd07,3),(0xfd07,3),(1,4),(1,4)]))
+                         [(0xfd0b,3),(0xfd0b,3),(1,4),(1,4),(1,4)]))
 
     def test_changed_incumbent_is_not_overwritten_and_admission_unwinds(self):
         self.assertEqual(self.run_install(race=True),(2,0x71000000,0,
-                         [(0xfd07,3),(0xfd07,3),(1,4),(1,4),
-                          (1,0x24),(1,0x24),(0xfd07,4),(0xfd07,4)]))
+                         [(0xfd0b,3),(0xfd0b,3),(1,4),(1,4),(1,4),
+                          (1,0x24),(1,0x24),(1,0x24),(0xfd0b,4),(0xfd0b,4)]))
 
     def run_hook(self, name, *, owner=True, recursive=False):
         vm=Uc(UC_ARCH_X86,UC_MODE_32)
@@ -226,20 +229,24 @@ class PacketInstall(unittest.TestCase):
         vm.emu_start(self.symbols[name],0x90000,count=50000)
         self.assertEqual(vm.reg_read(UC_X86_REG_EIP),0x90000)
         self.assertEqual(vm.reg_read(UC_X86_REG_ESP),0x80004)
-        pkt,rx=struct.unpack("<II",vm.mem_read(0x5004,8))
+        pkt,rx,_,tick=struct.unpack("<IIII",vm.mem_read(0x5004,16))
         chain=vm.reg_read(UC_X86_REG_EFLAGS)&1
         client_cf=struct.unpack("<I",vm.mem_read(0x10000+48,4))[0]&1
-        return pkt,rx,chain,client_cf
+        return pkt,rx,tick,chain,client_cf
 
     def test_guarded_hooks_use_distinct_stacks_and_return_monitor_stack(self):
         self.assertEqual(self.run_hook("_pkt_hookproc"),
-                         (self.symbols["pkt_r0_stack_top"]-12,0,0,0))
+                         (self.symbols["pkt_r0_stack_top"]-12,0,0,0,0))
         self.assertEqual(self.run_hook("timer_hook"),
-                         (0,self.symbols["poll_r0_stack_top"]-12,1,0))
-        self.assertEqual(self.run_hook("_pkt_hookproc",owner=False),(0,0,1,0))
-        self.assertEqual(self.run_hook("timer_hook",owner=False),(0,0,1,0))
-        self.assertEqual(self.run_hook("_pkt_hookproc",recursive=True),(0,0,0,1))
-        self.assertEqual(self.run_hook("timer_hook",recursive=True),(0,0,1,0))
+                         (0,self.symbols["poll_r0_stack_top"]-12,
+                          self.symbols["poll_r0_stack_top"]-8,1,0))
+        self.assertEqual(self.run_hook("_irq11_hookproc"),(0,0,0,1,0))
+        self.assertEqual(self.run_hook("_pkt_hookproc",owner=False),(0,0,0,1,0))
+        self.assertEqual(self.run_hook("timer_hook",owner=False),(0,0,0,1,0))
+        self.assertEqual(self.run_hook("_irq11_hookproc",owner=False),(0,0,0,1,0))
+        self.assertEqual(self.run_hook("_pkt_hookproc",recursive=True),(0,0,0,0,1))
+        self.assertEqual(self.run_hook("timer_hook",recursive=True),(0,0,0,1,0))
+        self.assertEqual(self.run_hook("_irq11_hookproc",recursive=True),(0,0,0,1,0))
 
 
 if __name__ == "__main__":
