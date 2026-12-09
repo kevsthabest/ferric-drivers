@@ -1,5 +1,35 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## Current delivery scope: standalone drivers for the DynaBook SS 2000M
+
+Deliver individually installable DOS drivers for this machine, without
+`FERRIC.JLM`. FreeDOS/Jemm/JLOAD and a small shared module such as
+`FRES.JLM` are acceptable where actually required; document that dependency.
+Use existing driver code and keep the working Ferric DOS boot profile
+unchanged. Do not make a general DOS driver framework, a new coordinator, or
+exhaustive platform qualification prerequisites for this delivery.
+
+| Priority | What to deliver | Next concrete check |
+| --- | --- | --- |
+| Complete | Standalone CardBus diagnostics for the DWL-G630 | [Exact C4.12 bundle passed card detection and cleanup on the DynaBook](https://github.com/kevsthabest/ferric-drivers/issues/13#issuecomment-7387999206), without the Ferric core or child DMA. This is a diagnostic milestone, not Wi-Fi qualification. |
+| First open Wi-Fi item (blocked) | Standalone ATH5K networking | Needs a supported way to verify that previous writes have reached memory before releasing DMA buffers. Then verify association, packet traffic, and a safe stop without `FERRIC.JLM`. |
+| Next, independently | Built-in SD: `FRES.JLM`, `TOSHSD.JLM`, `SDPROBE.COM` | Build and hash one bundle. On a separate approved DOS boot, confirm no Ferric core, explicitly detect an empty slot, read known sectors from a spare card and compare the bytes, then stop/unload. No SD writes. |
+| Alongside SD | Graphics: `VBE.JLM` and its DOS clients | Package the existing standalone module and check the documented mode and a simple draw on the target. Do not expand the graphics ABI or claim that prior mode-setting evidence proves every acceleration feature. |
+| Then, one at a time | `PMU.JLM`, Intel Ethernet, ALi audio, and USB | Start with PMU queries, not throttle/backlight changes. First distinguish an Ethernet hardware fault from a driver defect; QEMU evidence is not a physical pass. Verify whether the VSBHDA backend still needs the core for setup before calling it standalone. For USB, pick one user-facing function on the built-in controller before pursuing other controllers or Wi-Fi adapters. |
+
+For each driver, publish the exact build and hashes, requirements, a minimal
+load/verify/stop recipe, and an explicit label: offline, emulator, or passed
+on this DynaBook. The device smoke test is about the useful function and a
+safe return to DOS. Use separate test media and keep the existing boot menu
+and defaults unchanged unless the owner specifically requests otherwise.
+
+CardBus Wi-Fi remains a goal, but the standalone ATH5K DMA experiment, PM
+timer/ACPI work, and timed recovery automation are **parked**. Preserve the
+evidence and existing safety gates; do not enable DMA, change interlocks, or
+make the rest of the drivers wait on those investigations. Keep the existing
+Wi-Fi setup available. The sections below are historical plans/evidence and
+do not override this delivery scope.
+
 ## Gate D: offline shutdown evidence
 
 Separate [engine idle, isolation and posted-write completion](docs/cardbus-dma-shutdown.md).
