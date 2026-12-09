@@ -5,6 +5,8 @@
 - {completed} Re-scoped the [current delivery plan](PLANS.md#current-delivery-scope-standalone-drivers-for-the-dynabook-ss-2000m) to individually usable FreeDOS/Jemm drivers without `FERRIC.JLM`.
 - {completed} Standalone CardBus diagnostic milestone: [C4.12 passed](https://github.com/kevsthabest/ferric-drivers/issues/13#issuecomment-7387999206) on the DynaBook with no Ferric core. Card detection, stop, unload, and restoration were verified; no Wi-Fi traffic or child DMA was tested.
 - {completed} [PR #53](https://github.com/kevsthabest/ferric-drivers/pull/53) landed as `f2cb4f4`. The [hosted driver build and DOS smoke](https://github.com/kevsthabest/ferric-drivers/actions/runs/48193839224) passed. ATHCONN now reports the closed DMA gate before opening a nonce file or prompting for credentials.
+- {completed} Wrote the [one-shot late-write test specification](docs/dynabook-cardbus-late-write-test.md) and reran all 10 offline model tests (12 event schedules).
+- {blocked} No live test: a host-visibility observation method still needs bench proof. The spec adds no fixture, authorization, or DMA change.
 - {blocked} Standalone ATH5K networking remains unqualified. Keep the working integrated Wi-Fi profile intact and leave the existing DMA guards closed.
 - {completed} Verified the C4.12 archive and all nine binary hashes offline. Recorded the [standalone Wi-Fi code-path gap](docs/dynabook-standalone-wifi-status.md): scan and connect cannot reach frame exchange with the two child-DMA guards closed.
 - {open} In parallel, package `TOSHSD.JLM` with `FRES.JLM` and `SDPROBE.COM` at one revision, with hashes and a simple read-only smoke checklist. Keep the known-good boot profile intact; test only after separate approval.
