@@ -160,24 +160,52 @@ pub extern "C" fn ath_scan(seg:u32)->u32{
     if result.is_ok(){0}else{8}
 }
 /// Internal connection path. Explicit AP selection and externally supplied
-/// fresh SNonce; no DOS or Jemm service exports this entry yet.
+/// fresh SNonce; no DOS or Jemm service exports this entry yet. On the
+/// bench image path a zero channel with a zero BSSID instead resolves the
+/// AP by SSID from an in-session passive scan (status 4 when no WPA2 AP
+/// with that SSID is heard).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ath_connect_internal(seg:u32,req:*mut ferric_ath5k::connection::WifiConnectReq,nonce:*const [u8;32])->u32{
     if req.is_null()||nonce.is_null(){return 1;}
-    let r=unsafe{core::ptr::read_unaligned(req)};
+    let mut r=unsafe{core::ptr::read_unaligned(req)};
     let sn=unsafe{core::ptr::read_unaligned(nonce)};
-    if !session::valid(&r,&sn){return 1;}
+    // Bench image path only: channel 0 with a zero BSSID asks for the AP
+    // to be resolved by SSID from a passive scan inside this same DMA
+    // session, so the operator never has to supply the BSSID or channel.
+    // Explicit requests, and every other path, are unchanged.
+    let resolve=r.channel==0&&r.bssid==[0;6];
+    if resolve{
+        if seg!=IMAGE_ARENA_TAG||!session::valid_resolve(&r,&sn){return 1;}
+    }else if !session::valid(&r,&sn){return 1;}
     if state().info.aes_hw==0{return 5;}
     if seg==IMAGE_ARENA_TAG {
         if !RETAINED_BENCH{return 6;}
     }else if !dos::valid_dma_segment(seg){return 1;}
-    let s=state();
-    let Some(sn)=s.nonce.issue(&sn,&s.info.mac,&r.bssid)else{return 1;};
     let status=if seg==IMAGE_ARENA_TAG{ath_dma_start_image()}else{ath_dma_start(seg)};
     if status!=0{return status;}
     let s=state();
     let (Some(slot),Some(region))=(s.slot,s.dma.region())else{return 7;};
     let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0};
+    if resolve{
+        let scanned={
+            let mut adapter=dma_platform::ScanAdapter{mmio:&mut io.mmio,region};
+            ferric_ath5k::scan::passive_scan(&mut adapter,region,&mut s.scan)
+        };
+        let found=scanned.ok().and_then(|()|ferric_ath5k::scan::resolve_ssid(
+            &s.scan,&r.ssid[..usize::from(r.ssid_len)]));
+        match found{
+            Some((bssid,channel))=>{r.bssid=bssid;r.channel=channel;}
+            None=>{return if s.dma.shutdown(&mut io).is_err(){7}else{4};}
+        }
+        if !session::valid(&r,&sn){
+            return if s.dma.shutdown(&mut io).is_err(){7}else{1};
+        }
+    }
+    // The nonce binds to the BSSID, so issue follows any resolution. A
+    // failed issue after start still owes the lease its shutdown.
+    let Some(sn)=s.nonce.issue(&sn,&s.info.mac,&r.bssid)else{
+        return if s.dma.shutdown(&mut io).is_err(){7}else{1};
+    };
     let result={
         let mut adapter=dma_platform::ScanAdapter{mmio:&mut io.mmio,region};
         session::establish(&mut adapter,region,s.info.mac,&r,sn)

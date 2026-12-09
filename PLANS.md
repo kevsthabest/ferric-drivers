@@ -24,6 +24,9 @@ without any foreground DOS DMA allocation; hardware admission remains open. See 
 trial uses a [separate local FreeDOS menu item](docs/ath5k-local-bench.txt),
 not PXE; no incumbent network driver or boot-default change. The bench sequence
 explicitly probes ATH5K after CardBus startup; ATHDIAG does not keep a live probe.
+On the bench path ATHCONN resolves the AP by SSID (a passive scan inside the
+connect session), so the operator supplies only the SSID and passphrase;
+explicit BSSID/channel entry remains on the other connect paths.
 
 
 ## Gate D: offline shutdown evidence

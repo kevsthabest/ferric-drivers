@@ -4,6 +4,14 @@ pub struct Link{pub channel:u8,pub connected:Connected,pub sta:[u8;6],pub ap:[u8
 pub fn valid(r:&WifiConnectReq,n:&[u8;32])->bool{
     (1..=32).contains(&r.ssid_len)&&(8..=63).contains(&r.pass_len)&&(1..=11).contains(&r.channel)&&r.bssid!=[0;6]&&r.bssid[0]&1==0&&*n!=[0;32]
 }
+/// Resolve-by-SSID form: channel 0 together with a zero BSSID asks the
+/// resident to fill both from a passive scan inside the connect session,
+/// so the operator only needs the SSID and passphrase. Every other field
+/// must already satisfy the explicit form's rules, and the resolved
+/// request must pass `valid` before it is used.
+pub fn valid_resolve(r:&WifiConnectReq,n:&[u8;32])->bool{
+    r.channel==0&&r.bssid==[0;6]&&(1..=32).contains(&r.ssid_len)&&(8..=63).contains(&r.pass_len)&&*n!=[0;32]
+}
 pub fn establish(io:&mut impl TransportIo,region:Region,sta:[u8;6],req:&WifiConnectReq,snonce:[u8;32])->Result<Link,Error>{
     if !valid(req,&snonce){return Err(Error::Invalid);}
     if !engine::mask_irqs(io)||engine::stop_all(io).is_err(){return Err(Error::Transport);}

@@ -26,8 +26,13 @@ Acceptance, after the fixed test order and hashes are reviewed:
    Run ATHPROBE once after CBSTART; require ATHPROBE: status=0, then
    ATHSTATE: probed, no link. Use neither ATHDIAG nor ATHSTOP between
    ATHPROBE and ATHCONN. ATHDIAG stops its probe before returning.
-2. Connect and install the packet bridge once. Prove packet traffic
-   to the local controlled peer, not just a connected status.
+2. Connect and install the packet bridge once. On this bench path
+   ATHCONN prompts only for the SSID and passphrase: channel 0 with a
+   zero BSSID asks the resident to resolve the AP by SSID from a
+   passive scan inside the connect session (strongest WPA2 match
+   wins); status 4 means no WPA2 AP with that SSID was heard. Prove
+   packet traffic to the local controlled peer, not just a connected
+   status.
 3. Close traffic clients, use ATHDISC, confirm the parked state and no
    packet delivery. Same boot, same AP/channel: run ATHCONN again.
    Do not run ATHINIT again; packet service remains installed.

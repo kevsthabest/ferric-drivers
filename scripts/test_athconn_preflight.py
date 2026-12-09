@@ -30,7 +30,8 @@ class ConnectPreflight(unittest.TestCase):
                 cls.binaries[program] = binary.read_bytes()
 
     def run_client(self, *, policy=6, marker=0x5746, stage=4, supported=True,
-                   resident=True, program="athconn", reconnect_status=None, reconnect_carry=False, probe_status=0, query_ok=True):
+                   resident=True, program="athconn", reconnect_status=None, reconnect_carry=False, probe_status=0, query_ok=True,
+                   keys=b"TestAP\r6\r02060708090A\rtestpassphrase\r", capture=None):
         binary = self.binaries[program]
         program_segment, resident_segment = 0x2000, 0x3000
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
@@ -41,7 +42,7 @@ class ConnectPreflight(unittest.TestCase):
         vm.reg_write(UC_X86_REG_CS, program_segment)
         vm.reg_write(UC_X86_REG_SS, program_segment)
         calls, output, exit_codes = [], [], []
-        keys = iter(b"TestAP\r6\r02060708090A\rtestpassphrase\r")
+        keys = iter(keys)
 
         def carry(on):
             flags = vm.reg_read(UC_X86_REG_EFLAGS)
@@ -76,6 +77,9 @@ class ConnectPreflight(unittest.TestCase):
                     carry(not supported)
                 elif ax == 0x25 and reconnect_status is not None:
                     self.assertEqual(vm.reg_read(UC_X86_REG_BX), 0xffff if policy==8 else 0)
+                    if capture is not None:
+                        buf = (vm.reg_read(UC_X86_REG_ES) << 4) + vm.reg_read(UC_X86_REG_DI)
+                        capture.append(bytes(vm.mem_read(buf, 160)))
                     vm.reg_write(UC_X86_REG_AX, reconnect_status)
                     carry(reconnect_carry)
                 else:
@@ -149,9 +153,38 @@ class ConnectPreflight(unittest.TestCase):
         for status, carry, expected in ((0,False,0),(7,False,7),(0,True,7)):
             with self.subTest(status=status, carry=carry):
                 code,calls,msg=self.run_client(policy=8,reconnect_status=status,
-                                               reconnect_carry=carry)
+                                               reconnect_carry=carry,
+                                               keys=b"TestAP\rtestpassphrase\r")
                 self.assertEqual((code,calls),(expected,[0x0E,0x26,"open",0x25]))
                 self.assertIn(f"ATHCONN: status={expected}".encode(),msg)
+
+    def test_image_mode_prompts_only_ssid_and_passphrase_and_sends_resolve_sentinel(self):
+        capture=[]
+        code,calls,msg=self.run_client(policy=8,reconnect_status=0,
+                                       keys=b"TestAP\rtestpassphrase\r",
+                                       capture=capture)
+        self.assertEqual((code,calls),(0,[0x0E,0x26,"open",0x25]))
+        (req,)=capture
+        self.assertEqual(req[0],6)
+        self.assertEqual(req[16:22],b"TestAP")
+        self.assertEqual(req[1],14)
+        self.assertEqual(req[48:62],b"testpassphrase")
+        self.assertEqual(req[3],0)
+        self.assertEqual(req[4:10],b"\0"*6)
+
+    def test_image_mode_reports_scan_miss_with_its_own_message(self):
+        code,calls,msg=self.run_client(policy=8,reconnect_status=4,
+                                       keys=b"TestAP\rtestpassphrase\r")
+        self.assertEqual((code,calls),(4,[0x0E,0x26,"open",0x25]))
+        self.assertIn(b"No WPA2 AP with that SSID",msg)
+
+    def test_reconnect_mode_still_prompts_for_channel_and_bssid(self):
+        capture=[]
+        code,calls,msg=self.run_client(policy=4,reconnect_status=0,capture=capture)
+        self.assertEqual((code,calls),(0,[0x0E,0x26,"open",0x25]))
+        (req,)=capture
+        self.assertEqual(req[3],6)
+        self.assertEqual(req[4:10],bytes([0x02,0x06,0x07,0x08,0x09,0x0A]))
 
     def test_logical_disconnect_does_not_fall_back_to_full_stop(self):
         for status in (0, 2, 7):
