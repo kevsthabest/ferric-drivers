@@ -6,7 +6,7 @@ org 0x100
  push cs
  pop ds
  mov ax,0x1684
- mov bx,0xfd0b
+ mov bx,0xfd0c
  xor di,di
  mov es,di
  int 0x2f
@@ -22,7 +22,7 @@ org 0x100
  jc unknown
  cmp ax,1
  jne unknown
- cmp bx,0xfd0b
+ cmp bx,0xfd0c
  jne unknown
  mov ax,1
  call far [entry]

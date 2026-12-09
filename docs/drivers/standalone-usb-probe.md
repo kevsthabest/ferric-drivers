@@ -1,6 +1,6 @@
 # Standalone USB inventory preview
 
-USBHOST.JLM (FD0B) and USBINFO.COM are a separate, inventory-only
+USBHOST.JLM (FD0C) and USBINFO.COM are a separate, inventory-only
 FreeDOS/Jemm preview. They find OHCI and EHCI functions on primary PCI
 bus 0 without the integrated FERRIC.JLM. This is not yet a USB driver:
 it does not map controller registers, activate hardware, install hooks,
@@ -15,7 +15,10 @@ verb refuses before it scans PCI. The PCI selector is saved and restored
 around every read; no write to PCI configuration data occurs.
 
 USBINFO status 0 reports four-digit hexadecimal counts for OHCI and EHCI.
-Status 9 means no FD0B resident, 5 means the reply was refused or invalid.
+Status 9 means no FD0C resident, 5 means the reply was refused or invalid.
 A 0 count is not an error, and says nothing about controllers behind PCI
 bridges. Future real device support requires the separate resident to own
 controller, DMA and interrupt lifetime. No physical run is requested.
+
+FD0C is provisional for this preview. FD0B is left available for the
+resource-broker ID proposed by ferric-drivers PR #87.

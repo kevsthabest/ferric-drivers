@@ -23,7 +23,7 @@ class UsbInfo(unittest.TestCase):
                             str(ROOT / "crates/ferric-usb-provider/asm/usbinfo.asm")], check=True)
             cls.binary = output.read_bytes()
 
-    def run_info(self, *, resident=True, version=1, device=0xfd0b, status=0,
+    def run_info(self, *, resident=True, version=1, device=0xfd0c, status=0,
                  marker=0x5549, counts=0x0001_0002, carry=False):
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
         vm.mem_map(0, 0x100000)
@@ -38,7 +38,7 @@ class UsbInfo(unittest.TestCase):
             ax = vm.reg_read(UC_X86_REG_AX)
             if number == 0x2f:
                 self.assertEqual(ax, 0x1684)
-                self.assertEqual(vm.reg_read(UC_X86_REG_BX), 0xfd0b)
+                self.assertEqual(vm.reg_read(UC_X86_REG_BX), 0xfd0c)
                 vm.reg_write(UC_X86_REG_DI, 0)
                 vm.reg_write(UC_X86_REG_ES, 0x3000 if resident else 0)
             elif number == 0xfe:

@@ -1,4 +1,4 @@
-; Inventory-only USB preview. FD0B, no hooks, no DMA, no register mapping.
+; Inventory-only USB preview. FD0C, no hooks, no DMA, no register mapping.
 cpu 386
 bits 32
 extern usbstand_inventory
@@ -11,7 +11,7 @@ extern usbstand_inventory
 %define CLIENT_EDX 20
 %define CLIENT_EFLAGS 48
 %define CORE_DDB 0xfd01
-%define USB_DDB 0xfd0b
+%define USB_DDB 0xfd0c
 %define INV_MARKER 0x5549
 
 section .data align=4
