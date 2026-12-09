@@ -167,7 +167,7 @@ class ReviewTools(unittest.TestCase):
             (stage / "ATHJOIN.COM").write_bytes(b"rejoin tool")
             bench.pack(stage, readme, out, reconnect=True)
             with ZipFile(out) as z:
-                identity = b"FERRIC SS2000M ISOLATED REJOIN v2 RXFILTER"
+                identity = b"FERRIC SS2000M ISOLATED REJOIN v3 DETAIL"
                 self.assertEqual(z.read("BENCH.ID"), identity + b"\r\n")
                 self.assertEqual(z.read("README.TXT").splitlines()[0], identity)
                 self.assertEqual(set(z.namelist()), {
