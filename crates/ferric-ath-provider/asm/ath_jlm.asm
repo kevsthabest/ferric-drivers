@@ -82,6 +82,17 @@ ath_saved_esp: resd 1
 alignb 16
 ath_r0_stack: resb 8192
 ath_r0_stack_top:
+%ifdef PACKET_BENCH
+; Keep Rust away from Jemm's small monitor stack. F1 may run in a
+; reflected real-mode receiver; never share it with receive polling.
+pkt_r0_active: resd 1
+alignb 16
+pkt_r0_stack: resb 8192
+pkt_r0_stack_top:
+alignb 16
+poll_r0_stack: resb 8192
+poll_r0_stack_top:
+%endif
 section .text align=4
 global ath_arena_bounds
 ath_arena_bounds:
@@ -320,6 +331,10 @@ dispatch:
  je .arena_check
  cmp eax,0x2a
  je .prepare_only
+%ifdef PACKET_BENCH
+ cmp eax,0x2c
+ je .packet_state
+%endif
  jmp .bad
 .ping:
  mov word [ebp+28],1
@@ -450,6 +465,17 @@ dispatch:
  call packet_remove
  mov [ebp+CLIENT_EAX],eax
  jmp .done
+%ifdef PACKET_BENCH
+.packet_state:
+ call packet_owns_vector
+ test eax,eax
+ jz .packet_state_done
+ call ath_packet_ready
+.packet_state_done:
+ mov [ebp+CLIENT_EAX],eax
+ mov word [ebp+CLIENT_EBX],0x5758
+ jmp .done
+%endif
 .scan:
  movzx eax,word [ebp+CLIENT_EDI]
  push eax
@@ -532,6 +558,21 @@ dispatch:
  ret
 ; Install only after connected, with a retained DOS stub. Claim and
 ; hook incrementally; failed rollback pins state for explicit retry.
+%ifdef PACKET_BENCH
+packet_owns_vector:
+    mov eax,[stub_segment]
+    test eax,eax
+    jz .done
+    shl eax,16
+    cmp [0x180],eax
+    jne .lost
+    mov eax,1
+    ret
+.lost:
+    xor eax,eax
+.done:
+    ret
+%endif
 packet_install:
     cmp dword [stub_segment],0
     jne .busy
@@ -604,6 +645,12 @@ packet_install:
     VMMCall VMM_HOOK_V86_INT_CHAIN
     jc .rollback
     mov dword [timer_hooked],1
+%ifdef PACKET_BENCH
+    ; Do not publish over an incumbent that changed during admission.
+    mov eax,[old_vector]
+    cmp [0x180],eax
+    jne .rollback
+%endif
     movzx eax,word [ebp+CLIENT_EBX]
     mov [stub_segment],eax
     shl eax,16
@@ -701,13 +748,43 @@ _pkt_hookproc:
     cli
     cld
     pushad
+%ifdef PACKET_BENCH
+    call packet_owns_vector
+    test eax,eax
+    jz .not_owner
+    ; A public client may call from an RX callback, when Rust polling
+    ; has already returned. Do not reset the F1 stack if F1 itself nests.
+    cmp dword [pkt_r0_active],0
+    jne .reentered
+    mov dword [pkt_r0_active],1
+    mov eax,esp
+    mov esp,pkt_r0_stack_top
+    push eax
     push ebp
     call ath_packet_api
     add esp,4
+    pop esp
+    mov dword [pkt_r0_active],0
+    jmp .handled
+.reentered:
+    and dword [ebp+20],0xffff00ff
+    or dword [ebp+20],0x0d00
+    or dword [ebp+CLIENT_EFLAGS],1
+.handled:
+%else
+    push ebp
+    call ath_packet_api
+    add esp,4
+%endif
     popad
     popfd
     clc
     ret
+%ifdef PACKET_BENCH
+.not_owner:
+    popad
+    popfd
+%endif
 .chain:
     stc
     ret
@@ -717,8 +794,16 @@ timer_hook:
     cli
     cld
     pushad
+%ifdef PACKET_BENCH
+    call packet_owns_vector
+    test eax,eax
+    jz .done
+    cmp dword [pkt_r0_active],0
+    jne .done
+%else
     cmp dword [stub_segment],0
     je .done
+%endif
     call _net_drain_upcalls
 .done:
     popad
@@ -735,9 +820,17 @@ _net_drain_upcalls:
     cmp dword [net_budget],0
     je .net_upcalls_done
     dec dword [net_budget]
+%ifdef PACKET_BENCH
+    mov eax,esp
+    mov esp,poll_r0_stack_top
+    push eax
+%endif
     push net_upcall_buf
     call ath_upcall_next
-    add esp, 4
+    add esp,4
+%ifdef PACKET_BENCH
+    pop esp
+%endif
     or eax, eax
     jz .net_upcalls_done
     push esi
@@ -798,9 +891,17 @@ _net_drain_upcalls:
     rep movsd
     pop edi
     pop esi
+%ifdef PACKET_BENCH
+    mov eax,esp
+    mov esp,poll_r0_stack_top
+    push eax
+%endif
     push net_upcall_buf
     call ath_upcall_after
-    add esp, 4
+    add esp,4
+%ifdef PACKET_BENCH
+    pop esp
+%endif
     jmp .net_upcall_loop
 .net_upcalls_done:
     mov dword [net_in_upcall], 0

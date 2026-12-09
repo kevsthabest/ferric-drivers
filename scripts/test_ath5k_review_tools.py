@@ -85,6 +85,36 @@ class ReviewTools(unittest.TestCase):
                 bench.pack(stage, readme, root / "refused.zip", checkpoints=True)
             self.assertFalse((root / "refused.zip").exists())
 
+    def test_packet_bench_has_only_explicitly_admitted_clients(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            stage = root / "stage"
+            stage.mkdir()
+            for name in ("FRES.JLM", "CARDBUS.JLM", "ATH5K.JLM", "FD01CHK.COM",
+                         "CBSTART.COM", "ATHMEM.COM", "ATHPROBE.COM", "ATHCONN.COM",
+                         "ATHSTATE.COM", "ATHINIT.COM", "ATHPKT.COM"):
+                (stage / name).write_bytes(name.encode())
+            readme = root / "readme.txt"
+            readme.write_text("review only")
+            a, b = root / "a.zip", root / "b.zip"
+            bench.pack(stage, readme, a, packet=True)
+            bench.pack(stage, readme, b, packet=True)
+            self.assertEqual(a.read_bytes(), b.read_bytes())
+            with ZipFile(a) as z:
+                self.assertEqual(set(z.namelist()),
+                                 {p.name for p in stage.iterdir()} | {"BENCH.ID", "README.TXT", "SHA256.TXT"})
+                self.assertEqual(b"FERRIC SS2000M RETAINED PACKET BENCH v1\r\n", z.read("BENCH.ID"))
+                for line in z.read("SHA256.TXT").decode().splitlines():
+                    digest, name = line.split("  ",1)
+                    self.assertEqual(digest, sha256(z.read(name)).hexdigest())
+            for forbidden in ("ATHDISC.COM", "FERRIC.JLM", "NONCE.BIN", "AUTOEXEC.BAT"):
+                extra = stage / forbidden
+                extra.write_bytes(b"forbidden")
+                with self.assertRaises(ValueError):
+                    bench.pack(stage, readme, root / "refused.zip", packet=True)
+                extra.unlink()
+            self.assertFalse((root / "refused.zip").exists())
+
     def test_seed_is_32_bytes_and_cannot_overwrite_an_existing_seed(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)

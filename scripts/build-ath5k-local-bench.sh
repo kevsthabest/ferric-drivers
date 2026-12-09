@@ -6,9 +6,10 @@ cd "$(dirname "$0")/.."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 output="$PWD/out"
-case "${FERRIC_CONNECT_CHECKPOINTS:-0}" in
-    0) bundle=ATH5K-LOCAL-BENCH-REVIEW; logdir=ath5k-local-bench-qemu ;;
-    1) bundle=ATH5K-CHECKPOINT-REVIEW; logdir=ath5k-checkpoint-qemu ;;
+case "${FERRIC_CONNECT_CHECKPOINTS:-0}:${FERRIC_PACKET_BENCH:-0}" in
+    0:0) bundle=ATH5K-LOCAL-BENCH-REVIEW; logdir=ath5k-local-bench-qemu ;;
+    1:0) bundle=ATH5K-CHECKPOINT-REVIEW; logdir=ath5k-checkpoint-qemu ;;
+    1:1) bundle=ATH5K-PACKET-REVIEW; logdir=ath5k-packet-qemu ;;
     *) echo "Invalid checkpoint build mode" >&2; exit 2 ;;
 esac
 # The default production build must have completed first.
@@ -51,7 +52,11 @@ done
 )
 mkdir -p "$output/$logdir"
 cp "$tmp/build"/out/ethernet-qemu/*.log "$output/$logdir/"
-if [ "${FERRIC_CONNECT_CHECKPOINTS:-0}" = 1 ]; then
+if [ "${FERRIC_PACKET_BENCH:-0}" = 1 ]; then
+    rm "$tmp/stage/ATHDISC.COM" "$tmp/stage/ATHDIAG.COM" "$tmp/stage/CBPROBE.COM"
+    cp "$tmp/build/out/ATHPKT.COM" "$tmp/stage/ATHPKT.COM"
+    python3 scripts/pack-ath5k-local-bench.py "$tmp/stage" "$output/$bundle.zip" packet
+elif [ "${FERRIC_CONNECT_CHECKPOINTS:-0}" = 1 ]; then
     rm "$tmp/stage/ATHINIT.COM" "$tmp/stage/ATHDISC.COM" "$tmp/stage/ATHDIAG.COM" \
        "$tmp/stage/ATHSTATE.COM" "$tmp/stage/CBPROBE.COM"
     python3 scripts/pack-ath5k-local-bench.py "$tmp/stage" "$output/$bundle.zip" checkpoints

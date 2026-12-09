@@ -77,6 +77,40 @@ def main():
     base, output = map(Path, sys.argv[1:3])
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    if sys.argv[3:] == ["--packet-bench"]:
+        run(base, output, "packet-bench-no-card", [
+            "ATHPKT > COM1",
+            "IF ERRORLEVEL 10 GOTO BAD",
+            "IF NOT ERRORLEVEL 9 GOTO BAD",
+            "JLOAD FRES.JLM > COM1",
+            "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD CARDBUS.JLM > COM1",
+            "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD ATH5K.JLM > COM1",
+            "IF ERRORLEVEL 1 GOTO BAD",
+            "ATHPKT > COM1",
+            "IF ERRORLEVEL 6 GOTO BAD",
+            "IF NOT ERRORLEVEL 5 GOTO BAD",
+            "ATHINIT > COM1",
+            "IF ERRORLEVEL 6 GOTO BAD",
+            "IF NOT ERRORLEVEL 5 GOTO BAD",
+            "ATHPKT > COM1",
+            "IF ERRORLEVEL 6 GOTO BAD",
+            "IF NOT ERRORLEVEL 5 GOTO BAD",
+            "NTEST > COM1",
+            "ECHO PACKET-REFUSALS-OK > COM1",
+            "GOTO DONE",
+            ":BAD",
+            "ECHO PACKET-REFUSALS-BAD > COM1",
+            ":DONE",
+        ], False, lambda s: [
+            ("missing resident refused", "ATHPKT: status=9" in s),
+            ("unconnected install refuses and no owned vector", s.count("ATHPKT: status=5") == 2
+             and "ATHINIT: status=5" in s),
+            ("absence of packet-driver signature", "NTEST: found=0" in s),
+            ("all exit codes matched", "PACKET-REFUSALS-OK" in s and "PACKET-REFUSALS-BAD" not in s),
+        ])
+        return
     if sys.argv[3:] == ["--prepare-only"]:
         run(base, output, "prepare-only", [
             "ATHPREP bogus > COM1",

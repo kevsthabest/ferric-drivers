@@ -1,0 +1,33 @@
+FERRIC SS2000M RETAINED PACKET BENCH v1
+Packet-driver review build only. Never replace the installed Option 1 profile.
+
+This separate Option 2 candidate preserves v7's explicit channel/BSSID
+connect (use the already confirmed AP on channel 1). It adds ATHINIT and the
+read-only ATHPKT check. ATHINIT must never run before ATHCONN status 0 and
+ATHSTATE connected. No mTCP programs, boot files, or packet hooks on load
+are part of this package. No E100PKT or other INT 60h owner on this test boot.
+
+ATHINIT installs the existing PKT DRVR real-mode stub only after resident
+link readiness and leaves it resident. The resident verifies ownership
+before servicing its bridge and polling timer. Rust TX and RX polling
+use independent private packet/receive stacks; nested real-mode callbacks
+still use Jemm's original monitor stack, and a packet entered recursively
+while the Rust packet API is active refuses. ATHPKT status 0 confirms
+this resident is connected, owns INT 60h, and answers driver_info and
+get_address. It does not install the driver, register callbacks or send.
+
+Next after independent review and an approved exact package: one fresh
+bench boot, same AP and channel 1, observe ATHCONN/ATHSTATE then ATHINIT
+then ATHPKT. Stop at the first nonzero status. Only after status 0 on all
+three, use an isolated mTCP configuration with PACKETINT 0x60, try DHCP
+and ping the local gateway. No auto-reboot, auto-retry, forced unload or
+unexpected interrupt takeover. Stop on hang or ambiguous state; require
+full power-off before another session. No test nonce or password in logs.
+
+QEMU without a CardBus device proves installation refusal and no public
+vector, not a connected install. Offline mocks prove the DOS packet query
+and stub ABI only, not a real callback or network traffic. This package
+does not enable production DMA, does not qualify release/drain, and does
+not add a same-boot reconnect to the checkpoint image. The common logical
+pause keeps the installed vector/registrations, but the checkpoint
+DOS-connect gate still blocks reconnect; review separately.
