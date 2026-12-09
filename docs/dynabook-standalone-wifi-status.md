@@ -71,6 +71,42 @@ both prior writes and host visibility. Lack of that evidence does not
 undo the CardBus diagnostic pass. Preserve the working Wi-Fi boot and
 keep the clock and broad qualification work parked.
 
+## Saved evidence replay: what is already settled
+
+The original hardware result is recorded in the [Gate D capture report](https://github.com/kevsthabest/ferric-drivers/pull/19#issuecomment-7427391617).
+I independently replayed the original evidence ZIP (run 47448174269,
+artifact 15900587352), matched its archive SHA-256 to the GitHub
+artifact record, decoded the saved GD01 with the original reviewed
+tools, and checked the active PCI snapshots. The original run predates
+the later adapter's target-side hash comparison; archive integrity does
+not retroactively add that check.
+
+- Both saved SREV-page mappings resolve to **effective UC**
+  (PAT index 2 selects UC−, with an MTRR of UC). That resolves the cache
+  question for the recorded DMA-off capture. Do not rerun the cache
+  collector or infer the state of a later boot from it.
+- The active snapshot identifies ToPIC100 `1179:0617` rev `32` and
+  M1644 `10B9:1644` rev `01`. Slot zero's diagnostic reports
+  `wben=0`; the bridge command is `0006`, the Atheros child command
+  is `0002`. These are control/readback values, not observations
+  of pending writes. The child never mastered during the diagnostic.
+  CardBus pre/post bytes match, and the original receipt records
+  `cleanup_verified: true`.
+- The [PCI bridge specification §5.5](https://0x04.net/~mwk/doc/pci/PCI-to-PCI%20Bridge%20Architecture%20Specification.pdf#page=78)
+  gives a concrete rule for a compliant bridge: a read completion must not
+  overtake earlier posted writes from the side being read. Its delayed
+  transaction rules distinguish a delayed **read** completion from a
+  delayed **write** completion; support for delayed transactions is not
+  itself a counterexample. This supports the endpoint-read candidate.
+  The saved snapshots do not establish ToPIC100/M1644 behavior through
+  CPU-visible memory under actual DMA. The documented ToPIC97 buffer bit
+  and M1644 product brief do not fill that exact gap.
+
+**Disposition:** no repeat mapping run, timer work, or standalone
+networking build on this evidence. The remaining finding must cover
+completion of actual device writes through the two bridges, not just
+reconfirm that the BAR is uncached or readable.
+
 ## Keep the remaining work small
 
 The open question is how the exact AR2413 and ToPIC bridge can stop
