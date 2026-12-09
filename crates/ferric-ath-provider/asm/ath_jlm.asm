@@ -71,6 +71,17 @@ _ddb:
 section .bss align=16
 owned_arena: resb 0x4fff ; 16 KiB plus up to a page of alignment padding
 owned_arena_end:
+; Private Ring-0 stack for the connect dispatch. The WPA2 path under
+; ath_dos_connect (PBKDF2-HMAC-SHA1, key expansion, the handshake) carries
+; the deepest call chain in this driver, and the dispatch otherwise runs
+; it on Jemm's small monitor stack, where an overflow writes through into
+; the monitor and triple-faults the machine. The working FERRIC.JLM
+; learned this on its own connect path and switches to a dedicated 8 KiB
+; stack there (ferric-dos d985ce8); this mirrors that fix.
+ath_saved_esp: resd 1
+alignb 16
+ath_r0_stack: resb 8192
+ath_r0_stack_top:
 section .text align=4
 global ath_arena_bounds
 ath_arena_bounds:
@@ -449,6 +460,8 @@ dispatch:
  mov [ebp+CLIENT_EAX],eax
  jmp .done
 .connect:
+ mov [ath_saved_esp],esp
+ mov esp,ath_r0_stack_top
  movzx eax,word [ebp+CLIENT_EDI]
  push eax
  movzx eax,word [ebp+CLIENT_ES]
@@ -458,6 +471,7 @@ dispatch:
  call ath_dos_connect
  add esp,12
  mov [ebp+CLIENT_EAX],eax
+ mov esp,[ath_saved_esp]
  jmp .done
 .dma_policy:
  ; No caller buffer, port I/O, socket operation or DMA allocation.
