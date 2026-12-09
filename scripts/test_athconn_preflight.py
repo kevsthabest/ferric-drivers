@@ -19,21 +19,24 @@ class ConnectPreflight(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as out:
-            binary = Path(out) / "ATHCONN.COM"
-            subprocess.run(
-                ["nasm", "-f", "bin", "-o", str(binary),
-                 str(ROOT / "crates/ferric-ath-provider/asm/athconn.asm")],
-                check=True,
-            )
-            cls.binary = binary.read_bytes()
+            cls.binaries = {}
+            for name in ("athconn", "athscan"):
+                binary = Path(out) / f"{name}.com"
+                subprocess.run(
+                    ["nasm", "-f", "bin", "-o", str(binary),
+                     str(ROOT / f"crates/ferric-ath-provider/asm/{name}.asm")],
+                    check=True,
+                )
+                cls.binaries[name] = binary.read_bytes()
 
     def run_client(self, *, policy=6, marker=0x5746, stage=4, supported=True,
-                   resident=True):
+                   resident=True, program="athconn"):
+        binary = self.binaries[program]
         program_segment, resident_segment = 0x2000, 0x3000
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
         vm.mem_map(0, 0x100000)
         start = (program_segment << 4) + 0x100
-        vm.mem_write(start, self.binary)
+        vm.mem_write(start, binary)
         vm.mem_write(resident_segment << 4, b"\xcd\xfe\xcb")  # mock far service
         vm.reg_write(UC_X86_REG_CS, program_segment)
         vm.reg_write(UC_X86_REG_SS, program_segment)
@@ -75,13 +78,17 @@ class ConnectPreflight(unittest.TestCase):
                 elif ah == 0x3D:
                     calls.append("open")
                     carry(True)  # stop here on an eligible path; no nonce fixture
+                elif ah == 0x48 and program == "athscan":
+                    calls.append("alloc")
+                    self.assertEqual(vm.reg_read(UC_X86_REG_BX), 1024)
+                    carry(True)  # eligible scan stops here; no DMA
                 elif ah == 0x4C:
                     exit_codes.append(ax & 0xFF)
                     vm.emu_stop()
                 else:
                     self.fail(f"unexpected DOS call {ah:02x} (prompt or allocation)")
         vm.hook_add(UC_HOOK_INTR, interrupt)
-        vm.emu_start(start, start + len(self.binary), count=10000)
+        vm.emu_start(start, start + len(binary), count=10000)
         self.assertEqual(len(exit_codes), 1)
         return exit_codes[0], calls, b"".join(output)
 
@@ -104,6 +111,28 @@ class ConnectPreflight(unittest.TestCase):
 
     def test_matching_eligible_policy_reaches_existing_nonce_step(self):
         self.assertEqual(self.run_client(policy=0)[:2], (1, [0x0E, 0x26, "open"]))
+
+
+    def test_scan_closed_policy_refuses_before_allocating(self):
+        status, calls, msg = self.run_client(program="athscan")
+        self.assertEqual((status, calls), (6, [0x0E, 0x26]))
+        self.assertIn(b"DMA is disabled", msg)
+
+    def test_scan_does_not_continue_on_unknown_policy(self):
+        for options in (dict(supported=False), dict(marker=0, policy=0),
+                        dict(policy=2)):
+            with self.subTest(options=options):
+                status, calls, msg = self.run_client(program="athscan", **options)
+                self.assertEqual((status, calls), (5, [0x0E, 0x26]))
+                self.assertIn(b"Cannot verify", msg)
+
+    def test_scan_eligible_reaches_allocation_only_after_policy(self):
+        self.assertEqual(self.run_client(program="athscan", policy=0)[:2],
+                         (3, [0x0E, 0x26, "alloc"]))
+        self.assertEqual(self.run_client(program="athscan", resident=False)[:2],
+                         (9, []))
+        self.assertEqual(self.run_client(program="athscan", stage=2)[:2],
+                         (5, [0x0E]))
 
 
 if __name__ == "__main__":

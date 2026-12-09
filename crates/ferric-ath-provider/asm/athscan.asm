@@ -22,6 +22,26 @@ start:
  mov ax,es
  or ax,di
  jz .missing
+ ; Preserve the unprobed-card refusal before checking DMA policy.
+ push cs
+ pop es
+ mov di,probe
+ mov ax,0x0e
+ call far [entry]
+ jc .unready
+ cmp byte [probe+1],4
+ jne .unready
+ ; Same read-only policy preflight as ATHCONN. Refuse older/mismatched
+ ; residents before allocating or submitting a buffer.
+ mov ax,0x26
+ call far [entry]
+ jc .policy_unknown
+ cmp bx,0x5746
+ jne .policy_unknown
+ cmp ax,6
+ je .dma_blocked
+ test ax,ax
+ jnz .policy_unknown
  mov bx,1024
  mov ah,0x48
  int 0x21
@@ -50,6 +70,21 @@ start:
  int 0x21
 .missing:
  mov word [status],9
+ jmp .exit
+.unready:
+ mov word [status],5
+ jmp .exit
+.dma_blocked:
+ mov dx,msg_dma_blocked
+ mov ah,9
+ int 0x21
+ mov word [status],6
+ jmp .exit
+.policy_unknown:
+ mov dx,msg_policy_unknown
+ mov ah,9
+ int 0x21
+ mov word [status],5
  jmp .exit
 .alloc_fail:
  mov word [status],3
@@ -102,8 +137,11 @@ report:
 entry: dd 0
 dma: dw 0
 status: dw 0
+probe: times 44 db 0
 result: times 720 db 0
 msg: db 'ATHSCAN: status=$'
+msg_dma_blocked: db 'ATHSCAN: Standalone Wi-Fi DMA is disabled in this driver.',13,10,'$'
+msg_policy_unknown: db 'ATHSCAN: Cannot verify Wi-Fi DMA policy; use matching driver and client.',13,10,'$'
 crlf: db 13,10,'$'
 align 2
 times 512 db 0
