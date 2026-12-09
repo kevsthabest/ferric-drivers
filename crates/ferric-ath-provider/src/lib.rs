@@ -300,26 +300,28 @@ pub extern "C" fn ath_connection_state()->u32{
     phase|((u32::from(flags!=0))<<8)
 }
 
-fn ath_reconnect(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32])->u32{
+fn ath_reconnect(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32],detail:&mut Option<session::RejoinDetail>)->u32{
+    use session::RejoinDetail as D;
+    *detail=None;
     if packet_api::ath_packet_callback_active()!=0{return 2;}
     if ath_connect_policy()!=4||!session::valid(r,&sn){return 5;}
     let s=state();
-    let Some(region)=s.dma.region()else{return 7;};
-    let session::Pause::Parked(ref point)=s.pause else{return 7;};
+    let Some(region)=s.dma.region()else{*detail=Some(D::RetainedState);return 7;};
+    let session::Pause::Parked(ref point)=s.pause else{*detail=Some(D::RetainedState);return 7;};
     if !point.matches(region,r)||s.slot.is_none()||s.linear==0{return 5;}
     if s.dma.image_owned()&&arena::owned_region()!=Some(region){
-        s.pause=session::Pause::Fault;return 7;
+        s.pause=session::Pause::Fault;*detail=Some(D::RetainedState);return 7;
     }
     let Some(sn)=s.nonce.issue(&sn,&s.info.mac,&r.bssid)else{return 1;};
     let session::Pause::Parked(point)=core::mem::replace(&mut s.pause,session::Pause::Fault)
-        else{return 7;};
+        else{*detail=Some(D::RetainedState);return 7;};
     let mut mmio=registers::Mmio(s.linear);
     let mut io=dma_platform::ScanAdapter{mmio:&mut mmio,region};
     match session::resume(&mut io,point,s.info.mac,r,sn,s.info.srev){
         Ok(link)=>{s.link=Some(link);s.pause=session::Pause::None;0}
         // No release/reinitialization on a failed attempt. The old packet
         // handles stay offline and full teardown retains its original gates.
-        Err(_)=>7,
+        Err(reason)=>{*detail=Some(reason);7},
     }
 }
 /// Internal Ethernet data path, still unreachable from DOS.

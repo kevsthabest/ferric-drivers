@@ -245,7 +245,22 @@ start:
  jmp .exit
 .reconnect_result:
  popf
-%ifdef AUTO_BEACON
+%ifdef REJOIN_ONLY
+ jc .reconnect_carry
+ cmp ax,7
+ jne .reconnect_exit
+ mov edx,eax
+ shr edx,16
+ cmp dh,0xa7
+ jne .reconnect_exit
+ cmp dl,1
+ jb .reconnect_exit
+ cmp dl,12
+ ja .reconnect_exit
+ mov [join_detail],dl
+ jmp .reconnect_exit
+.reconnect_carry:
+%elifdef AUTO_BEACON
  jc .reconnect_carry
  cmp byte [auto],1
  jne .reconnect_exit
@@ -490,6 +505,15 @@ report:
  add dl,'0'
  mov ah,2
  int 0x21
+%ifdef REJOIN_ONLY
+ cmp word [status],7
+ jne .join_newline
+ movzx bx,byte [join_detail]
+ shl bx,1
+ mov dx,[join_details+bx]
+ call puts
+.join_newline:
+%endif
 %ifdef CONNECT_RESULT
  cmp byte [mode],8
  jne .newline
@@ -697,6 +721,25 @@ msg_unknown: db ' stage=unknown$'
 msg_start: db ' stage=start-retained$'
 msg_cleanup: db ' stage=session-cleanup-retained$'
 msg_state: db ' stage=state-unavailable$'
+%endif
+%ifdef REJOIN_ONLY
+join_detail: db 0
+join_details: dw join_unknown,join_retained,join_endpoint,join_tx,join_raw_entry
+              dw join_auth,join_assoc,join_wpa2,join_transport,join_keys
+              dw join_raw_restore,join_filter,join_input
+join_unknown: db ' stage=rejoin-retained detail=unreported$'
+join_retained: db ' stage=rejoin-retained detail=retained-state$'
+join_endpoint: db ' stage=rejoin-retained detail=endpoint$'
+join_tx: db ' stage=rejoin-retained detail=tx-not-retired$'
+join_raw_entry: db ' stage=rejoin-retained detail=raw-rx-entry$'
+join_auth: db ' stage=rejoin-retained detail=80211-auth$'
+join_assoc: db ' stage=rejoin-retained detail=association$'
+join_wpa2: db ' stage=rejoin-retained detail=wpa2-handshake$'
+join_transport: db ' stage=rejoin-retained detail=session-transport$'
+join_keys: db ' stage=rejoin-retained detail=key-install$'
+join_raw_restore: db ' stage=rejoin-retained detail=raw-rx-restore$'
+join_filter: db ' stage=rejoin-retained detail=connected-filter$'
+join_input: db ' stage=rejoin-retained detail=invalid-session-input$'
 %endif
 probe: times 44 db 0
 small: times 12 db 0

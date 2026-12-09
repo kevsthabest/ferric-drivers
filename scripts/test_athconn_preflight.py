@@ -7,7 +7,7 @@ import unittest
 
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_INTR
 from unicorn.x86_const import (
-    UC_X86_REG_AX, UC_X86_REG_BX, UC_X86_REG_CS, UC_X86_REG_CX, UC_X86_REG_DI,
+    UC_X86_REG_AX, UC_X86_REG_EAX, UC_X86_REG_BX, UC_X86_REG_CS, UC_X86_REG_CX, UC_X86_REG_DI,
     UC_X86_REG_DS, UC_X86_REG_DX, UC_X86_REG_EFLAGS, UC_X86_REG_ES,
     UC_X86_REG_SS,
 )
@@ -103,7 +103,7 @@ class ConnectPreflight(unittest.TestCase):
                         requests.append(bytes(vm.mem_read(ptr,192)))
                     if response:
                         vm.mem_write(ptr, response)
-                    vm.reg_write(UC_X86_REG_AX, reconnect_status)
+                    vm.reg_write(UC_X86_REG_EAX, reconnect_status)
                     carry(reconnect_carry)
                 else:
                     self.fail(f"unexpected resident call {ax:04x}")
@@ -159,6 +159,27 @@ class ConnectPreflight(unittest.TestCase):
                 self.assertEqual((status, calls), (result, [0x0e, 0x26, "open", 0x2e]))
                 self.assertEqual(captured[0][3:10], bytes.fromhex("06 02 06 07 08 09 0a"))
                 self.assertNotIn(b"testpassphrase", output)
+
+    def test_join_decodes_only_supported_carry_clear_failure_tags(self):
+        labels = ("retained-state", "endpoint", "tx-not-retired", "raw-rx-entry",
+                  "80211-auth", "association", "wpa2-handshake", "session-transport",
+                  "key-install", "raw-rx-restore", "connected-filter", "invalid-session-input")
+        for code, label in enumerate(labels, start=1):
+            with self.subTest(label=label):
+                status, _, output = self.run_client(program="athjoin", policy=4,
+                    reconnect_status=0xa7000007 | code << 16)
+                self.assertEqual(status, 7)
+                self.assertIn(f"ATHJOIN: status=7 stage=rejoin-retained detail={label}\r\n".encode(), output)
+        for value, carry in ((7, False), (0xa7040007, True), (0xa70d0007, False),
+                             (0xa7000007, False), (0xa6040007, False)):
+            status, _, output = self.run_client(program="athjoin", policy=4,
+                reconnect_status=value, reconnect_carry=carry)
+            self.assertEqual(status, 7)
+            self.assertIn(b"detail=unreported", output)
+        status, _, output = self.run_client(program="athjoin", policy=4,
+            reconnect_status=0xa7040000)
+        self.assertEqual(status, 0)
+        self.assertNotIn(b"detail=", output)
 
     def test_closed_policy_refuses_before_nonce_and_credentials(self):
         status, calls, msg = self.run_client()

@@ -1,5 +1,10 @@
 # Ferric Drivers — living handoff
 
+## ATHJOIN detail follow-up
+
+PR #77 completed first connect, DHCP and logical park on both reported boots. Both ATHJOIN attempts returned 7; no root cause inferred. This diagnostic candidate leaves the run order and retention intact and tags the existing failure return. No hardware, staging or dispatch in this change.
+
+
 ## Isolated ATH5K rejoin, superseding bench PR #76
 
 The physical #76 record reports seven fresh boots, zero links and two logs truncated after ATHPROBE; the observed reset returned to Toshiba POST. It never reached a rejoin. No further #76 runs. #75 at cb240f8 remains the standalone connect/DHCP/traffic baseline; Option 1 stays untouched.
