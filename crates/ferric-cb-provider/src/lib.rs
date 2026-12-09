@@ -8,7 +8,7 @@ mod platform;
 use platform::Hardware;
 use ferric_cardbus::provider::{Session,StartTrace};
 use core::cell::UnsafeCell;
-struct Active { session:Session, hw:Hardware, recovery_attempted:bool }
+struct Active { session:Session, hw:Hardware, recovery_attempted:bool, retained_master_attempted:bool }
 struct Slots(UnsafeCell<[Option<Active>;2]>);
 unsafe impl Sync for Slots {}
 static SLOTS:Slots=Slots(UnsafeCell::new([None,None]));
@@ -81,9 +81,16 @@ pub extern "C" fn cb_release(slot:u32,consumer:u32)->u32 {
     if slot>=2 || consumer==0 || consumer>0xffff{return 1;}
     let Some(a)=slots()[slot as usize].as_mut() else{return 4;};
     if !a.session.consumer_is(consumer as u16){return 4;}
+    if a.retained_master_attempted{return 7;}
     if !a.hw.set_dma_master(false){return 2;}
     if a.session.detach(consumer as u16).is_ok(){0}else{4}
 }
+fn bench_first_enable(bench:bool,slot:u32,attempted:bool,baseline:impl FnOnce()->bool)->u32{
+    if !bench{return 6;}
+    if slot!=0||attempted||!baseline(){return 5;}
+    0
+}
+
 /// Ring-0 consumer only. Caller must lock and initialize descriptors before
 /// enabling, and verify engine stop/drain before releasing DMA memory.
 #[unsafe(no_mangle)]
@@ -91,9 +98,16 @@ pub extern "C" fn cb_dma_master(slot:u32,consumer:u32,enable:u32)->u32{
     if slot>=2||consumer!=0xfd0a||enable>1{return 1;}
     let Some(a)=slots()[slot as usize].as_mut()else{return 5;};
     if !a.session.consumer_is(consumer as u16){return 4;}
-    // Separate gate: no bus mastering until physical drain is qualified.
-    if enable!=0{return 6;}
-    if a.hw.set_dma_master(false){0}else{2}
+    // The production DMA gate is unchanged. Only a separately built bench
+    // module can allow a first attempt against the already owned slot-zero
+    // child. It can never give the bridge back in this boot afterward.
+    if enable!=0{
+        let status=bench_first_enable(cfg!(feature="retained-bench"),slot,
+            a.retained_master_attempted,||a.hw.memory_only());
+        if status!=0{return status;}
+        a.retained_master_attempted=true;
+    }
+    if a.hw.set_dma_master(enable!=0){0}else{2}
 }
 struct AuditPci;
 impl ferric_cardbus::audit::PciRead for AuditPci {
@@ -133,7 +147,7 @@ pub extern "C" fn cb_start_audited(slot:u32)->u32 {
     let info=discover(slot,|f,o|unsafe{read32(0,TOPIC95_PCI_DEV,f,o)});
     if info.present==0{return 1;}
     let Ok(session)=Session::new(slot as u8,r,EVIDENCE.occupied,EVIDENCE.occupied_buses) else{return 1;};
-    let mut a=Active{session,hw:Hardware::new(slot as u8,r),recovery_attempted:false};
+    let mut a=Active{session,hw:Hardware::new(slot as u8,r),recovery_attempted:false,retained_master_attempted:false};
     let result=a.session.start(&mut a.hw,info.rev);
     let trace=a.session.start_trace();
     if a.session.is_held(){*cell=Some(a);}
@@ -151,12 +165,20 @@ pub extern "C" fn cb_reassert_stage5()->u32{
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn cb_shutdown()->u32 {
-    for cell in slots(){if let Some(a)=cell.as_mut(){if let Err(e)=a.session.stop(&mut a.hw){return if e==ferric_cardbus::provider::Error::Consumer{2}else{7};}*cell=None;}}
+    for cell in slots(){if let Some(a)=cell.as_mut(){if a.retained_master_attempted{return 7;}if let Err(e)=a.session.stop(&mut a.hw){return if e==ferric_cardbus::provider::Error::Consumer{2}else{7};}*cell=None;}}
     0
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_bench_gate_only_admits_its_first_ready_slot_zero(){
+        assert_eq!(bench_first_enable(false,0,false,||panic!("production I/O")),6);
+        assert_eq!(bench_first_enable(true,1,false,||panic!("slot one I/O")),5);
+        assert_eq!(bench_first_enable(true,0,true,||panic!("repeated I/O")),5);
+        assert_eq!(bench_first_enable(true,0,false,||false),5);
+        assert_eq!(bench_first_enable(true,0,false,||true),0);
+    }
     #[test]
     fn discovery_is_read_only_and_validates_header() {
         let i=discover(0,|_,o| match o {0=>0x06171179,8=>0x06070032,12=>0x00020000,0x10=>0xf7e00000,0x18=>0x00020200,0x1c=>0xf7d00000,_=>0});

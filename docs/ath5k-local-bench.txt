@@ -1,0 +1,40 @@
+DynaBook SS 2000M - retained ATH5K local FreeDOS bench
+REVIEW CANDIDATE. Neither a boot image nor an order to run. Do not load
+the two bench JLMs outside the separately reviewed hardware attempt.
+They are distinct from the normal driver binaries with the same names.
+
+Menu setup, once separately reviewed and approved:
+- Add a non-default local CONFIG.SYS/AUTOEXEC menu choice. Keep the
+  current default and production Wi-Fi profile unchanged. No PXE needed.
+- Use the pinned JemmEx NOEMS and JLOAD program from the qualified DOS
+  setup. Do not load FERRIC.JLM, a CardBus owner, or a packet driver.
+  The wired Option 8 packet driver normally occupies INT 60h, so do not
+  simply add Wi-Fi commands to that existing profile.
+- Set the working directory to isolated scratch with the hash-verified
+  bundle. No automatic JLOAD, CBSTART, ATHCONN, or network commands.
+  Use the laptop console. Keep the recovery/control route independent of
+  the Wi-Fi being tested. Preserve the installed profile and files.
+- The trusted operator supplies a fresh private NONCE.BIN and a controlled
+  WPA2 2.4 GHz AP. The seed and passphrase are not in this archive. Use
+  the existing approved mTCP binaries with PACKETINT 0x60; do not use the
+  wired stack to claim Wi-Fi traffic passed.
+
+Acceptance, after the fixed test order and hashes are reviewed:
+1. Confirm the exact machine/card/loader, empty driver baseline and
+   absence of FD01. Load the matching FRES, CARDBUS and ATH5K together.
+   ATHMEM must return 0 before CBSTART. CBSTART starts the bridge only.
+   Run ATHPROBE once after CBSTART; require ATHPROBE: status=0, then
+   ATHSTATE: probed, no link. Use neither ATHDIAG nor ATHSTOP between
+   ATHPROBE and ATHCONN. ATHDIAG stops its probe before returning.
+2. Connect and install the packet bridge once. Prove packet traffic
+   to the local controlled peer, not just a connected status.
+3. Close traffic clients, use ATHDISC, confirm the parked state and no
+   packet delivery. Same boot, same AP/channel: run ATHCONN again.
+   Do not run ATHINIT again; packet service remains installed.
+4. Verify Wi-Fi traffic again. Record the offline/online transitions
+   and receive evidence. Stop on any refusal or uncertainty.
+5. This bench never releases the retained DMA arena or CardBus claim.
+   No normal unload, forced unload, hot removal or warm reboot. End
+   with operator-controlled full power-off and reviewed recovery.
+
+Nothing here qualifies general bridge drain or changes the stock build.

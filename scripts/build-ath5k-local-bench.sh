@@ -1,0 +1,49 @@
+#!/bin/sh
+# Hosted only. Compile lab modules in an isolated build tree. No boot media,
+# profiles, physical runner, credentials or deployment.
+set -eu
+cd "$(dirname "$0")/.."
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+output="$PWD/out"
+# The default production build must have completed first.
+for name in FRES.JLM FD01CHK.COM CBPROBE.COM; do test -s "$output/$name"; done
+mkdir -p "$tmp/build" "$tmp/stage"
+tar --exclude=./.git --exclude=./target --exclude=./out -cf - . |
+    tar -xf - -C "$tmp/build"
+(
+    cd "$tmp/build"
+    export FERRIC_RETAINED_BENCH=1
+    sh crates/ferric-cb-provider/build.sh
+    sh crates/ferric-ath-provider/build.sh
+    python3 scripts/normalize_pe_timestamp.py out/CARDBUS.JLM out/ATH5K.JLM
+)
+# Never replace stock out/*.JLM. The bench modules are only distributed in
+# their own named archive. An accidental identical build is not admissible.
+for name in CARDBUS.JLM ATH5K.JLM; do
+    test -s "$output/$name"
+    if cmp -s "$tmp/build/out/$name" "$output/$name"; then
+        echo "Lab module equals stock module: $name" >&2
+        exit 1
+    fi
+done
+for name in CARDBUS.JLM ATH5K.JLM CBSTART.COM ATHDIAG.COM ATHPROBE.COM ATHMEM.COM ATHSTATE.COM ATHCONN.COM ATHINIT.COM ATHDISC.COM; do
+    cp "$tmp/build/out/$name" "$tmp/stage/$name"
+done
+for name in FRES.JLM FD01CHK.COM CBPROBE.COM; do
+    cp "$output/$name" "$tmp/stage/$name"
+done
+
+
+# Include the stock files only in disposable QEMU input, not in the review ZIP.
+# The no-card smoke proves refusal, not wireless association.
+for name in FRES.JLM I8255X.JLM ETHINIT.COM NTEST.COM CBPROBE.COM WIFIGATE.BAT FD01CHK.COM FERRIC.JLM; do
+    cp "$output/$name" "$tmp/build/out/$name"
+done
+(
+    cd "$tmp/build"
+    sh scripts/test-ethernet-qemu.sh
+)
+mkdir -p "$output/ath5k-local-bench-qemu"
+cp "$tmp/build"/out/ethernet-qemu/*.log "$output/ath5k-local-bench-qemu/"
+python3 scripts/pack-ath5k-local-bench.py "$tmp/stage" "$output/ATH5K-LOCAL-BENCH-REVIEW.zip"

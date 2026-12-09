@@ -20,7 +20,7 @@ class ConnectPreflight(unittest.TestCase):
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as out:
             cls.binaries = {}
-            for program in ("athconn", "athdisc", "athstate", "athmem"):
+            for program in ("athconn", "athdisc", "athstate", "athmem", "athprobe"):
                 binary = Path(out) / f"{program}.com"
                 subprocess.run(
                     ["nasm", "-f", "bin", "-o", str(binary),
@@ -30,7 +30,7 @@ class ConnectPreflight(unittest.TestCase):
                 cls.binaries[program] = binary.read_bytes()
 
     def run_client(self, *, policy=6, marker=0x5746, stage=4, supported=True,
-                   resident=True, program="athconn", reconnect_status=None, reconnect_carry=False):
+                   resident=True, program="athconn", reconnect_status=None, reconnect_carry=False, probe_status=0, query_ok=True):
         binary = self.binaries[program]
         program_segment, resident_segment = 0x2000, 0x3000
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
@@ -60,8 +60,17 @@ class ConnectPreflight(unittest.TestCase):
                 if ax == 0x0E:
                     buf = (vm.reg_read(UC_X86_REG_ES) << 4) + vm.reg_read(UC_X86_REG_DI)
                     vm.mem_write(buf + 1, bytes([stage]))
+                    vm.reg_write(UC_X86_REG_AX, 0)
+                    carry(not query_ok)
+                elif ax == 0 and program == "athprobe":
+                    vm.reg_write(UC_X86_REG_AX, 1)
+                    vm.reg_write(UC_X86_REG_BX, 0xFD0A)
+                    carry(not supported)
+                elif ax == 0x0A and program == "athprobe":
+                    self.assertEqual(vm.reg_read(UC_X86_REG_BX), 0)
+                    vm.reg_write(UC_X86_REG_AX, probe_status)
                     carry(False)
-                elif ax == {"athconn": 0x26, "athdisc": 0x27, "athstate": 0x28, "athmem": 0x29}[program]:
+                elif ax == {"athconn": 0x26, "athdisc": 0x27, "athstate": 0x28, "athmem": 0x29}.get(program):
                     vm.reg_write(UC_X86_REG_AX, policy)
                     vm.reg_write(UC_X86_REG_BX, marker)
                     carry(not supported)
@@ -191,6 +200,29 @@ class ConnectPreflight(unittest.TestCase):
                          (6,[0x29]))
         self.assertEqual(self.run_client(program="athmem",resident=False)[:2],
                          (9,[]))
+
+
+    def test_slot_zero_probe_leaves_successful_setup_active(self):
+        code,calls,msg=self.run_client(program="athprobe")
+        self.assertEqual((code,calls),(0,[0,0x0A,0x0E]))
+        self.assertIn(b"ATHPROBE: status=0",msg)
+        self.assertEqual(self.run_client(program="athprobe",probe_status=5)[:2],
+                         (5,[0,0x0A]))
+        self.assertEqual(self.run_client(program="athprobe",query_ok=False)[:2],
+                         (7,[0,0x0A,0x0E]))
+        self.assertEqual(self.run_client(program="athprobe",resident=False)[:2],(9,[]))
+
+    def test_connect_names_which_gate_refused_without_opening_nonce(self):
+        for options, label, calls in (
+            (dict(stage=0), b"No active probe", [0x0E]),
+            (dict(query_ok=False), b"Could not read probe state", [0x0E]),
+            (dict(policy=5), b"resident refused this connection state", [0x0E,0x26]),
+            (dict(marker=0), b"Cannot verify Wi-Fi DMA policy", [0x0E,0x26]),
+        ):
+            with self.subTest(options=options):
+                code,seen,msg=self.run_client(**options)
+                self.assertEqual((code,seen),(5,calls))
+                self.assertIn(label,msg)
 
 
 if __name__ == "__main__":

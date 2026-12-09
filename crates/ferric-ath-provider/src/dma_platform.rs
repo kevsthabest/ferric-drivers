@@ -22,6 +22,24 @@ impl DmaPlatform for Platform{
         true
     }
     fn enable_master(&mut self)->bool{DRAIN_QUALIFIED&&unsafe{ath_cb_master(self.slot,1)}==0}
+    fn isolate_before_image_start(&mut self)->bool{
+        #[cfg(feature="retained-bench")]
+        {
+            // Only before the first use of the owned region. Master-off
+            // readback is not used as evidence of any completed write.
+            self.slot==0&&self.mmio.read(0x4020)==0x78
+                &&unsafe{ath_cb_master(self.slot,0)}==0
+        }
+        #[cfg(not(feature="retained-bench"))]
+        { self.isolate() }
+    }
+    fn enable_image_master(&mut self)->bool{
+        #[cfg(feature="retained-bench")]
+        { self.slot==0&&self.mmio.read(0x4020)==0x78
+                &&unsafe{ath_cb_master(self.slot,1)}==0 }
+        #[cfg(not(feature="retained-bench"))]
+        { self.enable_master() }
+    }
     fn stop_engines(&mut self)->bool{
         let masked=engine::mask_irqs(&mut self.mmio);
         let stopped=engine::stop_all(&mut self.mmio).is_ok();

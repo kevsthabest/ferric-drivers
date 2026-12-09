@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 [lib]
 crate-type = ["staticlib"]
+[features]
+retained-bench = []
+
 [dependencies]
 ferric-ath5k = { path = "../ferric-ath5k" }
 ferric-cardbus = { path = "../ferric-cardbus" }

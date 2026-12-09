@@ -1,5 +1,17 @@
 # Ferric Drivers — living handoff
 
+## Local bench first-boot probe correction
+
+- {completed} On reviewed PR #64 head 2df6c21 the operator saw ATHCONN refuse before credentials. The reported sequence omitted a persistent ATH5K probe: CBSTART starts CardBus, and ATHDIAG executes its own stop after the stage-4 dump. Added explicit slot-zero ATHPROBE and separate ATHCONN messages before any seed access. No JLM source, DMA policy, boot file or hardware change. Thirteen DOS emulator tests and three archive-tool checks passed.
+- {review} CI must rebuild and verify the replacement archive. Review new hashes before any retry; use CBSTART -> ATHPROBE status 0 -> ATHSTATE -> ATHCONN without ATHDIAG in between. Earlier transient callback report, if reproduced on the corrected sequence, remains a separate diagnostic.
+
+
+## Local FreeDOS ATH5K reconnect bench
+
+- {completed} Prepared a distinct local-menu bench build, not a PXE image. Stock CardBus/ATH5K gates remain closed. The lab build's only active DMA path is the first pinned slot-zero admission with the permanent image owner; normal DOS DMA remains refused. No fresh enable after uncertain state and no release or JLOAD detach after a possible enable. The separate ZIP excludes boot files, private seed and the core.
+- {review} Hosted CI must build both module pairs, show the review artifacts differ, and pass no-card QEMU smoke with each. Then review an exact local boot order with console control, no incumbent INT 60h wired driver, known AP/channel, separate non-default menu item, and operator cold power-off. No device contact, menu change or dispatch by this PR.
+
+
 ## ATH5K module-owned reconnect path
 
 - {completed} #62 target build and verified QEMU log (run 48217688039, artifact 16243093706) returned ATHMEM arena check 0. Added the gated initial-connect path using that fixed arena; no DOS DMA lock/unlock and no freeing after clean or uncertain exit. Reconnect and disconnect re-check the mapping. Full stop/detach refuse early once claimed. 333 Rust, 19 Python and 11 DOS emulator tests passed locally. No physical contact, boot change or lifted gate.

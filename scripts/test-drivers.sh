@@ -46,6 +46,10 @@ test_crate ferric_ath_provider crates/ferric-ath-provider/src/lib.rs \
 test_crate ferric_cb_provider crates/ferric-cb-provider/src/lib.rs \
     --extern "ferric_hw=$tmp/libferric_hw.rlib" \
     --extern "ferric_cardbus=$tmp/libferric_cardbus.rlib"
+if [ "${FERRIC_TEST_RETAINED_BENCH:-0}" = 1 ]; then
+    test_crate ferric_ath_provider crates/ferric-ath-provider/src/lib.rs         --cfg 'feature="retained-bench"' -L "dependency=$tmp"         --extern "ferric_ath5k=$tmp/libferric_ath5k.rlib"         --extern "ferric_cardbus=$tmp/libferric_cardbus.rlib"         --extern "ferric_hw=$tmp/libferric_hw.rlib"
+    test_crate ferric_cb_provider crates/ferric-cb-provider/src/lib.rs         --cfg 'feature="retained-bench"'         --extern "ferric_hw=$tmp/libferric_hw.rlib"         --extern "ferric_cardbus=$tmp/libferric_cardbus.rlib"
+fi
 test_crate ferric_ethernet crates/ferric-ethernet/src/lib.rs \
     --cfg 'feature="ethernet-only"' \
     --extern "ferric_hw=$tmp/libferric_hw.rlib" \
