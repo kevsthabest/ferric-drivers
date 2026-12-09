@@ -5,6 +5,8 @@
 
 #![no_std]
 
+pub mod msc;
+
 /// Decode a USB HID mouse report into `(dx, dy, dz, buttons)`.
 /// When `max_pkt >= 4` and at least 4 bytes are present, byte 3 is decoded as
 /// the signed 8-bit scroll wheel delta (`dz`); otherwise `dz` is `0`.
