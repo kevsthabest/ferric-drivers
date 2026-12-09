@@ -2,9 +2,12 @@
 //! A camera can preserve the last visible marker if a reset clears the screen.
 //! No DOS/BIOS calls, DMA memory, user data, serial, or disk writes.
 #[derive(Clone, Copy)]
+#[repr(u8)]
 pub(crate) enum Stage {
     Enter = b'A',
+    #[cfg(feature = "retained-bench")]
     MasterCall = b'B',
+    #[cfg(feature = "retained-bench")]
     MasterReturned = b'C',
     RxCall = b'D',
     RxReturned = b'E',
