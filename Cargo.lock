@@ -33,6 +33,10 @@ name = "ferric-sd"
 version = "0.1.0"
 
 [[package]]
+name = "ferric-usb-core"
+version = "0.1.0"
+
+[[package]]
 name = "ferric-vbe"
 version = "0.1.0"
 dependencies = [
@@ -45,6 +49,7 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "ferric-ehci",
+ "ferric-usb-core",
  "wifi-core",
 ]
 
