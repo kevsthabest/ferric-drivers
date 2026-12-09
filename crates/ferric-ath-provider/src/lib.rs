@@ -179,8 +179,7 @@ pub extern "C" fn ath_scan(seg:u32)->u32{
     if result.is_ok(){0}else{8}
 }
 #[derive(Clone, Copy)]
-#[repr(u8)]
-enum RetainReason { Unknown = 0, Start = 1, SessionCleanup = 2, State = 3 }
+enum RetainReason { Unknown, Start, SessionCleanup(session::SessionFailure), State }
 
 /// Internal connection path. Explicit AP selection and externally supplied
 /// fresh SNonce. Preserve the existing raw entry's status ABI.
@@ -217,9 +216,9 @@ fn connect_internal(seg:u32,r:&ferric_ath5k::connection::WifiConnectReq,sn:&[u8;
     checkpoint::mark(checkpoint::Stage::SessionReturned);
     match result{
         Ok(link)=>{s.link=Some(link);0}
-        Err(_)=>{
+        Err(failure)=>{
             checkpoint::mark(checkpoint::Stage::Cleanup);
-            if s.dma.shutdown(&mut io).is_err(){*reason=RetainReason::SessionCleanup;7}else{8}
+            if s.dma.shutdown(&mut io).is_err(){*reason=RetainReason::SessionCleanup(failure);7}else{8}
         }
     }
 }

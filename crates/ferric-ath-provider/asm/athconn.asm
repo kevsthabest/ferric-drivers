@@ -202,6 +202,14 @@ start:
  cmp dl,3
  ja .store_result
  mov [retain_stage],dl
+ cmp dl,2
+ jne .store_result
+ cmp byte [request+5],0xd3
+ jne .store_result
+ mov dl,[request+4]
+ cmp dl,11
+ ja .store_result
+ mov [session_detail],dl
 .store_result:
 %endif
  mov [status],ax ; existing resident owns the DMA block, not this process
@@ -371,6 +379,13 @@ report:
  mov dx,msg_state
 .stage_text:
  call puts
+ cmp byte [retain_stage],2
+ jne .newline
+ xor bx,bx
+ mov bl,[session_detail]
+ shl bx,1
+ mov dx,[details+bx]
+ call puts
 .newline:
 %endif
  mov dx,crlf
@@ -382,6 +397,21 @@ dma: dw 0
 status: dw 0
 %ifdef CONNECT_RESULT
 retain_stage: db 0
+session_detail: db 0
+details: dw det_unknown,det_check,det_quiesce,det_tune,det_tx,det_rx,det_auth
+         dw det_assoc,det_handshake,det_key,det_transport,det_input
+det_unknown: db ' detail=unknown$'
+det_check: db ' detail=session-input$'
+det_quiesce: db ' detail=pre-rx-stop$'
+det_tune: db ' detail=channel-tune$'
+det_tx: db ' detail=tx-setup$'
+det_rx: db ' detail=rx-start$'
+det_auth: db ' detail=80211-auth$'
+det_assoc: db ' detail=association$'
+det_handshake: db ' detail=wpa2-handshake$'
+det_key: db ' detail=key-install$'
+det_transport: db ' detail=post-rx-transport$'
+det_input: db ' detail=post-rx-link-input$'
 msg_unknown: db ' stage=unknown$'
 msg_start: db ' stage=start-retained$'
 msg_cleanup: db ' stage=session-cleanup-retained$'

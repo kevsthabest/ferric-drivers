@@ -4,18 +4,33 @@ pub struct Link{pub channel:u8,pub connected:Connected,pub sta:[u8;6],pub ap:[u8
 pub fn valid(r:&WifiConnectReq,n:&[u8;32])->bool{
     (1..=32).contains(&r.ssid_len)&&(8..=63).contains(&r.pass_len)&&(1..=11).contains(&r.channel)&&r.bssid!=[0;6]&&r.bssid[0]&1==0&&*n!=[0;32]
 }
-pub fn establish(io:&mut impl TransportIo,region:Region,sta:[u8;6],req:&WifiConnectReq,snonce:[u8;32])->Result<Link,Error>{
-    if !valid(req,&snonce){return Err(Error::Invalid);}
-    if !engine::mask_irqs(io)||engine::stop_all(io).is_err(){return Err(Error::Transport);}
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+#[repr(u8)]
+pub(crate) enum SessionFailure{
+    Check=1, Quiesce=2, Tune=3, TxSetup=4, RxStart=5, Auth=6,
+    Association=7, Handshake=8, KeyInstall=9, LinkTransport=10, LinkInput=11,
+}
+impl From<Error> for SessionFailure{
+    fn from(error:Error)->Self{
+        match error{
+            Error::Invalid=>Self::LinkInput, Error::Authentication=>Self::Auth,
+            Error::Association=>Self::Association, Error::Handshake=>Self::Handshake,
+            Error::KeyInstall=>Self::KeyInstall, Error::Transport=>Self::LinkTransport,
+        }
+    }
+}
+pub(crate) fn establish(io:&mut impl TransportIo,region:Region,sta:[u8;6],req:&WifiConnectReq,snonce:[u8;32])->Result<Link,SessionFailure>{
+    if !valid(req,&snonce){return Err(SessionFailure::Check);}
+    if !engine::mask_irqs(io)||engine::stop_all(io).is_err(){return Err(SessionFailure::Quiesce);}
     // DMA is already leased. Use channel tuning, not another PCI reset
     // which could invalidate the verified master/bridge configuration.
-    if !radio::ar2413_set_channel_2g(io,2407+5*u16::from(req.channel)){return Err(Error::Transport);}
-    if !transport::ar2413_init_tx_q0(io){return Err(Error::Transport);}
+    if !radio::ar2413_set_channel_2g(io,2407+5*u16::from(req.channel)){return Err(SessionFailure::Tune);}
+    if !transport::ar2413_init_tx_q0(io){return Err(SessionFailure::TxSetup);}
     transport::ar2413_clear_keycache(io);
     transport::ar2413_set_sta_bssid(io,&sta,&req.bssid,0);
     initialize_rx(region,|o,v|io.dma_write(o,v));
     crate::checkpoint::mark(crate::checkpoint::Stage::RxCall);
-    if !engine::start_rx(io,region.physical){return Err(Error::Transport);}
+    if !engine::start_rx(io,region.physical){return Err(SessionFailure::RxStart);}
     crate::checkpoint::mark(crate::checkpoint::Stage::RxReturned);
     let mut t=Transport{io,region,sta,ap:req.bssid,rx_index:0};
     let connected=connection::connect(&mut t,sta,req.bssid,&req.ssid[..usize::from(req.ssid_len)],&req.passphrase[..usize::from(req.pass_len)],snonce)?;

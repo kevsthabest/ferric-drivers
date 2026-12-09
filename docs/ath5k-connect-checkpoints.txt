@@ -29,7 +29,7 @@ A checkpoint before a call shows entry, not which instruction failed.
 A returned checkpoint proves the software operation returned; it does
 not prove posted writes drained, DMA was safe, or the link connected.
 An ordinary return is printed with the unchanged ATHCONN exit status.
-For image-mode status 7 the matching v2 client appends one of:
+For image-mode status 7 the matching v3 client appends one of:
   stage=start-retained             start returned with the arena retained
   stage=session-cleanup-retained   session failed and shutdown did not release
   stage=state-unavailable          start returned but slot or region was absent
@@ -40,3 +40,18 @@ from ordinary DOS output even when the screen marker has scrolled off.
 It does not persist if the machine resets before the client reports.
 No retries or unload after uncertain state; the reviewed plan owns
 recovery. No automatic retry, hardware run, deploy, or dispatch in CI.
+
+For stage=session-cleanup-retained, v3 adds detail=...:
+  session-input, pre-rx-stop, channel-tune, tx-setup, rx-start:
+    failed during session setup; RX success not established.
+  80211-auth, association, wpa2-handshake, key-install:
+    the corresponding link phase reported an error, not necessarily
+    a rejection sent by the AP (a timeout can yield the same result).
+  post-rx-transport, post-rx-link-input:
+    RX start returned, but the shared session path reported an I/O
+    or input error. This does not prove receipt of a frame.
+  unknown: missing or unsupported detail, including a v2 resident.
+
+Cleanup still attempts hardware stop and isolation. This retained bench
+cannot qualify drain or give the arena back; status 7 alone is not
+evidence of a failed PCI readback or a stuck engine. No retry/unload.

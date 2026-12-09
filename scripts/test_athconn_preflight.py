@@ -169,7 +169,22 @@ class ConnectPreflight(unittest.TestCase):
                 result,calls,msg=self.run_client(
                     diagnostic=True,policy=8,reconnect_status=7,response=bytes([reason,0x4b,0x52,0xa7]))
                 self.assertEqual((result,calls),(7,[0x0E,0x26,"open",0x25]))
-                self.assertIn(b"ATHCONN: status=7 stage="+label+b"\r\n",msg)
+                self.assertIn(b"ATHCONN: status=7 stage="+label+(b" detail=unknown" if reason==2 else b"")+b"\r\n",msg)
+
+    def test_session_detail_is_versioned_and_does_not_change_exit_status(self):
+        labels = (b"session-input",b"pre-rx-stop",b"channel-tune",b"tx-setup",b"rx-start",
+                  b"80211-auth",b"association",b"wpa2-handshake",b"key-install",
+                  b"post-rx-transport",b"post-rx-link-input")
+        for code, label in enumerate(labels,1):
+            result,_,msg=self.run_client(diagnostic=True,policy=8,reconnect_status=7,
+                                         response=bytes([2,0x4b,0x52,0xa7,code,0xd3]))
+            self.assertEqual(result,7)
+            self.assertIn(b"stage=session-cleanup-retained detail="+label+b"\r\n",msg)
+        for code,tag in [(5,0),(12,0xd3),(0,0xd3)]:
+            result,_,msg=self.run_client(diagnostic=True,policy=8,reconnect_status=7,
+                                         response=bytes([2,0x4b,0x52,0xa7,code,tag]))
+            self.assertEqual(result,7)
+            self.assertIn(b"stage=session-cleanup-retained detail=unknown\r\n",msg)
 
     def test_diagnostic_result_never_interprets_missing_invalid_or_carry_reply(self):
         good=b"\x02KR\xa7"

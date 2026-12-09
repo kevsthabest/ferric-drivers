@@ -1,5 +1,10 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## ATH5K session failure detail
+
+- {completed} [PR #68 v2 hardware](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7556655561): the image DMA start returned success and DOS remained live after `status=7 stage=session-cleanup-retained`. RX programming is part of the later session, so that label does not establish RX start or reception. The retained build deliberately cannot prove drain or release the arena.
+- {claimed} Brocolli: attach the failing session step to the existing status line (v3). Keep the reviewed hardware sequence unchanged; report only. No new staging or run.
+
 ## ATH5K status-7 reporting
 
 - {completed} [PR #68 on hardware](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7555570018): the documented Option 2 bench connect returned status 7 and the DOS prompt survived. The VGA checkpoint scrolled off; neither retention cause is proven.
