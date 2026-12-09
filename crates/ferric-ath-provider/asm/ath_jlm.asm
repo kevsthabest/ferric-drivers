@@ -516,6 +516,19 @@ dispatch:
  mov [ebp+CLIENT_EAX],eax
  jmp .done
 .connect:
+%ifdef RECONNECT_BENCH
+ cmp word [ebp+CLIENT_EBX],0
+ jne .connect_dispatch
+ cmp dword [net_in_upcall],0
+ jne .connect_refused
+ call packet_owns_vector
+ test eax,eax
+ jnz .connect_dispatch
+.connect_refused:
+ mov dword [ebp+CLIENT_EAX],5
+ jmp .done
+.connect_dispatch:
+%endif
  mov [ath_saved_esp],esp
  mov esp,ath_r0_stack_top
  movzx eax,word [ebp+CLIENT_EDI]
@@ -559,6 +572,14 @@ dispatch:
  mov eax,2
  cmp dword [net_in_upcall],0
  jne .disconnect_result
+%ifdef RECONNECT_BENCH
+ call packet_owns_vector
+ test eax,eax
+ jnz .disconnect_owned
+ mov eax,5
+ jmp .disconnect_result
+.disconnect_owned:
+%endif
  call ath_disconnect
 .disconnect_result:
  mov [ebp+CLIENT_EAX],eax

@@ -38,13 +38,17 @@ class ConnectPreflight(unittest.TestCase):
             subprocess.run(["nasm", "-DCONNECT_RESULT=1", "-DAUTO_BEACON=1", "-f", "bin",
                             "-o", str(auto), str(ROOT / "crates/ferric-ath-provider/asm/athconn.asm")],check=True)
             cls.binaries["auto"] = auto.read_bytes()
+            resume = Path(out) / "resume.com"
+            subprocess.run(["nasm", "-DCONNECT_RESULT=1", "-DAUTO_BEACON=1", "-DRECONNECT_BENCH=1",
+                            "-f", "bin", "-o", str(resume), str(ROOT / "crates/ferric-ath-provider/asm/athconn.asm")], check=True)
+            cls.binaries["resume"] = resume.read_bytes()
 
     def run_client(self, *, policy=6, marker=0x5746, stage=4, supported=True,
                    resident=True, program="athconn", reconnect_status=None, reconnect_carry=False, probe_status=0, query_ok=True,
                    diagnostic=False, response=b"", mac=b"\x00\x13\x46\xd7\x84\x8a", mac_ok=1,
                    input_keys=b"TestAP\r6\r02060708090A\rtestpassphrase\r", pre_connect=None,
-                   auto=False, tail=b"", requests=None):
-        binary = self.binaries["auto" if auto else "diagnostic" if diagnostic else program]
+                   auto=False, resume=False, tail=b"", requests=None):
+        binary = self.binaries["resume" if resume else "auto" if auto else "diagnostic" if diagnostic else program]
         program_segment, resident_segment = 0x2000, 0x3000
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
         vm.mem_map(0, 0x100000)
@@ -291,6 +295,24 @@ class ConnectPreflight(unittest.TestCase):
         self.assertIn(b"bssid=0C:AC:8A:8A:E0:AF ch=1 sta=00:13:46:D7:84:8A",msg)
         for text in (b"PrivateSSID",b"SecretPassphrase",b"Channel",b"BSSID"):
             self.assertNotIn(text,msg)
+
+    def test_resume_uses_same_ssid_and_passphrase_without_a_scan_or_dma_allocation(self):
+        req=[]
+        result=bytes(14)+b"\xb1\x01"+bytes.fromhex("0c ac 8a 8a e0 af")
+        code,calls,msg=self.run_client(resume=True,policy=4,reconnect_status=0,requests=req,
+            input_keys=b"TestAP\rSecretPassphrase\r",response=result)
+        self.assertEqual((code,calls),(0,[0x0E,0x26,"open",0x25]))
+        self.assertEqual(req[0][3:10],bytes(7))
+        self.assertIn(b"bssid=0C:AC:8A:8A:E0:AF ch=1",msg)
+        self.assertNotIn(b"selecting AP",msg)
+        self.assertNotIn(b"SecretPassphrase",msg)
+
+    def test_resume_manual_mode_keeps_pinned_target_fields(self):
+        req=[]
+        code,calls,msg=self.run_client(resume=True,policy=4,reconnect_status=5,requests=req,tail=b"/M")
+        self.assertEqual((code,calls),(5,[0x0E,0x26,"open",0x25]))
+        self.assertEqual(req[0][3:10],bytes([6,2,6,7,8,9,10]))
+        self.assertNotIn(b"bssid=",msg)
 
     def test_auto_manual_override_keeps_bssid_and_channel_input(self):
         req=[]

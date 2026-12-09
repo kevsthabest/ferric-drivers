@@ -1,5 +1,10 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## ATH5K same-boot reconnect bench
+
+- {completed} #75 `cb240f8`, hosted run 48400869312, artifact 16334420872: auto-beacon, DHCP, 8/8 gateway ping, and clean 2 MiB transfers both ways on Option 2. Keep this as the known-good fallback.
+- {review} Separate reconnect bench uses the existing retained association path and authenticated software receive; never re-arms the ring or releases memory. Require the owned INT 60h and no active packet registration. First connect stays unchanged; parked auto-style connect reuses the exact SSID/BSSID/channel, without scanning. Confirm one locally operated disconnect/reconnect against the same AP, followed by ping and a short transfer, without a second ATHINIT. Raw receive on silicon is unproven. No hardware staging, dispatch, or change to Option 1 performed by this build.
+
 ## ATH5K auto-beacon with the working packet path
 
 - {completed} [Option 2 RXFILTER result](https://github.com/kevsthabest/ferric-drivers/pull/74#issuecomment-7565113864): first-attempt lease on the reviewed v2 build at `44dd625`, hosted run 48396077491, artifact 16332825426. Owner reports AGENTD running. Reconnect remains untested.
