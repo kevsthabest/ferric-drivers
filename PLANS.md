@@ -8,7 +8,10 @@ not use the integrated full teardown for an ordinary disconnect. Keep
 ownership of the socket and arena, and make descriptor reuse and old
 receive traffic explicit. See [standalone reconnect](docs/ath5k-reconnect.md).
 Do not change the known-good integrated profile or enable production DMA
-on the strength of this host-only stage.
+on the strength of this host-only stage. The logical disconnect command,
+`ATHDISC`, now differs from full `ATHSTOP`: it leaves the driver, packet
+registrations, CardBus claim and arena resident. The same-boot reconnect
+and its receive boundary are still open.
 
 
 ## Gate D: offline shutdown evidence

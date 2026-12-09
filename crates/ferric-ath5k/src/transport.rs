@@ -173,6 +173,45 @@ pub fn ar2413_init_tx_q0(io: &mut impl RegisterIo) -> bool {
     true
 }
 
+/// Prove the TX slot can be touched without assuming that idle QCU implies
+/// completion. Does not write the slot or touch RX.
+pub fn tx_slot_retired(io: &mut impl ScanIo, region: Region) -> bool {
+    if engine::wait_tx_idle(io).is_err() {
+        return false;
+    }
+    let previous = io.dma_read(TX_DATA);
+    previous == 0 || (previous == region.physical + TX_BUF_OFF as u32
+        && tx_completed(io.dma_read(TX_STATUS1)))
+}
+
+/// Remove the old association's hardware keys without stopping/rearming RX
+/// or clearing descriptors. Verified only by the key slot control readbacks,
+/// not by a read of secret key bytes or as a DMA drain.
+pub fn park_association(io: &mut impl ScanIo, region: Region, srev: u32) -> bool {
+    if srev == 0 || srev == u32::MAX || io.read(AR5K_SREV) != srev
+        || !tx_slot_retired(io, region) || io.read(AR5K_SREV) != srev {
+        return false;
+    }
+    // The standalone supplicant owns group slots 1..=3 and pairwise slot 4.
+    for slot in 1..=4 {
+        let o = AR5K_KEYTABLE_0 + slot * 32;
+        io.write(o + 28, 0); // invalidate the old MAC/key match first
+        io.write(o + 20, AR5K_KEYTABLE_TYPE_CLR);
+        for word in [0, 4, 8, 12, 16, 24] {
+            io.write(o + word, 0);
+        }
+    }
+    let bssid = io.read(AR5K_BSS_ID1);
+    if bssid == u32::MAX { return false; }
+    io.write(AR5K_BSS_ID1, bssid & 0xffff); // keep the existing AP filter, drop AID
+    io.read(AR5K_SREV) == srev
+        && io.read(AR5K_BSS_ID1) == bssid & 0xffff
+        && (1..=4).all(|slot| {
+            let o = AR5K_KEYTABLE_0 + slot * 32;
+            io.read(o + 20) == AR5K_KEYTABLE_TYPE_CLR && io.read(o + 28) == 0
+        })
+}
+
 pub trait TransportIo:ScanIo{
     fn copy_tx(&mut self,offset:usize,src:&[u8])->bool;
 }
@@ -182,15 +221,8 @@ pub struct Transport<'a,T:TransportIo>{
 impl<T:TransportIo> Transport<'_,T>{
     pub fn transmit(&mut self,frame:&[u8],rate:u8)->bool{
         if frame.is_empty()||frame.len()>WIFI_DMA_SIZE-TX_BUF_OFF||rate&31==0{return false;}
-        if engine::wait_tx_idle(self.io).is_err(){return false;}
+        if !tx_slot_retired(self.io, self.region) { return false; }
         let data = self.region.physical + TX_BUF_OFF as u32;
-        // The arena is zeroed on its first allocation, never on reconnect.
-        // A timed-out submission leaves its buffer pointer installed. Queue
-        // idle alone cannot prove its status write made it back to this slot.
-        let previous = self.io.dma_read(TX_DATA);
-        if previous != 0 && (previous != data || !tx_completed(self.io.dma_read(TX_STATUS1))) {
-            return false;
-        }
         if !self.io.copy_tx(TX_BUF_OFF,frame){return false;}
         let ctl=build_5212_tx_ctl(frame.len(),rate,None,false);
         let words=[0,data,ctl.ctl0,ctl.ctl1,ctl.ctl2,ctl.ctl3,0,0];
@@ -263,6 +295,99 @@ mod tests{
         fn copy_frame(&mut self,_:usize,dst:&mut [u8])->bool{dst.fill(0x42);true}
     }
     impl TransportIo for Mock{fn copy_tx(&mut self,_:usize,_:&[u8])->bool{self.tx_copy+=1;true}}
+    struct ParkMock {
+        srev: u32,
+        pending: bool,
+        done: bool,
+        fail_invalidate: bool,
+        bssid: u32,
+        keys: [[u32; 8]; 4],
+        writes: usize,
+    }
+
+    impl ParkMock {
+        fn new() -> Self {
+            Self { srev: 0x78, pending: false, done: true, fail_invalidate: false,
+                   bssid: 0x0123_4567, keys: [[0x99; 8]; 4], writes: 0 }
+        }
+    }
+
+    impl RegisterIo for ParkMock {
+        fn read(&mut self, o: usize) -> u32 {
+            match o {
+                AR5K_SREV => self.srev,
+                AR5K_BSS_ID1 => self.bssid,
+                0x0840 | 0x0880 => 0,
+                0x0a00 => u32::from(self.pending),
+                0x0a04..=0x0a24 => 0,
+                _ if (AR5K_KEYTABLE_0 + 32..AR5K_KEYTABLE_0 + 160).contains(&o) => {
+                    let index = o - AR5K_KEYTABLE_0 - 32;
+                    self.keys[index / 32][(index % 32) / 4]
+                }
+                _ => panic!("unexpected read {o:x}"),
+            }
+        }
+
+        fn write(&mut self, o: usize, v: u32) {
+            self.writes += 1;
+            if o == AR5K_BSS_ID1 {
+                self.bssid = v;
+            } else {
+                assert!((AR5K_KEYTABLE_0 + 32..AR5K_KEYTABLE_0 + 160).contains(&o));
+                let index = o - AR5K_KEYTABLE_0 - 32;
+                if !self.fail_invalidate || index % 32 != 28 {
+                    self.keys[index / 32][(index % 32) / 4] = v;
+                }
+            }
+        }
+
+        fn delay_ms(&mut self, _: u32) -> bool { true }
+    }
+
+    impl ScanIo for ParkMock {
+        fn dma_read(&mut self, o: usize) -> u32 {
+            match o {
+                TX_DATA => 0x43800,
+                TX_STATUS1 => u32::from(self.done),
+                _ => panic!("unexpected DMA read {o:x}"),
+            }
+        }
+        fn dma_write(&mut self, _: usize, _: u32) { panic!("disconnect rewrote DMA") }
+        fn copy_frame(&mut self, _: usize, _: &mut [u8]) -> bool { panic!("disconnect received a packet") }
+    }
+
+    #[test]
+    fn logical_disconnect_clears_old_key_controls_without_touching_dma_or_rings() {
+        let region = Region::new(0x20000, 0x40000).unwrap();
+        let mut m = ParkMock::new();
+        assert!(park_association(&mut m, region, 0x78));
+        assert_eq!(m.bssid, 0x4567);
+        assert_eq!(m.keys, [[0, 0, 0, 0, 0, AR5K_KEYTABLE_TYPE_CLR, 0, 0]; 4]);
+        assert_eq!(m.writes, 33);
+    }
+
+    #[test]
+    fn logical_disconnect_refuses_unsafe_conditions_without_register_writes() {
+        let region = Region::new(0x20000, 0x40000).unwrap();
+        for condition in 0..3 {
+            let mut m = ParkMock::new();
+            match condition {
+                0 => m.srev = u32::MAX,
+                1 => m.pending = true,
+                _ => m.done = false,
+            }
+            assert!(!park_association(&mut m, region, 0x78));
+            assert_eq!(m.writes, 0);
+        }
+    }
+
+    #[test]
+    fn failed_key_readback_cannot_report_a_clean_disconnect() {
+        let mut m = ParkMock::new();
+        m.fail_invalidate = true;
+        assert!(!park_association(&mut m, Region::new(0x20000, 0x40000).unwrap(), 0x78));
+    }
+
     #[test]fn busy_queue_never_touches_descriptor(){
         let mut m=Mock{dma:[0;4096],busy:true,pending:0,tx_copy:0,complete:true};
         let mut t=Transport{io:&mut m,region:Region::new(0x20000,0x40000).unwrap(),sta:[2;6],ap:[4;6],rx_index:0};

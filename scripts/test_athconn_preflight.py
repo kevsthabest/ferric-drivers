@@ -19,21 +19,24 @@ class ConnectPreflight(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as out:
-            binary = Path(out) / "ATHCONN.COM"
-            subprocess.run(
-                ["nasm", "-f", "bin", "-o", str(binary),
-                 str(ROOT / "crates/ferric-ath-provider/asm/athconn.asm")],
-                check=True,
-            )
-            cls.binary = binary.read_bytes()
+            cls.binaries = {}
+            for program in ("athconn", "athdisc"):
+                binary = Path(out) / f"{program}.com"
+                subprocess.run(
+                    ["nasm", "-f", "bin", "-o", str(binary),
+                     str(ROOT / f"crates/ferric-ath-provider/asm/{program}.asm")],
+                    check=True,
+                )
+                cls.binaries[program] = binary.read_bytes()
 
     def run_client(self, *, policy=6, marker=0x5746, stage=4, supported=True,
-                   resident=True):
+                   resident=True, program="athconn"):
+        binary = self.binaries[program]
         program_segment, resident_segment = 0x2000, 0x3000
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
         vm.mem_map(0, 0x100000)
         start = (program_segment << 4) + 0x100
-        vm.mem_write(start, self.binary)
+        vm.mem_write(start, binary)
         vm.mem_write(resident_segment << 4, b"\xcd\xfe\xcb")  # mock far service
         vm.reg_write(UC_X86_REG_CS, program_segment)
         vm.reg_write(UC_X86_REG_SS, program_segment)
@@ -57,7 +60,7 @@ class ConnectPreflight(unittest.TestCase):
                     buf = (vm.reg_read(UC_X86_REG_ES) << 4) + vm.reg_read(UC_X86_REG_DI)
                     vm.mem_write(buf + 1, bytes([stage]))
                     carry(False)
-                elif ax == 0x26:
+                elif ax == {"athconn": 0x26, "athdisc": 0x27}[program]:
                     vm.reg_write(UC_X86_REG_AX, policy)
                     vm.reg_write(UC_X86_REG_BX, marker)
                     carry(not supported)
@@ -65,14 +68,14 @@ class ConnectPreflight(unittest.TestCase):
                     self.fail(f"unexpected resident call {ax:04x}")
             else:
                 self.assertEqual(intno, 0x21)
-                if ah == 0x4A:
+                if ah == 0x4A and program == "athconn":
                     carry(False)  # DOS program-block resize, not a DMA allocation
                 elif ah == 0x09:
                     ptr = (vm.reg_read(UC_X86_REG_DS) << 4) + vm.reg_read(UC_X86_REG_DX)
                     output.append(bytes(vm.mem_read(ptr, 256)).split(b"$", 1)[0])
                 elif ah == 0x02:
                     output.append(bytes([vm.reg_read(UC_X86_REG_DX) & 0xFF]))
-                elif ah == 0x3D:
+                elif ah == 0x3D and program == "athconn":
                     calls.append("open")
                     carry(True)  # stop here on an eligible path; no nonce fixture
                 elif ah == 0x4C:
@@ -81,7 +84,7 @@ class ConnectPreflight(unittest.TestCase):
                 else:
                     self.fail(f"unexpected DOS call {ah:02x} (prompt or allocation)")
         vm.hook_add(UC_HOOK_INTR, interrupt)
-        vm.emu_start(start, start + len(self.binary), count=10000)
+        vm.emu_start(start, start + len(binary), count=10000)
         self.assertEqual(len(exit_codes), 1)
         return exit_codes[0], calls, b"".join(output)
 
@@ -104,6 +107,22 @@ class ConnectPreflight(unittest.TestCase):
 
     def test_matching_eligible_policy_reaches_existing_nonce_step(self):
         self.assertEqual(self.run_client(policy=0)[:2], (1, [0x0E, 0x26, "open"]))
+
+
+    def test_logical_disconnect_does_not_fall_back_to_full_stop(self):
+        for status in (0, 2, 7):
+            with self.subTest(status=status):
+                code, calls, msg = self.run_client(program="athdisc", policy=status, marker=0x5744)
+                self.assertEqual((code, calls), (status, [0x27]))
+                self.assertIn(f"ATHDISC: status={status}".encode(), msg)
+
+    def test_logical_disconnect_rejects_old_or_unknown_resident(self):
+        for options in (dict(marker=0), dict(supported=False), dict(policy=1)):
+            values = {"policy": 0, "marker": 0x5744, **options}
+            with self.subTest(options=options):
+                self.assertEqual(self.run_client(program="athdisc", **values)[:2],
+                                 (5, [0x27]))
+        self.assertEqual(self.run_client(program="athdisc", resident=False)[:2], (9, []))
 
 
 if __name__ == "__main__":

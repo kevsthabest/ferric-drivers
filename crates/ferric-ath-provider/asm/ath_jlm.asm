@@ -3,7 +3,7 @@ cpu 386
 bits 32
 extern ath_version,ath_probe,ath_shutdown,ath_query,ath_trace,ath_map_trace,ath_positive_control,ath_localize
 extern ath_packet_api,ath_packet_ready,ath_packet_busy,ath_upcall_next,ath_upcall_after
-extern ath_stub_validate,ath_dos_scan,ath_dos_connect,ath_dma_policy
+extern ath_stub_validate,ath_dos_scan,ath_dos_connect,ath_dma_policy,ath_disconnect
 %define PKT_BRIDGE_VECTOR 0xF1
 %define TIMER_VECTOR 0x1C
 %define VMM_SIMULATE_FAR_RET 13
@@ -290,6 +290,8 @@ dispatch:
  je .connect
  cmp eax,0x26
  je .dma_policy
+ cmp eax,0x27
+ je .disconnect
  jmp .bad
 .ping:
  mov word [ebp+28],1
@@ -447,6 +449,17 @@ dispatch:
  call ath_dma_policy
  mov [ebp+CLIENT_EAX],eax
  mov word [ebp+CLIENT_EBX],0x5746 ; response marker to the policy query
+ jmp .done
+.disconnect:
+ ; Keep INT 60h and its registrations installed. The Rust path hides the
+ ; link before touching the card; callbacks may not already be in flight.
+ mov eax,2
+ cmp dword [net_in_upcall],0
+ jne .disconnect_result
+ call ath_disconnect
+.disconnect_result:
+ mov [ebp+CLIENT_EAX],eax
+ mov word [ebp+CLIENT_EBX],0x5744
  jmp .done
 .stop:
  call packet_remove

@@ -54,6 +54,18 @@ constructed. No valid completion means no copy, descriptor rewrite or
 submission. A successful descriptor completion is local ownership
 evidence, not a general bridge drain or permission to release memory.
 
-No live command, DMA guard, existing FERRIC path or boot profile changes
-in this increment. The resident link transition and receive boundary
-remain to be implemented and tested before a laptop trial.
+## Logical disconnect command
+
+`ATHDISC.COM` uses FD0A verb 0x27. Status 0 is a clean logical disconnect
+or no active session; 2 is an active callback; 5 means unsupported
+resident; 7 is uncertain state (memory stays owned); 9 means no resident.
+It never falls back to ATHSTOP. This does not yet reconnect: it retains
+the RX cursor and original arena, but a future association must
+establish the receive boundary above before re-exposing the link.
+
+The command gates packet delivery before validating TX retirement and
+dropping the AID/key controls. It keeps existing DOS packet handles
+registered so clients can release them while disconnected. The old WPA2
+object is discarded and no keys from it are stored in the pause point.
+This is not a promise of physical erasure from old stack locations.
+No production DMA guard, existing FERRIC path, or boot profile changes.
