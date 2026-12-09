@@ -43,3 +43,9 @@ HCHalted is set and both schedules are off. It does not release DMA,
 unhook interrupts or transfer ports, and is not a memory-drain proof.
 The next standalone JLM must own that decision and retain resources on
 any error. Existing FERRIC.JLM still uses its legacy teardown.
+
+The OHCI helper checks that software reset completed, the controller is
+suspended, and its lists are disabled. It rejects firmware ownership,
+pending reset, controller faults and unavailable registers. The legacy
+shutdown still does not use it. A standalone owner must also establish
+client quiescence and preserve resources on any unconfirmed result.
