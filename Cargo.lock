@@ -37,6 +37,15 @@ name = "ferric-usb-core"
 version = "0.1.0"
 
 [[package]]
+name = "ferric-usb-host"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "ferric-ehci",
+ "ferric-usb-core",
+]
+
+[[package]]
 name = "ferric-vbe"
 version = "0.1.0"
 dependencies = [
@@ -48,8 +57,7 @@ name = "gate1-svc"
 version = "0.1.0"
 dependencies = [
  "abi",
- "ferric-ehci",
- "ferric-usb-core",
+ "ferric-usb-host",
  "wifi-core",
 ]
 

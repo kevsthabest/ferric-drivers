@@ -25,15 +25,14 @@ pub mod ali5451;
 pub mod ath5k;
 pub mod ath5k_initvals;
 pub mod cardbus;
-pub mod ehci;
-pub mod fat_ro;
+pub use ferric_usb_host::{ehci, fat_ro, ohci};
 pub mod m7101;
-pub mod ohci;
 mod jemm_platform;
 use jemm_platform::{vdmad_lock_dma_region, vdmad_lock_dma_region_pci, vdmad_unlock_dma_region};
 pub mod sb_opl;
 pub mod sf2;
 pub mod toshsd;
+mod usb_host_adapter;
 
 use abi::{
     ABI_MAGIC, AbiVersion, BOUNCE_FLAG_BELOW_1M, BOUNCE_FLAG_NO_64K_CROSS, BounceBufferDesc,

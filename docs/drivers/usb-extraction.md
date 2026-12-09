@@ -49,3 +49,14 @@ suspended, and its lists are disabled. It rejects firmware ownership,
 pending reset, controller faults and unavailable registers. The legacy
 shutdown still does not use it. A standalone owner must also establish
 client quiescence and preserve resources on any unconfirmed result.
+
+## Controller library
+
+The original OHCI/EHCI runtimes and FAT helpers now live in
+ferric-usb-host. FERRIC.JLM provides a link-time adapter for PCI and port
+access, Jemm mapping/locking, delays, and the existing INT 33h state.
+The old DOS verbs and block-service table still dispatch to the same
+implementations. This is a source/library boundary: a standalone JLM
+needs its own adapter, install gate, and exclusive ownership lifecycle.
+The two old controllers must never coexist with new owners on the same
+hardware. Keep the integrated profile as the fallback.

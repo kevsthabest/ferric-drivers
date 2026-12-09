@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! OHCI and EHCI runtime shared by the integrated adapter and a future
+//! standalone resident. The linker supplies exactly one host implementation;
+//! this library installs no DOS hooks or Jemm module on its own.
+#![cfg_attr(not(test), no_std)]
+
+pub mod ehci;
+pub mod fat_ro;
+pub mod ohci;
+mod platform;
+
+use platform::{inb, mouse_feed_usb, mouse_set_present, outb, pci_read32, pci_write32};
+use platform::jemm_platform;
