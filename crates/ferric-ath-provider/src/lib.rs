@@ -12,6 +12,8 @@ mod registers;
 mod arena;
 mod dma_platform;
 mod checkpoint;
+#[cfg(all(feature="passive-bench",feature="connect-checkpoints"))]
+compile_error!("passive-bench and connect-checkpoints are mutually exclusive");
 #[cfg(all(feature="retained-bench",feature="prepare-only"))]
 compile_error!("prepare-only and retained-bench are mutually exclusive");
 mod session;
@@ -178,6 +180,22 @@ pub extern "C" fn ath_scan(seg:u32)->u32{
     if s.dma.shutdown(&mut io).is_err(){return 7;}
     if result.is_ok(){0}else{8}
 }
+/// Isolated first-use RX-only transaction. Never admits a DOS memory arena
+/// or an already-used image. Shutdown requests stop and master-off but does
+/// not certify drain, relinquish ownership, or permit a second run.
+#[cfg(feature="passive-bench")]
+fn passive_image(first:u8,last:u8)->u32{
+    let status=ath_dma_start_image(dma_platform::RadioPlan::Passive(2407+5*u16::from(first)));
+    if status!=0{return status;}
+    let s=state();
+    let (Some(slot),Some(region))=(s.slot,s.dma.region())else{return 7;};
+    let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0,radio_plan:dma_platform::RadioPlan::Legacy};
+    let mut scan_io=dma_platform::ScanAdapter{mmio:&mut io.mmio,region};
+    let _=ferric_ath5k::scan::passive_channels(&mut scan_io,region,&mut s.scan,first,last);
+    let _=s.dma.shutdown(&mut io);
+    7 // Completion is in scan.stage; ownership always remains retained.
+}
+
 #[derive(Clone, Copy)]
 enum RetainReason { Unknown, Start, SessionCleanup(session::SessionFailure, ferric_ath5k::connection::AuthTrace), State }
 
@@ -191,6 +209,7 @@ pub unsafe extern "C" fn ath_connect_internal(seg:u32,req:*mut ferric_ath5k::con
     connect_internal(seg,&r,&sn,&mut RetainReason::Unknown)
 }
 fn connect_internal(seg:u32,r:&ferric_ath5k::connection::WifiConnectReq,sn:&[u8;32],reason:&mut RetainReason)->u32{
+    if cfg!(feature="passive-bench"){return 6;}
     if !session::valid(r,sn){return 1;}
     if state().info.aes_hw==0{return 5;}
     if seg==IMAGE_ARENA_TAG {
@@ -227,6 +246,7 @@ fn connect_internal(seg:u32,r:&ferric_ath5k::connection::WifiConnectReq,sn:&[u8;
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_connect_policy()->u32{
     let s=state();
+    if cfg!(feature="passive-bench"){return 6;}
     if !RETAINED_BENCH{return dma_platform::ath_dma_policy();}
     if !verified_bench_endpoint(s){return 6;}
     match s.pause{
@@ -254,6 +274,7 @@ pub extern "C" fn ath_connection_state()->u32{
 }
 
 fn ath_reconnect(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32])->u32{
+    if cfg!(feature="passive-bench"){return 6;}
     if packet_api::ath_packet_callback_active()!=0{return 2;}
     if ath_connect_policy()!=4||!session::valid(r,&sn){return 5;}
     let s=state();

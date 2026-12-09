@@ -98,18 +98,30 @@ pub trait ScanIo:RegisterIo{
     fn copy_frame(&mut self,offset:usize,dst:&mut [u8])->bool;
 }
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
-pub enum Error{Stop,Tune,Start,Timer,Buffer}
+pub enum Error{Stop,Tune,Start,Timer,Buffer,Channel}
 pub fn passive_scan(io:&mut impl ScanIo,r:Region,res:&mut WifiScanResult)->Result<(),Error>{
-    *res=WifiScanResult::ZERO;res.present=1;res.stage=4;
+    scan(io,r,res,1,11,false)
+}
+/// The first channel is already initialized with bus mastering off.
+/// Only a verified RX stop permits tuning the other listen channels.
+pub fn passive_channels(io:&mut impl ScanIo,r:Region,res:&mut WifiScanResult,
+                        first:u8,last:u8)->Result<(),Error>{
+    scan(io,r,res,first,last,true)
+}
+fn scan(io:&mut impl ScanIo,r:Region,res:&mut WifiScanResult,first:u8,last:u8,beacon_only:bool)->Result<(),Error>{
+    *res=WifiScanResult::ZERO;
+    if first==0||last>11||first>last{return Err(Error::Channel);}
+    res.present=1;res.stage=4;
     let mut frame=[0u8;RX_BUF_SIZE];
     let result=(||{
-        for ch in 1u8..=11{
+        for ch in first..=last{
             engine::stop_rx(io).map_err(|_|Error::Stop)?;
-            if ch>1 && !radio::ar2413_set_channel_2g(io,2407+5*u16::from(ch)){return Err(Error::Tune);}
+            if ch!=first && !radio::ar2413_set_channel_2g(io,2407+5*u16::from(ch)){return Err(Error::Tune);}
             initialize_rx(r,|o,v|io.dma_write(o,v));
             if !engine::start_rx(io,r.physical){return Err(Error::Start);}
             let mut idx=0;
-            for _ in 0..150{
+            let dwell=if beacon_only&&first==last{500}else{150};
+            for _ in 0..dwell{
                 if !io.delay_ms(1){return Err(Error::Timer);}
                 let start=idx;
                 for step in 0..RX_DESC_COUNT{
@@ -122,7 +134,8 @@ pub fn passive_scan(io:&mut impl ScanIo,r:Region,res:&mut WifiScanResult)->Resul
                         res.rx_ok=res.rx_ok.wrapping_add(1);
                         let len=usize::from(dec.len);
                         if !io.copy_frame(RX_BUF_BASE+cur*RX_BUF_SIZE,&mut frame[..len]){return Err(Error::Buffer);}
-                        if let Some(b)=wifi_core::frame::parse_beacon(&frame[..len]){
+                        if let Some(b)=wifi_core::frame::parse_beacon(&frame[..len])
+                            .filter(|_|!beacon_only||frame[0]&0xfc==0x80){
                             res.beacons=res.beacons.wrapping_add(1);res.record_beacon(&b,ch,dec.rssi);
                         }
                     }
@@ -140,18 +153,56 @@ pub fn passive_scan(io:&mut impl ScanIo,r:Region,res:&mut WifiScanResult)->Resul
 #[cfg(test)]
 mod tests{
     use super::*;
-    struct Mock{regs:[u32;4],dma:[u32;4096],starts:u32,delay_ok:bool}
+    struct Mock{regs:[u32;4],dma:[u32;4096],starts:u32,delay_ok:bool,
+                sample:Option<u8>,frame:[u8;46],other_writes:u32}
     impl RegisterIo for Mock{
         fn read(&mut self,o:usize)->u32{match o{8=>self.regs[0],12=>self.regs[1],_=>0}}
-        fn write(&mut self,o:usize,v:u32){match o{8=>{self.regs[0]=if v==4{self.starts+=1;4}else{0};},12=>self.regs[1]=v,_=>{}}}
-        fn delay_ms(&mut self,_:u32)->bool{self.delay_ok}
+        fn write(&mut self,o:usize,v:u32){match o{8=>{self.regs[0]=if v==4{self.starts+=1;4}else{0};},12=>self.regs[1]=v,_=>self.other_writes+=1}}
+        fn delay_ms(&mut self,_:u32)->bool{
+            if let Some(subtype)=self.sample.take(){
+                self.frame[0]=subtype;
+                self.frame[4..10].copy_from_slice(&[0xff;6]);
+                self.frame[10..16].copy_from_slice(&[2,1,2,3,4,5]);
+                self.frame[16..22].copy_from_slice(&[2,1,2,3,4,5]);
+                self.frame[36..].copy_from_slice(&[0,5,b'T',b'e',b's',b't',b'6',3,1,6]);
+                self.dma[4]=46|(42<<20);self.dma[5]=3;
+            }
+            self.delay_ok
+        }
     }
     impl ScanIo for Mock{
         fn dma_read(&mut self,o:usize)->u32{self.dma[o/4]}
         fn dma_write(&mut self,o:usize,v:u32){self.dma[o/4]=v;}
-        fn copy_frame(&mut self,_:usize,_:&mut [u8])->bool{false}
+        fn copy_frame(&mut self,off:usize,dst:&mut [u8])->bool{
+            if off!=RX_BUF_BASE||dst.len()!=self.frame.len(){return false;}
+            dst.copy_from_slice(&self.frame);true
+        }
     }
-    fn fixture()->Mock{Mock{regs:[0;4],dma:[0;4096],starts:0,delay_ok:true}}
+    fn fixture()->Mock{Mock{regs:[0;4],dma:[0;4096],starts:0,delay_ok:true,sample:None,frame:[0;46],other_writes:0}}
     #[test]fn empty_scan_visits_eleven_channels_and_stops(){let mut m=fixture();let mut s=WifiScanResult::ZERO;assert_eq!(passive_scan(&mut m,Region::new(0x20000,0x30000).unwrap(),&mut s),Ok(()));assert_eq!((s.stage,s.ap_count,m.starts,m.regs[0]),(5,0,11,0));}
     #[test]fn timer_failure_stops_rx(){let mut m=fixture();m.delay_ok=false;let mut s=WifiScanResult::ZERO;assert_eq!(passive_scan(&mut m,Region::new(0x20000,0x30000).unwrap(),&mut s),Err(Error::Timer));assert_eq!(m.regs[0],0);}
+    #[test]fn fixed_channel_can_observe_a_beacon_without_retuning_or_sending(){
+        for (subtype,rows) in [(0x80,1),(0x50,0)]{
+            let mut m=fixture();
+            let mut s=WifiScanResult::ZERO;
+            m.sample=Some(subtype);
+            let r=Region::new(0x20000,0x30000).unwrap();
+            assert_eq!(passive_channels(&mut m,r,&mut s,6,6),Ok(()));
+            assert_eq!((m.starts,m.other_writes,m.regs[0]),(1,0,0));
+            assert_eq!((s.stage,s.rx_total,s.rx_ok,s.beacons,s.ap_count),(5,1,1,rows,rows as u8));
+            if rows!=0{
+                let a=&s.entries[0];
+                assert_eq!((a.channel,a.rssi,a.bssid),(6,42,[2,1,2,3,4,5]));
+                assert_eq!(&a.ssid[..a.ssid_len as usize],b"Test6");
+            }
+        }
+    }
+    #[test]fn invalid_scope_is_non_io(){
+        let r=Region::new(0x20000,0x30000).unwrap();
+        for (first,last) in [(0,6),(6,12),(7,6)]{
+            let mut m=fixture();let mut s=WifiScanResult::ZERO;
+            assert_eq!(passive_channels(&mut m,r,&mut s,first,last),Err(Error::Channel));
+            assert_eq!((m.starts,m.other_writes,s.stage),(0,0,0));
+        }
+    }
 }

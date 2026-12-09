@@ -25,6 +25,20 @@ pub extern "C" fn ath_dos_scan(dma:u32,seg:u32,off:u32)->u32{
     unsafe{core::ptr::write_unaligned(dst as *mut WifiScanResult,state().scan)};
     status
 }
+/// Passive bench only: BX=0 for sweep, or 1..11 for a fixed channel.
+#[cfg(feature="passive-bench")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ath_dos_beacons(mode:u32,seg:u32,off:u32)->u32{
+    let (first,last)=match mode{0=>(1,11),1..=11=>(mode as u8,mode as u8),_=>return 1};
+    let n=core::mem::size_of::<WifiScanResult>() as u32;
+    let Some(dst)=buffer(seg,off,n)else{return 1;};
+    let s=state();
+    if !s.dma.can_unload()||s.link.is_some()||!matches!(s.pause,crate::session::Pause::None){return 2;}
+    s.scan=WifiScanResult::ZERO;
+    let status=crate::passive_image(first,last);
+    unsafe{core::ptr::write_unaligned(dst as *mut WifiScanResult,state().scan)};
+    status
+}
 /// Combined 192-byte request: existing 160-byte ABI followed by 32 random
 /// bytes of private seed from a trusted external generator. Wipe credentials in
 /// caller memory on every accepted buffer, including a gated attempt.

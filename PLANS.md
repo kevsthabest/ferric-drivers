@@ -1,5 +1,10 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## ATH5K passive channel evidence and SSID discovery
+
+- {completed} [v7 bench result](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7560663990): source 40e2764, run 48364543650, artifact 16314697344. Decoded AP inputs and station MAC matched; status0 5E140A02 repeated retry exhaustion. No RX was measured by ATHCONN; no change to the working integrated profile.
+- {review} Isolated RX-only retained bench: ATHBCN defaults to channel 6 (500 ms); ALL sweeps 1–11 with the same shared parser and bounded results. First approved hardware run is fixed channel only. No credentials, TX probes, association or packet hook; image retained until full power-off. No staging, run, or production gate change. Exact hosted pins and independent review are required for any handoff.
+
 ## ATH5K selected-channel radio initialization
 
 - {completed} [PR #68 v5 hardware](https://github.com/kevsthabest/ferric-drivers/pull/68#issuecomment-7558604181): `4679873`, run 48348528365, artifact 16308586045. Option 2 returned to DOS with `status=7 detail=80211-auth auth-tx=04 auth-rx=00 auth-s0=B84C0A02`. TX status reports retry exhaustion, no filtering or underrun; RX was not polled. RF emission and the cause of the missing TX success are not independently established. No repetition or unload.

@@ -400,6 +400,19 @@ pub fn ar2413_radio_init_11g(io: &mut impl RegisterIo, freq_mhz: u16, last_fail:
 }
 
 
+/// RX-only bench: disable PCU-generated ACK/CTS and admit beacons alone.
+pub fn ar2413_beacon_only(io:&mut impl RegisterIo)->bool{
+    // AR5211+ DIAG_SW DIS_ACK / DIS_CTS (AR2413 is in this family).
+    const DIS_ACK_CTS:u32=0x06;
+    let diag=io.read(AR5K_DIAG_SW_5211);
+    if diag==u32::MAX{return false;}
+    io.write(AR5K_DIAG_SW_5211,diag|DIS_ACK_CTS);
+    io.write(AR5K_RX_FILTER_5211,AR5K_RX_FILTER_BEACON);
+    let checked=io.read(AR5K_DIAG_SW_5211);
+    checked!=u32::MAX&&checked&DIS_ACK_CTS==DIS_ACK_CTS
+        &&io.read(AR5K_RX_FILTER_5211)==AR5K_RX_FILTER_BEACON
+}
+
 pub fn ar2413_set_channel_2g(io: &mut impl RegisterIo, freq_mhz: u16) -> bool {
     let Some((rf_lo, rf_hi)) = rf5112_channel_regs(freq_mhz) else {
         return false;
