@@ -1,5 +1,9 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## ATH5K prepare-only diagnostic
+
+- Keep the active-connect builds on hold; isolate ATH5K first-connect preparation before considering another hardware trial.
+
 ## Standalone wireless acceptance
 
 The DynaBook driver must disconnect and reconnect in the same DOS boot.

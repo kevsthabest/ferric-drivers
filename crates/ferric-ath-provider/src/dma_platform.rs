@@ -8,20 +8,13 @@ const DRAIN_QUALIFIED:bool=false;
 /// Read-only DOS preflight; startup still enforces both real DMA gates.
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_dma_policy() -> u32 {
-    if DRAIN_QUALIFIED { 0 } else { 6 }
+    if DRAIN_QUALIFIED&&!cfg!(feature="prepare-only") { 0 } else { 6 }
 }
 impl DmaPlatform for Platform{
     fn lock(&mut self,l:u32,n:u32)->Option<u32>{lock(l,n)}
     fn unlock(&mut self,l:u32,n:u32)->bool{unlock(l,n)}
-    fn initialize(&mut self,r:Region)->bool{
-        if !engine::mask_irqs(&mut self.mmio)||!engine::stop_all(&mut self.mmio).is_ok(){return false;}
-        if !radio::ar2413_radio_init_11g(&mut self.mmio,2412,&mut self.fail){return false;}
-        if unsafe{ath_cb_master(self.slot,0)}!=0||!engine::mask_irqs(&mut self.mmio){return false;}
-        unsafe{core::ptr::write_bytes(r.linear as *mut u8,0,WIFI_DMA_SIZE);}
-        initialize_rx(r,|o,v|unsafe{core::ptr::write_volatile((r.linear as usize+o)as *mut u32,v)});
-        true
-    }
-    fn enable_master(&mut self)->bool{DRAIN_QUALIFIED&&unsafe{ath_cb_master(self.slot,1)}==0}
+    fn initialize(&mut self,r:Region)->bool{prepare(self,r,false)==0}
+    fn enable_master(&mut self)->bool{!cfg!(feature="prepare-only")&&DRAIN_QUALIFIED&&unsafe{ath_cb_master(self.slot,1)}==0}
     fn isolate_before_image_start(&mut self)->bool{
         #[cfg(feature="retained-bench")]
         {
@@ -51,6 +44,71 @@ impl DmaPlatform for Platform{
         off&&DRAIN_QUALIFIED&&self.mmio.delay_ms(10)
     }
 }
+/// The common pre-master prefix of a connection. There is deliberately
+/// no method on this interface to enable bus mastering or start an engine.
+trait PrepareIo{
+    fn master_off(&mut self)->bool;
+    fn mask(&mut self)->bool;
+    fn stop(&mut self)->bool;
+    fn radio(&mut self)->bool;
+    fn ring(&mut self,r:Region);
+}
+fn prepare(io:&mut impl PrepareIo,r:Region,diagnostic:bool)->u32{
+    if diagnostic&&!io.master_off(){return 4;}
+    if !io.mask()||!io.stop(){return 5;}
+    if !io.radio(){return 7;}
+    if !io.master_off()||!io.mask()||(diagnostic&&!io.stop()){return 8;}
+    io.ring(r);
+    0
+}
+impl PrepareIo for Platform{
+    fn master_off(&mut self)->bool{(unsafe{ath_cb_master(self.slot,0)})==0}
+    fn mask(&mut self)->bool{engine::mask_irqs(&mut self.mmio)}
+    fn stop(&mut self)->bool{engine::stop_all(&mut self.mmio).is_ok()}
+    fn radio(&mut self)->bool{radio::ar2413_radio_init_11g(&mut self.mmio,2412,&mut self.fail)}
+    fn ring(&mut self,r:Region){
+        unsafe{core::ptr::write_bytes(r.linear as *mut u8,0,WIFI_DMA_SIZE);}
+        initialize_rx(r,|o,v|unsafe{core::ptr::write_volatile((r.linear as usize+o)as *mut u32,v)});
+    }
+}
+#[cfg(feature="prepare-only")]
+pub fn prepare_only(io:&mut Platform,r:Region)->u32{
+    if io.slot!=0||io.mmio.read(0x4020)!=0x78{return 2;}
+    prepare(io,r,true)
+}
+#[cfg(test)]
+mod prepare_tests{
+    use super::*;
+    struct Mock{calls:std::vec::Vec<u8>,fail_at:usize}
+    impl Mock{
+        fn check(&mut self,step:u8)->bool{self.calls.push(step);self.calls.len()!=self.fail_at}
+    }
+    impl PrepareIo for Mock{
+        fn master_off(&mut self)->bool{self.check(1)}
+        fn mask(&mut self)->bool{self.check(2)}
+        fn stop(&mut self)->bool{self.check(3)}
+        fn radio(&mut self)->bool{self.check(4)}
+        fn ring(&mut self,_:Region){assert!(self.check(5));}
+    }
+    #[test]
+    fn diagnostic_checks_isolation_first_and_checks_engines_after_radio(){
+        let r=Region::new(0x20000,0x40000).unwrap();
+        let checks=[1,2,3,4,1,2,3,5];
+        for (n,status) in [(1,4),(2,5),(3,5),(4,7),(5,8),(6,8),(7,8),(0,0)]{
+            let mut mock=Mock{calls:std::vec::Vec::new(),fail_at:n};
+            assert_eq!(prepare(&mut mock,r,true),status);
+            assert_eq!(mock.calls,checks[..if n==0{8}else{n}]);
+        }
+    }
+    #[test]
+    fn connect_preparation_keeps_original_order(){
+        let r=Region::new(0x20000,0x40000).unwrap();
+        let mut mock=Mock{calls:std::vec::Vec::new(),fail_at:0};
+        assert_eq!(prepare(&mut mock,r,false),0);
+        assert_eq!(mock.calls,[2,3,4,1,2,5]);
+    }
+}
+
 #[cfg(target_arch="x86")]
 fn lock(l:u32,n:u32)->Option<u32>{
     let phys:u32;let failed:u32;

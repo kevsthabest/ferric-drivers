@@ -3,7 +3,7 @@ cpu 386
 bits 32
 extern ath_version,ath_probe,ath_shutdown,ath_query,ath_trace,ath_map_trace,ath_positive_control,ath_localize
 extern ath_packet_api,ath_packet_ready,ath_packet_busy,ath_upcall_next,ath_upcall_after
-extern ath_arena_check,ath_image_retained
+extern ath_arena_check,ath_image_retained,ath_prepare_only
 extern ath_stub_validate,ath_dos_scan,ath_dos_connect,ath_connect_policy,ath_disconnect,ath_connection_state
 %define PKT_BRIDGE_VECTOR 0xF1
 %define TIMER_VECTOR 0x1C
@@ -318,6 +318,8 @@ dispatch:
  je .connection_state
  cmp eax,0x29
  je .arena_check
+ cmp eax,0x2a
+ je .prepare_only
  jmp .bad
 .ping:
  mov word [ebp+28],1
@@ -483,6 +485,14 @@ dispatch:
  call ath_arena_check
  mov [ebp+CLIENT_EAX],eax
  mov word [ebp+CLIENT_EBX],0x5741
+ jmp .done
+.prepare_only:
+ mov [ath_saved_esp],esp
+ mov esp,ath_r0_stack_top
+ call ath_prepare_only
+ mov esp,[ath_saved_esp]
+ mov [ebp+CLIENT_EAX],eax
+ mov word [ebp+CLIENT_EBX],0x5750
  jmp .done
 .connection_state:
  call ath_connection_state

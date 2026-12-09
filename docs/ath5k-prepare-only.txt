@@ -1,0 +1,31 @@
+ATHPREP - prepare-only review candidate for the DynaBook
+OFFLINE REVIEW ONLY: not approved for physical staging or execution.
+
+This separate package uses the stock CardBus and resource providers,
+and a diagnostic ATH5K.JLM with the retained-bench feature disabled.
+It does not contain ATHCONN, ATHINIT, a boot profile, or credentials.
+Do not substitute files into the working boot, prior bench bundle,
+or retained-bench resident pair.
+
+ATHPREP takes no arguments and never associates or installs networking.
+The experimental step requires a fresh, previously probed slot 0 endpoint,
+no active lease or link, the owned Jemm arena, and live SREV 0x78. It verifies
+the child PCI master bit off, masks IRQs and stops engines, runs the same
+initial radio setup used by first connect, rechecks master-off/mask/stop,
+and prepares descriptor bytes in CPU-owned memory. It does not give the
+card the descriptor pointer. No start, master-enable, scan, or drain claim.
+
+Returned diagnostic status:
+  0 CPU-side preparation completed, card mastering and engines stopped
+  1 unexpected command-tail content (nothing called)
+  2 not a fresh supported endpoint
+  3 image arena validation refused
+  4 initial PCI master-off readback refused
+  5 initial mask/engine stop failed
+  6 missing diagnostic support in the loaded resident
+  7 radio preparation did not complete
+  8 post-radio master-off, mask or engine-stop check failed
+  9 resident absent
+The entry line precedes the resident call. If it never returns, no substage
+is claimed. Stop and preserve the evidence; do not retry or use ATHCONN.
+A physical result requires a separately reviewed order and approval.

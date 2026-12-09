@@ -33,6 +33,16 @@ jobs:
             out/ATH5K-LOCAL-BENCH-REVIEW.zip
             out/ath5k-local-bench-qemu/*.log
           if-no-files-found: error
+      - name: Build and smoke-test isolated ATHPREP diagnostic
+        run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/build-ath5k-prepare-only.sh
+      - name: Upload ATHPREP diagnostic separately
+        uses: actions/upload-artifact@v4
+        with:
+          name: ath5k-prepare-only-review-${{ github.sha }}
+          path: |
+            out/ATH5K-PREPARE-ONLY-REVIEW.zip
+            out/ath5k-prepare-only-qemu.log
+          if-no-files-found: error
       - name: Upload driver binaries and runtime logs
         if: always()
         uses: actions/upload-artifact@v4
