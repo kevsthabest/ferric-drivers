@@ -19,7 +19,8 @@ of the original encrypted AR2413 receive format and DMA allocation.
 No laptop run or boot change is implied by host tests. The review ZIP and
 ATHSTATE show which step is actually ready; neither enables firmware or
 hardware access. ATHMEM reports whether the module's own candidate
-arena is contiguous before a live DMA test is considered. See [review checklist](docs/ath5k-review.txt).
+arena is contiguous before a live DMA test is considered. The gated connector now uses it
+without any foreground DOS DMA allocation; hardware admission remains open. See [review checklist](docs/ath5k-review.txt).
 
 
 ## Gate D: offline shutdown evidence

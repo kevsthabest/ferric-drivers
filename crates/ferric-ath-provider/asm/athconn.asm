@@ -43,6 +43,8 @@ start:
  je .dma_blocked
  cmp ax,4
  je .save_mode
+ cmp ax,8
+ je .save_mode
  test ax,ax
  jnz .policy_unknown
 .save_mode:
@@ -136,12 +138,17 @@ start:
  mov [request+1],al
  cmp byte [mode],4
  je .reuse
+ cmp byte [mode],8
+ je .image
  mov bx,1024
  mov ah,0x48
  int 0x21
  jc .allocfail
  mov [dma],ax
  mov bx,ax
+ jmp .connect
+.image:
+ mov bx,0xffff
  jmp .connect
 .reuse:
  xor bx,bx
@@ -152,8 +159,8 @@ start:
  mov ax,0x25
  call far [entry]
  pushf
- cmp byte [mode],4
- je .reconnect_result
+ cmp byte [mode],0
+ jne .reconnect_result
  popf
  jc .retain
  mov [status],ax

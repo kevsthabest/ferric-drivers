@@ -1,6 +1,6 @@
 //! DOS transaction boundary. Caller retains its allocation on status 7,
 //! or on successful connection, until explicit shutdown succeeds.
-use crate::{state,ath_scan,ath_connect_internal,ath_reconnect};
+use crate::{state,ath_scan,ath_connect_internal,ath_reconnect,IMAGE_ARENA_TAG};
 use ferric_ath5k::{connection::WifiConnectReq,scan::WifiScanResult,dma::WIFI_DMA_SIZE};
 
 pub fn valid_dma_segment(seg:u32)->bool{
@@ -30,9 +30,10 @@ pub extern "C" fn ath_dos_scan(dma:u32,seg:u32,off:u32)->u32{
 /// caller memory on every accepted buffer, including a gated attempt.
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_dos_connect(dma:u32,seg:u32,off:u32)->u32{
-    if dma!=0&&!valid_dma_segment(dma){return 1;}
+    let local=dma!=0&&dma!=IMAGE_ARENA_TAG;
+    if local&&!valid_dma_segment(dma){return 1;}
     let Some(src)=buffer(seg,off,192)else{return 1;};
-    if dma!=0&&overlap(src,192,dma<<4,WIFI_DMA_SIZE as u32){return 1;}
+    if local&&overlap(src,192,dma<<4,WIFI_DMA_SIZE as u32){return 1;}
     if let Some(r)=state().dma.region(){if overlap(src,192,r.linear,WIFI_DMA_SIZE as u32){return 1;}}
     let mut req=unsafe{core::ptr::read_unaligned(src as *const WifiConnectReq)};
     let mut nonce=unsafe{core::ptr::read_unaligned((src+160)as *const [u8;32])};

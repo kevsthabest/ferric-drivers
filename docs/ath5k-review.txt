@@ -26,6 +26,7 @@ A new module load resets the counter, so never reuse the seed after that.
 
 Stop if state is uncertain, the control lane drops or a gate refuses.
 The test does not permit retries, force-unloads or clearing interlocks.
+Do not use the production boot profile as the experimental test entry.
 ATHSTOP is separate from disconnect and is not part of the reconnect
 test. The reviewed order must specify normal shutdown and recovery.
 
@@ -34,5 +35,6 @@ ATHMEM codes: 0 matches the supported mapping, 1 wrong loader version,
 2 bad internal bounds, 3 invalid or user-accessible page, 4 fragmented
 physical memory, 5 mapping changed during verification, 6 incompatible
 resident, 9 absent resident. It shows no addresses and does not lock or
-program the arena. A physical test still needs to verify that this
+program the arena. The gated connector can use the fixed image arena;
+after claiming it, ATHSTOP and ordinary JLOAD detach refuse. A physical test still needs to verify that this
 region stays reserved while the driver and bridge remain loaded.

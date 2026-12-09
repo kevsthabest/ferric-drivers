@@ -119,6 +119,26 @@ pub extern "C" fn ath_dma_start(seg:u32)->u32{
     let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0};
     match s.dma.start(&mut io,seg<<4){Ok(_)=>0,Err(_)=>if s.dma.can_unload(){9}else{7}}
 }
+// Non-address DOS request tag; outside every admissible DOS segment.
+const IMAGE_ARENA_TAG:u32=0xffff;
+const IMAGE_DMA_QUALIFIED:bool=false;
+
+fn ath_dma_start_image()->u32{
+    if !IMAGE_DMA_QUALIFIED||dma_platform::ath_dma_policy()!=0{return 6;}
+    let s=state();
+    let Some(slot)=s.slot else{return 5;};
+    if s.link.is_some()||!s.dma.can_unload(){return 2;}
+    if s.linear==0||s.info.stage!=4||s.info.mac_ok==0{return 5;}
+    let Some(region)=arena::owned_region()else{return 5;};
+    let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0};
+    match s.dma.start_image(&mut io,region){Ok(_)=>0,Err(_)=>if s.dma.can_unload(){9}else{7}}
+}
+
+/// Check before ATHSTOP or DLL detach can remove hooks or CardBus state.
+#[unsafe(no_mangle)]
+pub extern "C" fn ath_image_retained()->u32{
+    u32::from(state().dma.image_owned())
+}
 /// Internal scan transaction. No DOS DMA service until the allocation
 /// lifetime and drain gate are qualified.
 #[unsafe(no_mangle)]
@@ -144,10 +164,13 @@ pub unsafe extern "C" fn ath_connect_internal(seg:u32,req:*mut ferric_ath5k::con
     let sn=unsafe{core::ptr::read_unaligned(nonce)};
     if !session::valid(&r,&sn){return 1;}
     if state().info.aes_hw==0{return 5;}
-    if !dos::valid_dma_segment(seg){return 1;}
+    if seg==IMAGE_ARENA_TAG {
+        if !IMAGE_DMA_QUALIFIED||dma_platform::ath_dma_policy()!=0{return 6;}
+    }else if !dos::valid_dma_segment(seg){return 1;}
     let s=state();
     let Some(sn)=s.nonce.issue(&sn,&s.info.mac,&r.bssid)else{return 1;};
-    let status=ath_dma_start(seg);if status!=0{return status;}
+    let status=if seg==IMAGE_ARENA_TAG{ath_dma_start_image()}else{ath_dma_start(seg)};
+    if status!=0{return status;}
     let s=state();
     let (Some(slot),Some(region))=(s.slot,s.dma.region())else{return 7;};
     let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0};
@@ -172,7 +195,7 @@ pub extern "C" fn ath_connect_policy()->u32{
     let baseline=dma_platform::ath_dma_policy();
     if baseline!=0{return baseline;}
     match s.pause{
-        session::Pause::None if s.dma.can_unload()&&s.link.is_none()=>0,
+        session::Pause::None if s.dma.can_unload()&&s.link.is_none()=>if IMAGE_DMA_QUALIFIED{8}else{0},
         session::Pause::Parked(_) if RAW_RECONNECT_QUALIFIED
             &&s.link.is_none()&&s.pause.status(s.dma.region())==0=>4,
         _=>5,
@@ -202,6 +225,9 @@ fn ath_reconnect(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32])->u32{
     let Some(region)=s.dma.region()else{return 7;};
     let session::Pause::Parked(ref point)=s.pause else{return 7;};
     if !point.matches(region,r)||s.slot.is_none()||s.linear==0{return 5;}
+    if s.dma.image_owned()&&arena::owned_region()!=Some(region){
+        s.pause=session::Pause::Fault;return 7;
+    }
     let Some(sn)=s.nonce.issue(&sn,&s.info.mac,&r.bssid)else{return 1;};
     let session::Pause::Parked(point)=core::mem::replace(&mut s.pause,session::Pause::Fault)
         else{return 7;};
@@ -297,6 +323,7 @@ pub extern "C" fn ath_disconnect()->u32{
     s.pause=session::Pause::Fault;
     let Some(region)=held else{return 7;};
     if s.slot.is_none()||s.linear==0{return 7;}
+    if s.dma.image_owned()&&arena::owned_region()!=Some(region){return 7;}
     let point=session::PausePoint{
         region,bssid:link.ap,channel:link.channel,rx_index:link.rx_index,
         group_replay:link.raw_rx.as_ref().map(ferric_ath5k::reconnect_rx::ReconnectRx::group_replay),
@@ -311,6 +338,7 @@ pub extern "C" fn ath_disconnect()->u32{
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_shutdown()->u32{
     let s=state();
+    if s.dma.image_owned(){return 7;}
     if s.control_linear!=0{
         if unsafe{ath_unmap(s.control_linear)}==0{return 7;}
         s.control_linear=0;

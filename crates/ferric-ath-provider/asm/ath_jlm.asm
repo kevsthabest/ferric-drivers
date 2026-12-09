@@ -3,7 +3,7 @@ cpu 386
 bits 32
 extern ath_version,ath_probe,ath_shutdown,ath_query,ath_trace,ath_map_trace,ath_positive_control,ath_localize
 extern ath_packet_api,ath_packet_ready,ath_packet_busy,ath_upcall_next,ath_upcall_after
-extern ath_arena_check
+extern ath_arena_check,ath_image_retained
 extern ath_stub_validate,ath_dos_scan,ath_dos_connect,ath_connect_policy,ath_disconnect,ath_connection_state
 %define PKT_BRIDGE_VECTOR 0xF1
 %define TIMER_VECTOR 0x1C
@@ -487,6 +487,12 @@ dispatch:
  mov word [ebp+CLIENT_EBX],0x5744
  jmp .done
 .stop:
+ call ath_image_retained
+ test eax,eax
+ jz .ordinary_stop
+ mov eax,7
+ jmp .stop_result
+.ordinary_stop:
  call packet_remove
  test eax,eax
  jnz .stop_result
@@ -828,6 +834,9 @@ DllMain:
 .detach:
  cmp eax,0
  jne .ok
+ call ath_image_retained
+ test eax,eax
+ jnz .fail
  call packet_remove
  test eax,eax
  jnz .fail

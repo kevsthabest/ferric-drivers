@@ -127,7 +127,25 @@ that load uses a new derived nonce without replacing the seed file.
 `ATHMEM` verifies that the aligned 16 KiB inside ATH5K's resident image
 maps to four consecutive writable supervisor pages on the supported
 JLOAD version. It never accepts an address from DOS, reads packet RAM
-or programs bus mastering. It reports only a verdict. The rest of the
-driver still doesn't use this arena for DMA. In particular, a physically
-contiguous snapshot at startup does not demonstrate retention through
-disconnect or make full unload safe.
+or programs bus mastering. It reports only a verdict. The allocator now has a gated path to consume the same fixed region.
+The original standalone gates still forbid live DMA. A physically
+contiguous snapshot at startup does not make full unload safe.
+
+
+## Retain the owner through disconnect and reconnect
+
+The image-owned initial-connect mode does not allocate, free or stay
+resident in DOS. The resident checks its own region when starting,
+disconnecting and rejoining. A changed mapping refuses before descriptor
+access. Once claimed, a logical disconnect keeps both the resident and
+CardBus claim in place. Full ATHSTOP and ordinary JLOAD detach refuse
+before dropping packet hooks or the bridge claim; neither operator
+force-unload nor hot removal is part of a test.
+
+The minimum test menu is an opt-in isolated boot with a local console
+and separately controlled wired link, not a default entry. It must run
+only reviewed, pinned binaries. Verify ATHMEM, connect, pass Wi-Fi traffic,
+disconnect without release, reconnect on the same AP/channel and pass
+Wi-Fi traffic again. A separate exact hardware order is required before
+an image that can enable DMA is built for dispatch. Keep the existing
+working profile untouched.
