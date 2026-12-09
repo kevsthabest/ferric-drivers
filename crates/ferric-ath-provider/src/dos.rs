@@ -92,6 +92,24 @@ pub extern "C" fn ath_dos_connect(dma:u32,seg:u32,off:u32)->u32{
     }
     status
 }
+/// Isolated manual rejoin. Unlike first connect this MUST use a parked
+/// image lease and the existing packet vector; the DOS dispatcher owns the
+/// vector check. The request is wiped before any attempted rejoin.
+#[cfg(feature="reconnect-bench")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ath_dos_rejoin(seg:u32,off:u32)->u32{
+    let Some(src)=buffer(seg,off,192)else{return 1;};
+    if let Some(r)=state().dma.region(){if overlap(src,192,r.linear,WIFI_DMA_SIZE as u32){return 1;}}
+    let mut req=unsafe{core::ptr::read_unaligned(src as *const WifiConnectReq)};
+    let mut nonce=unsafe{core::ptr::read_unaligned((src+160)as *const [u8;32])};
+    for i in 0..192{unsafe{core::ptr::write_volatile((src+i)as *mut u8,0)}}
+    let status=if !state().dma.image_owned()||!crate::checkpoint::eligible(){5}
+        else if crate::packet_api::ath_packet_busy()!=0{2}
+        else{ath_reconnect(&req,nonce)};
+    for b in &mut req.passphrase{unsafe{core::ptr::write_volatile(b,0)}}
+    for b in &mut nonce{unsafe{core::ptr::write_volatile(b,0)}}
+    status
+}
 const RETAIN_RESPONSE_LEN:usize=14;
 fn retain_response(reason:RetainReason)->Option<[u8;RETAIN_RESPONSE_LEN]>{
     // Byte 3 was the channel (1..11) in the incoming request.

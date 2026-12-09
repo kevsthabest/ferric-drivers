@@ -38,6 +38,10 @@ class ConnectPreflight(unittest.TestCase):
             subprocess.run(["nasm", "-DCONNECT_RESULT=1", "-DAUTO_BEACON=1", "-f", "bin",
                             "-o", str(auto), str(ROOT / "crates/ferric-ath-provider/asm/athconn.asm")],check=True)
             cls.binaries["auto"] = auto.read_bytes()
+            join = Path(out) / "join.com"
+            subprocess.run(["nasm", "-DREJOIN_ONLY=1", "-f", "bin", "-o", str(join),
+                            str(ROOT / "crates/ferric-ath-provider/asm/athconn.asm")],check=True)
+            cls.binaries["athjoin"] = join.read_bytes()
 
     def run_client(self, *, policy=6, marker=0x5746, stage=4, supported=True,
                    resident=True, program="athconn", reconnect_status=None, reconnect_carry=False, probe_status=0, query_ok=True,
@@ -86,11 +90,11 @@ class ConnectPreflight(unittest.TestCase):
                     self.assertEqual(vm.reg_read(UC_X86_REG_BX), 0)
                     vm.reg_write(UC_X86_REG_AX, probe_status)
                     carry(False)
-                elif ax == {"athconn": 0x26, "athdisc": 0x27, "athstate": 0x28, "athmem": 0x29}.get(program):
+                elif ax == {"athconn": 0x26, "athjoin": 0x26, "athdisc": 0x27, "athstate": 0x28, "athmem": 0x29}.get(program):
                     vm.reg_write(UC_X86_REG_AX, policy)
                     vm.reg_write(UC_X86_REG_BX, marker)
                     carry(not supported)
-                elif ax == 0x25 and reconnect_status is not None:
+                elif ax == (0x2e if program == "athjoin" else 0x25) and reconnect_status is not None:
                     if pre_connect is not None:
                         pre_connect.append(b"".join(output))
                     self.assertEqual(vm.reg_read(UC_X86_REG_BX), 0xffff if policy==8 else 0)
@@ -105,14 +109,14 @@ class ConnectPreflight(unittest.TestCase):
                     self.fail(f"unexpected resident call {ax:04x}")
             else:
                 self.assertEqual(intno, 0x21)
-                if ah == 0x4A and program == "athconn":
+                if ah == 0x4A and program in ("athconn", "athjoin"):
                     carry(False)  # DOS program-block resize, not a DMA allocation
                 elif ah == 0x09:
                     ptr = (vm.reg_read(UC_X86_REG_DS) << 4) + vm.reg_read(UC_X86_REG_DX)
                     output.append(bytes(vm.mem_read(ptr, 256)).split(b"$", 1)[0])
                 elif ah == 0x02:
                     output.append(bytes([vm.reg_read(UC_X86_REG_DX) & 0xFF]))
-                elif ah == 0x3D and program == "athconn":
+                elif ah == 0x3D and program in ("athconn", "athjoin"):
                     calls.append("open")
                     if reconnect_status is None:
                         carry(True)  # ordinary eligible path stops before input
@@ -138,6 +142,23 @@ class ConnectPreflight(unittest.TestCase):
         vm.emu_start(start, start + len(binary), count=10000)
         self.assertEqual(len(exit_codes), 1)
         return exit_codes[0], calls, b"".join(output)
+
+    def test_join_only_opens_seed_in_parked_mode(self):
+        for policy in (0, 5, 6, 8):
+            with self.subTest(policy=policy):
+                status, calls, output = self.run_client(program="athjoin", policy=policy)
+                self.assertEqual((status, calls), (5, [0x0e, 0x26]))
+                self.assertIn(b"ATHJOIN: status=5", output)
+
+    def test_join_uses_distinct_call_with_explicit_target(self):
+        for result in (0, 2, 5, 7):
+            with self.subTest(result=result):
+                captured = []
+                status, calls, output = self.run_client(program="athjoin", policy=4,
+                    reconnect_status=result, requests=captured)
+                self.assertEqual((status, calls), (result, [0x0e, 0x26, "open", 0x2e]))
+                self.assertEqual(captured[0][3:10], bytes.fromhex("06 02 06 07 08 09 0a"))
+                self.assertNotIn(b"testpassphrase", output)
 
     def test_closed_policy_refuses_before_nonce_and_credentials(self):
         status, calls, msg = self.run_client()

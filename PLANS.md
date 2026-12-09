@@ -1,5 +1,12 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## Standalone ATH5K reconnect: focused follow-up
+
+- Hold the PR #76 hardware candidate after first-connect resets. Preserve PR #75 and working Option 1 separately.
+- Review isolated ATHJOIN, check first-connect client byte parity, and validate the new refusal path offline before proposing any hardware test.
+- Prove same-boot link restoration with DHCP and traffic after rejoin, without a second ATHINIT. Keep DMA retention and production gate unchanged.
+
+
 ## ATH5K auto-beacon with the working packet path
 
 - {completed} [Option 2 RXFILTER result](https://github.com/kevsthabest/ferric-drivers/pull/74#issuecomment-7565113864): first-attempt lease on the reviewed v2 build at `44dd625`, hosted run 48396077491, artifact 16332825426. Owner reports AGENTD running. Reconnect remains untested.

@@ -56,6 +56,10 @@ if [ "${FERRIC_TEST_RETAINED_BENCH:-0}" = 1 ]; then
         --cfg 'feature="retained-bench"' --cfg 'feature="connect-checkpoints"' --cfg 'feature="auto-beacon"' --cfg 'feature="packet-telemetry"' \
         -L "dependency=$tmp" --extern "ferric_ath5k=$tmp/libferric_ath5k.rlib" \
         --extern "ferric_cardbus=$tmp/libferric_cardbus.rlib" --extern "ferric_hw=$tmp/libferric_hw.rlib"
+    test_crate ferric_ath_provider crates/ferric-ath-provider/src/lib.rs \
+        --cfg 'feature="retained-bench"' --cfg 'feature="connect-checkpoints"' --cfg 'feature="auto-beacon"' --cfg 'feature="packet-telemetry"' --cfg 'feature="reconnect-bench"' \
+        -L "dependency=$tmp" --extern "ferric_ath5k=$tmp/libferric_ath5k.rlib" \
+        --extern "ferric_cardbus=$tmp/libferric_cardbus.rlib" --extern "ferric_hw=$tmp/libferric_hw.rlib"
     test_crate ferric_cb_provider crates/ferric-cb-provider/src/lib.rs         --cfg 'feature="retained-bench"'         --extern "ferric_hw=$tmp/libferric_hw.rlib"         --extern "ferric_cardbus=$tmp/libferric_cardbus.rlib"
 fi
 test_crate ferric_ethernet crates/ferric-ethernet/src/lib.rs \

@@ -8,6 +8,9 @@ extern ath_dos_netdiag
 extern ath_packet_api,ath_packet_ready,ath_packet_busy,ath_upcall_next,ath_upcall_after
 extern ath_arena_check,ath_image_retained,ath_prepare_only
 extern ath_stub_validate,ath_dos_scan,ath_dos_connect,ath_connect_policy,ath_disconnect,ath_connection_state
+%ifdef RECONNECT_BENCH
+extern ath_dos_rejoin
+%endif
 %define PKT_BRIDGE_VECTOR 0xF1
 %define TIMER_VECTOR 0x1C
 %define VMM_SIMULATE_FAR_RET 13
@@ -342,6 +345,10 @@ dispatch:
  cmp eax,0x2d
  je .packet_diag
 %endif
+%ifdef RECONNECT_BENCH
+ cmp eax,0x2e
+ je .rejoin
+%endif
  jmp .bad
 .ping:
  mov word [ebp+28],1
@@ -559,11 +566,54 @@ dispatch:
  mov eax,2
  cmp dword [net_in_upcall],0
  jne .disconnect_result
+%ifdef RECONNECT_BENCH
+ call packet_owns_vector
+ test eax,eax
+ jz .disconnect_no_vector
+ call ath_packet_busy
+ test eax,eax
+ jnz .disconnect_busy
+ mov [ath_saved_esp],esp
+ mov esp,ath_r0_stack_top
  call ath_disconnect
+ mov esp,[ath_saved_esp]
+ jmp .disconnect_result
+.disconnect_no_vector:
+ mov eax,5
+ jmp .disconnect_result
+.disconnect_busy:
+ mov eax,2
+%else
+ call ath_disconnect
+%endif
 .disconnect_result:
  mov [ebp+CLIENT_EAX],eax
  mov word [ebp+CLIENT_EBX],0x5744
  jmp .done
+%ifdef RECONNECT_BENCH
+.rejoin:
+ ; Separate operation; first connection always uses the original .connect.
+ cmp word [ebp+CLIENT_EBX],0
+ jne .rejoin_refused
+ cmp dword [net_in_upcall],0
+ jne .rejoin_refused
+ call packet_owns_vector
+ test eax,eax
+ jz .rejoin_refused
+ mov [ath_saved_esp],esp
+ mov esp,ath_r0_stack_top
+ movzx eax,word [ebp+CLIENT_EDI]
+ push eax
+ movzx eax,word [ebp+CLIENT_ES]
+ push eax
+ call ath_dos_rejoin
+ mov esp,[ath_saved_esp]
+ mov [ebp+CLIENT_EAX],eax
+ jmp .done
+.rejoin_refused:
+ mov dword [ebp+CLIENT_EAX],5
+ jmp .done
+%endif
 .stop:
  call ath_image_retained
  test eax,eax

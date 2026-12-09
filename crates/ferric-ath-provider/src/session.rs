@@ -149,6 +149,8 @@ pub fn resume(
         &req.ssid[..usize::from(req.ssid_len)],&req.passphrase[..usize::from(req.pass_len)],snonce)?;
     let rx=raw.rx.ok_or(Error::KeyInstall)?;
     if !transport::enable_raw_rx(raw.transport.io,srev){return Err(Error::Transport);}
+    #[cfg(feature="reconnect-bench")]
+    if !radio::ar2413_set_connected_rx_filter(raw.transport.io){return Err(Error::Transport);}
     Ok(Link{channel:req.channel,connected,sta,ap:req.bssid,rx_index:raw.transport.rx_index,pn:1,raw_rx:Some(rx)})
 }
 

@@ -23,6 +23,11 @@ case "${FERRIC_CONNECT_CHECKPOINTS:-0}:${FERRIC_PACKET_BENCH:-0}" in
          esac ;;
     *) echo "Invalid checkpoint build mode" >&2; exit 2 ;;
 esac
+if [ "${FERRIC_RECONNECT_BENCH:-0}" = 1 ]; then
+    test "${FERRIC_AUTO_BEACON:-0}:${FERRIC_CONNECT_CHECKPOINTS:-0}:${FERRIC_PACKET_BENCH:-0}:${FERRIC_PACKET_TELEMETRY:-0}" = 1:1:1:1
+    bundle=ATH5K-RECONNECT-REVIEW
+    logdir=ath5k-reconnect-qemu
+fi
 # The default production build must have completed first.
 for name in FRES.JLM FD01CHK.COM CBPROBE.COM; do test -s "$output/$name"; done
 mkdir -p "$tmp/build" "$tmp/stage"
@@ -34,6 +39,10 @@ tar --exclude=./.git --exclude=./target --exclude=./out -cf - . |
     sh crates/ferric-cb-provider/build.sh
     sh crates/ferric-ath-provider/build.sh
     python3 scripts/normalize_pe_timestamp.py out/CARDBUS.JLM out/ATH5K.JLM
+    if [ "${FERRIC_RECONNECT_BENCH:-0}" = 1 ]; then
+        # The initial DOS client must be byte-identical to the #75 baseline.
+        printf '%s  %s\n' 0b411acb0c3d3e2fe7b078024fe70b18ea416c95f99851960d88bb27ac827394 out/ATHCONN.COM | sha256sum -c -
+    fi
 )
 # Never replace stock out/*.JLM. The bench modules are only distributed in
 # their own named archive. An accidental identical build is not admissible.
@@ -64,12 +73,18 @@ done
 mkdir -p "$output/$logdir"
 cp "$tmp/build"/out/ethernet-qemu/*.log "$output/$logdir/"
 if [ "${FERRIC_PACKET_BENCH:-0}" = 1 ]; then
-    rm "$tmp/stage/ATHDISC.COM" "$tmp/stage/ATHDIAG.COM" "$tmp/stage/CBPROBE.COM"
+    rm "$tmp/stage/ATHDIAG.COM" "$tmp/stage/CBPROBE.COM"
+    if [ "${FERRIC_RECONNECT_BENCH:-0}" = 1 ]; then
+        cp "$tmp/build/out/ATHJOIN.COM" "$tmp/stage/ATHJOIN.COM"
+    else
+        rm "$tmp/stage/ATHDISC.COM"
+    fi
     cp "$tmp/build/out/ATHPKT.COM" "$tmp/stage/ATHPKT.COM"
     if [ "${FERRIC_PACKET_TELEMETRY:-0}" = 1 ]; then
         cp "$tmp/build/out/ATHNET.COM" "$tmp/stage/ATHNET.COM"
         mode=packet-telemetry
         if [ "${FERRIC_AUTO_BEACON:-0}" = 1 ]; then mode=auto-packet; fi
+        if [ "${FERRIC_RECONNECT_BENCH:-0}" = 1 ]; then mode=reconnect; fi
         python3 scripts/pack-ath5k-local-bench.py "$tmp/stage" "$output/$bundle.zip" "$mode"
     else
         python3 scripts/pack-ath5k-local-bench.py "$tmp/stage" "$output/$bundle.zip" packet

@@ -12,6 +12,7 @@ connect-checkpoints = ["retained-bench"]
 packet-telemetry = ["connect-checkpoints"]
 
 auto-beacon = ["connect-checkpoints"]
+reconnect-bench = ["auto-beacon", "packet-telemetry"]
 
 [dependencies]
 ferric-ath5k = { path = "../ferric-ath5k" }
