@@ -25,13 +25,14 @@
 //! file is only the hardware-touching seam, mirroring `ohci.rs`.
 
 use core::cell::UnsafeCell;
+use crate::jemm_platform::{self, vdmad_lock_dma_region_pci};
 
 use ferric_ehci::caps::{HccParams, HcsParams};
 use ferric_ehci::queue::QueueHead;
 use ferric_ehci::regs::{self, EhciRegs};
 use ferric_ehci::routing::{DeviceSpeed, PortOwner};
 
-use crate::{cardbus, ohci, pci_read32, pci_write32, vdmad_lock_dma_region_pci};
+use crate::{ohci, pci_read32, pci_write32};
 
 // The caller's DMA block is the same 16 KiB shape USBPROBE hands the
 // OHCI driver. The EHCI structures occupy its first 1 KiB: a skeleton
@@ -570,7 +571,7 @@ unsafe fn ehci_prepare() -> bool {
                     let pmcsr = pci_read32(bus, dev, func, cap_ptr + 4);
                     if (pmcsr & 0x0003) != 0 {
                         pci_write32(bus, dev, func, cap_ptr + 4, pmcsr & !0x0003);
-                        cardbus::delay_ms(10);
+                        jemm_platform::delay_ms(10);
                     }
                     break;
                 }
@@ -592,7 +593,7 @@ unsafe fn ehci_prepare() -> bool {
     let lin = if st.mapped_phys == bar && st.mapped_lin != 0 {
         st.mapped_lin
     } else {
-        let lin = unsafe { cardbus::map_mmio(bar, map_pages) };
+        let lin = unsafe { jemm_platform::map_mmio(bar, map_pages) };
         if lin != 0 {
             st.mapped_phys = bar;
             st.mapped_lin = lin;
@@ -748,7 +749,7 @@ unsafe fn ehci_bios_handoff(w: &mut EhciOut) {
             w.push_bytes(b"EHCI: handoff ok\r\n");
             return;
         }
-        cardbus::delay_ms(10);
+        jemm_platform::delay_ms(10);
     }
     w.push_bytes(b"EHCI: handoff timeout (proceeding)\r\n");
 }
@@ -832,7 +833,7 @@ unsafe fn ehci_reset_and_run(w: &mut EhciOut) -> bool {
                 stopped = true;
                 break;
             }
-            cardbus::delay_ms(1);
+            jemm_platform::delay_ms(1);
         }
         if !stopped {
             w.push_bytes(b"EHCI: stop timeout\r\n");
@@ -847,7 +848,7 @@ unsafe fn ehci_reset_and_run(w: &mut EhciOut) -> bool {
             reset_done = true;
             break;
         }
-        cardbus::delay_ms(1);
+        jemm_platform::delay_ms(1);
     }
     if !reset_done {
         w.push_bytes(b"EHCI: reset timeout\r\n");
@@ -863,7 +864,7 @@ unsafe fn ehci_reset_and_run(w: &mut EhciOut) -> bool {
             halted = true;
             break;
         }
-        cardbus::delay_ms(1);
+        jemm_platform::delay_ms(1);
     }
     if !halted {
         w.push_bytes(b"EHCI: no halt after reset\r\n");
@@ -890,7 +891,7 @@ unsafe fn ehci_reset_and_run(w: &mut EhciOut) -> bool {
             running = true;
             break;
         }
-        cardbus::delay_ms(1);
+        jemm_platform::delay_ms(1);
     }
     if !running {
         w.push_bytes(b"EHCI: run timeout\r\n");
@@ -930,7 +931,7 @@ unsafe fn ehci_port_pass() {
             }
         }
         if powered_any {
-            cardbus::delay_ms(100);
+            jemm_platform::delay_ms(100);
         }
     }
     for port in 0..n_ports {
@@ -944,7 +945,7 @@ unsafe fn ehci_port_pass() {
         regs.port_write(port, keep | regs::portsc::RESET);
         // Root-port reset is software-timed on EHCI: hold it long
         // enough for the device's chirp handshake, then release.
-        cardbus::delay_ms(50);
+        jemm_platform::delay_ms(50);
         regs.port_write(port, keep);
         // Settle: wait for the enable to latch (high-speed) or the
         // device to drop, bounded so a confused port cannot hang
@@ -954,7 +955,7 @@ unsafe fn ehci_port_pass() {
             if v & regs::portsc::ENABLED != 0 || v & regs::portsc::CONNECT == 0 {
                 break;
             }
-            cardbus::delay_ms(5);
+            jemm_platform::delay_ms(5);
         }
         let after = regs.port_read(port);
         if after & regs::portsc::CONNECT == 0 || after & regs::portsc::ENABLED != 0 {
@@ -1149,7 +1150,7 @@ unsafe fn ehci_run_qh(mut qh: QueueHead, last_qtd_rel: usize, timeout_ms: u32) -
                     | ferric_ehci::queue::qtd_status::DATA_BUF_ERR;
                 break;
             }
-            cardbus::delay_ms(1);
+            jemm_platform::delay_ms(1);
         }
     }
 
@@ -1181,7 +1182,7 @@ unsafe fn ehci_run_qh(mut qh: QueueHead, last_qtd_rel: usize, timeout_ms: u32) -
             if (regs.op_read(regs::op::USBSTS) & regs::usbsts::ASYNC_ADVANCE) != 0 {
                 break;
             }
-            cardbus::delay_ms(1);
+            jemm_platform::delay_ms(1);
         }
     }
     regs.op_write(regs::op::USBSTS, regs::usbsts::ASYNC_ADVANCE);
@@ -1513,7 +1514,7 @@ unsafe fn ehci_enumerate_msc(w: &mut EhciOut) {
         if unsafe { ehci_control_xfer(0, mp0, &set_addr, None) }.is_none() {
             continue;
         }
-        cardbus::delay_ms(10);
+        jemm_platform::delay_ms(10);
 
         // Read 9-byte config header to learn wTotalLength.
         let mut cfg_hdr = [0u8; 9];
@@ -1548,7 +1549,7 @@ unsafe fn ehci_enumerate_msc(w: &mut EhciOut) {
         if unsafe { ehci_control_xfer(addr, mp0, &set_cfg, None) }.is_none() {
             continue;
         }
-        cardbus::delay_ms(20);
+        jemm_platform::delay_ms(20);
 
         let (ready, sectors, has_fat, has_exfat, has_ntfs) =
             unsafe { ohci::bind_ehci_msc(addr, if_num, ep_in, ep_out, max_pkt, mp0) };
@@ -1628,7 +1629,7 @@ unsafe fn ehci_enable_companion1(w: &mut EhciOut) {
                     let pmcsr = pci_read32(bus, dev, 1, cap_ptr + 4);
                     if (pmcsr & 0x0003) != 0 {
                         pci_write32(bus, dev, 1, cap_ptr + 4, pmcsr & !0x0003);
-                        cardbus::delay_ms(10);
+                        jemm_platform::delay_ms(10);
                     }
                     break;
                 }
@@ -1639,7 +1640,7 @@ unsafe fn ehci_enable_companion1(w: &mut EhciOut) {
         pci_write32(bus, dev, 1, 0x04, ((cmd & 0xFFFF) | 0x0006) & !0x0400);
     }
 
-    let lin = unsafe { cardbus::map_mmio(bar, 1) };
+    let lin = unsafe { jemm_platform::map_mmio(bar, 1) };
     if lin == 0 {
         return;
     }
@@ -1656,7 +1657,7 @@ unsafe fn ehci_enable_companion1(w: &mut EhciOut) {
             if (mmio_r32(lin, 0x08) & 1) == 0 {
                 break;
             }
-            cardbus::delay_ms(1);
+            jemm_platform::delay_ms(1);
         }
         mmio_w32(lin, 0x04, 0x0000_0080); // USBOPERATIONAL
         mmio_w32(lin, 0x50, 0x0001_0000); // HcRhStatus: SetGlobalPower (LPSC)
@@ -1699,7 +1700,7 @@ pub unsafe extern "C" fn gate1_ehci_shutdown() -> u32 {
         if (regs.op_read(regs::op::USBSTS) & regs::usbsts::HCHALTED) != 0 {
             break;
         }
-        cardbus::delay_ms(1);
+        jemm_platform::delay_ms(1);
     }
     regs.op_write(regs::op::CONFIGFLAG, regs::CONFIGFLAG_COMPANIONS_OWN);
     ohci::unbind_ehci_msc();

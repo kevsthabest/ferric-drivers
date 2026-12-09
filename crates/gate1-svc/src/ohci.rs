@@ -11,6 +11,7 @@
 //! Strictly `#![no_std]`, 386-pure, zero heap, and read-only with respect to storage.
 
 use core::cell::UnsafeCell;
+use crate::jemm_platform::{self, vdmad_lock_dma_region_pci, vdmad_unlock_dma_region};
 
 pub use ferric_usb_core::{decode_usb_mouse_report, parse_usb_config_desc, ParsedConfig};
 pub use ferric_usb_core::msc::{
@@ -21,8 +22,7 @@ pub use ferric_usb_core::msc::{
 };
 
 use crate::{
-    cardbus, fat_ro, inb, mouse_feed_usb, mouse_set_present, outb, pci_read32,
-    pci_write32, vdmad_lock_dma_region_pci, vdmad_unlock_dma_region,
+    fat_ro, inb, mouse_feed_usb, mouse_set_present, outb, pci_read32, pci_write32,
 };
 
 // ---------------------------------------------------------------------
@@ -818,7 +818,7 @@ pub fn ohci_reset() {
 #[inline]
 fn usb_delay_ms(base_ms: u32) {
     let mult = ohci_state().usb_delay_mult;
-    cardbus::delay_ms(scale_usb_delay_ms(base_ms, mult));
+    jemm_platform::delay_ms(scale_usb_delay_ms(base_ms, mult));
 }
 
 #[inline]
@@ -1020,7 +1020,7 @@ unsafe fn ohci_control_xfer(
             ok = true;
             break;
         }
-        cardbus::delay_ms(1);
+        jemm_platform::delay_ms(1);
     }
 
     // 8. Unlink ED cleanly and wait 2 ms for OHCI frame boundary.
@@ -1038,7 +1038,7 @@ unsafe fn ohci_control_xfer(
             mmio_w32(base, HC_INTERRUPT_STATUS, isr);
         }
     }
-    cardbus::delay_ms(2);
+    jemm_platform::delay_ms(2);
 
     if !ok {
         return None;
@@ -1456,7 +1456,7 @@ pub unsafe extern "C" fn gate1_usb_init(dma_seg: u32, dst_lin: u32) -> u32 {
     let base = if st.mapped_phys == bar0_phys && st.mapped_lin != 0 {
         st.mapped_lin
     } else {
-        let lin = unsafe { cardbus::map_mmio(bar0_phys, 1) };
+        let lin = unsafe { jemm_platform::map_mmio(bar0_phys, 1) };
         if lin != 0 {
             st.mapped_phys = bar0_phys;
             st.mapped_lin = lin;
@@ -1500,15 +1500,15 @@ pub unsafe extern "C" fn gate1_usb_init(dma_seg: u32, dst_lin: u32) -> u32 {
                 if (mmio_r32(base, HC_CONTROL) & HC_CTRL_IR) == 0 {
                     break;
                 }
-                cardbus::delay_ms(50);
+                jemm_platform::delay_ms(50);
             }
         } else {
             let hcfs = ctrl & HC_CTRL_HCFS_MASK;
             if hcfs != HC_CTRL_HCFS_RESET && hcfs != HC_CTRL_HCFS_OPERATIONAL {
                 mmio_w32(base, HC_CONTROL, (ctrl & !HC_CTRL_HCFS_MASK) | HC_CTRL_HCFS_RESUME);
-                cardbus::delay_ms(30);
+                jemm_platform::delay_ms(30);
             } else if hcfs == HC_CTRL_HCFS_RESET {
-                cardbus::delay_ms(20);
+                jemm_platform::delay_ms(20);
             }
         }
         // Disable Legacy Support (OHCI 1.0a Appendix B; RAZ on non-legacy controllers).
@@ -1534,7 +1534,7 @@ pub unsafe extern "C" fn gate1_usb_init(dma_seg: u32, dst_lin: u32) -> u32 {
             if (mmio_r32(base, HC_COMMAND_STATUS) & HC_CS_HCR) == 0 {
                 break;
             }
-            cardbus::delay_ms(1);
+            jemm_platform::delay_ms(1);
         }
         mmio_w32(base, HC_HCCA, dma_phys);
         mmio_w32(base, HC_CONTROL_HEAD_ED, 0);
@@ -2157,7 +2157,7 @@ pub unsafe extern "C" fn gate1_usb_shutdown() -> u32 {
                 ctrl & !(HC_CTRL_CLE | HC_CTRL_PLE | HC_CTRL_BLE),
             );
         }
-        cardbus::delay_ms(2);
+        jemm_platform::delay_ms(2);
     }
     if st.dma_lin != 0 {
         unsafe {
@@ -2262,7 +2262,7 @@ unsafe fn ohci_bulk_xfer(
             ok = cc == TD_CC_NO_ERROR || (retired && cc == TD_CC_NOT_ACCESSED);
             break;
         }
-        cardbus::delay_ms(1);
+        jemm_platform::delay_ms(1);
     }
 
     // Update data toggle from hardware HeadP bit 1 and unlink Bulk ED cleanly,
@@ -2279,7 +2279,7 @@ unsafe fn ohci_bulk_xfer(
             if (mmio_r32(base, HC_INTERRUPT_STATUS) & (1 << 2)) != 0 {
                 break;
             }
-            cardbus::delay_ms(1);
+            jemm_platform::delay_ms(1);
         }
     }
 

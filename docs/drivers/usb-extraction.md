@@ -5,9 +5,13 @@
    path uses that same code during the transition. Extract USB mass storage
    command encoding, sector validation, and media classification into
    the same helper crate; this shares protocol code, not hardware I/O.
-2. Move PCI/MMIO, DMA and interrupt ownership behind the standalone USB
-   service. Keep the OHCI companion available to EHCI; require explicit
-   transfer of port ownership and a clean, fail-closed shutdown. Enumerate
+2. Separate the Jemm platform layer from the controller. OHCI/EHCI now
+   call the existing MMIO map, PIT wait, and DMA-region primitives through
+   the platform layer, with no Rust dependency on the legacy CardBus
+   implementation. The next runtime cut is moving USB controller ownership
+   behind a separate resident service; preserve PCI and interrupt order.
+   Keep the OHCI companion available to EHCI; require explicit transfer
+   of port ownership and a clean, fail-closed shutdown. Enumerate
    keyboard, mouse, hub and storage in emulation before changing a boot.
 3. Preserve the existing block-service ABI (geometry, read/write, flush
    and media change) behind the USB provider. Let the DOS block device and
@@ -17,6 +21,19 @@
    USB input, wheel and buttons, and real-mode plus DPMI callbacks. Keep
    the legacy owner exclusive until the new frontend has parity.
 
-The current slices only perform step 1. No USB driver is newly loadable, no
-registers or interrupt vectors change, no installed profile changes.
+The current slices share class helpers and separate the existing platform glue.
+No USB driver is newly loadable. This move changes no registers, interrupt
+vectors, or installed profiles.
 Keep the integrated drivers until their replacements have evidence.
+
+## Teardown prerequisite for the new resident
+
+The existing EHCI shutdown loop waits for HCHalted, but on timeout it
+still returns ports to the OHCI companions and clears its DMA pointers.
+Do not reuse that timeout fall-through as a standalone unload contract.
+The new service must distinguish not running, confirmed halt, and
+timeout/uncertain state. On uncertainty it retains the controller and
+DMA resources, does not report a safe handoff, and forbids unload.
+OHCI also needs its own stop evidence; its legacy fixed wait is not a
+portable completion witness. This change does not modify either legacy
+shutdown path.

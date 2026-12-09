@@ -29,6 +29,8 @@ pub mod ehci;
 pub mod fat_ro;
 pub mod m7101;
 pub mod ohci;
+mod jemm_platform;
+use jemm_platform::{vdmad_lock_dma_region, vdmad_lock_dma_region_pci, vdmad_unlock_dma_region};
 pub mod sb_opl;
 pub mod sf2;
 pub mod toshsd;
@@ -1362,103 +1364,6 @@ fn platform_vdmad_enabled() -> bool {
 pub unsafe extern "C" fn gate1_svc_set_platform_vdmad(enabled: u32) {
     unsafe { *PLATFORM_VDMAD.0.get() = enabled != 0; }
 }
-
-/// Jemm `VDMAD_Lock_DMA_Region` (`INT 20h`, service 1, device 4): walks
-/// Jemm's page tables for the region, verifies physical contiguity and,
-/// with `DL=1`, that the region does not cross a 64 KiB physical
-/// boundary. Returns the physical base in `EDX` with `CF` clear on
-/// success; `CF` set on failure.
-///
-/// Register contract (JLM.INC / VDMAD.ASM): `ESI` = linear address,
-/// `ECX` = size in bytes, `DL` = flags; `EAX`/`ECX`/`EDX` are
-/// caller-saved, `EBX`/`ESI`/`EDI`/`EBP` are preserved by the service.
-/// The two `.word` operands after `int 0x20` are the VxDCall inline
-/// service/device pair; the handler resumes execution after them, so
-/// the `setc` reads the service's own carry result.
-#[cfg(target_arch = "x86")]
-unsafe fn vdmad_lock_dma_region(lin: u32, len: u32) -> Option<u32> {
-    let phys: u32;
-    let failed: u32;
-    unsafe {
-        // Rust forbids explicit `in("esi")` on x86, while `out(reg)` CAN still
-        // be allocated to ESI (which caused `pop esi` to clobber `phys`!).
-        // Pin every operand to explicit non-ESI registers (EAX/ECX/EDX) so
-        // `push esi` / `pop esi` can never alias any input or output.
-        core::arch::asm!(
-            "push esi",
-            "mov esi, eax",
-            "int 0x20",
-            ".word 1", // VDMAD_Lock_DMA_Region
-            ".word 4", // device: VDMAD
-            "sbb eax, eax",
-            "pop esi",
-            inlateout("eax") lin => failed,
-            inlateout("ecx") len => _,
-            inlateout("edx") 1u32 => phys,
-        );
-    }
-    if failed == 0 { Some(phys) } else { None }
-}
-
-/// Host builds (unit tests) have no Jemm underneath; the platform flag is
-/// never set there, so this body is unreachable in practice.
-#[cfg(not(target_arch = "x86"))]
-unsafe fn vdmad_lock_dma_region(_lin: u32, _len: u32) -> Option<u32> {
-    None
-}
-
-/// Jemm `VDMAD_Lock_DMA_Region` with `DL=0` (verify physical contiguity
-/// without the legacy 64 KiB ISA DMA boundary restriction). Suitable for
-/// 32-bit PCI bus-master NICs such as Atheros AR2413.
-#[cfg(target_arch = "x86")]
-pub(crate) unsafe fn vdmad_lock_dma_region_pci(lin: u32, len: u32) -> Option<u32> {
-    let phys: u32;
-    let failed: u32;
-    unsafe {
-        core::arch::asm!(
-            "push esi",
-            "mov esi, eax",
-            "int 0x20",
-            ".word 1", // VDMAD_Lock_DMA_Region
-            ".word 4", // device: VDMAD
-            "sbb eax, eax",
-            "pop esi",
-            inlateout("eax") lin => failed,
-            inlateout("ecx") len => _,
-            inlateout("edx") 0u32 => phys,
-        );
-    }
-    if failed == 0 { Some(phys) } else { None }
-}
-
-#[cfg(not(target_arch = "x86"))]
-pub(crate) unsafe fn vdmad_lock_dma_region_pci(_lin: u32, _len: u32) -> Option<u32> {
-    None
-}
-
-/// Jemm `VDMAD_Unlock_DMA_Region` (`INT 20h`, service 2, device 4).
-/// Jemm's implementation only re-checks the region; there is no pin to
-/// release, but the paired call keeps the lock/unlock contract explicit
-/// for hosts whose VDMAD does pin.
-#[cfg(target_arch = "x86")]
-pub(crate) unsafe fn vdmad_unlock_dma_region(lin: u32, len: u32) {
-    unsafe {
-        core::arch::asm!(
-            "push esi",
-            "mov esi, eax",
-            "int 0x20",
-            ".word 2", // VDMAD_Unlock_DMA_Region
-            ".word 4", // device: VDMAD
-            "pop esi",
-            inlateout("eax") lin => _,
-            inlateout("ecx") len => _,
-            inlateout("edx") 1u32 => _,
-        );
-    }
-}
-
-#[cfg(not(target_arch = "x86"))]
-pub(crate) unsafe fn vdmad_unlock_dma_region(_lin: u32, _len: u32) {}
 
 /// Primary 32-bit cdecl service entry point (placed in `.text.entry` for
 /// deterministic VMA `0x1800` in `SVCTEST.COM`, and exported to `FERRIC.DLL`).
