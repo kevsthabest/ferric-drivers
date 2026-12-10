@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), no_std)]
 
 pub mod ehci;
+pub mod ehci_admission;
 pub mod fat_ro;
 pub mod inventory;
 pub mod ohci;
