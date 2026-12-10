@@ -129,6 +129,9 @@ const ATTR_ARCHIVE: u8 = 0x20;
 const ATTR_DEVICE: u8 = 0x40;
 const REQ_LEN: u32 = 0x1c;
 const MAX_OPEN: usize = 12;
+#[cfg(all(feature = "qemu-create-fixture", not(feature = "dos-redirector")))]
+#[path = "../../ferric-exfat-usb/src/create_fixture.rs"]
+mod create_fixture;
 
 fn range(address: u32, bytes: u32) -> bool {
     address >= 0x500 && address.checked_add(bytes).is_some_and(|end| end <= 0xa0000)
@@ -180,6 +183,10 @@ struct Binding {
     drive: u8,
     retired: bool,
     opens: [Option<Open>; MAX_OPEN],
+    #[cfg(all(feature = "qemu-create-fixture", not(feature = "dos-redirector")))]
+    slot: u8,
+    #[cfg(all(feature = "qemu-create-fixture", not(feature = "dos-redirector")))]
+    pending: create_fixture::Pending,
 }
 struct State(UnsafeCell<Option<Binding>>);
 // The Jemm V86 dispatcher serializes all calls with interrupts disabled.
@@ -212,7 +219,12 @@ pub extern "C" fn ntfs_redir_attach(arg: u32) -> u32 {
         return 0;
     };
     let mut b = Binding { volume, generation: info.media_gen, capacity: info.total_sectors, drive,
-        retired: false, opens: [None; MAX_OPEN] };
+        retired: false, opens: [None; MAX_OPEN],
+        #[cfg(all(feature = "qemu-create-fixture", not(feature = "dos-redirector")))]
+        slot,
+        #[cfg(all(feature = "qemu-create-fixture", not(feature = "dos-redirector")))]
+        pending: create_fixture::Pending::empty(),
+    };
     if !ready(&mut b) { return 0; }
     *binding() = Some(b);
     1
@@ -370,6 +382,19 @@ pub extern "C" fn ntfs_redir_call(p: u32) -> u32 {
     let verb = get16(p);
     let mut pathbuf = [0; 128];
     let pr = path(sda, &mut pathbuf).filter(|p| ours(p, drive));
+    #[cfg(all(feature = "qemu-create-fixture", not(feature = "dos-redirector")))]
+    {
+        if matches!(verb, 0x1106..=0x110b | 0x1121) && req.sft()
+            && create_fixture::handles(&req, b, verb) { return 0; }
+        if let Some(own_path) = pr {
+            if verb == 0x1117 || (verb == 0x112e && get16(sda + SDA_EXT_MODE) & 7 != 0) {
+                create_fixture::create(&req, b, own_path, verb == 0x112e);
+                return 0;
+            }
+        }
+        if verb == 0x111d { b.pending.discard(None); }
+        if verb == 0x1122 { b.pending.discard(Some(get16(p + 0x0c))); }
+    }
     match verb {
         0x1100 => req.finish(0x11ff, 2),
         0x1106..=0x110b | 0x1121 if req.sft() => {

@@ -21,6 +21,13 @@ const SECTORS: u32 = 96;
 pub(super) fn create(slot: u32, ptr: u32) -> u32 {
     // Slot is the only input. No DOS buffer, LBA, filename or payload.
     if slot != 2 || ptr != 0 || unsafe { *USED.0.get() } { return 0; }
+    let payload: [u8; LEN] = core::array::from_fn(|i| ((i * 29) ^ (i >> 2)) as u8);
+    create_with_payload(&payload)
+}
+
+pub(super) fn create_with_payload(payload: &[u8]) -> u32 {
+    if payload.is_empty() || payload.len() > 4096 || unsafe { *USED.0.get() } { return 0; }
+    let len = payload.len() as u64;
     let Some(info) = fat_info() else { return 0; };
     let generation = info.media_gen;
     let alive = || fat_live_generation() == Some(generation);
@@ -64,13 +71,11 @@ pub(super) fn create(slot: u32, ptr: u32) -> u32 {
     let Some(loc) = exfat_rw::create_entry(&vol, vol.root_cluster, None, NAME, 0x20,
         (1 << 21) | (1 << 16), read, write) else { return 0; };
     let mut alloc = exfat_rw::Alloc::EMPTY;
-    let payload: [u8; LEN] = core::array::from_fn(|i| ((i * 29) ^ (i >> 2)) as u8);
-    if !exfat_rw::ensure_capacity(&vol, &mut alloc, LEN as u64, read, write)
-        || exfat_rw::write_with_cursor(&vol, &alloc, &mut (0, 0, 0), 0, &payload, read, write) != LEN
+    if !exfat_rw::ensure_capacity(&vol, &mut alloc, len, read, write)
+        || exfat_rw::write_with_cursor(&vol, &alloc, &mut (0, 0, 0), 0, payload, read, write) != payload.len()
         || !flush()
     { return 0; }
-    if !exfat_rw::patch_stream(&vol, &loc, Some((alloc.first_cluster, LEN as u64,
-        LEN as u64, alloc.no_fat_chain)), None, read, write) || !flush() { return 0; }
+    if !exfat_rw::patch_stream(&vol, &loc, Some((alloc.first_cluster, len, len, alloc.no_fat_chain)), None, read, write) || !flush() { return 0; }
     if !exfat_rw::set_volume_dirty(&vol, false, read, write) || !flush() { return 0; }
     u32::from(alive())
 }

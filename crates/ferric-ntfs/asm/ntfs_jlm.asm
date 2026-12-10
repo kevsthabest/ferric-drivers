@@ -10,7 +10,10 @@
 cpu 386
 bits 32
 
-%ifdef EXFAT_USB_ONLY
+%ifdef EXFAT_USB_FIXTURE
+NTFS_DEVICE_ID          equ 0xFD02
+REDIR_COOKIE            equ 0x4557
+%elifdef EXFAT_USB_ONLY
 NTFS_DEVICE_ID          equ 0xFD02
 REDIR_COOKIE            equ 0x4552
 %else
@@ -81,7 +84,9 @@ _ddb:
     db 0                    ; +08 DDB_Dev_Major_Version
     db 1                    ; +09 DDB_Dev_Minor_Version
     dw 0                    ; +10 DDB_Flags
-%ifdef EXFAT_USB_ONLY
+%ifdef EXFAT_USB_FIXTURE
+    db "EXFATWR "
+%elifdef EXFAT_USB_ONLY
     db "EXFATRO "          ; +12 DDB_Name (8 bytes)
 %else
     db "NTFS    "           ; +12 DDB_Name (8 bytes)
@@ -128,6 +133,16 @@ blk_read_sec:
     CoreBlkCall BLK_SVC_READ_SEC
     add esp, 8
     ret
+
+%ifdef EXFAT_USB_FIXTURE
+global blk_exfat_commit
+blk_exfat_commit:
+    push dword [esp + 8]
+    push dword [esp + 8]
+    CoreBlkCall 3
+    add esp, 8
+    ret
+%endif
 
 _jlm_control_proc:
     clc
@@ -294,7 +309,11 @@ DllMain:
     jne .attach_fail
     cmp dword [ecx+16], 'LK  '
     jne .attach_fail
+%ifdef EXFAT_USB_FIXTURE
+    cmp dword [ecx+52], 4
+%else
     cmp dword [ecx+52], 3
+%endif
     jne .attach_fail
     mov eax,[ecx+48]
     test eax,eax
@@ -305,6 +324,10 @@ DllMain:
     je .attach_fail
     cmp dword [eax+8],0
     je .attach_fail
+%ifdef EXFAT_USB_FIXTURE
+    cmp dword [eax+12],0
+    je .attach_fail
+%endif
 %endif
     mov edx, esp
     mov esp, ntfs_r0_stack_top

@@ -30,6 +30,9 @@ extern usbstand_emulated_once,usbstand_emulated_block
 %ifdef USB_BLOCK_RO
 %define PREP_REPLY 0x4e42
 extern usbstand_blk_version,usbstand_blk_info,usbstand_blk_read
+%ifdef USB_EXFAT_DOS_FIXTURE
+extern usbstand_exfat_commit
+%endif
 %elifdef USB_NEC_TAKEOVER
 %define PREP_REPLY 0x4e54
 %elifdef USB_NEC_MIX
@@ -95,7 +98,11 @@ _ddb:
  dd 0x80000000,control,dispatch
  dd 0,0,0,0
 %ifdef USB_BLOCK_RO
+%ifdef USB_EXFAT_DOS_FIXTURE
+ dd usb_block_services,4
+%else
  dd usb_block_services,3
+%endif
 %else
  dd 0,0
 %endif
@@ -103,6 +110,9 @@ _ddb:
 %ifdef USB_BLOCK_RO
 usb_block_services:
  dd block_version,block_info,block_read
+%ifdef USB_EXFAT_DOS_FIXTURE
+ dd exfat_commit
+%endif
 %endif
 
 section .text align=4
@@ -140,6 +150,15 @@ block_read:
  push dword [edi+12]
  call usbstand_blk_read
  blk_footer
+%ifdef USB_EXFAT_DOS_FIXTURE
+exfat_commit:
+ blk_header
+ sub esp,8
+ push dword [edi+16]
+ push dword [edi+12]
+ call usbstand_exfat_commit
+ blk_footer
+%endif
 global usbstand_core_absent
 usbstand_core_absent:
  call core_present

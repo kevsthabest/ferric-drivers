@@ -38,3 +38,15 @@ pub extern "C" fn ntfs_jlm_init() -> u32 {
 fn read_sector(lba: u32, sector: &mut [u8; 512]) -> bool {
     unsafe { blk_read_sec(lba, sector.as_mut_ptr() as u32) == 1 }
 }
+
+#[cfg(all(feature = "qemu-create-fixture", not(test)))]
+unsafe extern "C" {
+    fn blk_exfat_commit(src: u32, len: u32) -> u32;
+}
+#[cfg(feature = "qemu-create-fixture")]
+fn commit_fixture(input: &[u8]) -> bool {
+    #[cfg(not(test))]
+    { unsafe { blk_exfat_commit(input.as_ptr() as u32, input.len() as u32) == 1 } }
+    #[cfg(test)]
+    { let _ = input; false }
+}
