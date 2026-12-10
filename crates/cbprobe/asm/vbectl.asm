@@ -2,10 +2,11 @@
 ; VBECTL.COM - Stage G Step 2: VBE 2.0 LFB Mode Switcher & DPMI Framebuffer Test
 ; =============================================================================
 ; Usage:
-;   VBECTL [800|1024|640] [/Q]   Switch to VBE LFB mode, map PhysBasePtr via
+;   VBECTL [800|1024|640] [/Q] [/S]   Switch to VBE LFB mode, map PhysBasePtr via
 ;                                DPMI INT 31h AX=0800h (HDPMI32i), draw color
 ;                                bars + white border, wait for key (unless /Q),
 ;                                and restore 80x25 text mode (AX=0003h).
+;   /S                           Require a 16-bit LFB mode (no 32-bpp preference).
 ;   VBECTL TEXT                  Force restore to 80x25 text mode (AX=0003h).
 ;
 ; Strictly 386 baseline, read-only storage, safe text-mode restore.
@@ -78,9 +79,9 @@ start:
         je .set_upload
         cmp al, 'g'
         je .set_gpu
+%endif
         cmp al, 's'
         je .set_16
-%endif
         cmp al, 'q'
         je .set_quiet
         cmp al, 'b'
@@ -99,10 +100,10 @@ start:
 .set_gpu:
         mov byte [bench_gpu], 1
         jmp .skip_tok
-.set_16:
-        mov byte [bench_force16], 1
-        jmp .skip_tok
 %endif
+.set_16:
+        mov byte [force16], 1
+        jmp .skip_tok
 .set_quiet:
         mov byte [quiet_mode], 1
         jmp .arg_loop
@@ -213,7 +214,7 @@ start:
         mov [mode_count], cx
 
         ; Search for requested WxH with LFB (prefer 32bpp, fallback 16bpp)
-        cmp byte [bench_force16], 0
+        cmp byte [force16], 0
         jne .try16
         mov byte [want_bpp], 32
         call find_lfb_mode
@@ -506,10 +507,37 @@ start:
         jmp .row_loop
 
 .draw_done:
-        ; Read back corner pixel (0,0) to verify live VRAM write/readback
+        ; Check white at the edge and a non-white interior sample so
+        ; an unmapped aperture returning all ones cannot report PASS.
+        movzx edi, word [sel_pitch]
+        shl edi, 2                             ; y = 4
+        movzx ebx, word [sel_w]
+        imul ebx, ebx, 5
+        shr ebx, 3                             ; x = 5 * width / 8 (red bar)
         mov eax, [es:0]
+        cmp byte [sel_bpp], 16
+        jne .read32
+        movzx ecx, word [es:edi + ebx * 2]
+        mov edx, 0xFFFFFFFF                    ; two white 16-bpp pixels
+        mov ebx, 0xF800
+        jmp .check_pixels
+.read32:
+        mov ecx, [es:edi + ebx * 4]
+        and eax, 0x00FFFFFF                    ; alpha/reserved bits ignored
+        and ecx, 0x00FFFFFF
+        mov edx, 0x00FFFFFF
+        mov ebx, 0x00FF0000
+.check_pixels:
         mov [readback_px], eax
+        mov [readback_bar], ecx
         pop es
+        cmp eax, edx
+        jne .pixel_bad
+        cmp ecx, ebx
+        je .pixel_ok
+.pixel_bad:
+        mov byte [bench_error], 1
+.pixel_ok:
 
         ; 8. Wait for keypress unless /Q
         cmp byte [quiet_mode], 0
@@ -681,7 +709,16 @@ start:
         mov bx, 0x0010
         call dpmi_rm_int
         jc .restore_failed
-        jmp .cleanup_and_report
+        ; Confirm the BIOS reports mode 3, not just that the interrupt ran.
+        call clear_rmregs
+        mov word [rm_eax], 0x0F00
+        mov bx, 0x0010
+        call dpmi_rm_int
+        jc .restore_failed
+        mov al, [rm_eax]
+        and al, 0x7F
+        cmp al, 3
+        je .cleanup_and_report
 .restore_failed:
         mov byte [bench_error], 1
 
@@ -708,7 +745,13 @@ start:
         jne bench_report
         ; 11. Format and print PASS report via DPMI RM INT 21h AH=09h
         mov di, out_buf
+        cmp byte [bench_error], 0
+        jne .pm_verify_fail
         mov si, msg_pass_a
+        cmp byte [map_only], 0
+        je .report_prefix
+        mov si, msg_map_a
+.report_prefix:
         call append_str
         mov ax, [sel_mode]
         call append_hex16
@@ -736,6 +779,13 @@ start:
         call append_str
         mov eax, [readback_px]
         call append_hex32
+        cmp byte [map_only], 0
+        jne .report_end
+        mov si, msg_pass_bar
+        call append_str
+        mov eax, [readback_bar]
+        call append_hex32
+.report_end:
         mov si, msg_crlf
         call append_str
         mov byte [di], '$'
@@ -743,6 +793,12 @@ start:
         mov dx, out_buf
         call print_str_pm
         mov ax, 0x4C00
+        int 0x21
+
+.pm_verify_fail:
+        mov dx, msg_verify_fail
+        call print_str_pm
+        mov ax, 0x4C0A
         int 0x21
 
 .no_dpmi:
@@ -1498,7 +1554,7 @@ bench_mode:     db 0
 bench_gpu:      db 0
 bench_upload:   db 0
 msg_upload_args: db 'VBEBENCH: /U and /G are mutually exclusive',13,10,'$'
-bench_force16:  db 0
+force16:  db 0
 bench_release_failed: db 0
 msg_gpu_preflight: db 'VBEBENCH: provider unavailable, active, or failed preflight',13,10,'$'
 bench_error:    db 0
@@ -1542,6 +1598,7 @@ fb_size:        dd 0
 lfb_lin:        dd 0
 lfb_sel:        dw 0
 readback_px:    dd 0
+readback_bar:   dd 0
 
 dpmi_off:       dw 0
 dpmi_seg:       dw 0
@@ -1568,9 +1625,12 @@ msg_step1:      db 'VBECTL: [1] DPMI entered, mapping LFB...', 13, 10, '$'
 msg_step2:      db 'VBECTL: [2] LFB mapped, setting 32-bit LDT selector...', 13, 10, '$'
 msg_step3:      db 'VBECTL: [3] Selector ready, switching VBE LFB mode...', 13, 10, '$'
 msg_pass_a:     db 'VBECTL: PASS mode=0x$'
+msg_map_a:      db 'VBECTL: MAP ONLY mode=0x$'
+msg_verify_fail: db 'VBECTL: ERROR pixel readback, text restore or DPMI cleanup failed',13,10,'$'
 msg_pass_phys:  db ' phys=0x$'
 msg_pass_lin:   db ' lin=0x$'
 msg_pass_px:    db ' px0=0x$'
+msg_pass_bar:   db ' bar=0x$'
 msg_no_vbejlm:  db 'VBECTL: VBE.JLM (0xFD04) not loaded (run JLOAD VBE.JLM first)', 13, 10, '$'
 msg_2d_hdr:     db 'VBECTL 2D: backend=$'
 msg_2d_hw:      db 'TRIDENT_8820$'

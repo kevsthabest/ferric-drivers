@@ -140,3 +140,23 @@ its family's silicon leg.
 The landing record, per-phase design notes and gate pins live
 in `PLAN.md` and `docs/phase2-arena-surfaces.md` /
 `docs/phase4-vbe-core-ops.md` in this repository.
+
+## DOS games and the exact 16-bpp check
+
+A game that calls BIOS VESA `INT 10h` directly does not need VBE.JLM.
+The game still depends on the modes advertised and implemented by the
+machine's BIOS. VBE.JLM is an opt-in provider for clients that explicitly
+use its ABI; loading it does not add modes or accelerate ordinary VESA games.
+
+For a high-colour linear-framebuffer check, run `VBECTL 800 /S /Q` with
+HDPMI32i loaded. `/S` requires a 16-bpp mode rather than preferring 32 bpp;
+`640` and `1024` select the other supported test resolutions. PASS requires
+white border and non-white interior pixel readback, confirmation that the
+BIOS is back in mode 3, and clean DPMI mapping/selector release. The
+`/M` map-only path is labelled separately and proves no pixel writes.
+
+`crates/cbprobe/qemu_vbe_game_path_smoke.py` exercises this path on QEMU std
+VGA without Ferric.JLM: BIOS-only, with an idle VBE.JLM, and after unloading
+it. It verifies framebuffer access, not gameplay, palette accuracy,
+performance, banked modes, or real-hardware compatibility. Test an exact
+game/edition and its selected video mode on the target separately.
