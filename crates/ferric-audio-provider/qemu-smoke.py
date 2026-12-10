@@ -83,12 +83,24 @@ def main():
     parser.add_argument("--review-fres", type=Path, help="run ALIASET refusals with pinned FD0B FRES.JLM")
     parser.add_argument("--review-fres-sha256",
                         help="override the legacy binary pin for a verified source build")
+    parser.add_argument("--rehearse", action="store_true", help="test the ALISIM Jemm fixture")
+    parser.add_argument("--model-vsbhda-dir", type=Path,
+                        help="exercise ALIMODEL.DRV through the real VSBHDA loader")
+    parser.add_argument("--require-standalone-refusal", action="store_true",
+                        help="require the ALISTAND refusal driver in the model build drop")
+    parser.add_argument("--require-loader-guard", action="store_true",
+                        help="execute the loader's synthetic guard cases in DOS")
     args = parser.parse_args()
+    if args.require_loader_guard and not args.require_standalone_refusal:
+        parser.error("--require-loader-guard requires the ALISTAND lab build")
+    if args.require_standalone_refusal and (
+            not args.model_vsbhda_dir or not (args.model_vsbhda_dir / "ALISTAND.DRV").is_file()):
+        parser.error("ALISTAND.DRV required for the standalone refusal leg")
     if args.review_fres_sha256 is not None and (
             not args.review_fres or not re.fullmatch(r"[0-9a-f]{64}", args.review_fres_sha256)):
         parser.error("--review-fres-sha256 requires --review-fres and a lowercase SHA-256")
-    if bool(args.vsbhda_dir) != bool(args.hdpmi):
-        parser.error("--vsbhda-dir and --hdpmi must be supplied together")
+    if bool(args.vsbhda_dir or args.model_vsbhda_dir) != bool(args.hdpmi):
+        parser.error("a VSBHDA build drop and --hdpmi must be supplied together")
     common = [(ROOT / "out/ALIAUD.JLM", "ALIAUD.JLM"),
               (ROOT / "out/ALIINFO.COM", "ALIINFO.COM")]
     serial = run(args.base, [*common, (args.integrated, "FERRIC.JLM")], COMMANDS)
@@ -104,11 +116,13 @@ def main():
         commands = [
             "JLOAD ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "ALISCHK /G > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISCHK /C > COM1", "IF ERRORLEVEL 2 GOTO BAD", "IF NOT ERRORLEVEL 1 GOTO BAD",
             "ALISCHK /N > COM1", "IF ERRORLEVEL 5 GOTO BAD", "IF NOT ERRORLEVEL 4 GOTO BAD",
             "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "ALISCHK /N > COM1", "IF ERRORLEVEL 2 GOTO BAD", "IF NOT ERRORLEVEL 1 GOTO BAD",
             "JLOAD FERRIC.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "ALISCHK /N > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+            "ALISCHK /C > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
             "JLOAD -u ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "JLOAD -u FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             *COMMANDS[-6:],
@@ -118,8 +132,94 @@ def main():
             (fres, "FRES.JLM"), (args.integrated, "FERRIC.JLM"),
         ], commands)
         statuses = [line.strip() for line in serial.splitlines() if line.startswith("ALISCHK: status=")]
-        if statuses != ["ALISCHK: status=" + str(code) for code in (4, 1, 3)]:
+        if statuses != ["ALISCHK: status=" + str(code) for code in (1, 4, 1, 3, 3)]:
             raise SystemExit("ALIASET refusal ABI mismatch")
+
+    if args.rehearse:
+        commands = [
+            "ALISIMT", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
+            "JLOAD ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISIMT", "IF ERRORLEVEL 5 GOTO BAD", "IF NOT ERRORLEVEL 4 GOTO BAD",
+            "JLOAD -u ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD ALISIM.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISIMT", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISIMT", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD -u ALISIM.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISIMT", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
+            "JLOAD FERRIC.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD ALISIM.JLM > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            "ALISIMT", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
+            "ECHO ALISIM-REHEARSAL-PASS > COM1",
+            *COMMANDS[-6:],
+        ]
+        serial = run(args.base, [
+            *common, (args.integrated, "FERRIC.JLM"),
+            (ROOT / "out/ALISIM.JLM", "ALISIM.JLM"),
+            (ROOT / "out/ALISIMT.COM", "ALISIMT.COM"),
+        ], commands)
+        if "ALISIM-REHEARSAL-PASS" not in serial:
+            raise SystemExit("ALISIM rehearsal missing")
+
+    if args.model_vsbhda_dir:
+        drop = args.model_vsbhda_dir
+        qpiemu = pinned(drop / "QPIEMU.DLL",
+                        "005ed2b78820043cbc740e655c4821a9c9bfd8695391a7a05a8ae8799727de26")
+        hdpmi = pinned(args.hdpmi,
+                       "f6913b490ef30b709d94323889e2f857aa0d1bee0638e09ba6d9a917d3cb34e8")
+        vsb = "VSBHDA /DF:ALIMODEL.DRV /B2 > COM1"
+        commands = [
+            "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "HDPMI32I -r > COM1", vsb,
+            "JLOAD ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb,
+            "JLOAD -u ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb,
+            "JLOAD -u ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD ALISIM.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb, vsb,
+            "JLOAD -u ALISIM.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb,
+            *COMMANDS[-6:],
+        ]
+        serial = run(args.base, [
+            (ROOT / "out/ALIAUD.JLM", "ALIAUD.JLM"), (ROOT / "out/ALIASET.JLM", "ALIASET.JLM"),
+            (ROOT / "out/ALISIM.JLM", "ALISIM.JLM"), (qpiemu, "QPIEMU.DLL"), (hdpmi, "HDPMI32I.EXE"),
+            (drop / "ALIMODEL.DRV", "ALIMODEL.DRV"), (drop / "VSBHDA.EXE", "VSBHDA.EXE"),
+        ], commands)
+        reports = [line.strip() for line in serial.splitlines() if line.startswith("ALIMODEL:")]
+        missing = "ALIMODEL: standalone provider not found"
+        refused = "ALIMODEL: model ABI not accepted"
+        model = "ALIMODEL: cold model checked; no playback lease"
+        if (reports != [missing, refused, refused, model, model, missing]
+                or serial.count("Error: VSBHDA not installed.") != 6):
+            raise SystemExit("ALIMODEL VSBHDA ABI or no-card invariant failed")
+
+    if args.model_vsbhda_dir and (args.model_vsbhda_dir / "ALISTAND.DRV").is_file():
+        vsb = "VSBHDA /DF:ALISTAND.DRV /B2 > COM1"
+        guard = ["VSBHDA /FGTEST > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if args.require_loader_guard else []
+        commands = [
+            *guard,
+            "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "HDPMI32I -r > COM1", vsb,
+            "JLOAD ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb,
+            "JLOAD -u ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb, vsb,
+            "JLOAD -u ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb,
+            *COMMANDS[-6:],
+        ]
+        serial = run(args.base, [
+            (ROOT / "out/ALIAUD.JLM", "ALIAUD.JLM"), (ROOT / "out/ALIASET.JLM", "ALIASET.JLM"),
+            (qpiemu, "QPIEMU.DLL"), (hdpmi, "HDPMI32I.EXE"),
+            (drop / "ALISTAND.DRV", "ALISTAND.DRV"), (drop / "VSBHDA.EXE", "VSBHDA.EXE"),
+        ], commands)
+        if args.require_loader_guard and serial.count("FERRIC-LOADER-GUARD-PASS") != 1:
+            raise SystemExit("VSBHDA loader guard did not run exactly once")
+        reports = [line.strip() for line in serial.splitlines() if line.startswith("ALISTAND:")]
+        missing = "ALISTAND: ALIASET.JLM (FD0D) not loaded"
+        legacy = "ALISTAND: provider ABI mismatch"
+        held = "ALISTAND: playback held; no card installed"
+        routes = [line.strip() for line in serial.splitlines() if line.startswith("ALIROUTE:")]
+        if routes != ["ALIROUTE: no prepared codec route"] * 2:
+            raise SystemExit("ALISTAND scalar route refusal did not match")
+        if reports != [missing, legacy, held, held, missing] or serial.count("Error: VSBHDA not installed.") != 5:
+            raise SystemExit("ALISTAND playback exclusion failed")
 
     if args.vsbhda_dir:
         qpiemu = pinned(args.vsbhda_dir / "QPIEMU.DLL",

@@ -4,6 +4,7 @@
 
 use ferric_audio_core::{Irq11Plan, PirLocation, irq11_plan};
 use ferric_audio_core::codec::{CodecIo, prepare_codec};
+use ferric_audio_core::cold_start::{self, BusWrite, ExclusiveResources, ModelIo, Outcome, Snapshot, Write};
 use ferric_audio_core::setup_gate::{self, Broker, Claim, Setup, State};
 use core::cell::UnsafeCell;
 
@@ -180,11 +181,7 @@ impl CodecIo for Native {
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn aud_setup_once() -> u32 {
-    if grade() != 0 { return 7; }
-    if unsafe { aud_setup_fres_ready() } != 0x0001_0000 { return 4; }
-    if cfg(AUDIO, 0) != Some(0x5451_10b9) { return 1; }
+fn discover_bridge() -> Option<PirLocation> {
     let mut bridge = None;
     for device in 0..32 {
         let try0 = PirLocation { bus: 0, device, function: 0 };
@@ -193,12 +190,142 @@ pub extern "C" fn aud_setup_once() -> u32 {
         for function in 0..max {
             let slot = PirLocation { function, ..try0 };
             if cfg(slot, 0) == Some(0x1533_10b9) {
-                if bridge.replace(slot).is_some() { return 2; }
+                if bridge.replace(slot).is_some() { return None; }
             }
-            if slot != AUDIO && cfg(slot, 0) == Some(0x5451_10b9) { return 2; }
+            if slot != AUDIO && cfg(slot, 0) == Some(0x5451_10b9) { return None; }
         }
     }
-    let Some(bridge) = bridge else { return 2; };
+    bridge
+}
+
+fn cold_snapshot(bridge: PirLocation, plan: Irq11Plan) -> Option<Snapshot> {
+    Some(Snapshot {
+        audio: AUDIO, bridge, audio_id: cfg(AUDIO, 0)?, bridge_id: cfg(bridge, 0)?,
+        audio_class_rev: cfg(AUDIO, 8)?, audio_subsystem: cfg(AUDIO, 0x2c)?,
+        bar: cfg(AUDIO, 0x10)?, command: cfg(AUDIO, 4)? as u16,
+        irq_pin_line: cfg(AUDIO, 0x3c)? as u16, route_register: cfg(bridge, plan.router_register)?,
+        slave_mask: in8(0xa1), elcr_high: in8(0x4d1), d0: pm_d0()?,
+    })
+}
+
+/* This is the actual typed ALi resource transport; the approved,
+ * same-boot exclusivity witness is deliberately not provided by the JLM
+ * ABI. Ordinary PCI enumeration and an FD0B claim are not that proof. */
+struct NativeCold<F> {
+    native: Native,
+    witness: F,
+}
+impl<F: FnMut(ExclusiveResources) -> bool> ModelIo for NativeCold<F> {
+    fn observe(&mut self, route_offset: u8) -> Option<Snapshot> {
+        if route_offset != self.native.plan.router_register { return None; }
+        cold_snapshot(self.native.bridge, self.native.plan)
+    }
+    fn resources_clear(&mut self, resources: ExclusiveResources) -> bool {
+        resources.base == self.native.base && resources.link == self.native.plan &&
+            (self.witness)(resources)
+    }
+    fn register(&mut self) -> bool { self.native.register() }
+    fn claim(&mut self, claim: Claim) -> bool { self.native.claim(claim) }
+    fn release(&mut self, claim: Claim) -> bool { self.native.release(claim) }
+    fn unregister(&mut self) -> bool { self.native.unregister() }
+    fn write(&mut self, op: Write) -> bool {
+        let resources = ExclusiveResources { base: self.native.base, link: self.native.plan };
+        if !self.resources_clear(resources) { return false; }
+        let Some(before) = self.observe(resources.link.router_register) else { return false; };
+        let Some(access) = op.resolve(before, resources) else { return false; };
+        write_cold_register(access);
+        true
+    }
+    fn voice_interrupt_enable(&mut self, base: u16) -> Option<u32> {
+        let live = self.observe(self.native.plan.router_register)?;
+        if base != self.native.base || live.bar != u32::from(base) | 1 || live.command != 1 {
+            return None;
+        }
+        Some(in32(base + 0xa4))
+    }
+}
+
+// Caller is serialized by the Jemm dispatch wrapper. Preserve the PCI
+// address latch and never touch status/pin bytes through wide writes.
+fn write_cold_register(op: BusWrite) {
+    fn out8(port: u16, value: u8) {
+        unsafe { core::arch::asm!("out dx,al", in("dx") port, in("al") value, options(nomem, nostack)); }
+    }
+    fn out16(port: u16, value: u16) {
+        unsafe { core::arch::asm!("out dx,ax", in("dx") port, in("ax") value, options(nomem, nostack)); }
+    }
+    match op {
+        BusWrite::Pci32(slot, offset, value) => unsafe {
+            aud_setup_cfg_write(selector(slot, offset), value);
+        },
+        BusWrite::Pci16(slot, offset, value) => {
+            let restore = in32(0xcf8);
+            out32(0xcf8, selector(slot, offset & !3));
+            out16(0xcfc + u16::from(offset & 2), value);
+            out32(0xcf8, restore);
+        }
+        BusWrite::Pci8(slot, offset, value) => {
+            let restore = in32(0xcf8);
+            out32(0xcf8, selector(slot, offset & !3));
+            out8(0xcfc + u16::from(offset & 3), value);
+            out32(0xcf8, restore);
+        }
+        BusWrite::Port8(port, value) => out8(port, value),
+    }
+}
+
+/* No direct DOS entry point. Future admission must supply independently
+ * verified live ownership for the whole route and masked physical IRQ. */
+#[allow(dead_code)]
+fn setup_cold(base: u16, witness: impl FnMut(ExclusiveResources) -> bool) -> u32 {
+    if grade() != 0 { return 7; }
+    if unsafe { aud_setup_fres_ready() } != 0x0001_0000 { return 4; }
+    let Some(bridge) = discover_bridge() else { return 2; };
+    let rom = unsafe { core::slice::from_raw_parts(0xf0000 as *const u8, 65536) };
+    let Ok(plan) = irq11_plan(rom, bridge, AUDIO, 1) else { return 2; };
+    let Some(original) = cold_snapshot(bridge, plan) else { return 2; };
+    let mut io = NativeCold { native: Native { bridge, base, plan, original: None }, witness };
+    if !original.admits(plan) || !io.resources_clear(ExclusiveResources { base, link: plan })
+        || !io.native.delay_us(5000)
+    { return 2; }
+    let state = match cold_start::prepare(&mut io, rom, original, base) {
+        Outcome::Refused => return 2,
+        Outcome::BrokerRefused => return 4,
+        Outcome::Retained => { set_grade(1); return 7; }
+        Outcome::CodecInput(state) => state,
+    };
+    // The cold transaction already claimed these exact resources. Go
+    // directly to codec setup under those claims, not setup_gate::enter.
+    set_grade(1);
+    io.native.original = Some(state);
+    if !io.resources_clear(ExclusiveResources { base, link: plan })
+        || io.native.observe() != Some(state)
+        || prepare_codec(&mut io.native, AUDIO, bridge, base, false).is_err()
+        || io.native.observe() != Some(state)
+    { return 7; }
+    unsafe { *HELD.0.get() = Some(Held { state, plan }); }
+    set_grade(2);
+    0
+}
+
+/* No I/O decode, PCI command/route write, claim, PIT or controller access.
+ * 6 means the exact cold prerequisite shape was observed, not approval. */
+#[unsafe(no_mangle)]
+pub extern "C" fn aud_setup_cold_check() -> u32 {
+    if grade() != 0 { return 7; }
+    if cfg(AUDIO, 0) != Some(0x5451_10b9) { return 1; }
+    let Some(bridge) = discover_bridge() else { return 2; };
+    let rom = unsafe { core::slice::from_raw_parts(0xf0000 as *const u8, 65536) };
+    let Ok(plan) = irq11_plan(rom, bridge, AUDIO, 1) else { return 2; };
+    if cold_snapshot(bridge, plan).is_some_and(|state| state.admits(plan)) { 6 } else { 2 }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn aud_setup_once() -> u32 {
+    if grade() != 0 { return 7; }
+    if unsafe { aud_setup_fres_ready() } != 0x0001_0000 { return 4; }
+    if cfg(AUDIO, 0) != Some(0x5451_10b9) { return 1; }
+    let Some(bridge) = discover_bridge() else { return 2; };
     let Some(bar) = cfg(AUDIO, 0x10) else { return 2; };
     let base = bar as u16 & 0xff00;
     if bar != u32::from(base) | 1 || !(0x1000..=0xfe00).contains(&base) { return 2; }
@@ -219,6 +346,24 @@ pub extern "C" fn aud_setup_once() -> u32 {
             set_grade(2);
             0
         }
+    }
+}
+
+// Scalar status only: no foreign pointer, IRQ/DMA permission or claims.
+#[unsafe(no_mangle)]
+pub extern "C" fn aud_setup_route() -> u32 {
+    if grade() != 2 || unsafe { aud_setup_fres_ready() } != 0x0001_0000 {
+        return 0;
+    }
+    let Some(held) = (unsafe { *HELD.0.get() }) else { return 0; };
+    let mut io = Native {
+        bridge: held.state.bridge, base: held.state.base,
+        plan: held.plan, original: Some(held.state),
+    };
+    if io.observe() == Some(held.state) {
+        u32::from(held.state.base)
+    } else {
+        0
     }
 }
 

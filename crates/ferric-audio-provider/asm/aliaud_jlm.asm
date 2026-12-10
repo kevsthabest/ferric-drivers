@@ -4,7 +4,7 @@ cpu 386
 bits 32
 extern aud_preview_probe
 %ifdef AUDIO_SETUP
-extern aud_setup_once, aud_setup_grade, aud_setup_can_unload
+extern aud_setup_once, aud_setup_grade, aud_setup_can_unload, aud_setup_route, aud_setup_cold_check
 %endif
 %define CLIENT_EAX 28
 %define CLIENT_EBX 16
@@ -73,6 +73,7 @@ DllMain:
 .detach:
  pushfd
  cli
+ cld
  call aud_setup_can_unload
  popfd
  ret 12
@@ -96,6 +97,12 @@ dispatch:
 %ifdef AUDIO_SETUP
  cmp word [ebp+CLIENT_EAX],3
  je .setup
+ cmp word [ebp+CLIENT_EAX],4
+ je .playback
+ cmp word [ebp+CLIENT_EAX],5
+ je .route
+ cmp word [ebp+CLIENT_EAX],6
+ je .cold_check
 %endif
  cmp word [ebp+CLIENT_EAX],1
  jne .unsupported
@@ -108,7 +115,12 @@ dispatch:
  mov eax,3
  jmp .reply
 .version:
- mov eax,0x0100 ; preview ABI 1.0, never a prepare capability
+%ifdef AUDIO_SETUP
+ mov dword [ebp+CLIENT_ECX],0x484c ; playback is explicitly held
+ mov eax,0x0101 ; adds read-only scalar route status
+%else
+ mov eax,0x0100 ; inventory ABI
+%endif
  jmp .reply
 %ifdef AUDIO_SETUP
 .setup:
@@ -124,6 +136,52 @@ dispatch:
  mov esp,edi
  pop edi
  jmp .reply
+.route:
+ ; Route report is available only on the explicitly held codec setup build.
+ mov dword [ebp+CLIENT_EBX],0
+ cmp word [ebp+CLIENT_ECX],0x524f
+ jne .route_bad
+ mov dword [ebp+CLIENT_ECX],0
+ call core_present
+ test eax,eax
+ jnz .occupied
+ push edi
+ mov edi,esp
+ mov esp,aliaset_stack_end
+ call aud_setup_route
+ mov esp,edi
+ pop edi
+ test eax,eax
+ jz .route_unavailable
+ mov [ebp+CLIENT_EBX],eax
+ mov dword [ebp+CLIENT_ECX],0x0b01 ; IRQ 11, M5451 revision 1
+ xor eax,eax
+ jmp .reply
+.route_bad:
+ mov dword [ebp+CLIENT_ECX],0
+ jmp .unsupported
+.route_unavailable:
+ mov eax,2
+ jmp .reply
+.cold_check:
+ cmp word [ebp+CLIENT_ECX],0x434c
+ jne .unsupported
+ mov dword [ebp+CLIENT_ECX],0
+ call core_present
+ test eax,eax
+ jnz .occupied
+ push edi
+ mov edi,esp
+ mov esp,aliaset_stack_end
+ call aud_setup_cold_check
+ mov esp,edi
+ pop edi
+ jmp .reply
+.playback:
+ ; Quarantine old callers too: no hardware access, owner claim or grant.
+ mov dword [ebp+CLIENT_EBX],0
+ mov dword [ebp+CLIENT_ECX],0
+ jmp .unsupported
 %endif
 .grade:
  ; ABI grade is not inventory, codec preparation, IRQ or DMA admission.
@@ -174,6 +232,7 @@ aud_preview_cfg_read:
 
 %ifdef AUDIO_SETUP
 section .bss align=16
+alignb 16
 aliaset_stack: resb 8192
 aliaset_stack_end:
 section .text align=4

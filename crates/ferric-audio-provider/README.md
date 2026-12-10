@@ -78,3 +78,23 @@ Run the optional QEMU refusal smoke on a scratch boot image:
 
     python3 crates/ferric-audio-provider/qemu-smoke.py /tmp/freedos-jemm.img out/FERRIC.JLM \
         --review-fres /tmp/FRES.JLM
+
+### Cold model through Jemm (not a hardware build)
+
+`build-rehearsal.sh` produces `ALISIM.JLM` and `ALISIMT.COM` for the
+offline DOS lane. The JLM runs the resource transaction on synthetic
+memory, without reading or writing PCI, PIC, codec or DMA hardware.
+Neither the normal inventory ABI nor the codec setup verb is exposed.
+The result contains no credential, address, claim or permission for a
+sound driver to use the device. Both ALIAUD and ALIASET reject the
+rehearsal-only consumer protocol.
+
+Native playback still needs same-boot proof for the actual unassigned PCI
+resources and a separate playback provider. The pinned VSBHDA calls the
+external driver's detect function before installing the physical IRQ
+handler. Its normal start callback has no success return, and stop/close
+cannot veto interrupt teardown on uncertain DMA shutdown. The standalone
+adapter must wait for that handler and a verified DMA pin before permitting
+launch, and must preserve ownership and the handler after an uncertain
+stop. The rehearsal module does not change that order or pretend the
+legacy callbacks can enforce this contract.

@@ -12,6 +12,9 @@ make -s -C "$work/jwasm" -f GccUnix.mak -j4
 asm=$(find "$work/jwasm" -type f -name jwasm | head -1)
 cp -R /vsbhda "$work/vsb"
 cd "$work/vsb"
+if [ "${FERRIC_VSBHDA_GUARDED_REVIEW:-0}" = 1 ]; then
+    python3 "$src/patch_guarded_loader.py" "$work/vsb"
+fi
 export WATCOM=/opt/watcom
 export PATH="$WATCOM/binl64:$PATH"
 mkdir -p owdrv ow
@@ -37,6 +40,24 @@ if [ "${FERRIC_VSBHDA_PREVIEW:-0}" = 1 ]; then
     wlink format dos file aliprev.obj,owdrv/LIBMAIN32.obj name ALIPREV.DRV \
         alias __sndcard_info=_ALIPREV_sndcard_info lib helpers.lib,"$WATCOM/lib386/dos/clib3s.lib" op q,nodefaultlibs disable 1014
 fi
+if [ "${FERRIC_VSBHDA_MODEL:-0}" = 1 ]; then
+    wcc386 -q -oxa -ms -ecc -5s -fp5 -fpi87 -wcd=111 -Isrcdrv -Iinclude -I"$WATCOM/h" \
+        -I"$src" -fo=alimodel.obj "$src/ALIMODEL.C"
+    wlink format dos file alimodel.obj,owdrv/LIBMAIN32.obj name ALIMODEL.DRV \
+        alias __sndcard_info=_ALIMODEL_sndcard_info lib helpers.lib,"$WATCOM/lib386/dos/clib3s.lib" op q,nodefaultlibs disable 1014
+fi
+if [ "${FERRIC_VSBHDA_STANDALONE:-0}" = 1 ]; then
+    # Compile the native register adapter, but don't link it into the
+    # diagnostic or offer native selection without an admitted provider.
+    wcc386 -q -oxa -ms -ecc -5s -fp5 -fpi87 -wcd=111 -I"$WATCOM/h" \
+        -I"$src" -fo=ali_voice0.obj "$src/ali_voice0.c"
+    wcc386 -q -oxa -ms -ecc -5s -fp5 -fpi87 -wcd=111 -I"$WATCOM/h" \
+        -I"$src" -fo=ali_voice0_pm.obj "$src/ali_voice0_pm.c"
+    wcc386 -q -oxa -ms -ecc -5s -fp5 -fpi87 -wcd=111 -Isrcdrv -Iinclude -I"$WATCOM/h" \
+        -I"$src" -fo=alistand.obj "$src/ALISTAND.C"
+    wlink format dos file alistand.obj,owdrv/LIBMAIN32.obj name ALISTAND.DRV \
+        alias __sndcard_info=_ALISTAND_sndcard_info lib helpers.lib,"$WATCOM/lib386/dos/clib3s.lib" op q,nodefaultlibs disable 1014
+fi
 # Upstream uses a lowercase stub path in Linux.mak.
 ln -sf RES res
 make -s -f Linux.mak ow/VSBHDA.EXE CC=wcc386 CPP=wpp386 LIB=wlib LINK=wlink ASM="$asm" USEJWL=0
@@ -52,9 +73,9 @@ offset, = unpack_from("<I", b, 0x3c)
 assert b[offset:offset+4] == b"PE\0\0"
 b[offset+1] = ord("X")
 p.write_bytes(b)
-for name in ("ALI5451.DRV", "ALIPREV.DRV"):
+for name in ("ALI5451.DRV", "ALIPREV.DRV", "ALIMODEL.DRV", "ALISTAND.DRV"):
     path = Path(name)
-    if name == "ALIPREV.DRV" and not path.exists():
+    if name != "ALI5451.DRV" and not path.exists():
         continue
     drv = path.read_bytes()
     assert drv[:2] == b"MZ" and unpack_from("<H", drv, 6)[0] == 0, name
@@ -67,4 +88,11 @@ cp ow/VSBHDA.EXE ALI5451.DRV VSBPREP.COM "$work/ferric/out/FERRIC.JLM" /opt/free
 
 if [ "${FERRIC_VSBHDA_PREVIEW:-0}" = 1 ]; then
     cp ALIPREV.DRV "$out/"
+fi
+
+if [ "${FERRIC_VSBHDA_MODEL:-0}" = 1 ]; then
+    cp ALIMODEL.DRV "$out/"
+fi
+if [ "${FERRIC_VSBHDA_STANDALONE:-0}" = 1 ]; then
+    cp ALISTAND.DRV "$out/"
 fi
