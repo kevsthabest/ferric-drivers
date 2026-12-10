@@ -18,6 +18,10 @@ case "${FERRIC_USB_PREP:-0}" in
        nasm -DUSB_EMU=1 -DUSB_EMU_READ=1 -f bin -o out/USBREAD.COM crates/ferric-usb-provider/asm/usbprep.asm
        nasm -DUSB_EMU=1 -DUSB_EMU_MOUNT=1 -f bin -o out/USBFAT.COM crates/ferric-usb-provider/asm/usbprep.asm
        nasm -DUSB_EMU=1 -DUSB_EMU_MOUSE=1 -f bin -o out/USBMSE.COM crates/ferric-usb-provider/asm/usbprep.asm
+       nasm -DUSB_EMU=1 -DUSB_EMU_MOUSE=1 -DUSB_EMU_INT33=1 -f bin -o out/USBM33.COM crates/ferric-usb-provider/asm/usbprep.asm
+       nasm -DUSB_EMU=1 -DUSB_EMU_MOUSE=1 -DUSB_EMU_INT33=1 -DUSB_EMU_MIX=1 -f bin -o out/USBMIX.COM crates/ferric-usb-provider/asm/usbprep.asm
+       nasm -f bin -o out/M33TEST.COM crates/ferric-usb-provider/asm/m33test.asm
+       nasm -DOLD_OWNER=1 -f bin -o out/M33OLD.COM crates/ferric-usb-provider/asm/m33test.asm
        nasm -DUSB_RO_FIXTURE=1 -f bin -o out/USBRO.SYS crates/cbprobe/asm/usbdrv.asm ;;
     *) echo "Invalid USB prepare build mode" >&2; exit 1 ;;
 esac

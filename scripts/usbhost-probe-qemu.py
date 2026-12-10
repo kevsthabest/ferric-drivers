@@ -116,7 +116,7 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                 while time.monotonic() < stop:
                     if log.exists():
                         serial = log.read_text(errors="replace")
-                    if mouse_event and not sent and "USBMSE: awaiting" in serial:
+                    if mouse_event and not sent and ("USBMSE: awaiting" in serial or "M33TEST: awaiting" in serial):
                         qmp_mouse(proc)
                         sent = True
                     if DONE in serial or proc.poll() is not None:
@@ -197,6 +197,32 @@ def main():
             "USBMSE > COM1", "IF ERRORLEVEL 9 GOTO BAD", "IF NOT ERRORLEVEL 8 GOTO BAD",
         ], True, ["USBMSE: awaiting", "USBMSE: status=8"],
             bios=bios, hub_hid=True, counts={"verified": 0})
+        run(base, output, "emulated-ohci-int33", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBM33 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "M33TEST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["USBM33: status=0", "M33TEST: button=1 relative=13,-7 cleared=1"],
+            bios=bios, hub_hid=True, mouse_event=True)
+        run(base, output, "emulated-ohci-int33-existing-owner", [
+            "M33OLD > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBM33 > COM1", "IF ERRORLEVEL 6 GOTO BAD", "IF NOT ERRORLEVEL 5 GOTO BAD",
+            "M33OLD CHECK > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD -u USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["USBM33: status=5", "M33OLD: owner unchanged",
+                  "JLoad: 'USBEMU.JLM' unloaded successfully."], bios=bios, hub_hid=True)
+        run(base, output, "emulated-ohci-usb-mixed", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBMIX > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "TYPE C:\\HELLO.TXT > COM1",
+            "M33TEST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "TYPE C:\\HELLO.TXT > COM1",
+        ], True, ["USBMIX: status=0", "M33TEST: button=1 relative=13,-7 cleared=1"],
+            bios=bios, hub_hid=True, mouse_event=True, mass_storage=True, fat_storage=True,
+            counts={"FERRIC-STANDALONE-USB-FAT-READ": 2})
         run(base, output, "emulated-ohci-no-broker", [
             "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "USBRUN > COM1", "IF ERRORLEVEL 5 GOTO BAD", "IF NOT ERRORLEVEL 4 GOTO BAD",

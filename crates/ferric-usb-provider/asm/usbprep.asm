@@ -10,7 +10,11 @@ org 0x100
 %define VERB 5
 %else
 %ifdef USB_EMU_MOUSE
+%ifdef USB_EMU_MIX
+%define VERB 7
+%else
 %define VERB 6
+%endif
 %else
 %define VERB 3
 %endif
@@ -21,6 +25,7 @@ org 0x100
 %define VERB 2
 %define MARKER 0x5550
 %endif
+start:
  cld
  push cs
  pop ds
@@ -43,6 +48,17 @@ org 0x100
  jne .refuse
  cmp bx,0xfd0c
  jne .refuse
+%ifdef USB_EMU_INT33
+ ; Own the vector only in a DOS boot with no existing active mouse.
+ mov ax,0x3533
+ int 0x21
+ mov ax,es
+ or ax,bx
+ jz .int33_available
+ cmp byte [es:bx],0xcf
+ jne .refuse
+.int33_available:
+%endif
  mov bx,cs
  add bx,((arena-$$)+0x100)/16
  jc .refuse
@@ -62,7 +78,11 @@ org 0x100
  jz .check_read
 %else
 %ifdef USB_EMU_MOUSE
+%ifdef USB_EMU_INT33
+ jz .install_mouse
+%else
  jz .poll_mouse
+%endif
 %else
  jz .keep_success
 %endif
@@ -123,6 +143,17 @@ org 0x100
  xor ax,ax
  jmp .keep_success
 %endif
+%ifdef USB_EMU_INT33
+.install_mouse:
+ push cs
+ pop ds
+ mov dx,int33_handler
+ mov ax,0x2533
+ int 0x21
+ xor ax,ax
+ jmp .keep_success
+
+%endif
 .retain:
 %ifdef USB_EMU
  mov ax,7
@@ -163,9 +194,11 @@ report:
  test al,al
  jnz .eol
 %ifdef USB_EMU_MOUSE
+%ifndef USB_EMU_INT33
  mov dx,proof_msg
  mov ah,9
  int 0x21
+%endif
  jmp .eol
 %endif
  mov [count],ah
@@ -198,6 +231,70 @@ report:
  mov ah,9
  int 0x21
  ret
+%ifdef USB_EMU_INT33
+; Deliberately limited fixture: detection, state, consumable mickeys.
+; No cursor rendering, callback, or production replacement of DOS mouse drivers.
+int33_handler:
+ cmp ax,0
+ je .detect
+ cmp ax,3
+ je .status
+ cmp ax,0x0b
+ je .mickeys
+ iret
+.detect:
+ mov ax,0xffff
+ mov bx,3
+ iret
+.status:
+ push ds
+ push cs
+ pop ds
+ call int33_collect
+ mov bx,[button_state]
+ mov cx,[mouse_x]
+ mov dx,[mouse_y]
+ pop ds
+ iret
+.mickeys:
+ push ds
+ push cs
+ pop ds
+ call int33_collect
+ mov cx,[mickey_x]
+ mov dx,[mickey_y]
+ mov word [mickey_x],0
+ mov word [mickey_y],0
+ pop ds
+ iret
+int33_collect:
+ pushad
+ push es
+ mov ax,0x1d
+ call far [entry]
+ push cs
+ pop ds
+ test eax,0x0100_0000
+ jz .done
+ movsx bx,al
+ movsx cx,ah
+ add [mickey_x],bx
+ add [mickey_y],cx
+ add [mouse_x],bx
+ add [mouse_y],cx
+ shr eax,16
+ and ax,7
+ mov [button_state],ax
+.done:
+ pop es
+ popad
+ ret
+button_state: dw 0
+mickey_x: dw 0
+mickey_y: dw 0
+mouse_x: dw 320
+mouse_y: dw 100
+%endif
 entry: dd 0
 %ifdef USB_EMU
 hex:
@@ -227,7 +324,15 @@ expected_sector:
 msg: db 'USBFAT: status=','$'
 %else
 %ifdef USB_EMU_MOUSE
+%ifdef USB_EMU_INT33
+%ifdef USB_EMU_MIX
+msg: db 'USBMIX: status=','$'
+%else
+msg: db 'USBM33: status=','$'
+%endif
+%else
 msg: db 'USBMSE: status=','$'
+%endif
 await_msg: db 'USBMSE: awaiting',13,10,'$'
 proof_msg: db ' relative=13,-7 button=1 verified','$'
 start_tick: dw 0
