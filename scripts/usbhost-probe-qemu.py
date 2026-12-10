@@ -14,7 +14,7 @@ OK = "USBHOST-CHECKS-OK"
 
 def run(base: Path, output: Path, name: str, commands: list[str], devices: bool, want: list[str], *, bios: Path | None = None,
         counts: dict[str, int] | None = None,
-        hub_hid: bool = False, mass_storage: bool = False,
+        hub_hid: bool = False, mass_storage: bool = False, seed_sector: bool = False,
         want_patterns: tuple[str, ...] = ()):
     with tempfile.TemporaryDirectory(prefix="usbhost-qemu-") as work:
         work = Path(work)
@@ -41,6 +41,9 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
             stick = work / "empty-usb.img"
             with stick.open("wb") as drive:
                 drive.truncate(4 * 1024 * 1024)
+                if seed_sector:
+                    drive.seek(7 * 512)
+                    drive.write(bytes(((i * 17 + 3) ^ (i >> 3)) & 255 for i in range(512)))
             args += ["-drive", f"file={stick},format=raw,if=none,readonly=on,id=stick",
                      "-device", "usb-storage,bus=ohci.0,port=1.3,drive=stick"]
         if bios is not None:
@@ -97,6 +100,19 @@ def main():
                       "JLoad: 'USBEMU.JLM' failed to unload.", "USBINFO: status=0",
                       "USBRUN: status=7"],
                 bios=bios, hub_hid=attached, mass_storage=attached)
+        for seeded in (True, False):
+            status = 0 if seeded else 8
+            proof = "USBREAD: status=0 devices=04 classes=07 sector=7 bytes=512 verified"
+            run(base, output, "emulated-ohci-read-" + ("seeded" if seeded else "blank"), [
+                "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "USBREAD > COM1", f"IF ERRORLEVEL {status + 1} GOTO BAD",
+                *(["IF NOT ERRORLEVEL 8 GOTO BAD"] if not seeded else []),
+                "JLOAD -u USBEMU.JLM > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            ], True, [proof if seeded else "USBREAD: status=8",
+                      "JLoad: 'USBEMU.JLM' failed to unload."],
+                bios=bios, hub_hid=True, mass_storage=True, seed_sector=seeded,
+                counts={"verified": int(seeded)})
         run(base, output, "emulated-ohci-no-broker", [
             "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "USBRUN > COM1", "IF ERRORLEVEL 5 GOTO BAD", "IF NOT ERRORLEVEL 4 GOTO BAD",

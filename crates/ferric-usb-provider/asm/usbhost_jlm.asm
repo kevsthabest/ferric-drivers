@@ -99,6 +99,10 @@ dispatch:
 %ifdef USB_PREP
  cmp word [ebp+CLIENT_EAX],PREP_VERB
  je .prepare
+%ifdef USB_EMU
+ cmp word [ebp+CLIENT_EAX],4
+ je .prepare
+%endif
 %endif
  cmp word [ebp+CLIENT_EAX],1
  jne .bad
@@ -125,7 +129,13 @@ dispatch:
  push edi
  mov edi,esp
  mov esp,usbemu_stack_end
- sub esp,12
+ sub esp,8
+ xor ecx,ecx
+ cmp word [ebp+CLIENT_EAX],4
+ jne .have_read_selector
+ inc ecx
+.have_read_selector:
+ push ecx
  push eax
  call usbstand_emulated_once
  mov esp,edi

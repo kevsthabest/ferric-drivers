@@ -3,7 +3,11 @@ cpu 386
 bits 16
 org 0x100
 %ifdef USB_EMU
+%ifdef USB_EMU_READ
+%define VERB 4
+%else
 %define VERB 3
+%endif
 %define MARKER 0x5545
 %else
 %define VERB 2
@@ -46,7 +50,11 @@ org 0x100
 %ifdef USB_EMU
  mov [classes],cl
  test al,al
+%ifdef USB_EMU_READ
+ jz .check_read
+%else
  jz .keep_success
+%endif
  cmp al,5
  ja .retain
 %else
@@ -60,6 +68,23 @@ org 0x100
 .refuse:
  mov ax,5
  jmp .exit
+%ifdef USB_EMU_READ
+.check_read:
+ ; Validate every returned byte after the fixture stops. The comparison
+ ; buffer is private to this .COM and never published to OHCI.
+ push ax
+ push cs
+ pop es
+ mov si,arena+16384-512
+ mov di,expected_sector
+ mov cx,512
+ cld
+ repe cmpsb
+ pop ax
+ je .keep_success
+ mov ax,8
+ jmp .keep_success
+%endif
 .retain:
 %ifdef USB_EMU
  mov ax,7
@@ -118,6 +143,11 @@ report:
  mov dl,[classes]
  and dl,15
  call hex
+%ifdef USB_EMU_READ
+ mov dx,verified_msg
+ mov ah,9
+ int 0x21
+%endif
 .eol:
 %endif
  mov dx,crlf
@@ -139,7 +169,18 @@ count: db 0
 classes: db 0
 dev_msg: db ' devices=','$'
 classes_msg: db ' classes=','$'
+%ifdef USB_EMU_READ
+msg: db 'USBREAD: status=','$'
+verified_msg: db ' sector=7 bytes=512 verified','$'
+expected_sector:
+%assign idx 0
+%rep 512
+ db (((idx * 17 + 3) ^ (idx >> 3)) & 255)
+%assign idx idx+1
+%endrep
+%else
 msg: db 'USBRUN: status=','$'
+%endif
 %else
 msg: db 'USBPREP: status=','$'
 %endif
