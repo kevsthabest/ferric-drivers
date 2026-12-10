@@ -58,3 +58,27 @@ both boot sectors, persisted payload, and every sector outside the
 selected exFAT partition. This tests an exFAT write through emulated
 OHCI hardware, not a writable DOS drive letter, native storage,
 journaled NTFS writes, or the existing integrated exFAT setup.
+
+### Ordinary FreeDOS COPY rehearsal (QEMU only)
+
+Mode 15's separate `USBXRW.JLM` exposes a private, whole-file create
+service; `EXFATWR.JLM` requires its exact four-entry test service table,
+and the native/read-only consumers still require three entries.
+`EXWRDIR D: 2` binds the test redirector on the disposable mixed fixture.
+FreeCOM can copy a new, nonempty root `NEW.BIN` of up to 4096 bytes and
+read it back. Bounded seeks and zero-count writes operate on the
+private buffer; this is needed for FreeCOM's pre-sizing behavior.
+Only final DOS close persists the buffer, with checked previous
+writer barriers. An explicit midstream commit is not acknowledged;
+overwrite, rename, delete and other writable names are not supported.
+A midstream error cannot commit a buffered prefix. If a disk rejects
+the final write, the redirector returns DOS write fault on close
+and refuses further operations. Do not assume every DOS application's
+exit code reflects its close error.
+
+CI exercises real FreeDOS `COPY /B` on MBR and GPT, verifies disk and
+floppy contents independently, and uses a separate DOS test against a
+write-protected QEMU device to check the close error. Nothing changes
+on the original images, FAT/NTFS partitions, native driver or legacy
+integrated exFAT driver. Neither writer test binary is distributed
+in the native artifact.

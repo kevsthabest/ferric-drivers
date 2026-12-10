@@ -8,6 +8,7 @@ license.workspace = true
 crate-type = ["staticlib"]
 
 [features]
+qemu-create-fixture = []
 dos-redirector = []
 
 [dependencies]

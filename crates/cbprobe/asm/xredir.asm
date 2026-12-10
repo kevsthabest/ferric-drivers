@@ -42,7 +42,11 @@ REQ_CDS_OFF     equ 0x18
 REQ_DRIVE       equ 0x1A
 %ifdef EXFAT_REDIRECT
 JLM_ID          equ 0xFD02
+%ifdef EXFAT_WRITE_FIXTURE
+REDIR_MARKER    equ 0x4557
+%else
 REDIR_MARKER    equ 0x4552
+%endif
 %elifdef NTFS_REDIRECT
 JLM_ID          equ 0xFD03
 REDIR_MARKER    equ 0x4e52
@@ -677,7 +681,11 @@ msg_usage:    db 'EREDIR: Usage: EREDIR X: <partition> on FreeDOS kernel 2046 FA
 msg_no_free:  db 'EREDIR: No free DOS drive letter', 13, 10, '$'
 msg_bad_drive: db 'EREDIR: Drive letter or DOS layout out of range', 13, 10, '$'
 msg_busy:     db 'EREDIR: Drive letter already in use', 13, 10, '$'
+%ifdef EXFAT_WRITE_FIXTURE
+msg_ok_a:     db 'EXWRDIR: exFAT create fixture mounted as $'
+%else
 msg_ok_a:     db 'EREDIR: read-only exFAT mounted as $'
+%endif
 %elifdef NTFS_REDIRECT
 ntfs_slot: db 0
 msg_no_jlm:   db 'NREDIR: NTFSRED.JLM is not loaded', 13, 10, '$'

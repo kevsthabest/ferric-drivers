@@ -254,6 +254,35 @@ def main():
                   "NECBLK: status=4 reason=04", "NECBLK: status=3 reason=03",
                   "JLoad: 'NECBLK.JLM' unloaded successfully."])
         return
+    if sys.argv[3:] == ["--mixed-exfat-copy"]:
+        bios = Path(os.environ["FERRIC_USB_IDLE_BIOS"]).resolve(strict=True)
+        disks = Path(os.environ["FERRIC_USB_MIXED_DIR"]).resolve(strict=True)
+        for style in ("mbr", "gpt"):
+            run(base, output, f"mixed-exfat-copy-{style}", [
+                "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD USBXRW.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "USBXRW > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD EXFATWR.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "EXWRDIR D: 2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"COPY /B A:\INPUT.BIN D:\NEW.BIN > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"COPY /B D:\NEW.BIN A:\RESULT.BIN > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"COPY /B D:\PROBE.TXT A:\SEED.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            ], True, ["EXWRDIR: exFAT create fixture mounted as D:"],
+                bios=bios, hub_hid=True, ntfs_disk=(disks / f"{style}.img").resolve(strict=True),
+                disk_label="Mixed USB", writable_exfat=True,
+                copied_files={"RESULT.BIN": bytes(((i * 29) ^ (i >> 2)) & 255 for i in range(1301)),
+                              "SEED.TXT": b"Ferric standalone read-only exFAT\r\n"})
+        run(base, output, "mixed-exfat-copy-readonly-refusal", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD USBXRW.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBXRW > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD EXFATWR.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "EXWRDIR D: 2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "XCLOSE > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["EXFAT DOS CLOSE: write fault reported; file not accessible"],
+            bios=bios, hub_hid=True, ntfs_disk=(disks / "mbr.img").resolve(strict=True),
+            disk_label="Read-only mixed USB")
+        return
     if sys.argv[3:] == ["--mixed-exfat-write"]:
         bios = Path(os.environ["FERRIC_USB_IDLE_BIOS"]).resolve(strict=True)
         disks = Path(os.environ["FERRIC_USB_MIXED_DIR"]).resolve(strict=True)

@@ -56,7 +56,7 @@ case "${FERRIC_USB_PREP:-0}" in
        keep="--keep-symbol=usbstand_emulated_once --keep-symbol=usbstand_emulated_block --keep-symbol=usbstand_can_unload"
        nasm $define -DUSB_EMU_MOUSE=1 -DUSB_EMU_INT33=1 -DUSB_EMU_MIX=1 -f bin -o out/NECNEW.COM crates/ferric-usb-provider/asm/usbprep.asm
        nasm -DUSB_RO_FIXTURE=1 -f bin -o out/NECNEW.SYS crates/cbprobe/asm/usbdrv.asm ;;
-    10|11|12|13|14) image=NECBLK; feature=ss2000m-block
+    10|11|12|13|14|15) image=NECBLK; feature=ss2000m-block
        define="-DUSB_PREP=1 -DUSB_EMU=1 -DUSB_NEC_MIX=1 -DUSB_BLOCK_RO=1"
        if [ "$FERRIC_USB_PREP" = 10 ] || [ "$FERRIC_USB_PREP" = 12 ]; then
            define="$define -DUSB_NEC_START=1 -DUSB_NEC_TAKEOVER=1"
@@ -82,6 +82,12 @@ case "${FERRIC_USB_PREP:-0}" in
        fi
        additional="-u usbstand_emulated_once -u usbstand_emulated_block -u usbstand_can_unload -u usbstand_blk_version -u usbstand_blk_info -u usbstand_blk_read"
        keep="--keep-symbol=usbstand_emulated_once --keep-symbol=usbstand_emulated_block --keep-symbol=usbstand_can_unload --keep-symbol=usbstand_blk_version --keep-symbol=usbstand_blk_info --keep-symbol=usbstand_blk_read"
+       if [ "$FERRIC_USB_PREP" = 15 ]; then
+           image=USBXRW; feature=exfat-dos-fixture
+           define="$define -DUSB_FAT_UNITS=1 -DUSB_WRITE_FIXTURE=1 -DUSB_EXFAT_DOS_FIXTURE=1"
+           additional="$additional -u usbstand_exfat_commit"
+           keep="$keep --keep-symbol=usbstand_exfat_commit"
+       fi
        nasm $define -DUSB_NEC_START=1 -DUSB_EMU_MOUSE=1 -DUSB_EMU_INT33=1 -DUSB_EMU_MIX=1 -f bin -o "out/$image.COM" crates/ferric-usb-provider/asm/usbprep.asm
        ;;
     *) echo "Invalid USB prepare build mode" >&2; exit 1 ;;
@@ -116,8 +122,8 @@ else
         case "$symbol" in
             usbstand_pci_read|usbstand_fres_ready|usbstand_fres_register|usbstand_fres_unregister|usbstand_fres_claim|usbstand_fres_release) ;;
             usbstand_fw_cfg|usbstand_map|usbstand_set_command|usb_host_port_read8|usb_host_port_write8|usb_host_delay_ms|usb_host_mouse_feed|usb_host_mouse_present)
-                test "$image" = USBEMU || test "$image" = NECENUM || test "$image" = NECMIX || test "$image" = USBBLK || test "$image" = USBFATU || test "$image" = USBFRW ;;
-            usbstand_core_absent) test "$image" = USBBLK || test "$image" = USBFATU || test "$image" = USBFRW ;;
+                test "$image" = USBEMU || test "$image" = NECENUM || test "$image" = NECMIX || test "$image" = USBBLK || test "$image" = USBFATU || test "$image" = USBFRW || test "$image" = USBXRW ;;
+            usbstand_core_absent) test "$image" = USBBLK || test "$image" = USBFATU || test "$image" = USBFRW || test "$image" = USBXRW ;;
             *) echo "Unexpected prepare dependency: $symbol" >&2; exit 1 ;;
         esac
     done
@@ -133,7 +139,9 @@ for entry in $entries; do
         NECFAT:gate1_usb_msc_bpb|NECFAT:gate1_usb_msc_read_sec|NECFAT:gate1_usb_msc_media_check|NECFAT:gate1_usb_poll|\
         USBFATU:gate1_usb_msc_bpb|USBFATU:gate1_usb_msc_read_sec|USBFATU:gate1_usb_msc_media_check|USBFATU:gate1_usb_poll|\
         USBFRW:gate1_usb_msc_bpb|USBFRW:gate1_usb_msc_read_sec|USBFRW:gate1_usb_msc_media_check|USBFRW:gate1_usb_poll|\
-        USBFRW:gate1_usb_msc_write_sec|USBFRW:gate1_usb_msc_flush) ;;
+        USBFRW:gate1_usb_msc_write_sec|USBFRW:gate1_usb_msc_flush|\
+        USBXRW:gate1_usb_msc_bpb|USBXRW:gate1_usb_msc_read_sec|USBXRW:gate1_usb_msc_media_check|USBXRW:gate1_usb_poll|\
+        USBXRW:gate1_usb_msc_write_sec|USBXRW:gate1_usb_msc_flush) ;;
         *) echo "Unexpected controller/runtime entry: $entry" >&2; exit 1 ;;
     esac
 done
@@ -161,7 +169,7 @@ PY
 # scan. Every non-writer output is separately verified after linking.
 find crates/ferric-usb-provider -type f \( -name '*.rs' -o -name '*.asm' \) \
     ! -name fat_write_fixture.rs -exec python3 scripts/check_readonly.py {} +
-if [ "$image" != USBFRW ]; then
+if [ "$image" != USBFRW ] && [ "$image" != USBXRW ]; then
     python3 scripts/check_readonly.py --disasm "out/$image.DLL"
 fi
 sha256sum "out/$image.JLM" out/USBINFO.COM

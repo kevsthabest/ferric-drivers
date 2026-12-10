@@ -17,6 +17,7 @@ on:
       - 'crates/ferric-exfat/src/exfat_ro.rs'
       - 'crates/ferric-exfat/src/exfat_rw.rs'
       - 'scripts/exfat-write-fixture.asm'
+      - 'scripts/exfat-copy-close-refusal.asm'
       - 'scripts/ntfs-redir-refusal.asm'
       - 'crates/cbprobe/asm/xredir.asm'
       - 'scripts/build-usb-fat-units-fixture.py'
@@ -207,8 +208,7 @@ jobs:
           done
           docker run --rm -e FERRIC_USB_PREP=12 -v "$PWD:/work" -w /work ferric-drivers-build sh crates/ferric-usb-provider/build.sh
           docker run --rm -e FERRIC_USB_PREP=13 -e FERRIC_USB_MIXED_MOUNT=1 -e FERRIC_USB_MIXED_DIR=/mixed -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/mixed-16:/mixed:ro" -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
-          cd out
-          sha256sum NECFAT.JLM NECFAT.COM NECFAT.SYS USBMOUNT.COM PREPFRES.JLM NTFSRED.JLM NREDIR.COM EXFATRO.JLM EREDIR.COM > USBMOUNT.SHA
+          docker run --rm -v "$PWD:/work" -w /work/out ferric-drivers-build sh -ec 'sha256sum NECFAT.JLM NECFAT.COM NECFAT.SYS USBMOUNT.COM PREPFRES.JLM NTFSRED.JLM NREDIR.COM EXFATRO.JLM EREDIR.COM > USBMOUNT.SHA'
       - name: Verify FAT writes on disposable QEMU media only
         run: |
           docker run --rm -e FERRIC_USB_PREP=14 -v "$PWD:/work" -w /work ferric-drivers-build sh crates/ferric-usb-provider/build.sh
@@ -218,6 +218,9 @@ jobs:
       - name: Verify fixed exFAT file creation on disposable QEMU media
         run: |
           docker run --rm -e FERRIC_USB_PREP=14 -e FERRIC_USB_EXFAT_WRITE=1 -e FERRIC_USB_MIXED_DIR=/mixed -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/mixed-16:/mixed:ro" -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-usbhost-probe-qemu.sh
+      - name: Verify ordinary DOS COPY and close failure on exFAT in QEMU
+        run: |
+          docker run --rm -e FERRIC_USB_PREP=15 -e FERRIC_USB_EXFAT_COPY=1 -e FERRIC_USB_MIXED_DIR=/mixed -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/mixed-16:/mixed:ro" -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && FERRIC_NTFS_USB_RO=4 sh crates/ferric-ntfs/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
       - name: Upload native read-only mixed-mount candidate and emulator evidence
         uses: actions/upload-artifact@v4
         with:
@@ -236,6 +239,7 @@ jobs:
             out/usbhost-qemu/mixed-mount-*.log
             out/usbhost-qemu/mixed-fat*-write-*.log
             out/usbhost-qemu/mixed-exfat-write-*.log
+            out/usbhost-qemu/mixed-exfat-copy-*.log
           if-no-files-found: error
       - name: Verify standalone EHCI ownership and storage in FreeDOS
         run: |

@@ -54,6 +54,19 @@ if [ -n "${FERRIC_USB_BASE_IMAGE_OUT:-}" ]; then
     cp "$tmp/base.img" "$FERRIC_USB_BASE_IMAGE_OUT"
     exit 0
 fi
+if [ "${FERRIC_USB_EXFAT_COPY:-0}" = 1 ]; then
+    test "${FERRIC_USB_PREP:-0}" = 15
+    python3 - "$tmp/INPUT.BIN" <<'PYDATA'
+from pathlib import Path
+import sys
+Path(sys.argv[1]).write_bytes(bytes(((i * 29) ^ (i >> 2)) & 255 for i in range(1301)))
+PYDATA
+    nasm -f bin -o "$tmp/XCLOSE.COM" scripts/exfat-copy-close-refusal.asm
+    mcopy -i "$tmp/base.img" "$tmp/INPUT.BIN" "$tmp/XCLOSE.COM" out/USBXRW.JLM out/USBXRW.COM out/EXFATWR.JLM out/EXWRDIR.COM ::/
+    mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
+    python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --mixed-exfat-copy
+    exit 0
+fi
 if [ "${FERRIC_USB_EXFAT_WRITE:-0}" = 1 ]; then
     test "${FERRIC_USB_PREP:-0}" = 14
     nasm -f bin -o "$tmp/EXFATWRT.COM" scripts/exfat-write-fixture.asm
