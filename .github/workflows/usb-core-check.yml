@@ -37,10 +37,10 @@ jobs:
           persist-credentials: false
       - run: docker build -t ferric-drivers-build .
       - run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh scripts/run-host-tests.sh && sh crates/gate1-svc/build.sh && sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
-      - name: Build the pinned FD07 broker fixture
+      - name: Build the pinned FD0B broker fixture
         run: |
-          git fetch --depth=1 origin b2119f7e5cb1fb4e01c391621486ee5ab92265d2
-          git worktree add --detach "$RUNNER_TEMP/usb-fres" b2119f7e5cb1fb4e01c391621486ee5ab92265d2
+          git fetch --depth=1 origin 5cc9048e5c8e6ee5d3f90f8e0d260501608cf347
+          git worktree add --detach "$RUNNER_TEMP/usb-fres" 5cc9048e5c8e6ee5d3f90f8e0d260501608cf347
           docker run --rm -v "$RUNNER_TEMP/usb-fres:/work" -w /work ferric-drivers-build sh crates/ferric-res/build.sh
           docker run --rm -v "$RUNNER_TEMP/usb-fres/out:/fres:ro" -v "$PWD:/work" -w /work ferric-drivers-build cp /fres/FRES.JLM out/PREPFRES.JLM
       - name: Build the idle PCI OHCI fixture BIOS
@@ -53,22 +53,9 @@ jobs:
       - run: docker run --rm -e FERRIC_USB_PREP=3 -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
       - run: docker run --rm -e FERRIC_USB_PREP=4 -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
       - run: docker run --rm -e FERRIC_USB_PREP=5 -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
-      - name: Build the exact OHCI mouse fixture for mixed USB tests
-        run: |
-          git fetch --depth=1 origin 4b047f29a9923f2aac3b7cdf72fb92b110ccc708
-          git worktree add --detach "$RUNNER_TEMP/usb-mouse-pin" 4b047f29a9923f2aac3b7cdf72fb92b110ccc708
-          docker run --rm -e FERRIC_USB_PREP=2 -v "$RUNNER_TEMP/usb-mouse-pin:/work" -w /work ferric-drivers-build sh crates/ferric-usb-provider/build.sh
-          (
-            cd "$RUNNER_TEMP/usb-mouse-pin/out"
-            sha256sum -c <<'SHA'
-          453c98bba60a0844e9bf2858e4f8e1c8a3d668ef2fbe9e561f8b876fb71b7c95  USBEMU.JLM
-          6cafac3d02f60f902a4981020cc2f861599f3e38c2008c007fbf6454f7098099  USBM33.COM
-          60729f0978e6ebf20aedd968ee7997d4d86855367487085bf796810860485132  M33TEST.COM
-          SHA
-          )
       - name: Verify standalone EHCI ownership and storage in FreeDOS
         run: |
-          docker run --rm -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$RUNNER_TEMP/usb-mouse-pin/out:/mouse:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '
+          docker run --rm -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '
             FERRIC_USB_BASE_IMAGE_OUT=out/ehci-freedos-base.img sh scripts/test-usbhost-probe-qemu.sh
             FERRIC_EHCI_TEST_RETENTION=1 sh scripts/build-ehci-emulated-prepare.sh
             python3 scripts/test-ehci-emulated-prepare.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --integrated out/FERRIC.JLM --retain --out out/ehci-prepare-qemu
@@ -77,7 +64,6 @@ jobs:
             FERRIC_EHCI_EMULATOR_READ=2 sh scripts/build-ehci-emulated-prepare.sh
             python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --out out/ehci-fat-qemu
             FERRIC_EHCI_EMULATOR_READ=3 sh scripts/build-ehci-emulated-prepare.sh
-            python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --ohci-mouse-dir /mouse --out out/ehci-mixed-qemu
             python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --ohci-mouse-dir out --out out/ehci-mixed-current-qemu
             FERRIC_EHCI_EMULATOR_READ=4 sh scripts/build-ehci-emulated-prepare.sh
             python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --shared-companions --out out/ehci-shared-qemu

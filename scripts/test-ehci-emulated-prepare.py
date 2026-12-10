@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the real FD07/VDMAD adapter in a disposable FreeDOS/Jemm guest."""
+"""Exercise the real FD0B/VDMAD adapter in a disposable FreeDOS/Jemm guest."""
 
 import argparse
 from pathlib import Path
@@ -13,7 +13,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base", type=Path, help="pinned FreeDOS/Jemm base floppy image")
     parser.add_argument("bios", type=Path, help="idle SeaBIOS fixture built without USB init")
-    parser.add_argument("broker", type=Path, help="pinned FD07 FRES.JLM")
+    parser.add_argument("broker", type=Path, help="pinned FD0B FRES.JLM")
     parser.add_argument("--retain", action="store_true", help="test an injected page-free refusal")
     parser.add_argument("--integrated", type=Path, help="existing FERRIC.JLM for the coexistence refusal")
     parser.add_argument("--out", type=Path, default=Path("out/ehci-prepare-qemu"))

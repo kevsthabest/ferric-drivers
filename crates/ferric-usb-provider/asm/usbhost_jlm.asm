@@ -54,7 +54,7 @@ extern usbstand_prepare_once
 %define USB_DDB_NAME "USBHOST "
 %endif
 %define INV_MARKER 0x5549
-%define FRES_DDB 0xfd07
+%define FRES_DDB 0xfd0b
 
 section .data align=4
 global _ddb
@@ -311,20 +311,22 @@ usbstand_pci_read:
 
 
 %ifdef USB_PREP
-; Accept only the existing FD07 FRES DDB identity and service table.
-; A future FD0B broker is not assumed compatible without a separate review.
+; Accept only the unified FD0B FRES DDB identity and service table.
+; Refuse a duplicate FRES at FD07 while allowing CRASHLOG at FD07.
 global usbstand_fres_ready
 usbstand_fres_ready:
- ; Do not split ownership across two brokers. The proposed FD0B
- ; broker is not invoked even if its name matches.
+ ; Do not split ownership across two brokers. Allow non-FRES DDBs (e.g.
+ ; CRASHLOG) at FD07, but fail closed if a duplicate "FRES    " sits there.
  push edi
  xor edi,edi
- mov eax,0xfd0b
+ mov eax,0xfd07
  VMMCall 48
  pop edi
  test ecx,ecx
  jz .check_pinned
- cmp dword [ecx+12],0x53455246
+ cmp dword [ecx+12],0x53455246 ; FRES
+ jne .check_pinned
+ cmp dword [ecx+16],0x20202020
  je .missing
 .check_pinned:
  push edi
