@@ -141,3 +141,8 @@ activation, and exercises the common start path under the separate QEMU
 adapter. It does not claim the actual NEC will admit, that its hardware
 ports work, or that DOS HID/disk services are ready on the laptop.
 No hardware run is requested and CI does not distribute this binary.
+
+The DOS mouse test separately injects a button release after the verified
+press and movement. It requires the release to clear the held state,
+leave the position unchanged, and add no spurious mickeys. That case
+also runs with the disposable read-only DOS drive mounted.

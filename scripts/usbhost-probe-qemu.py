@@ -56,6 +56,11 @@ def qmp_mouse(proc: subprocess.Popen):
         {"type": "rel", "data": {"axis": "y", "value": -7}},
         {"type": "btn", "data": {"button": "left", "down": True}},
     ]})
+    def release():
+        command("input-send-event", {"events": [
+            {"type": "btn", "data": {"button": "left", "down": False}},
+        ]})
+    return release
 
 def run(base: Path, output: Path, name: str, commands: list[str], devices: bool, want: list[str], *, bios: Path | None = None,
         counts: dict[str, int] | None = None,
@@ -104,7 +109,8 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                      "-device", "usb-storage,bus=ohci.0,port=1.3,drive=stick"]
         if bios is not None:
             args += ["-bios", str(bios)]
-        sent = False
+        release_mouse = None
+        released = False
         if mouse_event:
             args += ["-qmp", "stdio"]
         serial = ""
@@ -116,9 +122,13 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                 while time.monotonic() < stop:
                     if log.exists():
                         serial = log.read_text(errors="replace")
-                    if mouse_event and not sent and ("USBMSE: awaiting" in serial or "M33TEST: awaiting" in serial):
-                        qmp_mouse(proc)
-                        sent = True
+                    if mouse_event and release_mouse is None and (
+                        "USBMSE: awaiting" in serial or "M33TEST: awaiting" in serial
+                    ):
+                        release_mouse = qmp_mouse(proc)
+                    if release_mouse is not None and not released and "M33TEST: release awaiting" in serial:
+                        release_mouse()
+                        released = True
                     if DONE in serial or proc.poll() is not None:
                         break
                     time.sleep(0.2)
@@ -226,7 +236,8 @@ def main():
             "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "USBM33 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "M33TEST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-        ], True, ["USBM33: status=0", "M33TEST: button=1 relative=13,-7 cleared=1 range=verified"],
+        ], True, ["USBM33: status=0", "M33TEST: button=1 relative=13,-7 cleared=1 range=verified",
+                     "M33TEST: release=verified"],
             bios=bios, hub_hid=True, mouse_event=True)
         run(base, output, "emulated-ohci-int33-existing-owner", [
             "M33OLD > COM1", "IF ERRORLEVEL 1 GOTO BAD",
@@ -244,7 +255,8 @@ def main():
             "TYPE C:\\HELLO.TXT > COM1",
             "M33TEST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "TYPE C:\\HELLO.TXT > COM1",
-        ], True, ["USBMIX: status=0", "M33TEST: button=1 relative=13,-7 cleared=1 range=verified"],
+        ], True, ["USBMIX: status=0", "M33TEST: button=1 relative=13,-7 cleared=1 range=verified",
+                     "M33TEST: release=verified"],
             bios=bios, hub_hid=True, mouse_event=True, mass_storage=True, fat_storage=True,
             counts={"FERRIC-STANDALONE-USB-FAT-READ": 2})
         run(base, output, "emulated-ohci-no-broker", [
