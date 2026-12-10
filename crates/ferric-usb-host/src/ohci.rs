@@ -3851,3 +3851,151 @@ mod tests {
         ohci_reset();
     }
 }
+
+/// The ICH9 DOS fixture starts the companion root hub without issuing a
+/// USB SET_ADDRESS or enabling endpoint schedules. The caller already
+/// owns the exact QEMU PCI function, writable MMIO and a separate arena.
+#[cfg(feature = "emulated-ehci-shared")]
+pub unsafe fn shared_prime(
+    base: u32,
+    g: crate::ohci_admission::Geometry,
+    master: impl FnOnce() -> bool,
+) -> bool {
+    unsafe {
+        if mmio_r32(base, HC_REVISION) != 0x10
+            || mmio_r32(base, HC_RH_DESCRIPTOR_A) & 0xff != 3
+            || mmio_r32(base, HC_HCCA) != 0
+            || mmio_r32(base, HC_CONTROL) & (HC_CTRL_IR | 0x3c) != 0
+            || !emulated_stop(base)
+        { return false; }
+        core::ptr::write_bytes(g.descriptor_linear as *mut u8, 0, 3072);
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+        mmio_w32(base, HC_INTERRUPT_DISABLE, 0xc000_007f);
+        mmio_w32(base, HC_CONTROL_HEAD_ED, 0);
+        mmio_w32(base, HC_BULK_HEAD_ED, 0);
+        mmio_w32(base, HC_HCCA, g.descriptor_physical);
+        let fi = OHCI_FI_DEFAULT;
+        mmio_w32(base, HC_FM_INTERVAL, (((fi - 210) * 6) / 7) << 16 | fi);
+        mmio_w32(base, HC_PERIODIC_START, fi * 9 / 10);
+        if mmio_r32(base, HC_HCCA) != g.descriptor_physical
+            || mmio_r32(base, HC_CONTROL_HEAD_ED) != 0
+            || mmio_r32(base, HC_BULK_HEAD_ED) != 0
+            || mmio_r32(base, HC_INTERRUPT_ENABLE) != 0
+            || !master()
+        { return false; }
+        mmio_w32(base, HC_CONTROL, HC_CTRL_HCFS_OPERATIONAL);
+        shared_ready(base, g, false)
+    }
+}
+
+#[cfg(feature = "emulated-ehci-shared")]
+pub unsafe fn shared_ready(base: u32, g: crate::ohci_admission::Geometry, mouse_live: bool) -> bool {
+    unsafe {
+        mmio_r32(base, HC_HCCA) == g.descriptor_physical
+            && mmio_r32(base, HC_INTERRUPT_ENABLE) == 0
+            && mmio_r32(base, HC_CONTROL) == HC_CTRL_HCFS_OPERATIONAL
+                | if mouse_live { HC_CTRL_PLE } else { 0 }
+    }
+}
+
+#[cfg(feature = "emulated-ehci-shared")]
+pub unsafe fn shared_arrived(base: u32) -> bool {
+    let s = unsafe { mmio_r32(base, HC_RH_PORT1_STATUS + 4) };
+    s != u32::MAX && s & PORT_CCS != 0
+}
+
+/// Enumerate only the first ready companion after EHCI has handed over the
+/// fixture's sole mouse. Keep the already-bound EHCI storage state intact.
+#[cfg(feature = "emulated-ehci-shared")]
+pub unsafe fn shared_bind_mouse(base: u32, g: crate::ohci_admission::Geometry) -> bool {
+    let dma = g.descriptor_linear;
+    let hcca = g.descriptor_physical;
+    if !unsafe { shared_ready(base, g, false) && shared_arrived(base) } { return false; }
+    for p in [0, 2] {
+        if unsafe { mmio_r32(base, HC_RH_PORT1_STATUS + p * 4) } & PORT_CCS != 0 {
+            return false;
+        }
+    }
+    unsafe { mmio_w32(base, HC_CONTROL, HC_CTRL_HCFS_OPERATIONAL | HC_CTRL_CLE) };
+    ohci_state().next_addr = 1;
+    unsafe { enumerate_running_bus(base, dma, hcca) };
+    let st = ohci_state();
+    if st.summary.dev_count != 1 || !st.mouse.active || st.kbd.active || st.joy.active {
+        return false;
+    }
+    st.mapped_lin = base;
+    st.dma_lin = g.arena_linear;
+    st.dma_phys = g.arena_physical;
+    st.base_off = (dma - g.arena_linear) as usize;
+    let head = unsafe { shared_arm_mouse_periodic(base, dma, hcca, 0, st) };
+    if head == 0 { return false; }
+    unsafe {
+        for i in 0..32 { dma_w32(dma, i * 4, head); }
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+        mmio_w32(base, HC_CONTROL_HEAD_ED, 0);
+        mmio_w32(base, HC_CONTROL, HC_CTRL_HCFS_OPERATIONAL | HC_CTRL_PLE);
+        if !shared_ready(base, g, true) { return false; }
+    }
+    ohci_state().hid_active = true;
+    true
+}
+
+// Same boot-mouse queue layout as the independently verified #108 fixture.
+#[cfg(feature = "emulated-ehci-shared")]
+#[inline(always)]
+unsafe fn shared_arm_mouse_periodic(
+    base: u32, dma_lin: u32, dma_phys: u32, mut head_intr_ed_phys: u32, st: &mut OhciState,
+) -> u32 {
+    if st.mouse.active {
+        mouse_set_present();
+        let m = st.mouse;
+        let setup_boot = [0x21, 0x0B, 0x00, 0x00, m.if_num, 0x00, 0x00, 0x00];
+        let setup_idle = [0x21, 0x0A, 0x00, 0x00, m.if_num, 0x00, 0x00, 0x00];
+        unsafe {
+            let _ = ohci_control_xfer(base, dma_lin, dma_phys, m.addr, m.low_speed, m.max_pkt0, &setup_boot, None);
+            let _ = ohci_control_xfer(base, dma_lin, dma_phys, m.addr, m.low_speed, m.max_pkt0, &setup_idle, None);
+            let dummy_phys = dma_phys + INTR_TD_MOUSE_DUMMY_REL as u32;
+            dma_w32(dma_lin, INTR_TD_MOUSE_DUMMY_REL, 0);
+            dma_w32(dma_lin, INTR_TD_MOUSE_DUMMY_REL + 4, 0);
+            dma_w32(dma_lin, INTR_TD_MOUSE_DUMMY_REL + 8, 0);
+            dma_w32(dma_lin, INTR_TD_MOUSE_DUMMY_REL + 12, 0);
+            let mut i = 0usize;
+            while i < MOUSE_BANK_TDS {
+                let td_rel = INTR_TD_MOUSE_BANK_A_REL + i * 16;
+                let buf_rel = MOUSE_BUF_BANK_A_REL + i * 16;
+                let buf_phys = dma_phys + buf_rel as u32;
+                let next_phys = if i + 1 < MOUSE_BANK_TDS {
+                    dma_phys + (INTR_TD_MOUSE_BANK_A_REL + (i + 1) * 16) as u32
+                } else {
+                    dummy_phys
+                };
+                let toggle = if i == 0 { TD_TOGGLE_DATA0 } else { TD_TOGGLE_CARRY };
+                dma_w32(dma_lin, buf_rel, 0);
+                dma_w32(dma_lin, buf_rel + 4, 0);
+                dma_w32(
+                    dma_lin,
+                    td_rel,
+                    encode_ohci_td_flags(true, TD_PID_IN, 0, toggle, TD_CC_NOT_ACCESSED),
+                );
+                dma_w32(dma_lin, td_rel + 4, buf_phys);
+                dma_w32(dma_lin, td_rel + 8, next_phys);
+                dma_w32(dma_lin, td_rel + 12, buf_phys + (m.max_pkt as u32) - 1);
+                i += 1;
+            }
+            let td0_phys = dma_phys + INTR_TD_MOUSE_BANK_A_REL as u32;
+            dma_w32(
+                dma_lin,
+                INTR_ED_MOUSE_REL,
+                encode_ohci_ed_flags(m.addr, m.ep, m.low_speed, false, m.max_pkt),
+            );
+            dma_w32(dma_lin, INTR_ED_MOUSE_REL + 4, dummy_phys);
+            dma_w32(dma_lin, INTR_ED_MOUSE_REL + 8, td0_phys);
+            dma_w32(dma_lin, INTR_ED_MOUSE_REL + 12, head_intr_ed_phys);
+            head_intr_ed_phys = dma_phys + INTR_ED_MOUSE_REL as u32;
+        }
+        st.mouse_td_alt = false;
+        st.mouse_td_idx = 0;
+    }
+
+    head_intr_ed_phys
+}
