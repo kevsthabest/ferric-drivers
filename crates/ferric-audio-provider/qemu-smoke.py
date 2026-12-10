@@ -2,6 +2,7 @@
 """Read-only ALIAUD V86 smoke in an isolated FreeDOS/Jemm floppy."""
 from pathlib import Path
 import argparse
+import re
 import hashlib
 import shutil
 import subprocess
@@ -79,7 +80,13 @@ def main():
     parser.add_argument("integrated", type=Path, help="FERRIC.JLM fixture")
     parser.add_argument("--vsbhda-dir", type=Path, help="opt-in build drop with ALIPREV.DRV")
     parser.add_argument("--hdpmi", type=Path, help="pinned HDPMI32I.EXE")
+    parser.add_argument("--review-fres", type=Path, help="run ALIASET refusals with pinned FD0B FRES.JLM")
+    parser.add_argument("--review-fres-sha256",
+                        help="override the legacy binary pin for a verified source build")
     args = parser.parse_args()
+    if args.review_fres_sha256 is not None and (
+            not args.review_fres or not re.fullmatch(r"[0-9a-f]{64}", args.review_fres_sha256)):
+        parser.error("--review-fres-sha256 requires --review-fres and a lowercase SHA-256")
     if bool(args.vsbhda_dir) != bool(args.hdpmi):
         parser.error("--vsbhda-dir and --hdpmi must be supplied together")
     common = [(ROOT / "out/ALIAUD.JLM", "ALIAUD.JLM"),
@@ -90,6 +97,29 @@ def main():
     if (statuses != expected
             or "ALIINFO: inventory only; no setup or playback lease" not in serial):
         raise SystemExit("ALIAUD real-mode ABI mismatch")
+
+    if args.review_fres:
+        fres = pinned(args.review_fres, args.review_fres_sha256 or
+                      "783ef9be51bc4ffbc07ee4046504dfdcc9ca2ab8fbd6480f015126dc1a1b07d9")
+        commands = [
+            "JLOAD ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISCHK /G > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISCHK /N > COM1", "IF ERRORLEVEL 5 GOTO BAD", "IF NOT ERRORLEVEL 4 GOTO BAD",
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISCHK /N > COM1", "IF ERRORLEVEL 2 GOTO BAD", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            "JLOAD FERRIC.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISCHK /N > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+            "JLOAD -u ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD -u FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            *COMMANDS[-6:],
+        ]
+        serial = run(args.base, [
+            (ROOT / "out/ALIASET.JLM", "ALIASET.JLM"), (ROOT / "out/ALISCHK.COM", "ALISCHK.COM"),
+            (fres, "FRES.JLM"), (args.integrated, "FERRIC.JLM"),
+        ], commands)
+        statuses = [line.strip() for line in serial.splitlines() if line.startswith("ALISCHK: status=")]
+        if statuses != ["ALISCHK: status=" + str(code) for code in (4, 1, 3)]:
+            raise SystemExit("ALIASET refusal ABI mismatch")
 
     if args.vsbhda_dir:
         qpiemu = pinned(args.vsbhda_dir / "QPIEMU.DLL",

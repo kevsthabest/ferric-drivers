@@ -1,0 +1,58 @@
+name: Standalone ALi codec review checks
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/audio-review.yml'
+      - 'crates/ferric-audio-core/**'
+      - 'crates/ferric-audio-provider/**'
+      - 'crates/gate1-svc/**'
+      - 'crates/abi/**'
+      - 'scripts/build-freedos-qemu-floppy.sh'
+      - 'scripts/check_readonly.py'
+      - 'scripts/check_*purity.py'
+      - 'Cargo*'
+      - 'Dockerfile'
+      - '.cargo/**'
+      - 'rust-toolchain.toml'
+      - 'targets/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  codec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: docker build -t ferric-audio-check .
+      - name: Run host codec and claim-order tests
+        run: |
+          docker run --rm -v "$PWD:/work:ro" -w /tmp ferric-audio-check sh -ec '
+            cp -r /work/crates/ferric-audio-core .
+            printf "%s\n" "[workspace]" "resolver = \"2\"" "members = [\"ferric-audio-core\"]" \
+                "[workspace.package]" "version = \"0.1.0\"" "edition = \"2024\"" > Cargo.toml
+            cargo test -p ferric-audio-core --features offline-codec
+          '
+      - name: Build pinned FD0B fixture
+        run: |
+          pin=5cc9048e5c8e6ee5d3f90f8e0d260501608cf347
+          git fetch --depth=1 origin "$pin"
+          git worktree add --detach "$RUNNER_TEMP/audio-fres" "$pin"
+          test "$(git -C "$RUNNER_TEMP/audio-fres" rev-parse HEAD)" = "$pin"
+          docker run --rm -v "$RUNNER_TEMP/audio-fres:/work" -w /work ferric-audio-check \
+            sh -ec 'sh crates/ferric-res/build.sh
+              sha256sum out/FRES.JLM | cut -d " " -f1 > out/FRES.sha256'
+      - name: Verify real DOS ABI and refusals in QEMU
+        run: |
+          docker run --rm -v "$PWD:/work" -v "$RUNNER_TEMP/audio-fres/out:/fres:ro" -w /work ferric-audio-check sh -ec '
+            sh crates/gate1-svc/build.sh
+            sh crates/ferric-audio-provider/build.sh
+            sh crates/ferric-audio-provider/build-review-setup.sh
+            sh scripts/build-freedos-qemu-floppy.sh out/audio-freedos.img
+            printf "DEVICE=JEMMEX.EXE NOEMS D=64\r\nFILES=20\r\nBUFFERS=10\r\nLASTDRIVE=E\r\nSHELL=COMMAND.COM /P\r\n" >/tmp/CONFIG.SYS
+            mcopy -i out/audio-freedos.img /tmp/CONFIG.SYS ::/
+            python3 crates/ferric-audio-provider/qemu-smoke.py out/audio-freedos.img out/FERRIC.JLM \
+              --review-fres /fres/FRES.JLM --review-fres-sha256 "$(cat /fres/FRES.sha256)"
+          '

@@ -50,3 +50,6 @@ pub extern "C" fn aud_preview_probe() -> u32 {
     let rom = unsafe { core::slice::from_raw_parts(0xf0000 as *const u8, 65536) };
     if irq11_plan(rom, router, audio, pin).is_ok() { 0 } else { 2 }
 }
+
+#[cfg(feature = "reviewed-setup")]
+mod reviewed_setup;

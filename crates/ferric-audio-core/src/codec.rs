@@ -20,6 +20,7 @@ pub enum CodecError {
     RegisterUnavailable,
     CommandBusy,
     TimerStalled,
+    DelayUnavailable,
     PowerNotReady,
     CodecNotIdentified,
 }
@@ -39,7 +40,7 @@ pub trait CodecIo {
     fn write_config(&mut self, slot: PirLocation, offset: u8, value: u32) -> bool;
     fn read_port(&mut self, port: u16) -> Option<u32>;
     fn write_port(&mut self, port: u16, value: u32) -> bool;
-    fn delay_us(&mut self, microseconds: u32);
+    fn delay_us(&mut self, microseconds: u32) -> bool;
 }
 
 struct Device {
@@ -73,7 +74,7 @@ impl Device {
             if self.port(io, register)? & BUSY == 0 {
                 return Ok(());
             }
-            io.delay_us(200);
+            delay(io, 200)?;
         }
         // Never attempt to clear the busy bit through a speculative write.
         Err(CodecError::CommandBusy)
@@ -85,7 +86,7 @@ impl Device {
             if self.port(io, TIMER)? != start {
                 return Ok(());
             }
-            io.delay_us(50);
+            delay(io, 50)?;
         }
         Err(CodecError::TimerStalled)
     }
@@ -116,6 +117,10 @@ fn cfg(io: &mut impl CodecIo, slot: PirLocation, off: u8) -> Result<u32, CodecEr
     io.config(slot, off).filter(|value| *value != u32::MAX).ok_or(CodecError::ConfigTransport)
 }
 
+fn delay(io: &mut impl CodecIo, us: u32) -> Result<(), CodecError> {
+    io.delay_us(us).then_some(()).ok_or(CodecError::DelayUnavailable)
+}
+
 fn pulse(
     io: &mut impl CodecIo, slot: PirLocation, off: u8,
     initial: u32, asserted: u32, released: u32, hold_us: u32,
@@ -126,7 +131,7 @@ fn pulse(
     if !io.write_config(slot, off, initial | asserted) {
         return Err(CodecError::ConfigTransport);
     }
-    io.delay_us(hold_us);
+    delay(io, hold_us)?;
     let sampled = cfg(io, slot, off)?;
     if sampled & asserted != asserted {
         return Err(CodecError::ResetReadback);
@@ -134,7 +139,7 @@ fn pulse(
     if !io.write_config(slot, off, sampled & !released) {
         return Err(CodecError::ConfigTransport);
     }
-    io.delay_us(5_000);
+    delay(io, 5_000)?;
     if cfg(io, slot, off)? & released != 0 {
         return Err(CodecError::ResetReadback);
     }
@@ -183,7 +188,7 @@ pub fn prepare_codec(
                 return Err(CodecError::CodecNotIdentified);
             }
             dev.write(io, POWER, if eapd_inverted { 0x8000 } else { 0 })?;
-            io.delay_us(5_000);
+            delay(io, 5_000)?;
             for (reg, value) in [(0x02, 0x0606), (0x04, 0x0606), (0x06, 0x0006), (0x18, 0x0808)] {
                 dev.write(io, reg, value)?;
             }
@@ -193,7 +198,7 @@ pub fn prepare_codec(
             }
             return Ok(CodecReady { codec_id: (u32::from(id1) << 16) | u32::from(id2), power });
         }
-        if attempt < 199 { io.delay_us(5_000); }
+        if attempt < 199 { delay(io, 5_000)?; }
     }
     Err(CodecError::PowerNotReady)
 }
@@ -303,8 +308,9 @@ mod tests {
             }
             true
         }
-        fn delay_us(&mut self, microseconds: u32) {
+        fn delay_us(&mut self, microseconds: u32) -> bool {
             self.trace.push(Event::Delay(microseconds));
+            true
         }
     }
 
