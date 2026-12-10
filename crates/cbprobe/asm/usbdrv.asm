@@ -384,7 +384,10 @@ find_jlm:
         mov es, di
         mov ax, 0x1684
 %ifdef USB_RO_FIXTURE
-        mov bx, 0xFD0C
+%ifndef USB_RO_FIXTURE_DDB
+%define USB_RO_FIXTURE_DDB 0xFD0C
+%endif
+        mov bx, USB_RO_FIXTURE_DDB
 %else
         mov bx, 0xFD01
 %endif

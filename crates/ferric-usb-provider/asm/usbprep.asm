@@ -38,11 +38,16 @@ org 0x100
 %define VERB 2
 %define MARKER 0x5550
 %endif
+%ifdef USB_EHCI_COEXIST
+%define USB_DDB 0xfd0e
+%else
+%define USB_DDB 0xfd0c
+%endif
  cld
  push cs
  pop ds
  mov ax,0x1684
- mov bx,0xfd0c
+ mov bx,USB_DDB
  xor di,di
  mov es,di
  int 0x2f
@@ -58,7 +63,7 @@ org 0x100
  jc .refuse
  cmp ax,1
  jne .refuse
- cmp bx,0xfd0c
+ cmp bx,USB_DDB
  jne .refuse
  mov bx,cs
  add bx,((arena-$$)+0x100)/16
@@ -217,7 +222,11 @@ expected_sector:
 %endrep
 %else
 %ifdef USB_EHCI_MOUNT
+%ifdef USB_EHCI_COEXIST
+msg: db 'MIXFAT: status=','$'
+%else
 msg: db 'EHCFAT: status=','$'
+%endif
 %elifdef USB_EMU_MOUNT
 msg: db 'USBFAT: status=','$'
 %else

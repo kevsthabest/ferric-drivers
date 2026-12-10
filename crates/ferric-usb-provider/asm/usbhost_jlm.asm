@@ -42,7 +42,13 @@ extern usbstand_prepare_once
 %define CLIENT_ECX 24
 %define CLIENT_EFLAGS 48
 %define CORE_DDB 0xfd01
+%ifdef USB_EHCI_COEXIST
+%define USB_DDB 0xfd0e
+%define USB_DDB_NAME "USBMIX  "
+%else
 %define USB_DDB 0xfd0c
+%define USB_DDB_NAME "USBHOST "
+%endif
 %define INV_MARKER 0x5549
 %define FRES_DDB 0xfd07
 
@@ -53,7 +59,7 @@ _ddb:
  dw 0x0100,USB_DDB
  db 1,0
  dw 0
- db "USBHOST "
+ db USB_DDB_NAME
  dd 0x80000000,control,dispatch
  dd 0,0,0,0
  dd 0,0

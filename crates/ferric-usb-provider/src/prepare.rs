@@ -8,6 +8,10 @@ use ferric_usb_host::ohci_admission::{self, PciSnapshot, PrepareError, PrepareIo
 #[path = "ehci_prepare.rs"]
 mod ehci;
 
+// Dedicated EHCI coexistence fixture. The ordinary USBHOST owner is unchanged.
+#[cfg(feature = "emulated-ehci-coexist")]
+const OWNER: u32 = 0xfd0e;
+#[cfg(not(feature = "emulated-ehci-coexist"))]
 const OWNER: u32 = 0xfd0c;
 const FRES_READY: u32 = 0x0001_0000;
 const PCI_RESOURCE: u32 = 1;
