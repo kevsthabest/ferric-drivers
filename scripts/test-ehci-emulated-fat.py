@@ -56,6 +56,11 @@ def qmp_mouse(proc: subprocess.Popen):
         {"type": "rel", "data": {"axis": "y", "value": -7}},
         {"type": "btn", "data": {"button": "left", "down": True}},
     ]})
+    def release():
+        command("input-send-event", {"events": [
+            {"type": "btn", "data": {"button": "left", "down": False}},
+        ]})
+    return release
 
 def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False):
     root = Path(__file__).resolve().parent.parent
@@ -143,7 +148,8 @@ def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False):
             ]
         log.unlink(missing_ok=True)
         serial = ""
-        sent = False
+        release_mouse = None
+        released = False
         with (out / f"ehci-fat-{name}-stderr.txt").open("wb") as stderr:
             io = subprocess.PIPE if mouse_dir else subprocess.DEVNULL
             proc = subprocess.Popen(args, stdin=io, stdout=io, stderr=stderr)
@@ -152,9 +158,11 @@ def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False):
                 while time.monotonic() < deadline:
                     if log.exists():
                         serial = log.read_text(errors="replace")
-                    if mouse_dir and not sent and "M33TEST: awaiting" in serial:
-                        qmp_mouse(proc)
-                        sent = True
+                    if mouse_dir and release_mouse is None and "M33TEST: awaiting" in serial:
+                        release_mouse = qmp_mouse(proc)
+                    if release_mouse is not None and not released and "M33TEST: release awaiting" in serial:
+                        release_mouse()
+                        released = True
                     if "EHCI-FAT-DONE" in serial or proc.poll() is not None:
                         break
                     time.sleep(.2)
@@ -181,7 +189,8 @@ def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False):
         if mouse_dir:
             event = "M33TEST: button=1 relative=13,-7 cleared=1 range=verified"
             if ("USBM33: status=0" not in serial or event not in serial
-                    or not serial.index(marker) < serial.index(event) < serial.rindex(marker)):
+                    or not serial.index(marker) < serial.index(event) < serial.rindex(marker)
+                    or (released and "M33TEST: release=verified" not in serial)):
                 raise SystemExit("OHCI mouse report missing between EHCI reads")
         print(f"EHCI {name}: PASS", flush=True)
 

@@ -1405,6 +1405,64 @@ unsafe fn enumerate_hub_ports(base: u32, dma_lin: u32, dma_phys: u32, hub_idx: u
     }
 }
 
+#[inline(always)]
+unsafe fn arm_mouse_periodic(
+    base: u32, dma_lin: u32, dma_phys: u32, mut head_intr_ed_phys: u32, st: &mut OhciState,
+) -> u32 {
+    if st.mouse.active {
+        mouse_set_present();
+        let m = st.mouse;
+        let setup_boot = [0x21, 0x0B, 0x00, 0x00, m.if_num, 0x00, 0x00, 0x00];
+        let setup_idle = [0x21, 0x0A, 0x00, 0x00, m.if_num, 0x00, 0x00, 0x00];
+        unsafe {
+            let _ = ohci_control_xfer(base, dma_lin, dma_phys, m.addr, m.low_speed, m.max_pkt0, &setup_boot, None);
+            let _ = ohci_control_xfer(base, dma_lin, dma_phys, m.addr, m.low_speed, m.max_pkt0, &setup_idle, None);
+            let dummy_phys = dma_phys + INTR_TD_MOUSE_DUMMY_REL as u32;
+            dma_w32(dma_lin, INTR_TD_MOUSE_DUMMY_REL, 0);
+            dma_w32(dma_lin, INTR_TD_MOUSE_DUMMY_REL + 4, 0);
+            dma_w32(dma_lin, INTR_TD_MOUSE_DUMMY_REL + 8, 0);
+            dma_w32(dma_lin, INTR_TD_MOUSE_DUMMY_REL + 12, 0);
+            let mut i = 0usize;
+            while i < MOUSE_BANK_TDS {
+                let td_rel = INTR_TD_MOUSE_BANK_A_REL + i * 16;
+                let buf_rel = MOUSE_BUF_BANK_A_REL + i * 16;
+                let buf_phys = dma_phys + buf_rel as u32;
+                let next_phys = if i + 1 < MOUSE_BANK_TDS {
+                    dma_phys + (INTR_TD_MOUSE_BANK_A_REL + (i + 1) * 16) as u32
+                } else {
+                    dummy_phys
+                };
+                let toggle = if i == 0 { TD_TOGGLE_DATA0 } else { TD_TOGGLE_CARRY };
+                dma_w32(dma_lin, buf_rel, 0);
+                dma_w32(dma_lin, buf_rel + 4, 0);
+                dma_w32(
+                    dma_lin,
+                    td_rel,
+                    encode_ohci_td_flags(true, TD_PID_IN, 0, toggle, TD_CC_NOT_ACCESSED),
+                );
+                dma_w32(dma_lin, td_rel + 4, buf_phys);
+                dma_w32(dma_lin, td_rel + 8, next_phys);
+                dma_w32(dma_lin, td_rel + 12, buf_phys + (m.max_pkt as u32) - 1);
+                i += 1;
+            }
+            let td0_phys = dma_phys + INTR_TD_MOUSE_BANK_A_REL as u32;
+            dma_w32(
+                dma_lin,
+                INTR_ED_MOUSE_REL,
+                encode_ohci_ed_flags(m.addr, m.ep, m.low_speed, false, m.max_pkt),
+            );
+            dma_w32(dma_lin, INTR_ED_MOUSE_REL + 4, dummy_phys);
+            dma_w32(dma_lin, INTR_ED_MOUSE_REL + 8, td0_phys);
+            dma_w32(dma_lin, INTR_ED_MOUSE_REL + 12, head_intr_ed_phys);
+            head_intr_ed_phys = dma_phys + INTR_ED_MOUSE_REL as u32;
+        }
+        st.mouse_td_alt = false;
+        st.mouse_td_idx = 0;
+    }
+
+    head_intr_ed_phys
+}
+
 /// Discover root and external hub devices on an already running OHCI bus.
 ///
 /// This does not find or claim PCI, map MMIO, acquire/release DMA, or install
@@ -1477,24 +1535,53 @@ unsafe fn enumerate_running_bus(base: u32, dma_lin: u32, dma_phys: u32) {
     ohci_state().summary.stage = 5;
 }
 
-/// Entry for the disposable QEMU fixture, not for a physical device.
+#[cfg(feature = "emulated-ohci")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StartError {
+    PciDrift,
+    Idle(crate::ohci_idle::IdleError),
+    Reset,
+    DescriptorReadback,
+    Master,
+    Schedule,
+    Client,
+}
+
+#[cfg(feature = "emulated-ohci")]
+impl StartError {
+    pub fn detail(self) -> u8 {
+        match self {
+            Self::PciDrift => 0x11, Self::Reset => 0x12, Self::DescriptorReadback => 0x13,
+            Self::Master => 0x14, Self::Schedule => 0x15, Self::Client => 0x16,
+            Self::Idle(reason) => reason as u8,
+        }
+    }
+}
+
+/// Reusable initial OHCI activation from a prepared ownership token.
+/// Used by the disposable QEMU adapter and the source-review-only NEC candidate.
 ///
 /// # Safety
-/// The fixture owns the exact mapped controller, has bus mastering off and a
-/// pinned private arena, and must keep these resources until the guest exits.
-/// enable_master must validate that the PCI identity, BAR and command did not
-/// change and verify the command write before returning true.
+/// The caller must own this exact uncached BAR mapping, provide nonaliasing
+/// callbacks for the claimed PCI function, serialize with other clients and
+/// retain the claim/mapping/arena once activation is attempted. The first
+/// callback must reverify the exact PCI identity/BAR and bus mastering off
+/// without writes. The second must repeat that verification and enable
+/// bus mastering with verified readback only for the same function.
 #[cfg(feature = "emulated-ohci")]
-pub unsafe fn emulated_enumeration(
+pub unsafe fn start_prepared_ohci(
     base: u32,
-    g: crate::ohci_admission::Geometry,
-    storage_mode: u32,
+    prepared: &crate::ohci_admission::Prepared<impl Sized, impl Sized>,
+    client_mode: u32,
+    mut pci_still_unstarted: impl FnMut() -> bool,
     enable_master: impl FnOnce() -> bool,
-) -> Option<(u8, u8)> {
-    let revision = unsafe { mmio_r32(base, HC_REVISION) };
-    if revision != 0x10 || !unsafe { emulated_stop(base) } {
-        return None;
-    }
+) -> Result<(u8, u8), StartError> {
+    if !pci_still_unstarted() { return Err(StartError::PciDrift); }
+    crate::ohci_idle::check(&mut |offset| unsafe { mmio_r32(base, offset as usize) })
+        .map_err(StartError::Idle)?;
+    if !pci_still_unstarted() { return Err(StartError::PciDrift); }
+    if !unsafe { emulated_stop(base) } { return Err(StartError::Reset); }
+    let g = prepared.geometry();
     let irq_mask = 0xc000_007f;
     let hcca = g.descriptor_physical;
     let dma = g.descriptor_linear;
@@ -1512,24 +1599,24 @@ pub unsafe fn emulated_enumeration(
             || mmio_r32(base, HC_CONTROL_HEAD_ED) != 0
             || mmio_r32(base, HC_BULK_HEAD_ED) != 0
             || mmio_r32(base, HC_INTERRUPT_ENABLE) != 0
-            || !enable_master()
         {
-            return None;
+            return Err(StartError::DescriptorReadback);
         }
+        if !enable_master() { return Err(StartError::Master); }
         // Only the control schedule is needed for passive discovery.
         mmio_w32(base, HC_CONTROL, HC_CTRL_HCFS_OPERATIONAL | HC_CTRL_CLE);
         if mmio_r32(base, HC_CONTROL) & (HC_CTRL_IR | HC_CTRL_HCFS_MASK | 0x3c)
             != HC_CTRL_HCFS_OPERATIONAL | HC_CTRL_CLE
         {
-            return None;
+            return Err(StartError::Schedule);
         }
         ohci_reset();
         ohci_state().next_addr = 1;
         enumerate_running_bus(base, dma, hcca);
     }
-    if storage_mode != 0 {
+    if matches!(client_mode, 1 | 2 | 4) {
         if !ohci_state().msc.active {
-            return None;
+            return Err(StartError::Client);
         }
         {
             let st = ohci_state();
@@ -1541,22 +1628,46 @@ pub unsafe fn emulated_enumeration(
         // No SCSI writes: the existing initialization uses inquiry,
         // readiness/capacity and reads, followed by the one fixed READ(10).
         unsafe { msc_init_drive(base, dma, hcca) };
-        if storage_mode == 1 {
+        if client_mode == 1 {
             let mut sector = [0u8; 512];
             if !unsafe { msc_read_sector(7, &mut sector) } {
-                return None;
+                return Err(StartError::Client);
             }
             let dest = g.arena_linear + crate::ohci_admission::ARENA_BYTES - 512;
             unsafe { core::ptr::copy_nonoverlapping(sector.as_ptr(), dest as *mut u8, sector.len()) };
         } else if !ohci_state().msc.ready || ohci_state().msc.vol.is_none() {
-            return None;
+            return Err(StartError::Client);
         }
     }
     let st = ohci_state();
     // Discovery bits, not active DOS services or a claimed storage mount.
     let classes = u8::from(st.mouse.active) | (u8::from(st.kbd.active) << 1)
         | (u8::from(st.msc.active) << 2) | (u8::from(st.joy.active) << 3);
-    Some((st.summary.dev_count, classes))
+    if matches!(client_mode, 3 | 4) {
+        if !st.mouse.active { return Err(StartError::Client); }
+        st.mapped_lin = base;
+        st.dma_lin = g.arena_linear;
+        st.dma_phys = g.arena_physical;
+        st.base_off = (dma - g.arena_linear) as usize;
+        // This fixture does not arm keyboard/gamepad TDs or install their DOS hooks.
+        st.kbd.active = false;
+        st.joy.active = false;
+        let head = unsafe { arm_mouse_periodic(base, dma, hcca, 0, st) };
+        if head == 0 { return Err(StartError::Client); }
+        unsafe {
+            for i in 0..32 {
+                dma_w32(dma, i * 4, head);
+            }
+            core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+            mmio_w32(base, HC_CONTROL_HEAD_ED, 0);
+            mmio_w32(base, HC_CONTROL, HC_CTRL_HCFS_OPERATIONAL | HC_CTRL_PLE);
+            if (mmio_r32(base, HC_CONTROL) & (HC_CTRL_IR | HC_CTRL_HCFS_MASK | 0x3c))
+                != HC_CTRL_HCFS_OPERATIONAL | HC_CTRL_PLE
+            { return Err(StartError::Schedule); }
+        }
+        st.hid_active = true;
+    }
+    Ok((st.summary.dev_count, classes))
 }
 
 /// Controller-side evidence only. This is never a memory-release witness.
@@ -1771,56 +1882,7 @@ pub unsafe extern "C" fn gate1_usb_init(dma_seg: u32, dst_lin: u32) -> u32 {
             head_intr_ed_phys = dma_phys + INTR_ED_KBD_REL as u32;
         }
     }
-    if st.mouse.active {
-        mouse_set_present();
-        let m = st.mouse;
-        let setup_boot = [0x21, 0x0B, 0x00, 0x00, m.if_num, 0x00, 0x00, 0x00];
-        let setup_idle = [0x21, 0x0A, 0x00, 0x00, m.if_num, 0x00, 0x00, 0x00];
-        unsafe {
-            let _ = ohci_control_xfer(base, dma_lin, dma_phys, m.addr, m.low_speed, m.max_pkt0, &setup_boot, None);
-            let _ = ohci_control_xfer(base, dma_lin, dma_phys, m.addr, m.low_speed, m.max_pkt0, &setup_idle, None);
-            let dummy_phys = dma_phys + INTR_TD_MOUSE_DUMMY_REL as u32;
-            dma_w32(dma_lin, INTR_TD_MOUSE_DUMMY_REL, 0);
-            dma_w32(dma_lin, INTR_TD_MOUSE_DUMMY_REL + 4, 0);
-            dma_w32(dma_lin, INTR_TD_MOUSE_DUMMY_REL + 8, 0);
-            dma_w32(dma_lin, INTR_TD_MOUSE_DUMMY_REL + 12, 0);
-            let mut i = 0usize;
-            while i < MOUSE_BANK_TDS {
-                let td_rel = INTR_TD_MOUSE_BANK_A_REL + i * 16;
-                let buf_rel = MOUSE_BUF_BANK_A_REL + i * 16;
-                let buf_phys = dma_phys + buf_rel as u32;
-                let next_phys = if i + 1 < MOUSE_BANK_TDS {
-                    dma_phys + (INTR_TD_MOUSE_BANK_A_REL + (i + 1) * 16) as u32
-                } else {
-                    dummy_phys
-                };
-                let toggle = if i == 0 { TD_TOGGLE_DATA0 } else { TD_TOGGLE_CARRY };
-                dma_w32(dma_lin, buf_rel, 0);
-                dma_w32(dma_lin, buf_rel + 4, 0);
-                dma_w32(
-                    dma_lin,
-                    td_rel,
-                    encode_ohci_td_flags(true, TD_PID_IN, 0, toggle, TD_CC_NOT_ACCESSED),
-                );
-                dma_w32(dma_lin, td_rel + 4, buf_phys);
-                dma_w32(dma_lin, td_rel + 8, next_phys);
-                dma_w32(dma_lin, td_rel + 12, buf_phys + (m.max_pkt as u32) - 1);
-                i += 1;
-            }
-            let td0_phys = dma_phys + INTR_TD_MOUSE_BANK_A_REL as u32;
-            dma_w32(
-                dma_lin,
-                INTR_ED_MOUSE_REL,
-                encode_ohci_ed_flags(m.addr, m.ep, m.low_speed, false, m.max_pkt),
-            );
-            dma_w32(dma_lin, INTR_ED_MOUSE_REL + 4, dummy_phys);
-            dma_w32(dma_lin, INTR_ED_MOUSE_REL + 8, td0_phys);
-            dma_w32(dma_lin, INTR_ED_MOUSE_REL + 12, head_intr_ed_phys);
-            head_intr_ed_phys = dma_phys + INTR_ED_MOUSE_REL as u32;
-        }
-        st.mouse_td_alt = false;
-        st.mouse_td_idx = 0;
-    }
+    head_intr_ed_phys = unsafe { arm_mouse_periodic(base, dma_lin, dma_phys, head_intr_ed_phys, st) };
 
     if st.joy.active {
         let j = st.joy;

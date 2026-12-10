@@ -50,6 +50,8 @@ jobs:
           sh scripts/build-usb-idle-bios.sh "$RUNNER_TEMP/usb-idle-bios.bin"
       - run: docker run --rm -e FERRIC_USB_PREP=1 -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
       - run: docker run --rm -e FERRIC_USB_PREP=2 -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
+      - run: docker run --rm -e FERRIC_USB_PREP=3 -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
+      - run: docker run --rm -e FERRIC_USB_PREP=4 -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
       - name: Build the exact OHCI mouse fixture for mixed USB tests
         run: |
           git fetch --depth=1 origin 4b047f29a9923f2aac3b7cdf72fb92b110ccc708
@@ -75,6 +77,7 @@ jobs:
             python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --out out/ehci-fat-qemu
             FERRIC_EHCI_EMULATOR_READ=3 sh scripts/build-ehci-emulated-prepare.sh
             python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --ohci-mouse-dir /mouse --out out/ehci-mixed-qemu
+            python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --ohci-mouse-dir out --out out/ehci-mixed-current-qemu
           '
       - uses: actions/upload-artifact@v4
         if: always()
@@ -89,4 +92,5 @@ jobs:
             out/ehci-read-qemu/*.log
             out/ehci-fat-qemu/*.log
             out/ehci-mixed-qemu/*.log
+            out/ehci-mixed-current-qemu/*.log
           if-no-files-found: warn

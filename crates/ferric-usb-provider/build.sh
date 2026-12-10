@@ -6,7 +6,10 @@ mkdir -p out
 image=USBHOST
 case "${FERRIC_USB_PREP:-0}" in
     0) feature=; define=; additional=; keep= ;;
-    1) feature=prepare-only; define=-DUSB_PREP=1
+    1|3) feature=prepare-only; define=-DUSB_PREP=1
+       if [ "${FERRIC_USB_PREP:-0}" = 3 ]; then
+           image=USBNEC; feature=ss2000m-prepare
+       fi
        additional="-u usbstand_prepare_once -u usbstand_can_unload"
        keep="--keep-symbol=usbstand_prepare_once --keep-symbol=usbstand_can_unload"
        nasm -f bin -o out/USBPREP.COM crates/ferric-usb-provider/asm/usbprep.asm
@@ -17,7 +20,16 @@ case "${FERRIC_USB_PREP:-0}" in
        nasm -DUSB_EMU=1 -f bin -o out/USBRUN.COM crates/ferric-usb-provider/asm/usbprep.asm
        nasm -DUSB_EMU=1 -DUSB_EMU_READ=1 -f bin -o out/USBREAD.COM crates/ferric-usb-provider/asm/usbprep.asm
        nasm -DUSB_EMU=1 -DUSB_EMU_MOUNT=1 -f bin -o out/USBFAT.COM crates/ferric-usb-provider/asm/usbprep.asm
+       nasm -DUSB_EMU=1 -DUSB_EMU_MOUSE=1 -f bin -o out/USBMSE.COM crates/ferric-usb-provider/asm/usbprep.asm
+       nasm -DUSB_EMU=1 -DUSB_EMU_MOUSE=1 -DUSB_EMU_INT33=1 -f bin -o out/USBM33.COM crates/ferric-usb-provider/asm/usbprep.asm
+       nasm -DUSB_EMU=1 -DUSB_EMU_MOUSE=1 -DUSB_EMU_INT33=1 -DUSB_EMU_MIX=1 -f bin -o out/USBMIX.COM crates/ferric-usb-provider/asm/usbprep.asm
+       nasm -f bin -o out/M33TEST.COM crates/ferric-usb-provider/asm/m33test.asm
+       nasm -DOLD_OWNER=1 -f bin -o out/M33OLD.COM crates/ferric-usb-provider/asm/m33test.asm
        nasm -DUSB_RO_FIXTURE=1 -f bin -o out/USBRO.SYS crates/cbprobe/asm/usbdrv.asm ;;
+    4) image=NECENUM; feature=ss2000m-start; define="-DUSB_PREP=1 -DUSB_EMU=1 -DUSB_NEC_START=1"
+       additional="-u usbstand_emulated_once -u usbstand_emulated_block -u usbstand_can_unload"
+       keep="--keep-symbol=usbstand_emulated_once --keep-symbol=usbstand_emulated_block --keep-symbol=usbstand_can_unload"
+       nasm -DUSB_EMU=1 -DUSB_NEC_START=1 -f bin -o out/NECRUN.COM crates/ferric-usb-provider/asm/usbprep.asm ;;
     *) echo "Invalid USB prepare build mode" >&2; exit 1 ;;
 esac
 cargo build --release -p ferric-usb-provider --target targets/i386-unknown-none.json ${feature:+--features "$feature"}
@@ -33,8 +45,8 @@ else
     for symbol in $(nm --undefined-only out/usbhost_core.o | awk '{print $2}'); do
         case "$symbol" in
             usbstand_pci_read|usbstand_fres_ready|usbstand_fres_register|usbstand_fres_unregister|usbstand_fres_claim|usbstand_fres_release) ;;
-            usbstand_fw_cfg|usbstand_map|usbstand_set_command|usb_host_port_read8|usb_host_port_write8|usb_host_delay_ms)
-                test "$image" = USBEMU ;;
+            usbstand_fw_cfg|usbstand_map|usbstand_set_command|usb_host_port_read8|usb_host_port_write8|usb_host_delay_ms|usb_host_mouse_feed|usb_host_mouse_present)
+                test "$image" = USBEMU || test "$image" = NECENUM ;;
             *) echo "Unexpected prepare dependency: $symbol" >&2; exit 1 ;;
         esac
     done
@@ -42,7 +54,7 @@ fi
 entries=$(nm --defined-only out/usbhost_core.o | awk '{print $NF}' | grep -E '^gate1_usb_|^gate1_ehci_' || :)
 for entry in $entries; do
     case "$image:$entry" in
-        USBEMU:gate1_usb_msc_bpb|USBEMU:gate1_usb_msc_read_sec|USBEMU:gate1_usb_msc_media_check) ;;
+        USBEMU:gate1_usb_msc_bpb|USBEMU:gate1_usb_msc_read_sec|USBEMU:gate1_usb_msc_media_check|USBEMU:gate1_usb_poll) ;;
         *) echo "Unexpected controller/runtime entry: $entry" >&2; exit 1 ;;
     esac
 done

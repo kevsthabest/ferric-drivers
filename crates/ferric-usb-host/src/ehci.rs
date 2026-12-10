@@ -326,7 +326,7 @@ fn ranges_overlap(a_base: u32, a_size: u32, b_base: u32, b_size: u32) -> bool {
 /// Ethernet BAR at 0xF7EFF000, OHCI #1 at 0xF7EBF000, and the VGA
 /// BAR at 0xFC000000, all inside that span, and those devices all
 /// work. So a host bridge's "BARs" are never collected.
-fn is_host_bridge(class_reg: u32) -> bool {
+pub(crate) fn is_host_bridge(class_reg: u32) -> bool {
     (class_reg >> 24) & 0xFF == 0x06 && (class_reg >> 16) & 0xFF == 0x00
 }
 
@@ -337,7 +337,7 @@ fn is_host_bridge(class_reg: u32) -> bool {
 /// 4 KiB register page (so an EHCI BAR at 0xFE000000 does not inflate
 /// to 32 MiB and block companion OHCI #2 at 0xFE001000), and any
 /// other BAR blocks when its conservative span overlaps the window.
-fn bar_blocks_window(class_reg: u32, base: u32, candidate: u32, size: u32) -> bool {
+pub(crate) fn bar_blocks_window(class_reg: u32, base: u32, candidate: u32, size: u32) -> bool {
     if is_host_bridge(class_reg) {
         return false;
     }
@@ -362,7 +362,7 @@ fn window_taken_by_census(candidate: u32, size: u32, census: &[(u32, u32)]) -> b
 /// offset 0x20 or 0x24) forward `[candidate, candidate + size)`?
 /// Both fields are 1 MiB-granularity: base = (lo & 0xFFF0) << 16,
 /// limit = ((hi & 0xFFF0) << 16) | 0x000F_FFFF; disabled when base > limit.
-fn pci_bridge_window_blocks(reg: u32, candidate: u32, size: u32) -> bool {
+pub(crate) fn pci_bridge_window_blocks(reg: u32, candidate: u32, size: u32) -> bool {
     let base = (reg & 0xFFF0) << 16;
     let limit = (reg & 0xFFF0_0000) | 0x000F_FFFF;
     if base > limit {

@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """USBHOST inventory, refusal, and unstarted resource ownership in FreeDOS."""
+import hashlib
+import json
 import os
 import re
 import shutil
+import select
 import subprocess
 import sys
 import tempfile
@@ -12,17 +15,66 @@ from pathlib import Path
 DONE = "USBHOST-DONE"
 OK = "USBHOST-CHECKS-OK"
 
+def qmp_mouse(proc: subprocess.Popen):
+    pending = bytearray()
+    def message():
+        deadline = time.monotonic() + 4
+        while b"\n" not in pending:
+            remain = max(0, deadline - time.monotonic())
+            if not select.select([proc.stdout], [], [], remain)[0]:
+                raise TimeoutError("QEMU monitor reply")
+            data = os.read(proc.stdout.fileno(), 4096)
+            if not data:
+                raise EOFError("QEMU monitor closed")
+            pending.extend(data)
+            if len(pending) > 65536:
+                raise RuntimeError("oversized QEMU monitor reply")
+        line, _, tail = pending.partition(b"\n")
+        pending[:] = tail
+        return json.loads(line)
+    def command(cmd, args=None):
+        request = {"execute": cmd}
+        if args is not None:
+            request["arguments"] = args
+        proc.stdin.write(json.dumps(request).encode("ascii") + b"\n")
+        proc.stdin.flush()
+        while True:
+            reply = message()
+            if "return" in reply:
+                return reply["return"]
+            if "error" in reply:
+                raise RuntimeError(reply)
+    if "QMP" not in message():
+        raise RuntimeError("expected QMP greeting")
+    command("qmp_capabilities")
+    mice = command("human-monitor-command", {"command-line": "info mice"})
+    usb = re.findall(r"(?:^|\n)\s*\*?\s*Mouse #(\d+): *QEMU (?:USB|HID) Mouse", mice, re.I)
+    if len(usb) != 1:
+        raise RuntimeError(f"expected one emulated USB mouse: {mice!r}")
+    command("human-monitor-command", {"command-line": f"mouse_set {usb[0]}"})
+    command("input-send-event", {"events": [
+        {"type": "rel", "data": {"axis": "x", "value": 13}},
+        {"type": "rel", "data": {"axis": "y", "value": -7}},
+        {"type": "btn", "data": {"button": "left", "down": True}},
+    ]})
+    def release():
+        command("input-send-event", {"events": [
+            {"type": "btn", "data": {"button": "left", "down": False}},
+        ]})
+    return release
+
 def run(base: Path, output: Path, name: str, commands: list[str], devices: bool, want: list[str], *, bios: Path | None = None,
         counts: dict[str, int] | None = None,
         hub_hid: bool = False, mass_storage: bool = False, seed_sector: bool = False,
-        fat_storage: bool = False, want_patterns: tuple[str, ...] = ()):
+        fat_storage: bool = False, fat16_copy: bool = False, mouse_event: bool = False,
+        want_patterns: tuple[str, ...] = ()):
     with tempfile.TemporaryDirectory(prefix="usbhost-qemu-") as work:
         work = Path(work)
         image, log = work / "qemu.img", output / f"{name}.log"
         if log.exists():
             log.unlink()
         shutil.copyfile(base, image)
-        if fat_storage:
+        if fat_storage or fat16_copy:
             config = work / "CONFIG.SYS"
             subprocess.run(["mcopy", "-i", str(image), "::/CONFIG.SYS", str(config)], check=True)
             config.write_bytes(config.read_bytes() + b"DEVICE=USBRO.SYS\r\n")
@@ -45,7 +97,7 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
         if mass_storage:
             stick = work / "empty-usb.img"
             with stick.open("wb") as drive:
-                drive.truncate(4 * 1024 * 1024)
+                drive.truncate((16 if fat16_copy else 4) * 1024 * 1024)
                 if seed_sector:
                     drive.seek(7 * 512)
                     drive.write(bytes(((i * 17 + 3) ^ (i >> 3)) & 255 for i in range(512)))
@@ -54,18 +106,36 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                 payload = work / "HELLO.TXT"
                 payload.write_bytes(b"FERRIC-STANDALONE-USB-FAT-READ\r\n")
                 subprocess.run(["mcopy", "-i", str(stick), str(payload), "::/HELLO.TXT"], check=True)
+            if fat16_copy:
+                subprocess.run(["mkfs.fat", "-F", "16", "-s", "2", "-n", "USBFAT16", str(stick)], check=True)
+                payload = work / "PAYLOAD.BIN"
+                payload.write_bytes(bytes(((i * 17 + 37) ^ (i >> 5)) & 255 for i in range(16387)))
+                subprocess.run(["mcopy", "-i", str(stick), str(payload), "::/PAYLOAD.BIN"], check=True)
+                initial_digest = hashlib.sha256(stick.read_bytes()).hexdigest()
             args += ["-drive", f"file={stick},format=raw,if=none,readonly=on,id=stick",
                      "-device", "usb-storage,bus=ohci.0,port=1.3,drive=stick"]
         if bios is not None:
             args += ["-bios", str(bios)]
+        release_mouse = None
+        released = False
+        if mouse_event:
+            args += ["-qmp", "stdio"]
         serial = ""
         with (output / f"{name}-stderr.txt").open("wb") as stderr:
-            proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr)
+            io = subprocess.PIPE if mouse_event else subprocess.DEVNULL
+            proc = subprocess.Popen(args, stdin=io, stdout=io, stderr=stderr)
             try:
                 stop = time.monotonic() + 70
                 while time.monotonic() < stop:
                     if log.exists():
                         serial = log.read_text(errors="replace")
+                    if mouse_event and release_mouse is None and (
+                        "USBMSE: awaiting" in serial or "M33TEST: awaiting" in serial
+                    ):
+                        release_mouse = qmp_mouse(proc)
+                    if release_mouse is not None and not released and "M33TEST: release awaiting" in serial:
+                        release_mouse()
+                        released = True
                     if DONE in serial or proc.poll() is not None:
                         break
                     time.sleep(0.2)
@@ -85,14 +155,50 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
         for line, count in (counts or {}).items():
             if serial.count(line) != count:
                 raise SystemExit(f"{name}: FAIL; expected {count} occurrences of {line!r}")
+        if fat16_copy:
+            copied = work / "OHCI.BIN"
+            subprocess.run(["mcopy", "-i", str(image), "::/OHCI.BIN", str(copied)], check=True)
+            actual = copied.read_bytes()
+            if actual != payload.read_bytes():
+                raise SystemExit(f"{name}: 16-bit FAT file copy mismatch ({len(actual)} bytes)")
+            if hashlib.sha256(stick.read_bytes()).hexdigest() != initial_digest:
+                raise SystemExit(f"{name}: read-only USB backing changed")
+            verified = f"FAT16 copy: {len(actual)} bytes SHA256 {hashlib.sha256(actual).hexdigest()}"
+            with log.open("a") as evidence:
+                evidence.write(verified + "\n")
+            print(verified, flush=True)
         print(f"{name}: PASS", flush=True)
 
 def main():
     base, output = map(Path, sys.argv[1:3])
     prepare = sys.argv[3:] == ["--prepare"]
     emulated = sys.argv[3:] == ["--emulated"]
+    target = sys.argv[3:] == ["--ss2000m"]
+    target_start = sys.argv[3:] == ["--ss2000m-start"]
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    if target_start:
+        run(base, output, "ss2000m-start-refuses-non-nec", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD NECENUM.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBINFO > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "NECRUN > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+            "JLOAD -u NECENUM.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD -u FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["USBINFO: status=0 ohci=0001 ehci=0001", "NECRUN: status=3 reason=03",
+                  "JLoad: 'NECENUM.JLM' unloaded successfully."])
+        return
+    if target:
+        run(base, output, "ss2000m-refuses-non-nec", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD USBNEC.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBINFO > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBPREP > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+            "JLOAD -u USBNEC.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD -u FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["USBINFO: status=0 ohci=0001 ehci=0001", "USBPREP: status=3",
+                  "JLoad: 'USBNEC.JLM' unloaded successfully."])
+        return
     if emulated:
         bios = Path(os.environ["FERRIC_USB_IDLE_BIOS"]).resolve(strict=True)
         for name, attached, count, classes in (
@@ -132,6 +238,54 @@ def main():
         ], True, ["USBFAT: status=0 devices=04 classes=07", "USBREADONLY",
                   "FERRIC-STANDALONE-USB-FAT-READ", "JLoad: 'USBEMU.JLM' failed to unload."],
             bios=bios, hub_hid=True, mass_storage=True, fat_storage=True)
+        run(base, output, "emulated-ohci-dos-fat16-copy", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBFAT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "DIR C:\\ > COM1",
+            "COPY C:\\PAYLOAD.BIN /B A:\\OHCI.BIN /B > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["USBFAT: status=0 devices=04 classes=07", "USBFAT16"],
+            bios=bios, hub_hid=True, mass_storage=True, fat16_copy=True)
+        run(base, output, "emulated-ohci-mouse", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBMSE > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["USBMSE: status=0 relative=13,-7 button=1 verified"],
+            bios=bios, hub_hid=True, mouse_event=True)
+        run(base, output, "emulated-ohci-mouse-idle", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBMSE > COM1", "IF ERRORLEVEL 9 GOTO BAD", "IF NOT ERRORLEVEL 8 GOTO BAD",
+        ], True, ["USBMSE: awaiting", "USBMSE: status=8"],
+            bios=bios, hub_hid=True, counts={"verified": 0})
+        run(base, output, "emulated-ohci-int33", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBM33 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "M33TEST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["USBM33: status=0", "M33TEST: button=1 relative=13,-7 cleared=1 range=verified",
+                     "M33TEST: release=verified"],
+            bios=bios, hub_hid=True, mouse_event=True)
+        run(base, output, "emulated-ohci-int33-existing-owner", [
+            "M33OLD > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBM33 > COM1", "IF ERRORLEVEL 6 GOTO BAD", "IF NOT ERRORLEVEL 5 GOTO BAD",
+            "M33OLD CHECK > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD -u USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["USBM33: status=5", "M33OLD: owner unchanged",
+                  "JLoad: 'USBEMU.JLM' unloaded successfully."], bios=bios, hub_hid=True)
+        run(base, output, "emulated-ohci-usb-mixed", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBMIX > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "TYPE C:\\HELLO.TXT > COM1",
+            "M33TEST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "TYPE C:\\HELLO.TXT > COM1",
+        ], True, ["USBMIX: status=0", "M33TEST: button=1 relative=13,-7 cleared=1 range=verified",
+                     "M33TEST: release=verified"],
+            bios=bios, hub_hid=True, mouse_event=True, mass_storage=True, fat_storage=True,
+            counts={"FERRIC-STANDALONE-USB-FAT-READ": 2})
         run(base, output, "emulated-ohci-no-broker", [
             "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "USBRUN > COM1", "IF ERRORLEVEL 5 GOTO BAD", "IF NOT ERRORLEVEL 4 GOTO BAD",

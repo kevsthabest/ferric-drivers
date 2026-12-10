@@ -54,9 +54,10 @@ if [ -n "${FERRIC_USB_BASE_IMAGE_OUT:-}" ]; then
     exit 0
 fi
 mcopy -i "$tmp/base.img" out/USBINFO.COM ::/
-if [ "${FERRIC_USB_PREP:-0}" != 2 ]; then
-    mcopy -i "$tmp/base.img" out/USBHOST.JLM out/FERRIC.JLM ::/
-fi
+case "${FERRIC_USB_PREP:-0}" in
+0|1)
+    mcopy -i "$tmp/base.img" out/USBHOST.JLM out/FERRIC.JLM ::/ ;;
+esac
 case "${FERRIC_USB_PREP:-0}" in
     1) mcopy -i "$tmp/base.img" out/USBPREP.COM ::/
        mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
@@ -65,8 +66,14 @@ case "${FERRIC_USB_PREP:-0}" in
            mcopy -i "$tmp/base.img" "$tmp/USBPROBE.COM" ::/
        fi
        python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --prepare ;;
-    2) mcopy -i "$tmp/base.img" out/USBEMU.JLM out/USBRUN.COM out/USBREAD.COM out/USBFAT.COM out/USBRO.SYS ::/
+    2) mcopy -i "$tmp/base.img" out/USBEMU.JLM out/USBRUN.COM out/USBREAD.COM out/USBFAT.COM out/USBRO.SYS out/USBMSE.COM out/USBM33.COM out/USBMIX.COM out/M33TEST.COM out/M33OLD.COM ::/
        mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
        python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --emulated ;;
+    3) mcopy -i "$tmp/base.img" out/USBNEC.JLM out/USBPREP.COM ::/
+       mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
+       python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --ss2000m ;;
+    4) mcopy -i "$tmp/base.img" out/NECENUM.JLM out/NECRUN.COM ::/
+       mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
+       python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --ss2000m-start ;;
     *) python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu ;;
 esac
