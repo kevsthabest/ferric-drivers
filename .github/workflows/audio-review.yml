@@ -40,8 +40,10 @@ jobs:
           pin=b2119f7e5cb1fb4e01c391621486ee5ab92265d2
           git fetch --depth=1 origin "$pin"
           git worktree add --detach "$RUNNER_TEMP/audio-fres" "$pin"
+          test "$(git -C "$RUNNER_TEMP/audio-fres" rev-parse HEAD)" = "$pin"
           docker run --rm -v "$RUNNER_TEMP/audio-fres:/work" -w /work ferric-audio-check \
-            sh crates/ferric-res/build.sh
+            sh -ec 'sh crates/ferric-res/build.sh
+              sha256sum out/FRES.JLM | cut -d " " -f1 > out/FRES.sha256'
       - name: Verify real DOS ABI and refusals in QEMU
         run: |
           docker run --rm -v "$PWD:/work" -v "$RUNNER_TEMP/audio-fres/out:/fres:ro" -w /work ferric-audio-check sh -ec '
@@ -52,5 +54,5 @@ jobs:
             printf "DEVICE=JEMMEX.EXE NOEMS D=64\r\nFILES=20\r\nBUFFERS=10\r\nLASTDRIVE=E\r\nSHELL=COMMAND.COM /P\r\n" >/tmp/CONFIG.SYS
             mcopy -i out/audio-freedos.img /tmp/CONFIG.SYS ::/
             python3 crates/ferric-audio-provider/qemu-smoke.py out/audio-freedos.img out/FERRIC.JLM \
-              --review-fres /fres/FRES.JLM
+              --review-fres /fres/FRES.JLM --review-fres-sha256 "$(cat /fres/FRES.sha256)"
           '

@@ -2,6 +2,7 @@
 """Read-only ALIAUD V86 smoke in an isolated FreeDOS/Jemm floppy."""
 from pathlib import Path
 import argparse
+import re
 import hashlib
 import shutil
 import subprocess
@@ -80,7 +81,12 @@ def main():
     parser.add_argument("--vsbhda-dir", type=Path, help="opt-in build drop with ALIPREV.DRV")
     parser.add_argument("--hdpmi", type=Path, help="pinned HDPMI32I.EXE")
     parser.add_argument("--review-fres", type=Path, help="run ALIASET refusals with pinned FD07 FRES.JLM")
+    parser.add_argument("--review-fres-sha256",
+                        help="override the legacy binary pin for a verified source build")
     args = parser.parse_args()
+    if args.review_fres_sha256 is not None and (
+            not args.review_fres or not re.fullmatch(r"[0-9a-f]{64}", args.review_fres_sha256)):
+        parser.error("--review-fres-sha256 requires --review-fres and a lowercase SHA-256")
     if bool(args.vsbhda_dir) != bool(args.hdpmi):
         parser.error("--vsbhda-dir and --hdpmi must be supplied together")
     common = [(ROOT / "out/ALIAUD.JLM", "ALIAUD.JLM"),
@@ -93,7 +99,7 @@ def main():
         raise SystemExit("ALIAUD real-mode ABI mismatch")
 
     if args.review_fres:
-        fres = pinned(args.review_fres,
+        fres = pinned(args.review_fres, args.review_fres_sha256 or
                       "0a1decbf9dfabdaebe0c176a526bc2ae3ca37bc9dc5578e69e516789df4a35af")
         commands = [
             "JLOAD ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
