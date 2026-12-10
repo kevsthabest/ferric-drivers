@@ -92,23 +92,41 @@ static int detect(struct audioout_info_s *aui)
     return 1;
 }
 
-static void stop(struct audioout_info_s *aui)
+static int stop_verified(struct ali_card *card)
 {
-    struct ali_card *card = aui->card_private_data;
     unsigned p = card->port;
+    unsigned i;
     outpd(p + 0xa4, 0);
     outpd(p + 0x84, 1);
     outpd(p + 0x98, 1);
     outpd(p + 0xb0, 0x8c00);
+    for (i = 0; i < 4096; i++) {
+        if ((inpd(p + 0x80) & 1U) == 0 && (inpd(p + 0xa4) & 1U) == 0) {
+            outpd(p + 0x98, 1);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void stop(struct audioout_info_s *aui)
+{
+    struct ali_card *card = aui->card_private_data;
+    if (card && card->port)
+        (void)stop_verified(card);
 }
 
 static void close_card(struct audioout_info_s *aui)
 {
     struct ali_card *card = aui->card_private_data;
     if (card && card->port) {
-        stop(aui);
-        MDma_free_cardmem(&card->dma);
-        card->port = 0;
+        /* Fail closed: only free DMA memory if voice 0 is verified idle and
+         * interrupts are masked. Otherwise keep the buffer pinned and port
+         * state intact so the IRQ handler and DMA ring remain safe. */
+        if (stop_verified(card)) {
+            MDma_free_cardmem(&card->dma);
+            card->port = 0;
+        }
     }
 }
 

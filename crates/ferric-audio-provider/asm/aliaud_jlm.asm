@@ -73,6 +73,7 @@ DllMain:
 .detach:
  pushfd
  cli
+ cld
  call aud_setup_can_unload
  popfd
  ret 12

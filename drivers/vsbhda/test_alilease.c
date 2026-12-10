@@ -56,7 +56,9 @@ static void exact_single_use_handoff(void)
     unsigned bit;
     assert(!ali_begin_arm(&l, &fresh));
     assert(!ali_accept_stop(&l, &receipt));
+    assert(ali_can_release_resources(&l));
     assert(ali_bind(&l, &grant, &ring));
+    assert(!ali_can_release_resources(&l));
     assert(!ali_bind(&l, &grant, &ring));
     assert(!ali_accept_stop(&l, &receipt));
     fresh.ticket++;
@@ -64,10 +66,12 @@ static void exact_single_use_handoff(void)
     fresh = grant; fresh.port += 256;
     assert(!ali_begin_arm(&l, &fresh));
     assert(ali_begin_arm(&l, &grant));
+    assert(!ali_can_release_resources(&l));
     assert(!ali_begin_arm(&l, &grant));
     for (bit = 1; bit <= ALI_STOP_DMA_DRAINED; bit <<= 1) {
         receipt.evidence = ALI_STOP_ALL ^ bit;
         assert(!ali_accept_stop(&l, &receipt));
+        assert(!ali_can_release_resources(&l));
     }
     receipt.evidence = ALI_STOP_ALL; receipt.start += 4;
     assert(!ali_accept_stop(&l, &receipt));
@@ -75,9 +79,12 @@ static void exact_single_use_handoff(void)
     assert(!ali_accept_stop(&l, &receipt));
     receipt.ticket = grant.ticket;
     assert(l.phase == ALI_ARMED);
+    assert(!ali_can_release_resources(&l));
     assert(ali_accept_stop(&l, &receipt));
+    assert(ali_can_release_resources(&l));
     assert(!ali_accept_stop(&l, &receipt));
     assert(!ali_bind(&l, &grant, &ring));
+    assert(!ali_can_release_resources(0));
 }
 
 int main(void)

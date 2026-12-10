@@ -35,7 +35,7 @@ struct ali_lease {
 };
 static int ali_exact_grant(const struct ali_grant *g)
 {
-    return g->kind == ALI_PLAYBACK && g->ticket != 0 &&
+    return g && g->kind == ALI_PLAYBACK && g->ticket != 0 &&
            g->id == 0x545110b9UL && g->bdf == (6U << 3) &&
            g->port >= 0x1000 && g->port <= 0xfe00 && !(g->port & 255U) &&
            g->revision == 1 && g->irq == 11 && g->voice == 0;
@@ -43,12 +43,15 @@ static int ali_exact_grant(const struct ali_grant *g)
 static int ali_bind(struct ali_lease *l, const struct ali_grant *g,
                     const struct ali_ring *r)
 {
-    const uint32_t limit = r->last_routed_byte < ALI_DMA_LAST ?
-                           r->last_routed_byte : ALI_DMA_LAST;
+    uint32_t limit;
+    if (!l || !g || !r)
+        return 0;
+    limit = r->last_routed_byte < ALI_DMA_LAST ?
+            r->last_routed_byte : ALI_DMA_LAST;
     if (l->phase != ALI_EMPTY || !ali_exact_grant(g) ||
         r->pinned != 1 || r->irq_handler_ready != 1 ||
         !r->period || r->period > 65536UL || (r->period & 3U) ||
-        r->bytes != 2UL * r->period || !r->start || (r->start & 3U) ||
+        r->bytes != 2UL * r->period || r->start < 0x1000UL || (r->start & 3U) ||
         r->start > limit || r->bytes - 1UL > limit - r->start)
         return 0;
     l->grant = *g;
@@ -60,7 +63,10 @@ static int ali_bind(struct ali_lease *l, const struct ali_grant *g,
  * timed-out call is still armed; no retry and no implicit DMA release. */
 static int ali_begin_arm(struct ali_lease *l, const struct ali_grant *fresh)
 {
-    const struct ali_grant *g = &l->grant;
+    const struct ali_grant *g;
+    if (!l || !fresh)
+        return 0;
+    g = &l->grant;
     if (l->phase != ALI_BOUND || !ali_exact_grant(fresh) ||
         fresh->ticket != g->ticket || fresh->port != g->port)
         return 0;
@@ -71,11 +77,16 @@ static int ali_begin_arm(struct ali_lease *l, const struct ali_grant *fresh)
  * empty/partial receipt never authorizes unpin or IRQ-handler removal. */
 static int ali_accept_stop(struct ali_lease *l, const struct ali_stop *s)
 {
-    if (l->phase != ALI_ARMED || s->ticket != l->grant.ticket ||
+    if (!l || !s || l->phase != ALI_ARMED || s->ticket != l->grant.ticket ||
         s->start != l->ring.start || s->bytes != l->ring.bytes ||
         s->evidence != ALI_STOP_ALL)
         return 0;
     l->phase = ALI_RELEASED;
     return 1;
+}
+/* Only authorize freeing DMA buffers / unhooking IRQ after verified stop. */
+static int ali_can_release_resources(const struct ali_lease *l)
+{
+    return l != 0 && (l->phase == ALI_EMPTY || l->phase == ALI_RELEASED);
 }
 #endif

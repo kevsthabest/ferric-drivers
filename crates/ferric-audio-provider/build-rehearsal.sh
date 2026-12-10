@@ -10,7 +10,7 @@ ld -m elf_i386 -r --gc-sections -T crates/gate1-svc/jlm_merge.ld \
 objcopy --strip-unneeded --keep-symbol=aud_cold_rehearse out/alisim_core.o
 test -z "$(nm --undefined-only out/alisim_core.o)"
 python3 scripts/check_386_purity.py --require-code out/alisim_core.o
-python3 scripts/check_asm_purity.py "$src/asm/alisim_jlm.asm"
+python3 scripts/check_asm_purity.py "$src/asm/alisim_jlm.asm" "$src/asm/alisimt.asm"
 python3 crates/gate1-svc/elf32_to_coff.py out/alisim_core.o out/alisim_core.obj
 nasm -f win32 -o out/alisim_stub.obj "$src/asm/alisim_jlm.asm"
 wlink format windows nt dll runtime native file out/alisim_stub.obj,out/alisim_core.obj \
