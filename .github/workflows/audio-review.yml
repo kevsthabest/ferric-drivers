@@ -5,6 +5,8 @@ on:
       - '.github/workflows/audio-review.yml'
       - 'crates/ferric-audio-core/**'
       - 'crates/ferric-audio-provider/**'
+      - 'drivers/vsbhda/alilease.h'
+      - 'drivers/vsbhda/test_alilease.c'
       - 'crates/gate1-svc/**'
       - 'crates/abi/**'
       - 'scripts/build-freedos-qemu-floppy.sh'
@@ -35,6 +37,10 @@ jobs:
                 "[workspace.package]" "version = \"0.1.0\"" "edition = \"2024\"" > Cargo.toml
             cargo test -p ferric-audio-core --features offline-codec
           '
+      - name: Check standalone VSBHDA lease policy
+        run: |
+          cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=undefined drivers/vsbhda/test_alilease.c -o /tmp/test-alilease
+          /tmp/test-alilease
       - name: Build pinned FD07 fixture
         run: |
           pin=b2119f7e5cb1fb4e01c391621486ee5ab92265d2

@@ -4,6 +4,8 @@
 #![no_std]
 
 #[cfg(feature = "offline-codec")]
+pub mod cold_start;
+#[cfg(feature = "offline-codec")]
 pub mod codec;
 #[cfg(feature = "offline-codec")]
 pub mod setup_gate;

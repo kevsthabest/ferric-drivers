@@ -81,3 +81,21 @@ Use the emulator smoke with the preview build drop and pinned HDPMI32I.EXE:
 The second boot exercises the unmodified VSBHDA loader before ALIAUD
 loads, twice while the read-only provider is loaded, and after unloading
 it. Playback and hardware recipe binding are intentionally unavailable.
+
+### Standalone ALi lease (host model only)
+
+`alilease.h` prototypes the consumer handoff without touching the existing
+ALI5451.DRV or ALIPREV.DRV builds. It is not a DOS ABI and contains no native
+DMA, interrupt installation or codec I/O. A future adapter must obtain a
+fresh, single-use playback grant from a provider, prove that the DMA ring
+is pinned and the IRQ handler installed, and prove the entire ring is
+addressable by both the platform and the 30-bit device. A codec-only report
+is never such a grant. A stop receipt is meaningful only from a trusted
+adapter able to prove voice idle, bus mastering off, IRQ masked and writes
+drained for that exact ring. Until then, ambiguous arm/stop retains state and
+does not authorize unpinning or unloading.
+
+Run the synthetic checks with:
+
+    cc -std=c99 -Wall -Wextra -Werror -pedantic drivers/vsbhda/test_alilease.c -o /tmp/test-alilease
+    /tmp/test-alilease
