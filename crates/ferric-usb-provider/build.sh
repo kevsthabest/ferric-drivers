@@ -12,10 +12,12 @@ case "${FERRIC_USB_PREP:-0}" in
        nasm -f bin -o out/USBPREP.COM crates/ferric-usb-provider/asm/usbprep.asm
        python3 scripts/check_asm_purity.py crates/ferric-usb-provider/asm/usbprep.asm ;;
     2) image=USBEMU; feature=emulated-ohci; define="-DUSB_PREP=1 -DUSB_EMU=1"
-       additional="-u usbstand_emulated_once -u usbstand_can_unload"
-       keep="--keep-symbol=usbstand_emulated_once --keep-symbol=usbstand_can_unload"
+       additional="-u usbstand_emulated_once -u usbstand_emulated_block -u usbstand_can_unload"
+       keep="--keep-symbol=usbstand_emulated_once --keep-symbol=usbstand_emulated_block --keep-symbol=usbstand_can_unload"
        nasm -DUSB_EMU=1 -f bin -o out/USBRUN.COM crates/ferric-usb-provider/asm/usbprep.asm
-       nasm -DUSB_EMU=1 -DUSB_EMU_READ=1 -f bin -o out/USBREAD.COM crates/ferric-usb-provider/asm/usbprep.asm ;;
+       nasm -DUSB_EMU=1 -DUSB_EMU_READ=1 -f bin -o out/USBREAD.COM crates/ferric-usb-provider/asm/usbprep.asm
+       nasm -DUSB_EMU=1 -DUSB_EMU_MOUNT=1 -f bin -o out/USBFAT.COM crates/ferric-usb-provider/asm/usbprep.asm
+       nasm -DUSB_RO_FIXTURE=1 -f bin -o out/USBRO.SYS crates/cbprobe/asm/usbdrv.asm ;;
     *) echo "Invalid USB prepare build mode" >&2; exit 1 ;;
 esac
 cargo build --release -p ferric-usb-provider --target targets/i386-unknown-none.json ${feature:+--features "$feature"}
@@ -37,10 +39,13 @@ else
         esac
     done
 fi
-if nm --defined-only out/usbhost_core.o | grep -E 'gate1_usb_|gate1_ehci_'; then
-    echo "Inventory module unexpectedly carries a controller/runtime entry" >&2
-    exit 1
-fi
+entries=$(nm --defined-only out/usbhost_core.o | awk '{print $NF}' | grep -E '^gate1_usb_|^gate1_ehci_' || :)
+for entry in $entries; do
+    case "$image:$entry" in
+        USBEMU:gate1_usb_msc_bpb|USBEMU:gate1_usb_msc_read_sec|USBEMU:gate1_usb_msc_media_check) ;;
+        *) echo "Unexpected controller/runtime entry: $entry" >&2; exit 1 ;;
+    esac
+done
 python3 crates/gate1-svc/elf32_to_coff.py out/usbhost_core.o out/usbhost_core.obj
 # define is a fixed list from the build mode above.
 nasm $define -f win32 -o out/usbhost_stub.obj crates/ferric-usb-provider/asm/usbhost_jlm.asm

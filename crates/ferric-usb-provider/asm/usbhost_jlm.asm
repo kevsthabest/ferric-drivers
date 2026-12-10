@@ -5,7 +5,7 @@ extern usbstand_inventory
 %ifdef USB_PREP
 extern usbstand_can_unload
 %ifdef USB_EMU
-extern usbstand_emulated_once
+extern usbstand_emulated_once,usbstand_emulated_block
 %define PREP_VERB 3
 %define PREP_REPLY 0x5545
 %else
@@ -19,6 +19,8 @@ extern usbstand_prepare_once
  dw %1,1
 %endmacro
 %define CLIENT_EAX 28
+%define CLIENT_EDI 0
+%define CLIENT_ES 60
 %define CLIENT_EBX 16
 %define CLIENT_EDX 20
 %define CLIENT_ECX 24
@@ -102,6 +104,14 @@ dispatch:
 %ifdef USB_EMU
  cmp word [ebp+CLIENT_EAX],4
  je .prepare
+ cmp word [ebp+CLIENT_EAX],5
+ je .prepare
+ cmp word [ebp+CLIENT_EAX],0x15
+ je .emu_block
+ cmp word [ebp+CLIENT_EAX],0x16
+ je .emu_block
+ cmp word [ebp+CLIENT_EAX],0x1a
+ je .emu_block
 %endif
 %endif
  cmp word [ebp+CLIENT_EAX],1
@@ -130,11 +140,8 @@ dispatch:
  mov edi,esp
  mov esp,usbemu_stack_end
  sub esp,8
- xor ecx,ecx
- cmp word [ebp+CLIENT_EAX],4
- jne .have_read_selector
- inc ecx
-.have_read_selector:
+ movzx ecx,word [ebp+CLIENT_EAX]
+ sub ecx,3
  push ecx
  push eax
  call usbstand_emulated_once
@@ -153,6 +160,39 @@ dispatch:
  jmp .done
 .prepare_occupied:
  mov dword [ebp+CLIENT_EAX],5
+ jmp .done
+%endif
+%ifdef USB_EMU
+.emu_block:
+ call core_present
+ test eax,eax
+ jnz .emu_block_unready
+ movzx eax,word [ebp+CLIENT_EAX]
+ movzx ecx,word [ebp+CLIENT_ES]
+ shl ecx,4
+ movzx edx,word [ebp+CLIENT_EDI]
+ add ecx,edx
+ movzx edx,word [ebp+CLIENT_EDX]
+ shl edx,16
+ push edi
+ movzx edi,word [ebp+CLIENT_EBX]
+ or edx,edi
+ mov edi,esp
+ mov esp,usbemu_stack_end
+ sub esp,4
+ push ecx
+ push edx
+ push eax
+ call usbstand_emulated_block
+ mov esp,edi
+ pop edi
+ mov [ebp+CLIENT_EAX],ax
+ shr eax,16
+ mov [ebp+CLIENT_EDX],ax
+ jmp .done
+.emu_block_unready:
+ mov dword [ebp+CLIENT_EAX],0
+ mov dword [ebp+CLIENT_EDX],0
  jmp .done
 %endif
 .version:

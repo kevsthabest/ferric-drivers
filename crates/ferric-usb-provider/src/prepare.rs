@@ -141,13 +141,14 @@ pub extern "C" fn usbstand_prepare_once(arena_linear: u32) -> u32 {
 // in either USBHOST build. Support only QEMU's fixed PCI OHCI identity.
 #[cfg(feature = "emulated-ohci")]
 #[unsafe(no_mangle)]
-pub extern "C" fn usbstand_emulated_once(arena_linear: u32, read_sector: u32) -> u32 {
+pub extern "C" fn usbstand_emulated_once(arena_linear: u32, storage_mode: u32) -> u32 {
     use ferric_usb_host::ohci;
     unsafe extern "C" {
         fn usbstand_fw_cfg() -> u32;
         fn usbstand_map(phys: u32) -> u32;
         fn usbstand_set_command(cfg: u32, command: u32);
     }
+    if storage_mode > 2 { return 5; }
     if usbstand_can_unload() == 0 { return 7; }
     if unsafe { usbstand_fw_cfg() } != u32::from_le_bytes(*b"QEMU") { return 5; }
     if unsafe { usbstand_fres_ready() } != FRES_READY { return 4; }
@@ -182,7 +183,7 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, read_sector: u32) ->
     let mut master_attempted = false;
     let enabled = PciSnapshot { command: initial.command | 4, ..initial };
     let result = unsafe {
-        ohci::emulated_enumeration(base, prepared.geometry(), read_sector == 1, || {
+        ohci::emulated_enumeration(base, prepared.geometry(), storage_mode, || {
             if io.read_pci(slot) != Some(initial) { return false; }
             master_attempted = true;
             usbstand_set_command(cfg, u32::from(enabled.command));
@@ -192,6 +193,14 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, read_sector: u32) ->
     // Best-effort stop after a possible master enable. Only write PCI when
     // the exact function still reports the expected identity and BAR.
     if !master_attempted { return 7; }
+    if storage_mode == 2 {
+        if let Some((count, classes)) = result {
+            if io.read_pci(slot) == Some(enabled) {
+                unsafe { *EMU_BLOCK.0.get() = Some(EmuBlock { slot, enabled, arena_linear }); }
+                return (u32::from(classes) << 16) | (u32::from(count) << 8);
+            }
+        }
+    }
     let Some(current) = io.read_pci(slot) else { return 7; };
     if current.id != initial.id || current.bar0 != initial.bar0
         || current.class_rev != initial.class_rev || current.command == u16::MAX
@@ -240,5 +249,47 @@ pub extern "C" fn usb_host_delay_ms(ms: u32) {
         elapsed = elapsed.saturating_add(prev.wrapping_sub(cur) as u32);
         prev = cur;
         iters += 1;
+    }
+}
+
+#[cfg(feature = "emulated-ohci")]
+#[derive(Clone, Copy)]
+struct EmuBlock {
+    slot: Slot,
+    enabled: PciSnapshot,
+    arena_linear: u32,
+}
+#[cfg(feature = "emulated-ohci")]
+struct BlockState(UnsafeCell<Option<EmuBlock>>);
+#[cfg(feature = "emulated-ohci")]
+unsafe impl Sync for BlockState {}
+#[cfg(feature = "emulated-ohci")]
+static EMU_BLOCK: BlockState = BlockState(UnsafeCell::new(None));
+
+// Fixed read-only V86 service surface for the emulated FAT adapter.
+// Never links a WRITE, cache flush, or eject entry.
+#[cfg(feature = "emulated-ohci")]
+#[unsafe(no_mangle)]
+pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 {
+    use ferric_usb_host::ohci;
+    let Some(state) = (unsafe { *EMU_BLOCK.0.get() }) else { return 0; };
+    if (JemmPrepare { retained: true }).read_pci(state.slot) != Some(state.enabled) {
+        unsafe { *EMU_BLOCK.0.get() = None; }
+        return 0;
+    }
+    let len = match verb {
+        0x15 => 33,
+        0x16 => 512,
+        0x1a => return unsafe { ohci::gate1_usb_msc_media_check() },
+        _ => return 0,
+    };
+    let Some(end) = ptr.checked_add(len) else { return 0; };
+    if ptr < 0x500 || end > 0xa0000
+        || (ptr < state.arena_linear + ohci_admission::ARENA_BYTES && end > state.arena_linear)
+    { return 0; }
+    match verb {
+        0x15 => unsafe { ohci::gate1_usb_msc_bpb(ptr) },
+        0x16 => unsafe { ohci::gate1_usb_msc_read_sec(lba, ptr) },
+        _ => 0,
     }
 }
