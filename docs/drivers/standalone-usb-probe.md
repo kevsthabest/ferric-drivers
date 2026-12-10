@@ -89,3 +89,30 @@ BPB, read-sector and media-check operations, using the existing driver
 code with no FERRIC.JLM resident. The QEMU test lists and reads a file
 through C: on a read-only FAT12 image. This fixture does not support
 hotplug, writes, unload, or physical hardware.
+
+### Standalone EHCI DOS volume (QEMU only)
+
+Run `FERRIC_EHCI_EMULATOR_READ=2 sh scripts/build-ehci-emulated-prepare.sh`
+to build EHCFAT.JLM, EHCFAT.COM and the unchanged USBRO.SYS DOS block
+frontend. Load USBRO.SYS in CONFIG.SYS, then load FRES.JLM and EHCFAT.JLM
+before running EHCFAT.COM. The fixed fixture accepts only an already
+configured, idle QEMU EHCI controller and a FAT12/FAT16 volume established
+by the integrated read-only storage stack. It uses the same typed FD07
+claim, uncached register mapping and pinned VDMAD arena as EHCSECT.
+It never assigns a PCI BAR, sets up a companion or performs firmware
+handoff. This is a disposable emulator boot, not a real-device procedure.
+
+Unlike EHCSECT, EHCFAT leaves a successful session running and makes
+only BPB, read-sector and media-check available to the existing DOS
+frontend. The frontend rejects DOS writes. An unsuccessful mount never
+publishes the DOS volume; after hardware may have seen a queue, custody
+is retained until power-off even if the controller can be stopped. Both
+a second mount and unload of either provider or broker are refused.
+No hotplug, write capability, FAT32 DOS mount or physical controller is
+qualified here.
+
+`python3 scripts/test-ehci-emulated-fat.py BASE.img IDLE-BIOS.bin FRES.JLM`
+boots the fixture on an isolated emulated controller, lists C: and reads
+a known file twice from a read-only FAT12 disk, with an absolute DOS write
+forced to return its write-protected error between the reads. It also runs blank and
+absent-device controls and checks that retained ownership cannot be released.

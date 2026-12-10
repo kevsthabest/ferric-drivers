@@ -5,7 +5,9 @@ org 0x100
 %ifdef USB_EHCI_RUN
  ; Reuse the fixed 512-byte fixture check and resident-on-return path.
 %define USB_EMU 1
+%ifndef USB_EHCI_MOUNT
 %define USB_EMU_READ 1
+%endif
 %endif
 %ifdef USB_EMU
 %ifdef USB_EMU_READ
@@ -21,8 +23,13 @@ org 0x100
 %ifdef USB_EHCI_RUN
 %undef VERB
 %undef MARKER
+%ifdef USB_EHCI_MOUNT
+%define VERB 9
+%define MARKER 0x454A
+%else
 %define VERB 8
 %define MARKER 0x4549
+%endif
 %endif
 %elifdef USB_EHCI
 %define VERB 7
@@ -142,7 +149,9 @@ report:
  pop ax
  test al,al
  jnz .eol
-%ifdef USB_EHCI_RUN
+%ifdef USB_EHCI_MOUNT
+ jmp .eol
+%elifdef USB_EHCI_RUN
  mov dx,verified_msg
  mov ah,9
  int 0x21
@@ -207,7 +216,9 @@ expected_sector:
 %assign idx idx+1
 %endrep
 %else
-%ifdef USB_EMU_MOUNT
+%ifdef USB_EHCI_MOUNT
+msg: db 'EHCFAT: status=','$'
+%elifdef USB_EMU_MOUNT
 msg: db 'USBFAT: status=','$'
 %else
 msg: db 'USBRUN: status=','$'

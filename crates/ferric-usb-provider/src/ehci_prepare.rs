@@ -148,6 +148,17 @@ pub extern "C" fn usbstand_ehci_prepare_once(arena_linear: u32) -> u32 {
 #[cfg(feature = "emulated-ehci-run")]
 #[unsafe(no_mangle)]
 pub extern "C" fn usbstand_ehci_run_once(arena_linear: u32) -> u32 {
+    run(arena_linear, false)
+}
+
+#[cfg(feature = "emulated-ehci-fat")]
+#[unsafe(no_mangle)]
+pub extern "C" fn usbstand_ehci_mount_once(arena_linear: u32) -> u32 {
+    run(arena_linear, true)
+}
+
+#[cfg(feature = "emulated-ehci-run")]
+fn run(arena_linear: u32, mount: bool) -> u32 {
     use ferric_usb_host::{ehci, ohci_admission::ARENA_BYTES};
 
     unsafe extern "C" {
@@ -194,14 +205,22 @@ pub extern "C" fn usbstand_ehci_run_once(arena_linear: u32) -> u32 {
     let enabled = PciSnapshot { command: initial.command | 4, ..initial };
     let mut attempted = false;
     let mut sector = [0u8; 512];
-    let ok = unsafe {
-        ehci::emulated_read(&prepared, linear, &mut sector, || {
+    let started = unsafe {
+        ehci::emulated_start(&prepared, linear, || {
             if io.read_pci(slot) != Some(initial) { return false; }
             attempted = true;
             usbstand_set_command(selector, u32::from(enabled.command));
             io.read_pci(slot) == Some(enabled)
         })
     };
+    #[cfg(feature = "emulated-ehci-fat")]
+    if mount && started && io.read_pci(slot) == Some(enabled)
+        && unsafe { ferric_usb_host::ohci::gate1_usb_msc_bpb(0) } & 1 != 0
+    {
+        unsafe { *BLOCK.0.get() = Some(Block { slot, enabled, arena_linear }); }
+        return 0;
+    }
+    let ok = !mount && started && unsafe { ehci::emulated_read_seed(&mut sector) };
     if !attempted { return RETAINED; }
     let Some(current) = io.read_pci(slot) else { return RETAINED; };
     if current.id != enabled.id || current.bar0 != enabled.bar0
@@ -215,4 +234,45 @@ pub extern "C" fn usbstand_ehci_run_once(arena_linear: u32) -> u32 {
     let target = arena_linear + ARENA_BYTES - 512;
     unsafe { core::ptr::copy_nonoverlapping(sector.as_ptr(), target as *mut u8, sector.len()); }
     0
+}
+
+#[cfg(feature = "emulated-ehci-fat")]
+#[derive(Clone, Copy)]
+struct Block {
+    slot: Slot,
+    enabled: PciSnapshot,
+    arena_linear: u32,
+}
+#[cfg(feature = "emulated-ehci-fat")]
+struct BlockState(core::cell::UnsafeCell<Option<Block>>);
+// Only the interrupt-masked Jemm dispatch can enter the fixture.
+#[cfg(feature = "emulated-ehci-fat")]
+unsafe impl Sync for BlockState {}
+#[cfg(feature = "emulated-ehci-fat")]
+static BLOCK: BlockState = BlockState(core::cell::UnsafeCell::new(None));
+
+#[cfg(feature = "emulated-ehci-fat")]
+#[unsafe(no_mangle)]
+pub extern "C" fn usbstand_ehci_block(verb: u32, lba: u32, ptr: u32) -> u32 {
+    use ferric_usb_host::{ohci, ohci_admission::ARENA_BYTES};
+    let Some(state) = (unsafe { *BLOCK.0.get() }) else { return 0; };
+    if (JemmPrepare { retained: true }).read_pci(state.slot) != Some(state.enabled) {
+        unsafe { *BLOCK.0.get() = None; }
+        return 0;
+    }
+    let len = match verb {
+        0x15 => 33,
+        0x16 => 512,
+        0x1a => return unsafe { ohci::gate1_usb_msc_media_check() },
+        _ => return 0,
+    };
+    let Some(end) = ptr.checked_add(len) else { return 0; };
+    if ptr < 0x500 || end > 0xa0000
+        || (ptr < state.arena_linear + ARENA_BYTES && end > state.arena_linear)
+    { return 0; }
+    match verb {
+        0x15 => unsafe { ohci::gate1_usb_msc_bpb(ptr) },
+        0x16 => unsafe { ohci::gate1_usb_msc_read_sec(lba, ptr) },
+        _ => 0,
+    }
 }

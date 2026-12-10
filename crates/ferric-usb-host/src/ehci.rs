@@ -1781,7 +1781,7 @@ pub unsafe extern "C" fn gate1_ehci_bringup(dma_seg: u32, dst_lin: u32, cap: u32
     (w.pos as u32) | if fresh { 0x0001_0000 } else { 0 }
 }
 
-/// Read one 512-byte sector on the disposable emulator fixture using the
+/// Start the disposable emulator fixture using the
 /// integrated async transfer stack, but not the legacy PCI/BIOS setup.
 ///
 /// # Safety
@@ -1791,10 +1791,9 @@ pub unsafe extern "C" fn gate1_ehci_bringup(dma_seg: u32, dst_lin: u32, cap: u32
 /// resource exposed here until guest power-off. The callback must enable
 /// bus mastering only if PCI identity, BAR and command are still as prepared.
 #[cfg(feature = "emulated-ehci-run")]
-pub unsafe fn emulated_read<Claim, Pin>(
+pub unsafe fn emulated_start<Claim, Pin>(
     prepared: &crate::ehci_admission::Prepared<Claim, Pin>,
     base: u32,
-    sector: &mut [u8; 512],
     enable_master: impl FnOnce() -> bool,
 ) -> bool {
     let (hcsparams, hccparams) = prepared.capability_parameters();
@@ -1843,6 +1842,13 @@ pub unsafe fn emulated_read<Claim, Pin>(
     unsafe { ehci_port_pass() };
     ehci_state().brought_up = true;
     unsafe { ehci_enumerate_msc(&mut report) };
+    true
+}
+
+/// # Safety
+/// The sole emulator client owns a running EHCI session and its pinned arena.
+#[cfg(feature = "emulated-ehci-run")]
+pub unsafe fn emulated_read_seed(sector: &mut [u8; 512]) -> bool {
     unsafe { ohci::msc_read_sector(7, sector) }
 }
 
