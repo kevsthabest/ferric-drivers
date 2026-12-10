@@ -50,3 +50,11 @@ presenting their sectors to DOS as FAT media. Test that two letters expose
 different contents in one boot, do not shadow existing letters, and refuse
 writes, out-of-range reads, and stale media mappings. Keep firmware and
 the working boot menu unchanged.
+
+The provisional FAT unit map translates dense DOS unit indices into
+validated sparse slots (for example, units 0 and 1 can be slots 1 and 4).
+The entire scan must succeed before any unit can be published. The map
+refuses more than four FAT volumes rather than silently hiding some and
+is permanently retired on observed media change. It is not a DOS driver
+on its own: the next patch will connect it to the DOS device header and
+a bounded, read-only provider service.
