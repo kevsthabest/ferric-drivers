@@ -14,3 +14,4 @@ ferric-usb-core = { path = "../ferric-usb-core" }
 
 [features]
 emulated-ohci = []
+emulated-ehci-run = []
