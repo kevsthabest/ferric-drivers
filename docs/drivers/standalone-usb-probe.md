@@ -97,3 +97,17 @@ pipe. The DOS client must receive the exact signed motion and button from
 the decoded USB report; an idle boot must time out without inventing a
 report. This exercises USB mouse data, but installs no DOS INT 33h or
 PS/2 hook.
+
+The separate `USBM33.COM` emulator fixture exposes basic real-mode
+INT 33h detection, status/position and read-and-clear mickeys. The caller
+`M33TEST.COM` uses only the standard mouse interrupt: QEMU verifies
+signed movement, position, the held button and that a second motion
+read returns zero. Another boot installs an existing INT 33h owner
+and verifies that this fixture refuses without displacing it. This is
+not a full mouse driver: no cursor drawing, range controls, callbacks,
+protected-mode support, PS/2 integration, or physical hardware testing.
+
+The combined disposable-QEMU `USBMIX.COM` boot uses the same DOS mouse
+subset and read-only FAT drive together. The regression reads the same
+file through C: before and after a verified INT 33h button/motion sample,
+and neither driver needs FERRIC.JLM.

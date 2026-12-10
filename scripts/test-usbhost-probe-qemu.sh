@@ -59,7 +59,7 @@ case "${FERRIC_USB_PREP:-0}" in
            mcopy -i "$tmp/base.img" "$tmp/USBPROBE.COM" ::/
        fi
        python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --prepare ;;
-    2) mcopy -i "$tmp/base.img" out/USBEMU.JLM out/USBRUN.COM out/USBREAD.COM out/USBFAT.COM out/USBRO.SYS out/USBMSE.COM ::/
+    2) mcopy -i "$tmp/base.img" out/USBEMU.JLM out/USBRUN.COM out/USBREAD.COM out/USBFAT.COM out/USBRO.SYS out/USBMSE.COM out/USBM33.COM out/USBMIX.COM out/M33TEST.COM out/M33OLD.COM ::/
        mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
        python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --emulated ;;
     *) python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu ;;

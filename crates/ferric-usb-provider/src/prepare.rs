@@ -148,7 +148,7 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
         fn usbstand_map(phys: u32) -> u32;
         fn usbstand_set_command(cfg: u32, command: u32);
     }
-    if client_mode > 3 { return 5; }
+    if client_mode > 4 { return 5; }
     if usbstand_can_unload() == 0 { return 7; }
     if unsafe { usbstand_fw_cfg() } != u32::from_le_bytes(*b"QEMU") { return 5; }
     if unsafe { usbstand_fres_ready() } != FRES_READY { return 4; }
@@ -193,7 +193,7 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
     // Best-effort stop after a possible master enable. Only write PCI when
     // the exact function still reports the expected identity and BAR.
     if !master_attempted { return 7; }
-    if client_mode == 2 || client_mode == 3 {
+    if matches!(client_mode, 2 | 3 | 4) {
         if let Some((count, classes)) = result {
             if io.read_pci(slot) == Some(enabled) {
                 unsafe { *EMU_BLOCK.0.get() = Some(EmuBlock { slot, enabled, arena_linear, mode: client_mode }); }
@@ -278,11 +278,17 @@ pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 
         unsafe { *EMU_BLOCK.0.get() = None; }
         return 0;
     }
-    if verb == 0x1c && state.mode == 3 {
+    if matches!(verb, 0x1c | 0x1d) && matches!(state.mode, 3 | 4) {
         unsafe { ohci::gate1_usb_poll(); }
-        return unsafe { *EMU_MOUSE.0.get() };
+        if verb == 0x1c {
+            return unsafe { *EMU_MOUSE.0.get() };
+        }
+        let e = unsafe { &mut *EMU_EVENT.0.get() };
+        let value = *e;
+        *e = 0;
+        return value;
     }
-    if state.mode != 2 { return 0; }
+    if !matches!(state.mode, 2 | 4) { return 0; }
     let len = match verb {
         0x15 => 33,
         0x16 => 512,
@@ -307,6 +313,8 @@ unsafe impl Sync for MouseSample {}
 #[cfg(feature = "emulated-ohci")]
 static EMU_MOUSE: MouseSample = MouseSample(UnsafeCell::new(0));
 #[cfg(feature = "emulated-ohci")]
+static EMU_EVENT: MouseSample = MouseSample(UnsafeCell::new(0));
+#[cfg(feature = "emulated-ohci")]
 #[unsafe(no_mangle)]
 pub extern "C" fn usb_host_mouse_present() {}
 #[cfg(feature = "emulated-ohci")]
@@ -317,6 +325,13 @@ pub extern "C" fn usb_host_mouse_feed(dx: i32, dy: i32, buttons: u8) {
     let sample = 0x0100_0000 | (u32::from(buttons) << 16)
         | (u32::from(y) << 8) | u32::from(x);
     // Keep the last non-idle report through the DOS poll.
+    let previous = unsafe { *EMU_EVENT.0.get() };
+    let dx_sum = i32::from(previous as u8 as i8) + i32::from(x as i8);
+    let dy_sum = i32::from((previous >> 8) as u8 as i8) + i32::from(y as i8);
+    let event = (sample & 0xffff_0000)
+        | (u32::from(dy_sum.clamp(-128,127) as i8 as u8) << 8)
+        | u32::from(dx_sum.clamp(-128,127) as i8 as u8);
+    unsafe { *EMU_EVENT.0.get() = event; }
     if x != 0 || y != 0 || buttons != 0 {
         unsafe { *EMU_MOUSE.0.get() = sample; }
     }

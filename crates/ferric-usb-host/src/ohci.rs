@@ -1585,7 +1585,7 @@ pub unsafe fn emulated_enumeration(
         ohci_state().next_addr = 1;
         enumerate_running_bus(base, dma, hcca);
     }
-    if client_mode == 1 || client_mode == 2 {
+    if matches!(client_mode, 1 | 2 | 4) {
         if !ohci_state().msc.active {
             return None;
         }
@@ -1614,7 +1614,7 @@ pub unsafe fn emulated_enumeration(
     // Discovery bits, not active DOS services or a claimed storage mount.
     let classes = u8::from(st.mouse.active) | (u8::from(st.kbd.active) << 1)
         | (u8::from(st.msc.active) << 2) | (u8::from(st.joy.active) << 3);
-    if client_mode == 3 {
+    if matches!(client_mode, 3 | 4) {
         if !st.mouse.active { return None; }
         st.mapped_lin = base;
         st.dma_lin = g.arena_linear;

@@ -108,6 +108,8 @@ dispatch:
  je .prepare
  cmp word [ebp+CLIENT_EAX],6
  je .prepare
+ cmp word [ebp+CLIENT_EAX],7
+ je .prepare
  cmp word [ebp+CLIENT_EAX],0x15
  je .emu_block
  cmp word [ebp+CLIENT_EAX],0x16
@@ -115,6 +117,8 @@ dispatch:
  cmp word [ebp+CLIENT_EAX],0x1a
  je .emu_block
  cmp word [ebp+CLIENT_EAX],0x1c
+ je .emu_block
+ cmp word [ebp+CLIENT_EAX],0x1d
  je .emu_block
 %endif
 %endif

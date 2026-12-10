@@ -1,0 +1,95 @@
+; Ordinary real-mode DOS client, unaware of USBEMU or Jemm.
+cpu 386
+bits 16
+org 0x100
+%ifdef OLD_OWNER
+ push cs
+ pop ds
+ cld
+ mov si,0x81
+skip_space:
+ lodsb
+ cmp al,' '
+ je skip_space
+ cmp al,'C'
+ je check_old
+ mov dx,old_handler
+ mov ax,0x2533
+ int 0x21
+ mov dx,(old_end-$$+0x100+15)/16
+ mov ax,0x3100
+ int 0x21
+check_old:
+ xor ax,ax
+ int 0x33
+ cmp ax,0xa533
+ jne not_old
+ mov dx,old_ok
+ mov ah,9
+ int 0x21
+ mov ax,0x4c00
+ int 0x21
+not_old:
+ mov ax,0x4c09
+ int 0x21
+old_handler:
+ mov ax,0xa533
+ iret
+old_ok: db 'M33OLD: owner unchanged',13,10,'$'
+old_end:
+%else
+ xor ax,ax
+ int 0x33
+ cmp ax,0xffff
+ jne fail
+ cmp bx,3
+ jne fail
+ mov dx,await
+ mov ah,9
+ int 0x21
+ xor ax,ax
+ int 0x1a
+ mov [start],dx
+poll:
+ mov ax,3
+ int 0x33
+ test bx,1
+ jnz sample
+ xor ax,ax
+ int 0x1a
+ sub dx,[start]
+ cmp dx,91
+ jb poll
+ jmp fail
+sample:
+ cmp cx,333
+ jne fail
+ cmp dx,93
+ jne fail
+ mov ax,0x0b
+ int 0x33
+ cmp cx,13
+ jne fail
+ cmp dx,-7
+ jne fail
+ mov ax,0x0b
+ int 0x33
+ or cx,dx
+ jnz fail
+ mov dx,proof
+ mov ah,9
+ int 0x21
+ mov ax,0x4c00
+ int 0x21
+fail:
+ mov dx,bad
+ mov ah,9
+ int 0x21
+ mov ax,0x4c08
+ int 0x21
+start: dw 0
+await: db 'M33TEST: awaiting',13,10,'$'
+proof: db 'M33TEST: button=1 relative=13,-7 cleared=1',13,10,'$'
+bad: db 'M33TEST: FAIL',13,10,'$'
+
+%endif
