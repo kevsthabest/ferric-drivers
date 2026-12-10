@@ -140,10 +140,19 @@ dispatch:
  je .emu_block
  cmp word [ebp+CLIENT_EAX],0x1a
  je .emu_block
+%ifdef USB_EMU
  cmp word [ebp+CLIENT_EAX],0x1c
  je .emu_block
  cmp word [ebp+CLIENT_EAX],0x1d
  je .emu_block
+%elifdef USB_EHCI_SHARED
+ cmp word [ebp+CLIENT_EAX],0x1b
+ je .emu_block
+ cmp word [ebp+CLIENT_EAX],0x1c
+ je .emu_block
+ cmp word [ebp+CLIENT_EAX],0x1d
+ je .emu_block
+%endif
 %endif
 %endif
  cmp word [ebp+CLIENT_EAX],1
@@ -235,7 +244,18 @@ dispatch:
  call usb_block_dispatch
  mov esp,edi
  pop edi
+%ifdef USB_EMU
  mov [ebp+CLIENT_EAX],eax
+%else
+%ifdef USB_EHCI_SHARED
+ cmp word [ebp+CLIENT_EAX],0x1b
+ jb .block_word
+ mov [ebp+CLIENT_EAX],eax
+ jmp .done
+.block_word:
+%endif
+ mov [ebp+CLIENT_EAX],ax
+%endif
  shr eax,16
  mov [ebp+CLIENT_EDX],ax
  jmp .done

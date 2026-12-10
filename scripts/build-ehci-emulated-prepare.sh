@@ -13,7 +13,9 @@ case "$mode" in
        test "${FERRIC_EHCI_TEST_RETENTION:-0}" = 0 ;;
     3) feature=emulated-ehci-coexist; symbol=usbstand_ehci_mount_once; image=MIXFAT
        test "${FERRIC_EHCI_TEST_RETENTION:-0}" = 0 ;;
-    *) echo 'invalid EHCI emulator mode' >&2; exit 1 ;;
+    4) feature=emulated-ehci-shared; symbol=usbstand_ehci_mount_once; image=SHRFAT
+       test "${FERRIC_EHCI_TEST_RETENTION:-0}" = 0 ;;
+    *) echo 'invalid EHCI emulator mode'  >&2; exit 1 ;;
 esac
 block_symbols=''
 if [ "$mode" -ge 2 ]; then block_symbols=usbstand_ehci_block; fi
@@ -30,7 +32,7 @@ for symbol in $(nm --undefined-only out/ehcprep_core.o | awk '{print $2}'); do
 done
 for entry in $(nm --defined-only out/ehcprep_core.o | awk '{print $3}' | grep -E '^(gate1_(ehci|usb)_|usbstand_emulated_)'); do
     case "$mode:$entry" in
-        [23]:gate1_usb_msc_bpb|[23]:gate1_usb_msc_read_sec|[23]:gate1_usb_msc_media_check) ;;
+        [234]:gate1_usb_msc_bpb|[234]:gate1_usb_msc_read_sec|[234]:gate1_usb_msc_media_check|4:gate1_usb_poll) ;;
         *) echo "Unexpected EHCI fixture runtime entry: $entry" >&2; exit 1 ;;
     esac
 done
@@ -59,7 +61,16 @@ PYFIX
     python3 scripts/check_readonly.py --disasm "out/$fixture.DLL"
     sha256sum "out/$fixture.JLM"
 }
-if [ "$mode" = 3 ]; then
+if [ "$mode" = 4 ]; then
+    nasm -DUSB_EHCI_RUN=1 -DUSB_EHCI_MOUNT=1 -DUSB_EHCI_COEXIST=1 -DUSB_EHCI_SHARED=1 -f bin -o out/SHRFAT.COM "$crate/asm/usbprep.asm"
+    nasm -DUSB_RO_FIXTURE=1 -DUSB_RO_FIXTURE_DDB=0xFD0E -f bin -o out/USBSHR.SYS crates/cbprobe/asm/usbdrv.asm
+    nasm -f bin -o out/SHRMSE.COM "$crate/asm/usbshared_mouse.asm"
+    nasm -f bin -o out/SHRM33.COM "$crate/asm/usbshared_int33.asm"
+    nasm -f bin -o out/SHRTEST.COM "$crate/asm/usbshared_m33test.asm"
+    nasm -DOLD_OWNER=1 -f bin -o out/SHROLD.COM "$crate/asm/usbshared_m33test.asm"
+    python3 scripts/check_asm_purity.py "$crate/asm/usbshared_int33.asm" "$crate/asm/usbshared_m33test.asm"
+    build_fixture SHRFAT -DUSB_EHCI_RUN=1 -DUSB_EHCI_MOUNT=1 -DUSB_EHCI_COEXIST=1 -DUSB_EHCI_SHARED=1
+elif [ "$mode" = 3 ]; then
     nasm -DUSB_EHCI_RUN=1 -DUSB_EHCI_MOUNT=1 -DUSB_EHCI_COEXIST=1 -f bin -o out/MIXFAT.COM "$crate/asm/usbprep.asm"
     nasm -DUSB_RO_FIXTURE=1 -DUSB_RO_FIXTURE_DDB=0xFD0E -f bin -o out/USBMIX.SYS crates/cbprobe/asm/usbdrv.asm
     build_fixture MIXFAT -DUSB_EHCI_RUN=1 -DUSB_EHCI_MOUNT=1 -DUSB_EHCI_COEXIST=1
