@@ -9,3 +9,6 @@ crate-type = ["staticlib"]
 
 [dependencies]
 ferric-audio-core = { path = "../ferric-audio-core" }
+
+[features]
+reviewed-setup = ["ferric-audio-core/offline-codec"]

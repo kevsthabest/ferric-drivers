@@ -28,6 +28,13 @@ org 100h
  je .prep_arg
  cmp al,'S'
  je .status_arg
+%ifdef AUDIO_SETUP
+ cmp al,'N'
+ jne .test_grade
+ mov bp,3
+ jmp .trailing
+.test_grade:
+%endif
  cmp al,'G'
  jne .bad
  mov bp,2
@@ -72,6 +79,12 @@ org 100h
  cmp dx,414ch
  jne .bad
  mov ax,[verb]
+%ifdef AUDIO_SETUP
+ cmp ax,3
+ jne .call
+ mov cx,0x5345
+.call:
+%endif
  call far [entry]
  pushf
  push cs
@@ -80,6 +93,10 @@ org 100h
  jc .unsupported
  cmp word [verb],2
  je .grade
+%ifdef AUDIO_SETUP
+ cmp word [verb],3
+ je .setup
+%endif
  cmp word [verb],1
  jne .bad
  cmp dx,414ch
@@ -89,7 +106,25 @@ org 100h
  cmp ax,3
  ja .bad
  jmp .exit
+%ifdef AUDIO_SETUP
+.setup:
+ cmp dx,414ch
+ jne .bad
+ cmp bx,0fd0dh
+ jne .bad
+ cmp ax,7
+ ja .bad
+ cmp ax,5
+ je .bad
+ cmp ax,6
+ je .bad
+ jmp .exit
+%endif
 .unsupported:
+%ifdef AUDIO_SETUP
+ cmp word [verb],3
+ je .bad
+%endif
  cmp word [verb],2
  je .bad
  cmp word [verb],1
@@ -102,8 +137,17 @@ org 100h
  jne .bad
  jmp .exit
 .grade:
+%ifdef AUDIO_SETUP
+ cmp ax,2
+ je .grade_common
+ cmp ax,3
+ je .grade_common
+%endif
  cmp ax,1
  jne .bad
+%ifdef AUDIO_SETUP
+.grade_common:
+%endif
  test bx,bx
  jnz .bad
  test cx,cx
@@ -111,6 +155,15 @@ org 100h
  cmp dx,414ch
  jne .bad
  mov dx,only_inventory
+%ifdef AUDIO_SETUP
+ cmp ax,1
+ je .print_grade
+ mov dx,codec_only
+ cmp ax,2
+ je .print_grade
+ mov dx,retained
+.print_grade:
+%endif
  mov ah,9
  int 21h
  mov ax,4c00h
@@ -139,6 +192,12 @@ org 100h
  int 21h
 entry dd 0
 verb dw 0
+%ifdef AUDIO_SETUP
+msg db 'ALISCHK: status=','$'
+codec_only db 'ALISCHK: codec only; no playback lease',13,10,'$'
+retained db 'ALISCHK: setup incomplete, resources retained; no playback lease',13,10,'$'
+%else
 msg db 'ALIINFO: status=','$'
+%endif
 only_inventory db 'ALIINFO: inventory only; no setup or playback lease',13,10,'$'
 eol db 13,10,'$'

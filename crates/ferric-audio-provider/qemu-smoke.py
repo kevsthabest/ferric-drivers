@@ -79,6 +79,7 @@ def main():
     parser.add_argument("integrated", type=Path, help="FERRIC.JLM fixture")
     parser.add_argument("--vsbhda-dir", type=Path, help="opt-in build drop with ALIPREV.DRV")
     parser.add_argument("--hdpmi", type=Path, help="pinned HDPMI32I.EXE")
+    parser.add_argument("--review-fres", type=Path, help="run ALIASET refusals with pinned FD07 FRES.JLM")
     args = parser.parse_args()
     if bool(args.vsbhda_dir) != bool(args.hdpmi):
         parser.error("--vsbhda-dir and --hdpmi must be supplied together")
@@ -90,6 +91,29 @@ def main():
     if (statuses != expected
             or "ALIINFO: inventory only; no setup or playback lease" not in serial):
         raise SystemExit("ALIAUD real-mode ABI mismatch")
+
+    if args.review_fres:
+        fres = pinned(args.review_fres,
+                      "0a1decbf9dfabdaebe0c176a526bc2ae3ca37bc9dc5578e69e516789df4a35af")
+        commands = [
+            "JLOAD ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISCHK /G > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISCHK /N > COM1", "IF ERRORLEVEL 5 GOTO BAD", "IF NOT ERRORLEVEL 4 GOTO BAD",
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISCHK /N > COM1", "IF ERRORLEVEL 2 GOTO BAD", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            "JLOAD FERRIC.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISCHK /N > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+            "JLOAD -u ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD -u FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            *COMMANDS[-6:],
+        ]
+        serial = run(args.base, [
+            (ROOT / "out/ALIASET.JLM", "ALIASET.JLM"), (ROOT / "out/ALISCHK.COM", "ALISCHK.COM"),
+            (fres, "FRES.JLM"), (args.integrated, "FERRIC.JLM"),
+        ], commands)
+        statuses = [line.strip() for line in serial.splitlines() if line.startswith("ALISCHK: status=")]
+        if statuses != ["ALISCHK: status=" + str(code) for code in (4, 1, 3)]:
+            raise SystemExit("ALIASET refusal ABI mismatch")
 
     if args.vsbhda_dir:
         qpiemu = pinned(args.vsbhda_dir / "QPIEMU.DLL",

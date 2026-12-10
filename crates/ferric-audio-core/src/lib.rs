@@ -5,6 +5,8 @@
 
 #[cfg(feature = "offline-codec")]
 pub mod codec;
+#[cfg(feature = "offline-codec")]
+pub mod setup_gate;
 
 const HEADER: usize = 32;
 const ENTRY: usize = 16;

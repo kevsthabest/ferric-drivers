@@ -3,6 +3,9 @@
 cpu 386
 bits 32
 extern aud_preview_probe
+%ifdef AUDIO_SETUP
+extern aud_setup_once, aud_setup_grade, aud_setup_can_unload
+%endif
 %define CLIENT_EAX 28
 %define CLIENT_EBX 16
 %define CLIENT_EDX 20
@@ -23,7 +26,11 @@ _ddb:
  dw 0x0100,AUDIO_DDB
  db 1,0
  dw 0
+%ifdef AUDIO_SETUP
+ db "ALIASET "
+%else
  db "ALIAUD  "
+%endif
  dd 0x80000000,control,dispatch
  dd 0,0,0,0
  dd 0,0
@@ -49,6 +56,10 @@ core_present:
 
 global DllMain
 DllMain:
+%ifdef AUDIO_SETUP
+ cmp dword [esp+8],0
+ je .detach
+%endif
  cmp dword [esp+8],1
  jne .ok
  pushfd
@@ -58,6 +69,14 @@ DllMain:
  popfd
  xor eax,1
  ret 12
+%ifdef AUDIO_SETUP
+.detach:
+ pushfd
+ cli
+ call aud_setup_can_unload
+ popfd
+ ret 12
+%endif
 .ok:
  mov eax,1
  ret 12
@@ -74,6 +93,10 @@ dispatch:
  je .version
  cmp word [ebp+CLIENT_EAX],2
  je .grade
+%ifdef AUDIO_SETUP
+ cmp word [ebp+CLIENT_EAX],3
+ je .setup
+%endif
  cmp word [ebp+CLIENT_EAX],1
  jne .unsupported
  call core_present
@@ -87,11 +110,30 @@ dispatch:
 .version:
  mov eax,0x0100 ; preview ABI 1.0, never a prepare capability
  jmp .reply
+%ifdef AUDIO_SETUP
+.setup:
+ cmp word [ebp+CLIENT_ECX],0x5345
+ jne .unsupported
+ call core_present
+ test eax,eax
+ jnz .occupied
+ push edi
+ mov edi,esp
+ mov esp,aliaset_stack_end
+ call aud_setup_once
+ mov esp,edi
+ pop edi
+ jmp .reply
+%endif
 .grade:
  ; ABI grade is not inventory, codec preparation, IRQ or DMA admission.
  mov dword [ebp+CLIENT_EBX],0 ; no setup/playback/lease capabilities
  mov dword [ebp+CLIENT_ECX],0 ; never publishes a lease ticket
+%ifdef AUDIO_SETUP
+ call aud_setup_grade
+%else
  mov eax,1                   ; inventory-only
+%endif
  jmp .reply
 .unsupported:
  or dword [ebp+CLIENT_EFLAGS],1
@@ -122,3 +164,84 @@ aud_preview_cfg_read:
  mov eax,ecx
  popfd
  ret
+
+
+%ifdef AUDIO_SETUP
+section .bss align=16
+aliaset_stack: resb 8192
+aliaset_stack_end:
+section .text align=4
+
+; Check the pinned broker's name, version and function count. Do not
+; split ownership across a simultaneously loaded proposed FD0B broker.
+global aud_setup_fres_ready
+aud_setup_fres_ready:
+ push edi
+ xor edi,edi
+ mov eax,0xfd0b
+ VMMCall 48
+ pop edi
+ test ecx,ecx
+ jz .find_pinned
+ cmp dword [ecx+12],0x53455246
+ je .missing
+.find_pinned:
+ push edi
+ xor edi,edi
+ mov eax,0xfd07
+ VMMCall 48
+ pop edi
+ test ecx,ecx
+ jz .missing
+ cmp dword [ecx+12],0x53455246
+ jne .missing
+ cmp dword [ecx+16],0x20202020
+ jne .missing
+ cmp dword [ecx+48],0
+ je .missing
+ cmp dword [ecx+52],5
+ jb .missing
+ int 0x20
+ dw 0,0xfd07
+ ret
+.missing:
+ xor eax,eax
+ ret
+
+%macro FRES_OP 3
+ global aud_setup_fres_%1
+ aud_setup_fres_%1:
+%rep %3
+  push dword [esp+4*%3]
+%endrep
+  int 0x20
+  dw %2,0xfd07
+  add esp,4*%3
+  ret
+%endmacro
+FRES_OP register,1,1
+FRES_OP unregister,2,1
+FRES_OP claim,3,4
+FRES_OP release,4,4
+
+; Only called by the codec reset-mask gate in the opt-in Rust adapter.
+; Preserve the saved PCI selector and the caller's interrupt state.
+global aud_setup_cfg_write
+aud_setup_cfg_write:
+ pushfd
+ cli
+ mov ecx,[esp+8]
+ mov dx,0xcf8
+ in eax,dx
+ push eax
+ mov eax,ecx
+ out dx,eax
+ mov dx,0xcfc
+ mov eax,[esp+16]
+ out dx,eax
+ mov dx,0xcf8
+ pop eax
+ out dx,eax
+ popfd
+ ret
+%endif
