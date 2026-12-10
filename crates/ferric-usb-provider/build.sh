@@ -56,9 +56,9 @@ case "${FERRIC_USB_PREP:-0}" in
        keep="--keep-symbol=usbstand_emulated_once --keep-symbol=usbstand_emulated_block --keep-symbol=usbstand_can_unload"
        nasm $define -DUSB_EMU_MOUSE=1 -DUSB_EMU_INT33=1 -DUSB_EMU_MIX=1 -f bin -o out/NECNEW.COM crates/ferric-usb-provider/asm/usbprep.asm
        nasm -DUSB_RO_FIXTURE=1 -f bin -o out/NECNEW.SYS crates/cbprobe/asm/usbdrv.asm ;;
-    10|11|12|13|14|15) image=NECBLK; feature=ss2000m-block
+    10|11|12|13|14|15|16) image=NECBLK; feature=ss2000m-block
        define="-DUSB_PREP=1 -DUSB_EMU=1 -DUSB_NEC_MIX=1 -DUSB_BLOCK_RO=1"
-       if [ "$FERRIC_USB_PREP" = 10 ] || [ "$FERRIC_USB_PREP" = 12 ]; then
+       if [ "$FERRIC_USB_PREP" = 10 ] || [ "$FERRIC_USB_PREP" = 12 ] || [ "$FERRIC_USB_PREP" = 16 ]; then
            define="$define -DUSB_NEC_START=1 -DUSB_NEC_TAKEOVER=1"
        else
            image=USBBLK; feature=block-readonly
@@ -88,6 +88,24 @@ case "${FERRIC_USB_PREP:-0}" in
            additional="$additional -u usbstand_exfat_commit"
            keep="$keep --keep-symbol=usbstand_exfat_commit"
        fi
+       if [ "$FERRIC_USB_PREP" = 16 ]; then
+           image=NECFWR; feature=ss2000m-fat-write
+           define="$define -DUSB_FAT_UNITS=1 -DUSB_WRITE_FIXTURE=1"
+           path=$(mktemp)
+           trap 'rm -f "$path"' EXIT HUP INT TERM
+           if [ -n "${FERRIC_NATIVE_FAT_PIN:-}" ]; then
+               test -n "${FERRIC_NATIVE_FAT_PIN_SHA256:-}"
+               cp "$FERRIC_NATIVE_FAT_PIN" "$path"
+               test "$(wc -c < "$path")" = 1048
+               test "$(sha256sum "$path" | cut -d' ' -f1)" = "$FERRIC_NATIVE_FAT_PIN_SHA256"
+           else
+               # Unbound artifact cannot arm writes on any disk.
+               dd if=/dev/zero of="$path" bs=1048 count=1 status=none
+           fi
+           export FERRIC_NATIVE_FAT_PIN_PATH="$path"
+           nasm -DUSB_FAT_WRITE=1 -f bin -o out/NECWRT.SYS crates/ferric-usb-provider/asm/necfat.asm
+           nasm -DNATIVE_FAT_WRITER=1 -f bin -o out/USBRWMNT.COM crates/ferric-usb-provider/asm/usbmount.asm
+       fi
        nasm $define -DUSB_NEC_START=1 -DUSB_EMU_MOUSE=1 -DUSB_EMU_INT33=1 -DUSB_EMU_MIX=1 -f bin -o "out/$image.COM" crates/ferric-usb-provider/asm/usbprep.asm
        ;;
     *) echo "Invalid USB prepare build mode" >&2; exit 1 ;;
@@ -108,7 +126,7 @@ elif [ "$image" = NECREL ]; then
         usbstand_fres_release usbstand_fres_unregister usbstand_nec_no_competitor \
         usbstand_pci_read)
     test "$(nm --undefined-only out/usbhost_core.o | awk '{print $2}' | LC_ALL=C sort)" = "$expected"
-elif [ "$image" = NECNEW ] || [ "$image" = NECBLK ] || [ "$image" = NECFAT ]; then
+elif [ "$image" = NECNEW ] || [ "$image" = NECBLK ] || [ "$image" = NECFAT ] || [ "$image" = NECFWR ]; then
     for symbol in $(nm --undefined-only out/usbhost_core.o | awk '{print $2}'); do
         case "$symbol" in
           usbstand_ehci_commit|usbstand_ehci_reserve|usbstand_ehci_unmap|usbstand_fres_claim|usbstand_fres_ready|usbstand_fres_register|usbstand_fres_release|usbstand_fres_unregister|usbstand_nec_no_competitor|usbstand_pci_read|usbstand_set_command|usbstand_core_absent|usb_host_port_read8|usb_host_port_write8|usb_host_delay_ms|usb_host_mouse_feed|usb_host_mouse_present) ;;
@@ -141,7 +159,9 @@ for entry in $entries; do
         USBFRW:gate1_usb_msc_bpb|USBFRW:gate1_usb_msc_read_sec|USBFRW:gate1_usb_msc_media_check|USBFRW:gate1_usb_poll|\
         USBFRW:gate1_usb_msc_write_sec|USBFRW:gate1_usb_msc_flush|\
         USBXRW:gate1_usb_msc_bpb|USBXRW:gate1_usb_msc_read_sec|USBXRW:gate1_usb_msc_media_check|USBXRW:gate1_usb_poll|\
-        USBXRW:gate1_usb_msc_write_sec|USBXRW:gate1_usb_msc_flush) ;;
+        USBXRW:gate1_usb_msc_write_sec|USBXRW:gate1_usb_msc_flush|\
+        NECFWR:gate1_usb_msc_bpb|NECFWR:gate1_usb_msc_read_sec|NECFWR:gate1_usb_msc_media_check|NECFWR:gate1_usb_poll|\
+        NECFWR:gate1_usb_msc_write_sec|NECFWR:gate1_usb_msc_flush) ;;
         *) echo "Unexpected controller/runtime entry: $entry" >&2; exit 1 ;;
     esac
 done
@@ -169,7 +189,7 @@ PY
 # scan. Every non-writer output is separately verified after linking.
 find crates/ferric-usb-provider -type f \( -name '*.rs' -o -name '*.asm' \) \
     ! -name fat_write_fixture.rs -exec python3 scripts/check_readonly.py {} +
-if [ "$image" != USBFRW ] && [ "$image" != USBXRW ]; then
+if [ "$image" != USBFRW ] && [ "$image" != USBXRW ] && [ "$image" != NECFWR ]; then
     python3 scripts/check_readonly.py --disasm "out/$image.DLL"
 fi
 sha256sum "out/$image.JLM" out/USBINFO.COM

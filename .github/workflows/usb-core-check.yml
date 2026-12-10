@@ -222,6 +222,20 @@ jobs:
       - name: Verify ordinary DOS COPY and close failure on exFAT in QEMU
         run: |
           docker run --rm -e FERRIC_USB_PREP=15 -e FERRIC_USB_EXFAT_COPY=1 -e FERRIC_USB_MIXED_DIR=/mixed -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/mixed-16:/mixed:ro" -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && FERRIC_NTFS_USB_RO=4 sh crates/ferric-ntfs/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
+      - name: Build the separate native FAT candidate with no writable media pin
+        run: |
+          docker run --rm -e FERRIC_USB_PREP=16 -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && cd out && sha256sum NECFWR.JLM NECFWR.COM NECWRT.SYS USBRWMNT.COM > FAT-OFF.SHA'
+      - name: Upload unbound native FAT candidate for offline review only
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-fat-unbound-review-${{ github.sha }}
+          path: |
+            out/NECFWR.JLM
+            out/NECFWR.COM
+            out/NECWRT.SYS
+            out/USBRWMNT.COM
+            out/FAT-OFF.SHA
+          if-no-files-found: error
       - name: Upload native read-only mixed-mount candidate and emulator evidence
         uses: actions/upload-artifact@v4
         with:

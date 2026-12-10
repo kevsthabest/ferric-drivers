@@ -469,6 +469,10 @@ pub unsafe extern "C" fn usbstand_blk_read(lba: u32, out_lin: u32) -> u32 {
 pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 {
     use ferric_usb_host::ohci;
     let Some(state) = live_emu_block() else { return 0; };
+    #[cfg(feature = "ss2000m-fat-write")]
+    if (0x6b..=0x70).contains(&verb) {
+        return if state.mode == 5 { native_fat_write::dispatch(state, verb, lba, ptr) } else { 0 };
+    }
     #[cfg(all(feature = "fat-write-fixture", not(feature = "ss2000m-start")))]
     if verb == 0x71 {
         return if state.mode == 5 { exfat_write_fixture::create(lba, ptr) } else { 0 };
@@ -767,3 +771,7 @@ pub unsafe extern "C" fn usbstand_exfat_commit(src: u32, len: u32, name: u32) ->
     for (dst, src) in wide.iter_mut().zip(parsed.ascii) { *dst = u16::from(src); }
     exfat_write_fixture::create_with_payload(&wide[..n], payload, false)
 }
+
+#[cfg(feature = "ss2000m-fat-write")]
+#[path = "native_fat_write.rs"]
+mod native_fat_write;

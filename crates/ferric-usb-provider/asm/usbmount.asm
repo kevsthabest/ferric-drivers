@@ -277,7 +277,11 @@ output:
 ntfs_command:  db 'NREDIR.COM',0
 exfat_command: db 'EREDIR.COM',0
 devload:       db 'DEVLOAD.COM',0
+%ifdef NATIVE_FAT_WRITER
+fat_args:      db ' /DC NECWRT.SYS',13
+%else
 fat_args:      db ' /DC NECFAT.SYS',13
+%endif
 fat_args_end:
 provider: dd 0
 drive: db 0
