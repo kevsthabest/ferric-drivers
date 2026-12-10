@@ -141,14 +141,14 @@ pub extern "C" fn usbstand_prepare_once(arena_linear: u32) -> u32 {
 // in either USBHOST build. Support only QEMU's fixed PCI OHCI identity.
 #[cfg(feature = "emulated-ohci")]
 #[unsafe(no_mangle)]
-pub extern "C" fn usbstand_emulated_once(arena_linear: u32, storage_mode: u32) -> u32 {
+pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) -> u32 {
     use ferric_usb_host::ohci;
     unsafe extern "C" {
         fn usbstand_fw_cfg() -> u32;
         fn usbstand_map(phys: u32) -> u32;
         fn usbstand_set_command(cfg: u32, command: u32);
     }
-    if storage_mode > 2 { return 5; }
+    if client_mode > 3 { return 5; }
     if usbstand_can_unload() == 0 { return 7; }
     if unsafe { usbstand_fw_cfg() } != u32::from_le_bytes(*b"QEMU") { return 5; }
     if unsafe { usbstand_fres_ready() } != FRES_READY { return 4; }
@@ -183,7 +183,7 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, storage_mode: u32) -
     let mut master_attempted = false;
     let enabled = PciSnapshot { command: initial.command | 4, ..initial };
     let result = unsafe {
-        ohci::emulated_enumeration(base, prepared.geometry(), storage_mode, || {
+        ohci::emulated_enumeration(base, prepared.geometry(), client_mode, || {
             if io.read_pci(slot) != Some(initial) { return false; }
             master_attempted = true;
             usbstand_set_command(cfg, u32::from(enabled.command));
@@ -193,10 +193,10 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, storage_mode: u32) -
     // Best-effort stop after a possible master enable. Only write PCI when
     // the exact function still reports the expected identity and BAR.
     if !master_attempted { return 7; }
-    if storage_mode == 2 {
+    if client_mode == 2 || client_mode == 3 {
         if let Some((count, classes)) = result {
             if io.read_pci(slot) == Some(enabled) {
-                unsafe { *EMU_BLOCK.0.get() = Some(EmuBlock { slot, enabled, arena_linear }); }
+                unsafe { *EMU_BLOCK.0.get() = Some(EmuBlock { slot, enabled, arena_linear, mode: client_mode }); }
                 return (u32::from(classes) << 16) | (u32::from(count) << 8);
             }
         }
@@ -258,6 +258,7 @@ struct EmuBlock {
     slot: Slot,
     enabled: PciSnapshot,
     arena_linear: u32,
+    mode: u32,
 }
 #[cfg(feature = "emulated-ohci")]
 struct BlockState(UnsafeCell<Option<EmuBlock>>);
@@ -277,6 +278,11 @@ pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 
         unsafe { *EMU_BLOCK.0.get() = None; }
         return 0;
     }
+    if verb == 0x1c && state.mode == 3 {
+        unsafe { ohci::gate1_usb_poll(); }
+        return unsafe { *EMU_MOUSE.0.get() };
+    }
+    if state.mode != 2 { return 0; }
     let len = match verb {
         0x15 => 33,
         0x16 => 512,
@@ -291,5 +297,27 @@ pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 
         0x15 => unsafe { ohci::gate1_usb_msc_bpb(ptr) },
         0x16 => unsafe { ohci::gate1_usb_msc_read_sec(lba, ptr) },
         _ => 0,
+    }
+}
+
+#[cfg(feature = "emulated-ohci")]
+struct MouseSample(UnsafeCell<u32>);
+#[cfg(feature = "emulated-ohci")]
+unsafe impl Sync for MouseSample {}
+#[cfg(feature = "emulated-ohci")]
+static EMU_MOUSE: MouseSample = MouseSample(UnsafeCell::new(0));
+#[cfg(feature = "emulated-ohci")]
+#[unsafe(no_mangle)]
+pub extern "C" fn usb_host_mouse_present() {}
+#[cfg(feature = "emulated-ohci")]
+#[unsafe(no_mangle)]
+pub extern "C" fn usb_host_mouse_feed(dx: i32, dy: i32, buttons: u8) {
+    let x = dx.clamp(-128,127) as i8 as u8;
+    let y = dy.clamp(-128,127) as i8 as u8;
+    let sample = 0x0100_0000 | (u32::from(buttons) << 16)
+        | (u32::from(y) << 8) | u32::from(x);
+    // Keep the last non-idle report through the DOS poll.
+    if x != 0 || y != 0 || buttons != 0 {
+        unsafe { *EMU_MOUSE.0.get() = sample; }
     }
 }

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """USBHOST inventory, refusal, and unstarted resource ownership in FreeDOS."""
+import json
 import os
 import re
 import shutil
+import select
 import subprocess
 import sys
 import tempfile
@@ -12,10 +14,54 @@ from pathlib import Path
 DONE = "USBHOST-DONE"
 OK = "USBHOST-CHECKS-OK"
 
+def qmp_mouse(proc: subprocess.Popen):
+    pending = bytearray()
+    def message():
+        deadline = time.monotonic() + 4
+        while b"\n" not in pending:
+            remain = max(0, deadline - time.monotonic())
+            if not select.select([proc.stdout], [], [], remain)[0]:
+                raise TimeoutError("QEMU monitor reply")
+            data = os.read(proc.stdout.fileno(), 4096)
+            if not data:
+                raise EOFError("QEMU monitor closed")
+            pending.extend(data)
+            if len(pending) > 65536:
+                raise RuntimeError("oversized QEMU monitor reply")
+        line, _, tail = pending.partition(b"\n")
+        pending[:] = tail
+        return json.loads(line)
+    def command(cmd, args=None):
+        request = {"execute": cmd}
+        if args is not None:
+            request["arguments"] = args
+        proc.stdin.write(json.dumps(request).encode("ascii") + b"\n")
+        proc.stdin.flush()
+        while True:
+            reply = message()
+            if "return" in reply:
+                return reply["return"]
+            if "error" in reply:
+                raise RuntimeError(reply)
+    if "QMP" not in message():
+        raise RuntimeError("expected QMP greeting")
+    command("qmp_capabilities")
+    mice = command("human-monitor-command", {"command-line": "info mice"})
+    usb = re.findall(r"(?:^|\n)\s*\*?\s*Mouse #(\d+): *QEMU (?:USB|HID) Mouse", mice, re.I)
+    if len(usb) != 1:
+        raise RuntimeError(f"expected one emulated USB mouse: {mice!r}")
+    command("human-monitor-command", {"command-line": f"mouse_set {usb[0]}"})
+    command("input-send-event", {"events": [
+        {"type": "rel", "data": {"axis": "x", "value": 13}},
+        {"type": "rel", "data": {"axis": "y", "value": -7}},
+        {"type": "btn", "data": {"button": "left", "down": True}},
+    ]})
+
 def run(base: Path, output: Path, name: str, commands: list[str], devices: bool, want: list[str], *, bios: Path | None = None,
         counts: dict[str, int] | None = None,
         hub_hid: bool = False, mass_storage: bool = False, seed_sector: bool = False,
-        fat_storage: bool = False, want_patterns: tuple[str, ...] = ()):
+        fat_storage: bool = False, mouse_event: bool = False,
+        want_patterns: tuple[str, ...] = ()):
     with tempfile.TemporaryDirectory(prefix="usbhost-qemu-") as work:
         work = Path(work)
         image, log = work / "qemu.img", output / f"{name}.log"
@@ -58,14 +104,21 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                      "-device", "usb-storage,bus=ohci.0,port=1.3,drive=stick"]
         if bios is not None:
             args += ["-bios", str(bios)]
+        sent = False
+        if mouse_event:
+            args += ["-qmp", "stdio"]
         serial = ""
         with (output / f"{name}-stderr.txt").open("wb") as stderr:
-            proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr)
+            io = subprocess.PIPE if mouse_event else subprocess.DEVNULL
+            proc = subprocess.Popen(args, stdin=io, stdout=io, stderr=stderr)
             try:
                 stop = time.monotonic() + 70
                 while time.monotonic() < stop:
                     if log.exists():
                         serial = log.read_text(errors="replace")
+                    if mouse_event and not sent and "USBMSE: awaiting" in serial:
+                        qmp_mouse(proc)
+                        sent = True
                     if DONE in serial or proc.poll() is not None:
                         break
                     time.sleep(0.2)
@@ -132,6 +185,18 @@ def main():
         ], True, ["USBFAT: status=0 devices=04 classes=07", "USBREADONLY",
                   "FERRIC-STANDALONE-USB-FAT-READ", "JLoad: 'USBEMU.JLM' failed to unload."],
             bios=bios, hub_hid=True, mass_storage=True, fat_storage=True)
+        run(base, output, "emulated-ohci-mouse", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBMSE > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["USBMSE: status=0 relative=13,-7 button=1 verified"],
+            bios=bios, hub_hid=True, mouse_event=True)
+        run(base, output, "emulated-ohci-mouse-idle", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBMSE > COM1", "IF ERRORLEVEL 9 GOTO BAD", "IF NOT ERRORLEVEL 8 GOTO BAD",
+        ], True, ["USBMSE: awaiting", "USBMSE: status=8"],
+            bios=bios, hub_hid=True, counts={"verified": 0})
         run(base, output, "emulated-ohci-no-broker", [
             "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "USBRUN > COM1", "IF ERRORLEVEL 5 GOTO BAD", "IF NOT ERRORLEVEL 4 GOTO BAD",

@@ -9,7 +9,11 @@ org 0x100
 %ifdef USB_EMU_MOUNT
 %define VERB 5
 %else
+%ifdef USB_EMU_MOUSE
+%define VERB 6
+%else
 %define VERB 3
+%endif
 %endif
 %endif
 %define MARKER 0x5545
@@ -57,7 +61,11 @@ org 0x100
 %ifdef USB_EMU_READ
  jz .check_read
 %else
+%ifdef USB_EMU_MOUSE
+ jz .poll_mouse
+%else
  jz .keep_success
+%endif
 %endif
  cmp al,5
  ja .retain
@@ -87,6 +95,32 @@ org 0x100
  pop ax
  je .keep_success
  mov ax,8
+ jmp .keep_success
+%endif
+%ifdef USB_EMU_MOUSE
+.poll_mouse:
+ mov dx,await_msg
+ mov ah,9
+ int 0x21
+ mov ah,0
+ int 0x1a
+ mov [start_tick],dx
+.poll:
+ mov ax,0x1c
+ call far [entry]
+ push cs
+ pop ds
+ cmp eax,0x0101f90d
+ je .mouse_ok
+ mov ah,0
+ int 0x1a
+ sub dx,[start_tick]
+ cmp dx,91
+ jb .poll
+ mov ax,8
+ jmp .keep_success
+.mouse_ok:
+ xor ax,ax
  jmp .keep_success
 %endif
 .retain:
@@ -128,6 +162,12 @@ report:
  pop ax
  test al,al
  jnz .eol
+%ifdef USB_EMU_MOUSE
+ mov dx,proof_msg
+ mov ah,9
+ int 0x21
+ jmp .eol
+%endif
  mov [count],ah
  mov dx,dev_msg
  mov ah,9
@@ -186,7 +226,14 @@ expected_sector:
 %ifdef USB_EMU_MOUNT
 msg: db 'USBFAT: status=','$'
 %else
+%ifdef USB_EMU_MOUSE
+msg: db 'USBMSE: status=','$'
+await_msg: db 'USBMSE: awaiting',13,10,'$'
+proof_msg: db ' relative=13,-7 button=1 verified','$'
+start_tick: dw 0
+%else
 msg: db 'USBRUN: status=','$'
+%endif
 %endif
 %endif
 %else

@@ -17,6 +17,7 @@ case "${FERRIC_USB_PREP:-0}" in
        nasm -DUSB_EMU=1 -f bin -o out/USBRUN.COM crates/ferric-usb-provider/asm/usbprep.asm
        nasm -DUSB_EMU=1 -DUSB_EMU_READ=1 -f bin -o out/USBREAD.COM crates/ferric-usb-provider/asm/usbprep.asm
        nasm -DUSB_EMU=1 -DUSB_EMU_MOUNT=1 -f bin -o out/USBFAT.COM crates/ferric-usb-provider/asm/usbprep.asm
+       nasm -DUSB_EMU=1 -DUSB_EMU_MOUSE=1 -f bin -o out/USBMSE.COM crates/ferric-usb-provider/asm/usbprep.asm
        nasm -DUSB_RO_FIXTURE=1 -f bin -o out/USBRO.SYS crates/cbprobe/asm/usbdrv.asm ;;
     *) echo "Invalid USB prepare build mode" >&2; exit 1 ;;
 esac
@@ -33,7 +34,7 @@ else
     for symbol in $(nm --undefined-only out/usbhost_core.o | awk '{print $2}'); do
         case "$symbol" in
             usbstand_pci_read|usbstand_fres_ready|usbstand_fres_register|usbstand_fres_unregister|usbstand_fres_claim|usbstand_fres_release) ;;
-            usbstand_fw_cfg|usbstand_map|usbstand_set_command|usb_host_port_read8|usb_host_port_write8|usb_host_delay_ms)
+            usbstand_fw_cfg|usbstand_map|usbstand_set_command|usb_host_port_read8|usb_host_port_write8|usb_host_delay_ms|usb_host_mouse_feed|usb_host_mouse_present)
                 test "$image" = USBEMU ;;
             *) echo "Unexpected prepare dependency: $symbol" >&2; exit 1 ;;
         esac
@@ -42,7 +43,7 @@ fi
 entries=$(nm --defined-only out/usbhost_core.o | awk '{print $NF}' | grep -E '^gate1_usb_|^gate1_ehci_' || :)
 for entry in $entries; do
     case "$image:$entry" in
-        USBEMU:gate1_usb_msc_bpb|USBEMU:gate1_usb_msc_read_sec|USBEMU:gate1_usb_msc_media_check) ;;
+        USBEMU:gate1_usb_msc_bpb|USBEMU:gate1_usb_msc_read_sec|USBEMU:gate1_usb_msc_media_check|USBEMU:gate1_usb_poll) ;;
         *) echo "Unexpected controller/runtime entry: $entry" >&2; exit 1 ;;
     esac
 done

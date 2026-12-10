@@ -89,3 +89,11 @@ BPB, read-sector and media-check operations, using the existing driver
 code with no FERRIC.JLM resident. The QEMU test lists and reads a file
 through C: on a read-only FAT12 image. This fixture does not support
 hotplug, writes, unload, or physical hardware.
+
+The QEMU-only `USBMSE.COM` fixture reuses the integrated OHCI boot-mouse
+periodic queue and poll loop. The harness routes a relative movement and
+left-button event specifically to the QEMU HID mouse through the monitor
+pipe. The DOS client must receive the exact signed motion and button from
+the decoded USB report; an idle boot must time out without inventing a
+report. This exercises USB mouse data, but installs no DOS INT 33h or
+PS/2 hook.
