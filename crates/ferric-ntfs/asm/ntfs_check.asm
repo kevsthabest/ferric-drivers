@@ -175,7 +175,7 @@ crc: dd 0xffffffff
 bytes_msg: db 'NTFSCHK: bytes=','$'
 crc_msg: db ' CRC32=','$'
 newline: db 13,10,'$'
-usage_msg: db 'Usage: NTFSCHK <USB path>',13,10,'$'
+usage_msg: db 'Usage: NTFSCHK [@partition:]<USB path>',13,10,'$'
 missing_msg: db 'NTFSCHK: NTFSUSB.JLM is not loaded',13,10,'$'
 file_msg: db 'NTFSCHK: no readable NTFS match for path',13,10,'$'
 read_msg: db 'NTFSCHK: read error',13,10,'$'

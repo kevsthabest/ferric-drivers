@@ -13,8 +13,7 @@
 //!
 //! v1 limits, stated plainly: 512-byte-sector volumes only (the sector
 //! callback this crate standardised on; SD cards and USB sticks are
-//! 512-byte media), MBR partitioning (a GPT protective partition is
-//! skipped, not followed), and names longer than 128 UTF-16 code units
+//! 512-byte media), legacy MBR auto-mount or explicit bounded MBR/GPT selection, and names longer than 128 UTF-16 code units
 //! are reported truncated.
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -861,62 +860,93 @@ where
     ncand += 1;
 
     for &part_lba in &candidates[..ncand] {
-        let mut vbr = [0u8; 512];
-        if !read_sec(part_lba, &mut vbr) {
-            continue;
+        if let Some(vol) = mount_at(part_lba, None, &mut read_sec) {
+            return Some(vol);
         }
-        let Some(mut vol) = parse_vbr(&vbr, part_lba) else {
-            continue;
-        };
-        if !boot_checksum_ok(part_lba, &mut read_sec) {
-            continue;
-        }
-        // Populate system entries from the root directory's raw stream.
-        // Locals first: the walk borrows them while `vol` is only read.
-        let mut bitmap_cluster = 0u32;
-        let mut bitmap_len = 0u64;
-        let mut upcase_cluster = 0u32;
-        let mut upcase_len = 0u64;
-        let mut upcase_checksum = 0u32;
-        let mut label = [0u16; 11];
-        let mut label_len = 0u8;
-        for_each_raw_entry(&vol, vol.root_cluster, &mut read_sec, |raw| {
-            match raw[0] {
-                0x81 => {
-                    bitmap_cluster = r32(raw, 20);
-                    bitmap_len = r64(raw, 24);
-                }
-                0x82 => {
-                    upcase_checksum = r32(raw, 4);
-                    upcase_cluster = r32(raw, 20);
-                    upcase_len = r64(raw, 24);
-                }
-                0x83 => {
-                    label_len = core::cmp::min(raw[1], 11);
-                    for i in 0..11usize {
-                        label[i] = r16(raw, 2 + i * 2);
-                    }
-                }
-                _ => {}
-            }
-            true
-        });
-        vol.bitmap_cluster = bitmap_cluster;
-        vol.bitmap_len = bitmap_len;
-        vol.upcase_cluster = upcase_cluster;
-        vol.upcase_len = upcase_len;
-        vol.upcase_checksum = upcase_checksum;
-        vol.label = label;
-        vol.label_len = label_len;
-        if vol.bitmap_cluster == 0 || vol.upcase_cluster == 0 {
-            continue;
-        }
-        if !upcase_checksum_ok(&vol, &mut read_sec) {
-            continue;
-        }
-        return Some(vol);
     }
     None
+}
+
+/// Explicit read-only mount by a validated MBR/GPT data slot. This is not
+/// wired to the existing writable redirector.
+pub fn mount_slot_ro(
+    disk_sectors: u32,
+    slot: u8,
+    read_sec: impl FnMut(u32, &mut [u8; 512]) -> bool,
+) -> Option<ExfatVolume> {
+    if !(1..=128).contains(&slot) { return None; }
+    let mut found = None;
+    abi::partition::visit(disk_sectors, read_sec, |p, read| {
+        if p.slot != slot { return false; }
+        if matches!(p.kind, abi::partition::Kind::Mbr(0x07) | abi::partition::Kind::GptBasic) {
+            found = mount_at(p.first, Some(p.sectors), read);
+        }
+        true
+    }).ok()?;
+    found
+}
+
+fn mount_at(
+    part_lba: u32,
+    capacity: Option<u32>,
+    mut read_sec: impl FnMut(u32, &mut [u8; 512]) -> bool,
+) -> Option<ExfatVolume> {
+    let mut vbr = [0u8; 512];
+    if !read_sec(part_lba, &mut vbr) {
+        return None;
+    }
+    let len = r64(&vbr, 72);
+    if capacity.is_some_and(|limit| limit < 12 || len > u64::from(limit)) {
+        return None;
+    }
+    let mut vol = parse_vbr(&vbr, part_lba)?;
+    if !boot_checksum_ok(part_lba, &mut read_sec) {
+        return None;
+    }
+    // Populate system entries from the root directory's raw stream.
+    // Locals first: the walk borrows them while `vol` is only read.
+    let mut bitmap_cluster = 0u32;
+    let mut bitmap_len = 0u64;
+    let mut upcase_cluster = 0u32;
+    let mut upcase_len = 0u64;
+    let mut upcase_checksum = 0u32;
+    let mut label = [0u16; 11];
+    let mut label_len = 0u8;
+    for_each_raw_entry(&vol, vol.root_cluster, &mut read_sec, |raw| {
+        match raw[0] {
+            0x81 => {
+                bitmap_cluster = r32(raw, 20);
+                bitmap_len = r64(raw, 24);
+            }
+            0x82 => {
+                upcase_checksum = r32(raw, 4);
+                upcase_cluster = r32(raw, 20);
+                upcase_len = r64(raw, 24);
+            }
+            0x83 => {
+                label_len = core::cmp::min(raw[1], 11);
+                for i in 0..11usize {
+                    label[i] = r16(raw, 2 + i * 2);
+                }
+            }
+            _ => {}
+        }
+        true
+    });
+    vol.bitmap_cluster = bitmap_cluster;
+    vol.bitmap_len = bitmap_len;
+    vol.upcase_cluster = upcase_cluster;
+    vol.upcase_len = upcase_len;
+    vol.upcase_checksum = upcase_checksum;
+    vol.label = label;
+    vol.label_len = label_len;
+    if vol.bitmap_cluster == 0 || vol.upcase_cluster == 0 {
+        return None;
+    }
+    if !upcase_checksum_ok(&vol, &mut read_sec) {
+        return None;
+    }
+    Some(vol)
 }
 
 #[cfg(test)]
@@ -1164,6 +1194,16 @@ mod tests {
         assert_eq!(vol.label_len, 6);
         assert_eq!(&vol.label[..6], &ascii_u16("FERRIC")[..]);
         assert_eq!(free_clusters(&vol, reader(build_image(0))), Some(1));
+    }
+
+    #[test]
+    fn explicit_slot_refuses_wrong_slot_and_volume_crossing_boundary() {
+        let mut disk = build_image(40);
+        let cap = (disk.len() / 512) as u32;
+        assert_eq!(mount_slot_ro(cap, 1, reader(disk.clone())).unwrap().part_lba, 40);
+        assert!(mount_slot_ro(cap, 2, reader(disk.clone())).is_none());
+        w32(&mut disk, 458, 38);
+        assert!(mount_slot_ro(cap, 1, reader(disk)).is_none());
     }
 
     #[test]

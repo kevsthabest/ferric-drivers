@@ -59,6 +59,29 @@ pub fn visit_type(
     read: &mut impl FnMut(u32, &mut [u8; 512]) -> bool,
     mut visit: impl FnMut(Span, &mut dyn FnMut(u32, &mut [u8; 512]) -> bool) -> bool,
 ) -> Result<(), Error> {
+    visit_filtered(mbr, sectors, read, |guid| guid == type_guid,
+        |_, span, read| visit(span, read))
+}
+
+/// Identify selectable data partitions without repeating validation or
+/// publishing EFI system partitions as DOS data volumes.
+pub(crate) fn visit_basic_slots(
+    mbr: &[u8; 512],
+    sectors: u32,
+    read: &mut impl FnMut(u32, &mut [u8; 512]) -> bool,
+    mut visit: impl FnMut(u8, Span, &mut dyn FnMut(u32, &mut [u8; 512]) -> bool) -> bool,
+) -> Result<(), Error> {
+    visit_filtered(mbr, sectors, read, |guid| guid == BASIC_DATA,
+        |slot, span, read| visit(slot, span, read))
+}
+
+fn visit_filtered(
+    mbr: &[u8; 512],
+    sectors: u32,
+    read: &mut impl FnMut(u32, &mut [u8; 512]) -> bool,
+    mut select: impl FnMut(&[u8]) -> bool,
+    mut visit: impl FnMut(u8, Span, &mut dyn FnMut(u32, &mut [u8; 512]) -> bool) -> bool,
+) -> Result<(), Error> {
     let mut protective = 0;
     if sectors < 68 || mbr[510..512] != [0x55, 0xaa] {
         return Err(Error::ProtectiveMbr);
@@ -108,12 +131,12 @@ pub fn visit_type(
                 || spans[..idx].iter().any(|s| u64::from(s.first) <= end && begin <= u64::from(s.last))
             { return Err(Error::Entry); }
             spans[idx] = Span { first: begin as u32, last: end as u32 };
-            selected[idx] = entry[..16] == type_guid;
+            selected[idx] = select(&entry[..16]);
         }
     }
     if !crc != entries_crc { return Err(Error::Checksum); }
-    for (span, selected) in spans.iter().copied().zip(selected.iter().copied()) {
-        if selected && visit(span, read) { break; }
+    for (index, (span, selected)) in spans.iter().copied().zip(selected.iter().copied()).enumerate() {
+        if selected && visit(index as u8 + 1, span, read) { break; }
     }
     Ok(())
 }
@@ -167,6 +190,24 @@ mod tests {
         d[0][466]=7;
         assert_eq!(run(&d,n),(Err(Error::ProtectiveMbr),None));
     }
+    #[test]
+    fn distinct_data_slots_keep_their_sparse_numbering() {
+        let (mut d, n) = fixture();
+        // Non-data slot two is deliberately between the visible volumes.
+        d[2][128] = 3; d[2][144] = 1;
+        put64(&mut d[2], 160, 100); put64(&mut d[2], 168, 110);
+        d[2][384..400].copy_from_slice(&BASIC_DATA);
+        d[2][400] = 2;
+        put64(&mut d[2], 416, 120); put64(&mut d[2], 424, 150);
+        seal(&mut d);
+        let mut slots = [0; 2];
+        let mut pos = 0;
+        visit_basic_slots(&d[0], n, &mut |l, b| {
+            d.get(l as usize).is_some_and(|s| { *b = *s; true })
+        }, |i, _, _| { slots[pos] = i; pos += 1; false }).unwrap();
+        assert_eq!(slots, [1, 4]);
+    }
+
     #[test]
     fn overlapping_other_types_refused_even_with_valid_crc() {
         let (mut d,n)=fixture();

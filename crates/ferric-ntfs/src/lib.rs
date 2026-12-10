@@ -71,6 +71,7 @@ fn scratch() -> &'static mut NtfsScratch {
 
 struct NtfsModState {
     mounted_gen: u16,
+    slot: u8,
     vol: Option<ntfs_ro::NtfsVolume>,
     file: Option<ntfs_ro::NtfsEntry>,
     file_pos: u64,
@@ -80,6 +81,7 @@ impl NtfsModState {
     const fn new() -> Self {
         Self {
             mounted_gen: 0,
+            slot: 0,
             vol: None,
             file: None,
             file_pos: 0,
@@ -88,6 +90,7 @@ impl NtfsModState {
 
     fn clear(&mut self) {
         self.mounted_gen = 0;
+        self.slot = 0;
         self.vol = None;
         self.file = None;
         self.file_pos = 0;
@@ -110,23 +113,29 @@ fn core_read_sector(lba: u32, out: &mut [u8; 512]) -> bool {
 
 /// Ensure the cached NTFS volume matches the core transport's live `media_gen`.
 /// Re-mounts lazily on media insertion or swap; clears on eject or removal.
-fn ensure_mounted() -> Option<ntfs_ro::NtfsVolume> {
+fn ensure_mounted(slot: u8) -> Option<ntfs_ro::NtfsVolume> {
     let mut info = BlkDevInfo::empty();
     let ok = unsafe { blk_dev_info(&mut info as *mut BlkDevInfo as u32) };
     if ok == 0
         || (info.flags & BLK_FLAG_READY) == 0
         || (info.flags & BLK_FLAG_EJECTED) != 0
+        || info.sector_size != 512
     {
         state().clear();
         return None;
     }
     let st = state();
-    if st.mounted_gen == info.media_gen && st.vol.is_some() {
+    if st.mounted_gen == info.media_gen && st.slot == slot && st.vol.is_some() {
         return st.vol;
     }
     st.clear();
     let sc = scratch();
-    let vol = ntfs_ro::mount_volume(&mut sc.rec, info.total_sectors, core_read_sector);
+    let vol = if slot == 0 {
+        ntfs_ro::mount_volume(&mut sc.rec, info.total_sectors, core_read_sector)
+    } else {
+        ntfs_ro::mount_slot(&mut sc.rec, info.total_sectors, slot, core_read_sector)
+    };
+    st.slot = slot;
     st.vol = vol;
     st.mounted_gen = info.media_gen;
     vol
@@ -220,10 +229,11 @@ pub unsafe extern "C" fn ntfs_jlm_dir(dst_lin: u32, cap: u32) -> u32 {
     if unsafe { blk_dev_info(&mut info as *mut BlkDevInfo as u32) } == 0
         || (info.flags & BLK_FLAG_READY) == 0
         || (info.flags & BLK_FLAG_EJECTED) != 0
+        || info.sector_size != 512
     {
         return 0;
     }
-    let Some(vol) = ensure_mounted() else {
+    let Some(vol) = ensure_mounted(0) else {
         w.push_bytes(b"NTFS: NO-NTFS\r\n");
         return w.pos as u32;
     };
@@ -260,16 +270,33 @@ pub unsafe extern "C" fn ntfs_jlm_dir(dst_lin: u32, cap: u32) -> u32 {
     w.pos as u32
 }
 
+// A suffix-less or malformed explicit selector is an error, never a
+// fallback. DOS forbids colons in a pathname component, so ordinary
+// names starting with @ (and containing no colon) remain ordinary names.
+fn select_path(path: &[u16]) -> Option<(u8, &[u16])> {
+    if path.first() != Some(&u16::from(b'@')) { return Some((0, path)); }
+    let Some(colon) = path.iter().position(|&ch| ch == u16::from(b':')) else {
+        return Some((0, path));
+    };
+    if !(2..=4).contains(&colon) || colon + 1 == path.len() { return None; }
+    let mut slot = 0u16;
+    for &ch in &path[1..colon] {
+        if !(48..=57).contains(&ch) { return None; }
+        slot = slot * 10 + ch - 48;
+    }
+    (1..=128).contains(&slot).then_some((slot as u8, &path[colon + 1..]))
+}
+
 /// V86 API `AX=0x0033` (`NTFS.COM <path>`): open NUL-terminated ASCII path at
 /// `name_lin` on the NTFS volume. Returns `1` if found, `0` otherwise.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ntfs_jlm_open(name_lin: u32) -> u32 {
+    // A failed open must not leave the previous partition's file readable.
+    state().file = None;
+    state().file_pos = 0;
     if !is_valid_dos_buf(name_lin, 256) {
         return 0;
     }
-    let Some(vol) = ensure_mounted() else {
-        return 0;
-    };
     let mut path_utf16 = [0u16; 256];
     let mut len = 0usize;
     let src = name_lin as *const u8;
@@ -281,13 +308,15 @@ pub unsafe extern "C" fn ntfs_jlm_open(name_lin: u32) -> u32 {
         path_utf16[len] = b as u16;
         len += 1;
     }
-    if len == 0 {
+    if len == 0 || len == path_utf16.len() {
         return 0;
     }
+    let Some((slot, path)) = select_path(&path_utf16[..len]) else { return 0; };
+    let Some(vol) = ensure_mounted(slot) else { return 0; };
     let sc = scratch();
     let entry = ntfs_ro::find_path(
         &vol,
-        &path_utf16[..len],
+        path,
         &mut sc.rec,
         &mut sc.indx,
         core_read_sector,
@@ -324,7 +353,8 @@ pub unsafe extern "C" fn ntfs_jlm_read_chunk(dst_lin: u32) -> u32 {
     if !is_valid_dos_buf(dst_lin, 512) {
         return 0xFFFF;
     }
-    let Some(vol) = ensure_mounted() else {
+    let slot = state().slot;
+    let Some(vol) = ensure_mounted(slot) else {
         return 0xFFFF;
     };
     let (entry, pos) = {
@@ -362,6 +392,20 @@ pub unsafe extern "C" fn ntfs_jlm_read_chunk(dst_lin: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn select_path_requires_a_valid_explicit_slot() {
+        fn select(s: &str) -> Option<(u8, String)> {
+            select_path(&s.encode_utf16().collect::<Vec<_>>())
+                .map(|(n, p)| (n, String::from_utf16(p).unwrap()))
+        }
+        assert_eq!(select("TEST.TXT"), Some((0, "TEST.TXT".into())));
+        assert_eq!(select("@128:TEST.TXT"), Some((128, "TEST.TXT".into())));
+        assert_eq!(select("@NOTE.TXT"), Some((0, "@NOTE.TXT".into())));
+        for s in ["@0:TEST.TXT", "@129:TEST.TXT", "@:TEST.TXT", "@1:", "@B:TEST.TXT"] {
+            assert_eq!(select(s), None);
+        }
+    }
 
     #[test]
     fn eof_is_distinct_from_failed_or_partial_storage_read() {
