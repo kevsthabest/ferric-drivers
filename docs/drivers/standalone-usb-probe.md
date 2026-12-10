@@ -90,6 +90,76 @@ code with no FERRIC.JLM resident. The QEMU test lists and reads a file
 through C: on a read-only FAT12 image. This fixture does not support
 hotplug, writes, unload, or physical hardware.
 
+The QEMU-only `USBMSE.COM` fixture reuses the integrated OHCI boot-mouse
+periodic queue and poll loop. The harness routes a relative movement and
+left-button event specifically to the QEMU HID mouse through the monitor
+pipe. The DOS client must receive the exact signed motion and button from
+the decoded USB report; an idle boot must time out without inventing a
+report. This exercises USB mouse data, but installs no DOS INT 33h or
+PS/2 hook.
+
+The separate `USBM33.COM` emulator fixture exposes basic real-mode
+INT 33h detection/reset, status/position, coordinate setting/ranges and
+read-and-clear mickeys. The caller
+`M33TEST.COM` uses only the standard mouse interrupt: QEMU verifies
+signed movement, position, the held button and that a second motion
+read returns zero. Another boot installs an existing INT 33h owner
+and verifies that this fixture refuses without displacing it. This is
+not a full mouse driver: no cursor drawing, callbacks,
+protected-mode support, PS/2 integration, or physical hardware testing.
+
+The combined disposable-QEMU `USBMIX.COM` boot uses the same DOS mouse
+subset and read-only FAT drive together. The regression reads the same
+file through C: before and after a verified INT 33h button/motion sample,
+and neither driver needs FERRIC.JLM.
+
+Build mode `FERRIC_USB_PREP=3` selects the documented SS 2000M primary
+NEC OHCI function (`00:0c.0`) instead of requiring exactly one OHCI on
+bus 0. It checks the companion functions and platform PCI identities
+before passing the exact slot to the unchanged prepare-only contract.
+It never uses historical BAR or command values. Older and later hardware
+captures differ, and the later snapshot has mastering enabled; this is
+not proof of fresh-boot state. An active primary still refuses admission.
+The separate `USBNEC.JLM` build cannot activate the controller, does not
+configure the companion/EHCI functions, and isn't a hardware test request.
+
+Build mode `FERRIC_USB_PREP=4` is a source-review-only NEC enumeration
+candidate, separate from both USBNEC.JLM and USBEMU.JLM. Its adapter
+refuses any client mode except one-shot descriptor enumeration. It
+requires the observed primary aperture to be re-read and exact, neither
+sibling to alias it, memory decoding on, and bus mastering off. It
+starts from the typed prepare token used by the emulator. Before its
+first controller write, the same register check requires idle Reset
+or Suspend with no firmware/legacy emulation owner, pending command,
+fault, list enable, or published pointer. PCI identity, BAR and command
+are checked on both sides of the read-only gate and again before master
+enable. After publication, neither a clean controller stop nor a refusal
+releases the claim or arena; only power-off ends the candidate session.
+
+CI proves this binary refuses generic QEMU USB hardware without
+activation, and exercises the common start path under the separate QEMU
+adapter. It does not claim the actual NEC will admit, that its hardware
+ports work, or that DOS HID/disk services are ready on the laptop.
+No hardware run is requested and CI does not distribute this binary.
+
+For this NEC candidate, a refusal includes a hexadecimal `reason=` on
+the same line. It never changes whether the resources stay pinned.
+`03` means the documented USB/platform topology was not observed;
+`09` the primary aperture or sibling aliases refused; `0B` memory
+decoding/mastering was not in the expected state; `0A` failed mapping.
+`11` means PCI state drifted before a start step; `12` reset did not
+complete; `13` descriptor or interrupt mask readback disagreed; `14`
+master enable was refused or not confirmed; `15` schedule readback
+disagreed; `16` the requested class operation could not start; `17`
+identity/state was no longer reliable after the attempted start; `18`
+stop could not be verified; `19` PCI command restore could not be verified.
+Read-only idle refusals use `21` unavailable registers, `22` revision,
+`23` firmware or legacy emulation owner, `24` controller/list still
+active, `25` command pending, `26` stale descriptor pointers, `27`
+controller fault, or `28` state changed between reads. The DOS exit
+status and retention rules are unchanged; reason codes never authorize
+retry, forced unload or a physical test.
+
 ### Standalone EHCI DOS volume (QEMU only)
 
 Run `FERRIC_EHCI_EMULATOR_READ=2 sh scripts/build-ehci-emulated-prepare.sh`
@@ -133,3 +203,22 @@ ownership of both drivers. The two runs reverse the controller startup
 order. The mouse and disk are on independent QEMU OHCI and EHCI devices;
 this is not a proof of routing or companion-controller ownership on a
 shared chipset, nor a hardware test.
+
+A separate OHCI regression uses a read-only FAT16 image. FreeDOS copies
+a 16,387-byte file across many sectors and clusters from C: to its
+disposable A: boot floppy. The host verifies every copied byte and that
+the USB disk image did not change. This exercises a normal DOS file
+operation, not just one sector or a short TYPE of a directory file.
+
+The DOS mouse test separately injects a button release after the verified
+press and movement. It requires the release to clear the held state,
+leave the position unchanged, and add no spurious mickeys. That case
+also runs with the disposable read-only DOS drive mounted.
+
+
+For source review, the consolidated USB workflow exercises both the
+historical pinned OHCI mouse fixture and a fresh mouse build from the
+same checkout as EHCI, separately from the stock inventory and NEC
+refusal cases. The fresh mixed fixture covers DOS reads and both edges
+of the USB mouse click. The separate companion/BAR QTests are named in
+their documents. None of these tests changes a real boot profile.

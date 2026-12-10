@@ -128,6 +128,10 @@ dispatch:
  je .prepare
  cmp word [ebp+CLIENT_EAX],5
  je .prepare
+ cmp word [ebp+CLIENT_EAX],6
+ je .prepare
+ cmp word [ebp+CLIENT_EAX],7
+ je .prepare
 %endif
 %ifdef usb_block_dispatch
  cmp word [ebp+CLIENT_EAX],0x15
@@ -135,6 +139,10 @@ dispatch:
  cmp word [ebp+CLIENT_EAX],0x16
  je .emu_block
  cmp word [ebp+CLIENT_EAX],0x1a
+ je .emu_block
+ cmp word [ebp+CLIENT_EAX],0x1c
+ je .emu_block
+ cmp word [ebp+CLIENT_EAX],0x1d
  je .emu_block
 %endif
 %endif
@@ -227,7 +235,7 @@ dispatch:
  call usb_block_dispatch
  mov esp,edi
  pop edi
- mov [ebp+CLIENT_EAX],ax
+ mov [ebp+CLIENT_EAX],eax
  shr eax,16
  mov [ebp+CLIENT_EDX],ax
  jmp .done
@@ -345,7 +353,9 @@ section .text align=4
 %endif
 
 %ifdef USB_EMU
+%ifndef USB_NEC_START
 %define USB_QEMU_FWCFG 1
+%endif
 %elifdef USB_EHCI
 %define USB_QEMU_FWCFG 1
 %endif

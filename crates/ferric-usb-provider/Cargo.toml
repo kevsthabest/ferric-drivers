@@ -11,6 +11,8 @@ crate-type = ["staticlib"]
 prepare-only = []
 emulated-ehci-prepare = ["prepare-only"]
 emulated-ehci-run = ["emulated-ehci-prepare", "ferric-usb-host/emulated-ehci-run"]
+ss2000m-prepare = ["prepare-only"]
+ss2000m-start = ["ss2000m-prepare", "emulated-ohci"]
 emulated-ohci = ["prepare-only", "ferric-usb-host/emulated-ohci"]
 
 emulated-ehci-fat = ["emulated-ehci-run"]

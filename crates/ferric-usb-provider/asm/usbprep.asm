@@ -16,7 +16,15 @@ org 0x100
 %ifdef USB_EMU_MOUNT
 %define VERB 5
 %else
+%ifdef USB_EMU_MOUSE
+%ifdef USB_EMU_MIX
+%define VERB 7
+%else
+%define VERB 6
+%endif
+%else
 %define VERB 3
+%endif
 %endif
 %endif
 %define MARKER 0x5545
@@ -43,6 +51,7 @@ org 0x100
 %else
 %define USB_DDB 0xfd0c
 %endif
+start:
  cld
  push cs
  pop ds
@@ -65,6 +74,17 @@ org 0x100
  jne .refuse
  cmp bx,USB_DDB
  jne .refuse
+%ifdef USB_EMU_INT33
+ ; Own the vector only in a DOS boot with no existing active mouse.
+ mov ax,0x3533
+ int 0x21
+ mov ax,es
+ or ax,bx
+ jz .int33_available
+ cmp byte [es:bx],0xcf
+ jne .refuse
+.int33_available:
+%endif
  mov bx,cs
  add bx,((arena-$$)+0x100)/16
  jc .refuse
@@ -83,7 +103,15 @@ org 0x100
 %ifdef USB_EMU_READ
  jz .check_read
 %else
+%ifdef USB_EMU_MOUSE
+%ifdef USB_EMU_INT33
+ jz .install_mouse
+%else
+ jz .poll_mouse
+%endif
+%else
  jz .keep_success
+%endif
 %endif
  cmp al,5
  ja .retain
@@ -114,6 +142,43 @@ org 0x100
  je .keep_success
  mov ax,8
  jmp .keep_success
+%endif
+%ifdef USB_EMU_MOUSE
+.poll_mouse:
+ mov dx,await_msg
+ mov ah,9
+ int 0x21
+ mov ah,0
+ int 0x1a
+ mov [start_tick],dx
+.poll:
+ mov ax,0x1c
+ call far [entry]
+ push cs
+ pop ds
+ cmp eax,0x0101f90d
+ je .mouse_ok
+ mov ah,0
+ int 0x1a
+ sub dx,[start_tick]
+ cmp dx,91
+ jb .poll
+ mov ax,8
+ jmp .keep_success
+.mouse_ok:
+ xor ax,ax
+ jmp .keep_success
+%endif
+%ifdef USB_EMU_INT33
+.install_mouse:
+ push cs
+ pop ds
+ mov dx,int33_handler
+ mov ax,0x2533
+ int 0x21
+ xor ax,ax
+ jmp .keep_success
+
 %endif
 .retain:
 %ifdef USB_EMU
@@ -153,13 +218,35 @@ report:
 %ifdef USB_EMU
  pop ax
  test al,al
+%ifdef USB_NEC_START
+ jz .normal_report
+ mov dx,reason_msg
+ mov ah,9
+ int 0x21
+ mov dl,[classes]
+ shr dl,4
+ call hex
+ mov dl,[classes]
+ and dl,15
+ call hex
+ jmp .eol
+.normal_report:
+%else
  jnz .eol
+%endif
 %ifdef USB_EHCI_MOUNT
  jmp .eol
 %elifdef USB_EHCI_RUN
  mov dx,verified_msg
  mov ah,9
  int 0x21
+%elifdef USB_EMU_MOUSE
+%ifndef USB_EMU_INT33
+ mov dx,proof_msg
+ mov ah,9
+ int 0x21
+%endif
+ jmp .eol
 %else
  mov [count],ah
  mov dx,dev_msg
@@ -192,6 +279,189 @@ report:
  mov ah,9
  int 0x21
  ret
+%ifdef USB_EMU_INT33
+; Deliberately limited fixture: detection, state, consumable mickeys.
+; No cursor rendering, callback, or production replacement of DOS mouse drivers.
+int33_handler:
+ cmp ax,0
+ je .detect
+ cmp ax,3
+ je .status
+ cmp ax,4
+ je .position
+ cmp ax,7
+ je .horizontal
+ cmp ax,8
+ je .vertical
+ cmp ax,0x0b
+ je .mickeys
+ cmp ax,0x31
+ je .bounds
+ iret
+.detect:
+ push ds
+ push cs
+ pop ds
+ call int33_collect
+ mov word [mickey_x],0
+ mov word [mickey_y],0
+ mov word [min_x],0
+ mov word [min_y],0
+ mov word [max_x],639
+ mov word [max_y],199
+ mov word [mouse_x],320
+ mov word [mouse_y],100
+ pop ds
+ mov ax,0xffff
+ mov bx,3
+ iret
+.bounds:
+ push ds
+ push cs
+ pop ds
+ mov ax,[min_x]
+ mov bx,[min_y]
+ mov cx,[max_x]
+ mov dx,[max_y]
+ pop ds
+ iret
+.position:
+ push ds
+ push cs
+ pop ds
+ call int33_collect
+ mov [mouse_x],cx
+ mov [mouse_y],dx
+ call int33_clamp
+ pop ds
+ iret
+.horizontal:
+ push ds
+ push cs
+ pop ds
+ cmp cx,dx
+ jg .preserve
+ mov [min_x],cx
+ mov [max_x],dx
+ jmp .range_set
+.vertical:
+ push ds
+ push cs
+ pop ds
+ cmp cx,dx
+ jg .preserve
+ mov [min_y],cx
+ mov [max_y],dx
+.range_set:
+ call int33_clamp
+.preserve:
+ pop ds
+ iret
+.status:
+ push ds
+ push cs
+ pop ds
+ call int33_collect
+ mov bx,[button_state]
+ mov cx,[mouse_x]
+ mov dx,[mouse_y]
+ pop ds
+ iret
+.mickeys:
+ push ds
+ push cs
+ pop ds
+ call int33_collect
+ mov cx,[mickey_x]
+ mov dx,[mickey_y]
+ mov word [mickey_x],0
+ mov word [mickey_y],0
+ pop ds
+ iret
+int33_collect:
+ pushad
+ push es
+ mov ax,0x1d
+ call far [entry]
+ push cs
+ pop ds
+ test eax,0x0100_0000
+ jz .done
+ movsx bx,al
+ movsx cx,ah
+ add [mickey_x],bx
+ add [mickey_y],cx
+ ; Add in 32 bits first: signed 16-bit application limits can
+ ; include either end point, so do not wrap inside the clamp.
+ movsx edx,word [mouse_x]
+ movsx esi,bx
+ add edx,esi
+ movsx esi,word [min_x]
+ cmp edx,esi
+ jge .x_low
+ mov edx,esi
+.x_low:
+ movsx esi,word [max_x]
+ cmp edx,esi
+ jle .x_done
+ mov edx,esi
+.x_done:
+ mov [mouse_x],dx
+ movsx edx,word [mouse_y]
+ movsx esi,cx
+ add edx,esi
+ movsx esi,word [min_y]
+ cmp edx,esi
+ jge .y_low
+ mov edx,esi
+.y_low:
+ movsx esi,word [max_y]
+ cmp edx,esi
+ jle .y_done
+ mov edx,esi
+.y_done:
+ mov [mouse_y],dx
+ shr eax,16
+ and ax,7
+ mov [button_state],ax
+.done:
+ pop es
+ popad
+ ret
+int33_clamp:
+ push ax
+ mov ax,[mouse_x]
+ cmp ax,[min_x]
+ jge .x_min
+ mov ax,[min_x]
+.x_min:
+ cmp ax,[max_x]
+ jle .clamped_x
+ mov ax,[max_x]
+.clamped_x:
+ mov [mouse_x],ax
+ mov ax,[mouse_y]
+ cmp ax,[min_y]
+ jge .y_min
+ mov ax,[min_y]
+.y_min:
+ cmp ax,[max_y]
+ jle .clamped_y
+ mov ax,[max_y]
+.clamped_y:
+ mov [mouse_y],ax
+ pop ax
+ ret
+min_x: dw 0
+min_y: dw 0
+max_x: dw 639
+max_y: dw 199
+button_state: dw 0
+mickey_x: dw 0
+mickey_y: dw 0
+mouse_x: dw 320
+mouse_y: dw 100
+%endif
 entry: dd 0
 %ifdef USB_EMU
 hex:
@@ -230,7 +500,27 @@ msg: db 'EHCFAT: status=','$'
 %elifdef USB_EMU_MOUNT
 msg: db 'USBFAT: status=','$'
 %else
+%ifdef USB_EMU_MOUSE
+%ifdef USB_EMU_INT33
+%ifdef USB_EMU_MIX
+msg: db 'USBMIX: status=','$'
+%else
+msg: db 'USBM33: status=','$'
+%endif
+%else
+msg: db 'USBMSE: status=','$'
+%endif
+await_msg: db 'USBMSE: awaiting',13,10,'$'
+proof_msg: db ' relative=13,-7 button=1 verified','$'
+start_tick: dw 0
+%else
+%ifdef USB_NEC_START
+msg: db 'NECRUN: status=','$'
+reason_msg: db ' reason=','$'
+%else
 msg: db 'USBRUN: status=','$'
+%endif
+%endif
 %endif
 %endif
 %elifdef USB_EHCI

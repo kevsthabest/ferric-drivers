@@ -40,6 +40,18 @@ fn pci(slot: Slot, off: u8) -> u32 {
     super::pci_bus0(slot.device(), slot.function(), off)
 }
 
+fn snapshot(slot: Slot) -> Option<PciSnapshot> {
+    let snapshot = PciSnapshot {
+        id: pci(slot, 0), class_rev: pci(slot, 8), bar0: pci(slot, 0x10),
+        command: pci(slot, 4) as u16,
+    };
+    (snapshot.id != u32::MAX).then_some(snapshot)
+}
+
+#[cfg(any(
+    not(feature = "ss2000m-prepare"),
+    all(feature = "emulated-ohci", not(feature = "ss2000m-start"))
+))]
 fn unique_ohci() -> Option<Slot> {
     let mut selected = None;
     for device in 0..32 {
@@ -73,11 +85,7 @@ impl PrepareIo for JemmPrepare {
     }
 
     fn read_pci(&mut self, slot: Slot) -> Option<PciSnapshot> {
-        let snapshot = PciSnapshot {
-            id: pci(slot, 0), class_rev: pci(slot, 8), bar0: pci(slot, 0x10),
-            command: pci(slot, 4) as u16,
-        };
-        (snapshot.id != u32::MAX).then_some(snapshot)
+        snapshot(slot)
     }
 
     fn pin_contiguous(&mut self, lin: u32, len: u32) -> Option<(Self::Pin, u32)> {
@@ -121,7 +129,11 @@ pub extern "C" fn usbstand_prepare_once(arena_linear: u32) -> u32 {
     if usbstand_can_unload() == 0 { return RETAINED; }
     // The pinned preview broker is identified and queried by the stub.
     if unsafe { usbstand_fres_ready() } != FRES_READY { return 4; }
-    let Some(slot) = unique_ohci() else { return 3; };
+    #[cfg(feature = "ss2000m-prepare")]
+    let selected = ferric_usb_host::inventory::ss2000m_primary_ohci(super::pci_bus0);
+    #[cfg(not(feature = "ss2000m-prepare"))]
+    let selected = unique_ohci();
+    let Some(slot) = selected else { return 3; };
     if unsafe { usbstand_fres_register(OWNER) } != 0 { return 4; }
     let mut io = JemmPrepare { retained: false };
     let status = match ohci_admission::prepare(&mut io, slot, arena_linear) {
@@ -145,28 +157,61 @@ pub extern "C" fn usbstand_prepare_once(arena_linear: u32) -> u32 {
     }
 }
 
-// The emulator fixture is a separate binary. There is no activation entry
-// in either USBHOST build. Support only QEMU's fixed PCI OHCI identity.
+// Active adapters are separate opt-in builds. The two normal USBHOST
+// builds and the SS 2000M prepare-only build have no activation entry.
+#[cfg(feature = "ss2000m-start")]
+fn ss2000m_aperture_clear(primary: u32) -> bool {
+    ferric_usb_host::inventory::ss2000m_start_aperture(
+        primary, super::pci_bus0(0x0c, 1, 0x10), super::pci_bus0(0x0c, 2, 0x10),
+    )
+}
+
+#[cfg(feature = "emulated-ohci")]
+fn start_policy_still_clear(slot: Slot, initial: PciSnapshot) -> bool {
+    if snapshot(slot) != Some(initial) { return false; }
+    #[cfg(feature = "ss2000m-start")]
+    if !ss2000m_aperture_clear(initial.bar0) { return false; }
+    true
+}
+
+#[cfg(feature = "emulated-ohci")]
+fn start_exit(status: u32, detail: u8) -> u32 {
+    status | if cfg!(feature = "ss2000m-start") { u32::from(detail) << 16 } else { 0 }
+}
+
 #[cfg(feature = "emulated-ohci")]
 #[unsafe(no_mangle)]
-pub extern "C" fn usbstand_emulated_once(arena_linear: u32, storage_mode: u32) -> u32 {
+pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) -> u32 {
     use ferric_usb_host::ohci;
     unsafe extern "C" {
+        #[cfg(not(feature = "ss2000m-start"))]
         fn usbstand_fw_cfg() -> u32;
         fn usbstand_map(phys: u32) -> u32;
         fn usbstand_set_command(cfg: u32, command: u32);
     }
-    if storage_mode > 2 { return 5; }
-    if usbstand_can_unload() == 0 { return 7; }
+    #[cfg(feature = "ss2000m-start")]
+    if client_mode != 0 { return start_exit(5, 0x05); }
+    #[cfg(not(feature = "ss2000m-start"))]
+    if client_mode > 4 { return 5; }
+    if usbstand_can_unload() == 0 { return start_exit(7, 0x07); }
+    #[cfg(not(feature = "ss2000m-start"))]
     if unsafe { usbstand_fw_cfg() } != u32::from_le_bytes(*b"QEMU") { return 5; }
-    if unsafe { usbstand_fres_ready() } != FRES_READY { return 4; }
-    let Some(slot) = unique_ohci() else { return 3; };
+    if unsafe { usbstand_fres_ready() } != FRES_READY { return start_exit(4, 0x04); }
+    #[cfg(feature = "ss2000m-start")]
+    let selected = ferric_usb_host::inventory::ss2000m_primary_ohci(super::pci_bus0);
+    #[cfg(not(feature = "ss2000m-start"))]
+    let selected = unique_ohci();
+    let Some(slot) = selected else { return start_exit(3, 0x03); };
     let mut io = JemmPrepare { retained: false };
-    let Some(initial) = io.read_pci(slot) else { return 2; };
-    // The emulator BIOS assigns and decodes the BAR but does not start USB.
-    // Require memory decode on and bus mastering off. Do not rewrite the BAR.
-    if initial.id != 0x003f_106b || initial.command & 6 != 2 { return 2; }
-    if unsafe { usbstand_fres_register(OWNER) } != 0 { return 4; }
+    let Some(initial) = io.read_pci(slot) else { return start_exit(2, 0x02); };
+    // Require memory decode on and bus mastering off. Never rewrite a BAR.
+    #[cfg(not(feature = "ss2000m-start"))]
+    if initial.id != 0x003f_106b { return 2; }
+    #[cfg(feature = "ss2000m-start")]
+    if initial.id != 0x0035_1033 || !ss2000m_aperture_clear(initial.bar0)
+    { return start_exit(2, 0x09); }
+    if initial.command & 6 != 2 { return start_exit(2, 0x0b); }
+    if unsafe { usbstand_fres_register(OWNER) } != 0 { return start_exit(4, 0x0c); }
     let prepared = match ohci_admission::prepare(&mut io, slot, arena_linear) {
         Ok(p) => p,
         Err(_) => {
@@ -175,9 +220,9 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, storage_mode: u32) -
             }
             if io.retained {
                 unsafe { *RETAIN.0.get() = true; }
-                return 7;
+                return start_exit(7, 0x0d);
             }
-            return 4;
+            return start_exit(4, 0x0e);
         }
     };
     let cfg = 0x8000_0004 | (u32::from(slot.device()) << 11)
@@ -185,40 +230,45 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, storage_mode: u32) -
     // From here on, keep the claim, mapped page and DOS arena for the
     // rest of this guest boot. Controller stop is not permission to free.
     unsafe { *RETAIN.0.get() = true; }
-    if io.read_pci(slot) != Some(initial) { return 7; }
+    if io.read_pci(slot) != Some(initial) { return start_exit(7, 0x11); }
     let base = unsafe { usbstand_map(prepared.bar()) };
-    if base == 0 { return 7; }
+    if base == 0 { return start_exit(7, 0x0a); }
     let mut master_attempted = false;
     let enabled = PciSnapshot { command: initial.command | 4, ..initial };
     let result = unsafe {
-        ohci::emulated_enumeration(base, prepared.geometry(), storage_mode, || {
-            if io.read_pci(slot) != Some(initial) { return false; }
-            master_attempted = true;
-            usbstand_set_command(cfg, u32::from(enabled.command));
-            io.read_pci(slot) == Some(enabled)
-        })
+        ohci::start_prepared_ohci(base, &prepared, client_mode,
+            || start_policy_still_clear(slot, initial),
+            || {
+                if !start_policy_still_clear(slot, initial) { return false; }
+                master_attempted = true;
+                usbstand_set_command(cfg, u32::from(enabled.command));
+                snapshot(slot) == Some(enabled)
+            })
     };
     // Best-effort stop after a possible master enable. Only write PCI when
     // the exact function still reports the expected identity and BAR.
-    if !master_attempted { return 7; }
-    if storage_mode == 2 {
-        if let Some((count, classes)) = result {
+    if !master_attempted {
+        return start_exit(7, result.err().map_or(0x14, ohci::StartError::detail));
+    }
+    if matches!(client_mode, 2 | 3 | 4) {
+        if let Ok((count, classes)) = result {
             if io.read_pci(slot) == Some(enabled) {
-                unsafe { *EMU_BLOCK.0.get() = Some(EmuBlock { slot, enabled, arena_linear }); }
+                unsafe { *EMU_BLOCK.0.get() = Some(EmuBlock { slot, enabled, arena_linear, mode: client_mode }); }
                 return (u32::from(classes) << 16) | (u32::from(count) << 8);
             }
         }
     }
-    let Some(current) = io.read_pci(slot) else { return 7; };
+    let Some(current) = io.read_pci(slot) else { return start_exit(7, 0x17); };
     if current.id != initial.id || current.bar0 != initial.bar0
         || current.class_rev != initial.class_rev || current.command == u16::MAX
-    { return 7; }
+    { return start_exit(7, 0x17); }
     let stopped = unsafe { ohci::emulated_stop(base) };
     unsafe { usbstand_set_command(cfg, u32::from(initial.command)); }
-    if !stopped || io.read_pci(slot) != Some(initial) { return 7; }
+    if !stopped { return start_exit(7, 0x18); }
+    if io.read_pci(slot) != Some(initial) { return start_exit(7, 0x19); }
     match result {
-        Some((count, classes)) => (u32::from(classes) << 16) | (u32::from(count) << 8),
-        None => 7,
+        Ok((count, classes)) => (u32::from(classes) << 16) | (u32::from(count) << 8),
+        Err(reason) => start_exit(7, reason.detail()),
     }
 }
 
@@ -266,6 +316,7 @@ struct EmuBlock {
     slot: Slot,
     enabled: PciSnapshot,
     arena_linear: u32,
+    mode: u32,
 }
 #[cfg(feature = "emulated-ohci")]
 struct BlockState(UnsafeCell<Option<EmuBlock>>);
@@ -280,11 +331,23 @@ static EMU_BLOCK: BlockState = BlockState(UnsafeCell::new(None));
 #[unsafe(no_mangle)]
 pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 {
     use ferric_usb_host::ohci;
+    if cfg!(feature = "ss2000m-start") { return 0; }
     let Some(state) = (unsafe { *EMU_BLOCK.0.get() }) else { return 0; };
     if (JemmPrepare { retained: true }).read_pci(state.slot) != Some(state.enabled) {
         unsafe { *EMU_BLOCK.0.get() = None; }
         return 0;
     }
+    if matches!(verb, 0x1c | 0x1d) && matches!(state.mode, 3 | 4) {
+        unsafe { ohci::gate1_usb_poll(); }
+        if verb == 0x1c {
+            return unsafe { *EMU_MOUSE.0.get() };
+        }
+        let e = unsafe { &mut *EMU_EVENT.0.get() };
+        let value = *e;
+        *e = 0;
+        return value;
+    }
+    if !matches!(state.mode, 2 | 4) { return 0; }
     let len = match verb {
         0x15 => 33,
         0x16 => 512,
@@ -299,5 +362,36 @@ pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 
         0x15 => unsafe { ohci::gate1_usb_msc_bpb(ptr) },
         0x16 => unsafe { ohci::gate1_usb_msc_read_sec(lba, ptr) },
         _ => 0,
+    }
+}
+
+#[cfg(feature = "emulated-ohci")]
+struct MouseSample(UnsafeCell<u32>);
+#[cfg(feature = "emulated-ohci")]
+unsafe impl Sync for MouseSample {}
+#[cfg(feature = "emulated-ohci")]
+static EMU_MOUSE: MouseSample = MouseSample(UnsafeCell::new(0));
+#[cfg(feature = "emulated-ohci")]
+static EMU_EVENT: MouseSample = MouseSample(UnsafeCell::new(0));
+#[cfg(feature = "emulated-ohci")]
+#[unsafe(no_mangle)]
+pub extern "C" fn usb_host_mouse_present() {}
+#[cfg(feature = "emulated-ohci")]
+#[unsafe(no_mangle)]
+pub extern "C" fn usb_host_mouse_feed(dx: i32, dy: i32, buttons: u8) {
+    let x = dx.clamp(-128,127) as i8 as u8;
+    let y = dy.clamp(-128,127) as i8 as u8;
+    let sample = 0x0100_0000 | (u32::from(buttons) << 16)
+        | (u32::from(y) << 8) | u32::from(x);
+    // Keep the last non-idle report through the DOS poll.
+    let previous = unsafe { *EMU_EVENT.0.get() };
+    let dx_sum = i32::from(previous as u8 as i8) + i32::from(x as i8);
+    let dy_sum = i32::from((previous >> 8) as u8 as i8) + i32::from(y as i8);
+    let event = (sample & 0xffff_0000)
+        | (u32::from(dy_sum.clamp(-128,127) as i8 as u8) << 8)
+        | u32::from(dx_sum.clamp(-128,127) as i8 as u8);
+    unsafe { *EMU_EVENT.0.get() = event; }
+    if x != 0 || y != 0 || buttons != 0 {
+        unsafe { *EMU_MOUSE.0.get() = sample; }
     }
 }
