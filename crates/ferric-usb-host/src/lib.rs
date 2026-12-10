@@ -6,6 +6,7 @@
 
 pub mod ehci;
 pub mod ehci_admission;
+pub mod ehci_bar;
 pub mod fat_ro;
 pub mod inventory;
 pub mod ohci;
