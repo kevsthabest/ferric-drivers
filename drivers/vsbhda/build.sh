@@ -43,6 +43,12 @@ if [ "${FERRIC_VSBHDA_MODEL:-0}" = 1 ]; then
     wlink format dos file alimodel.obj,owdrv/LIBMAIN32.obj name ALIMODEL.DRV \
         alias __sndcard_info=_ALIMODEL_sndcard_info lib helpers.lib,"$WATCOM/lib386/dos/clib3s.lib" op q,nodefaultlibs disable 1014
 fi
+if [ "${FERRIC_VSBHDA_STANDALONE:-0}" = 1 ]; then
+    wcc386 -q -oxa -ms -ecc -5s -fp5 -fpi87 -wcd=111 -Isrcdrv -Iinclude -I"$WATCOM/h" \
+        -I"$src" -fo=alistand.obj "$src/ALISTAND.C"
+    wlink format dos file alistand.obj,owdrv/LIBMAIN32.obj name ALISTAND.DRV \
+        alias __sndcard_info=_ALISTAND_sndcard_info lib helpers.lib,"$WATCOM/lib386/dos/clib3s.lib" op q,nodefaultlibs disable 1014
+fi
 # Upstream uses a lowercase stub path in Linux.mak.
 ln -sf RES res
 make -s -f Linux.mak ow/VSBHDA.EXE CC=wcc386 CPP=wpp386 LIB=wlib LINK=wlink ASM="$asm" USEJWL=0
@@ -58,7 +64,7 @@ offset, = unpack_from("<I", b, 0x3c)
 assert b[offset:offset+4] == b"PE\0\0"
 b[offset+1] = ord("X")
 p.write_bytes(b)
-for name in ("ALI5451.DRV", "ALIPREV.DRV", "ALIMODEL.DRV"):
+for name in ("ALI5451.DRV", "ALIPREV.DRV", "ALIMODEL.DRV", "ALISTAND.DRV"):
     path = Path(name)
     if name != "ALI5451.DRV" and not path.exists():
         continue
@@ -77,4 +83,7 @@ fi
 
 if [ "${FERRIC_VSBHDA_MODEL:-0}" = 1 ]; then
     cp ALIMODEL.DRV "$out/"
+fi
+if [ "${FERRIC_VSBHDA_STANDALONE:-0}" = 1 ]; then
+    cp ALISTAND.DRV "$out/"
 fi

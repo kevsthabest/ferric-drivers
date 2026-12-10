@@ -4,7 +4,7 @@ cpu 386
 bits 32
 extern aud_preview_probe
 %ifdef AUDIO_SETUP
-extern aud_setup_once, aud_setup_grade, aud_setup_can_unload
+extern aud_setup_once, aud_setup_playback, aud_setup_grade, aud_setup_can_unload
 %endif
 %define CLIENT_EAX 28
 %define CLIENT_EBX 16
@@ -97,6 +97,8 @@ dispatch:
 %ifdef AUDIO_SETUP
  cmp word [ebp+CLIENT_EAX],3
  je .setup
+ cmp word [ebp+CLIENT_EAX],4
+ je .playback
 %endif
  cmp word [ebp+CLIENT_EAX],1
  jne .unsupported
@@ -124,6 +126,30 @@ dispatch:
  call aud_setup_once
  mov esp,edi
  pop edi
+ jmp .reply
+.playback:
+ cmp word [ebp+CLIENT_ECX],0x504c
+ jne .unsupported
+ call core_present
+ test eax,eax
+ jnz .occupied
+ push edi
+ mov edi,esp
+ mov esp,aliaset_stack_end
+ push dword playback_port
+ call aud_setup_playback
+ add esp,4
+ mov esp,edi
+ pop edi
+ test eax,eax
+ jnz .playback_fail
+ mov ecx,[playback_port]
+ mov [ebp+CLIENT_EBX],ecx
+ mov dword [ebp+CLIENT_ECX],0x0b01
+ jmp .reply
+.playback_fail:
+ mov dword [ebp+CLIENT_EBX],0
+ mov dword [ebp+CLIENT_ECX],0
  jmp .reply
 %endif
 .grade:
@@ -175,6 +201,8 @@ aud_preview_cfg_read:
 
 %ifdef AUDIO_SETUP
 section .bss align=16
+playback_port: resd 1
+alignb 16
 aliaset_stack: resb 8192
 aliaset_stack_end:
 section .text align=4
