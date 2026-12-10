@@ -80,7 +80,7 @@ def main():
     parser.add_argument("integrated", type=Path, help="FERRIC.JLM fixture")
     parser.add_argument("--vsbhda-dir", type=Path, help="opt-in build drop with ALIPREV.DRV")
     parser.add_argument("--hdpmi", type=Path, help="pinned HDPMI32I.EXE")
-    parser.add_argument("--review-fres", type=Path, help="run ALIASET refusals with pinned FD07 FRES.JLM")
+    parser.add_argument("--review-fres", type=Path, help="run ALIASET refusals with pinned FD0B FRES.JLM")
     parser.add_argument("--review-fres-sha256",
                         help="override the legacy binary pin for a verified source build")
     parser.add_argument("--rehearse", action="store_true", help="test the ALISIM Jemm fixture")
@@ -103,7 +103,7 @@ def main():
 
     if args.review_fres:
         fres = pinned(args.review_fres, args.review_fres_sha256 or
-                      "0a1decbf9dfabdaebe0c176a526bc2ae3ca37bc9dc5578e69e516789df4a35af")
+                      "783ef9be51bc4ffbc07ee4046504dfdcc9ca2ab8fbd6480f015126dc1a1b07d9")
         commands = [
             "JLOAD ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "ALISCHK /G > COM1", "IF ERRORLEVEL 1 GOTO BAD",

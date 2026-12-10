@@ -40,9 +40,9 @@ jobs:
         run: |
           cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=undefined drivers/vsbhda/test_alilease.c -o /tmp/test-alilease
           /tmp/test-alilease
-      - name: Build pinned FD07 fixture
+      - name: Build pinned FD0B fixture
         run: |
-          pin=b2119f7e5cb1fb4e01c391621486ee5ab92265d2
+          pin=5cc9048e5c8e6ee5d3f90f8e0d260501608cf347
           git fetch --depth=1 origin "$pin"
           git worktree add --detach "$RUNNER_TEMP/audio-fres" "$pin"
           test "$(git -C "$RUNNER_TEMP/audio-fres" rev-parse HEAD)" = "$pin"
