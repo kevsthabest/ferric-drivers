@@ -20,6 +20,12 @@ jobs:
           persist-credentials: false
       - run: docker build -t ferric-game-boot .
       - run: docker run --rm -v "$PWD:/work" -w /work ferric-game-boot sh scripts/build-game-audio.sh
+      - name: Seal verified image to the exact checkout
+        run: |
+          git rev-parse HEAD > out/dynabook-game/SOURCE.txt
+          cd out/dynabook-game
+          sha256sum GAMEAUD.IMG README.md SOURCE.txt > SHA256SUMS
+          sha256sum --strict -c SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: dynabook-integrated-game-audio

@@ -81,5 +81,4 @@ mcopy -i "$tmp/game.img" "$tmp/CONFIG.SYS" "$tmp/AUTOEXEC.BAT" "$tmp/GAMEAUD.BAT
 python3 scripts/check-game-audio-boot.py "$tmp/game.img"
 cp "$tmp/game.img" "$out/GAMEAUD.IMG"
 cp docs/drivers/game-audio-boot.md "$out/README.md"
-git rev-parse HEAD > "$out/SOURCE.txt"
-(cd "$out" && sha256sum GAMEAUD.IMG README.md SOURCE.txt > SHA256SUMS)
+(cd "$out" && sha256sum GAMEAUD.IMG README.md > SHA256SUMS)
