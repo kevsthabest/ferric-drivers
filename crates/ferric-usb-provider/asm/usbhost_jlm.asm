@@ -8,6 +8,10 @@ extern usbstand_can_unload
 extern usbstand_emulated_once,usbstand_emulated_block
 %define PREP_VERB 3
 %define PREP_REPLY 0x5545
+%elifdef USB_EHCI
+extern usbstand_ehci_prepare_once
+%define PREP_VERB 7
+%define PREP_REPLY 0x4548
 %else
 extern usbstand_prepare_once
 %define PREP_VERB 2
@@ -147,6 +151,10 @@ dispatch:
  call usbstand_emulated_once
  mov esp,edi
  pop edi
+%elifdef USB_EHCI
+ push eax
+ call usbstand_ehci_prepare_once
+ add esp,4
 %else
  push eax
  call usbstand_prepare_once
@@ -296,7 +304,14 @@ section .bss align=16
 usbemu_stack: resb 16384
 usbemu_stack_end:
 section .text align=4
+%endif
 
+%ifdef USB_EMU
+%define USB_QEMU_FWCFG 1
+%elifdef USB_EHCI
+%define USB_QEMU_FWCFG 1
+%endif
+%ifdef USB_QEMU_FWCFG
 ; QEMU fw_cfg signature at selector zero. No writes to the data port.
 global usbstand_fw_cfg
 usbstand_fw_cfg:
@@ -316,7 +331,9 @@ usbstand_fw_cfg:
  shl eax,16
  or eax,ecx
  ret
+%endif
 
+%ifdef USB_EMU
 ; Single-page uncached system mapping, as in integrated jlm_map_mmio.
 global usbstand_map
 usbstand_map:
@@ -366,4 +383,46 @@ usbstand_set_command:
  pop eax
  out dx,eax
  ret
+%endif
+
+%ifdef USB_EHCI
+; Split reserve / commit / free so the EHCI adapter can retain the broker
+; on ambiguous cleanup. Same VMM services as VBE.JLM, but no PC_WRITEABLE.
+global usbstand_ehci_reserve
+usbstand_ehci_reserve:
+ push dword 0
+ push dword 1
+ push dword 0x80080000
+ VMMCall 0x27
+ add esp,12
+ ret
+
+global usbstand_ehci_commit
+usbstand_ehci_commit:
+ mov eax,[esp+4]
+ shr eax,12
+ mov ecx,[esp+8]
+ shr ecx,12
+ push dword 0x00100000           ; PC_CACHEDIS, no PC_WRITEABLE
+ push ecx
+ push dword 1
+ push eax
+ VMMCall 0x2a
+ add esp,16
+ ret
+
+global usbstand_ehci_unmap
+usbstand_ehci_unmap:
+%ifdef USB_EHCI_TEST_RETAIN
+ ; Emulator fault-injection binary only: model a refused page free.
+ xor eax,eax
+ ret
+%else
+ mov eax,[esp+4]
+ push dword 0
+ push eax
+ VMMCall 0x12
+ add esp,8
+ ret
+%endif
 %endif

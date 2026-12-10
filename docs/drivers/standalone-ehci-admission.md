@@ -28,3 +28,26 @@ QEMU EHCI controller and runs the same Rust admission test against its real
 register values. In that test only the harness assigns a synthetic BAR and
 sets PCI memory decode; the guest CPU stays stopped and mastering is never
 enabled. Broker/VDMAD callbacks in this test are fixtures, not DOS services.
+
+## FreeDOS/Jemm ownership rehearsal
+
+The separate `EHCPREP.JLM` and `EHCPREP.COM` artifacts are an alternative
+FD0C preview for disposable QEMU guests, not additions to regular USBHOST and
+not DynaBook tools. This uses the existing FD07 broker and the same VDMAD
+lock/unlock service as OHCI. It maps exactly one read-only, uncached EHCI
+page through Jemm, then unmaps it before releasing broker custody. There is
+no controller MMIO write, PCI data write, BIOS handoff, or activation entry.
+An ambiguous release blocks another attempt and unloading; status 7 tells
+the DOS client to retain its arena for the rest of the boot.
+
+Build with `sh scripts/build-ehci-emulated-prepare.sh`. Run
+`python3 scripts/test-ehci-emulated-prepare.py BASE.IMG IDLE-BIOS.BIN FRES.JLM`
+with the pinned FreeDOS/Jemm floppy, the SeaBIOS USB-disabled fixture used
+by the USBHOST tests, and the pinned FD07 broker. The test checks two
+successful prepare/release cycles in one boot and unloading both modules,
+plus refusal without EHCI or the broker. Pass `--integrated FERRIC.JLM`
+to check the FD01 coexistence refusal. To exercise a page-free refusal
+without running activation code, build with
+`FERRIC_EHCI_TEST_RETENTION=1` and run the harness with `--retain`;
+the alternate EHCHOLD fixture verifies that retry and unloading of both
+the provider and broker are refused after the injected cleanup failure.

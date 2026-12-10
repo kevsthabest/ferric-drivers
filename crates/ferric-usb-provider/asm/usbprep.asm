@@ -13,6 +13,9 @@ org 0x100
 %endif
 %endif
 %define MARKER 0x5545
+%elifdef USB_EHCI
+%define VERB 7
+%define MARKER 0x4548
 %else
 %define VERB 2
 %define MARKER 0x5550
@@ -189,6 +192,8 @@ msg: db 'USBFAT: status=','$'
 msg: db 'USBRUN: status=','$'
 %endif
 %endif
+%elifdef USB_EHCI
+msg: db 'EHCPREP: status=','$'
 %else
 msg: db 'USBPREP: status=','$'
 %endif
