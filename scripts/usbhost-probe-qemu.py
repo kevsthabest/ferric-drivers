@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """USBHOST inventory, refusal, and unstarted resource ownership in FreeDOS."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -12,7 +13,8 @@ DONE = "USBHOST-DONE"
 OK = "USBHOST-CHECKS-OK"
 
 def run(base: Path, output: Path, name: str, commands: list[str], devices: bool, want: list[str], *, bios: Path | None = None,
-        counts: dict[str, int] | None = None):
+        counts: dict[str, int] | None = None,
+        hub_hid: bool = False, want_patterns: tuple[str, ...] = ()):
     with tempfile.TemporaryDirectory(prefix="usbhost-qemu-") as work:
         work = Path(work)
         image, log = work / "qemu.img", output / f"{name}.log"
@@ -29,7 +31,11 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                 "-serial", f"file:{log}", "-monitor", "none", "-nic", "none",
                 "-drive", f"file={image},format=raw,if=floppy", "-boot", "a"]
         if devices:
-            args += ["-device", "pci-ohci", "-device", "usb-ehci"]
+            args += ["-device", "pci-ohci,id=ohci", "-device", "usb-ehci"]
+        if hub_hid:
+            args += ["-device", "usb-hub,bus=ohci.0,port=1",
+                     "-device", "usb-mouse,bus=ohci.0,port=1.1",
+                     "-device", "usb-kbd,bus=ohci.0,port=1.2"]
         if bios is not None:
             args += ["-bios", str(bios)]
         serial = ""
@@ -53,6 +59,7 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                         proc.wait()
         print(f"--- {name} serial ---\n{serial}", flush=True)
         missing = [line for line in [*want, OK, DONE] if line not in serial]
+        missing.extend(pattern for pattern in want_patterns if not re.search(pattern, serial))
         if missing or "USBHOST-CHECKS-BAD" in serial:
             raise SystemExit(f"{name}: FAIL; missing {missing}")
         for line, count in (counts or {}).items():
@@ -89,6 +96,17 @@ def main():
     ], True, ["USBINFO: status=0 ohci=0001 ehci=0001", "USBINFO: status=5"])
     if prepare:
         if bios := os.environ.get("FERRIC_USB_IDLE_BIOS"):
+            run(base, output, "shared-enumeration", [
+                "JLOAD FERRIC.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "USBPROBE > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            ], True, [
+                "USBPROBE: present=1 stage=5 id=106B:003F",
+                "devs=3 hubs=1",
+                "USBPROBE: active (mouse=1 kbd=1 msc=0)",
+            ], bios=Path(bios).resolve(), hub_hid=True, want_patterns=(
+                r"par=1:1 .*if=03/01/02 .*\[MOUSE\]",
+                r"par=1:2 .*if=03/01/01 .*\[KBD\]",
+            ))
             # This BIOS assigns PCI BARs normally, but does not activate USB.
             # No guest setup tool writes PCI command bits on behalf of this test.
             run(base, output, "prepare-idle-ohci", [
