@@ -112,7 +112,7 @@ pub fn visit_type(
         }
     }
     if !crc != entries_crc { return Err(Error::Checksum); }
-    for (span, selected) in spans.into_iter().zip(selected) {
+    for (span, selected) in spans.iter().copied().zip(selected.iter().copied()) {
         if selected && visit(span, read) { break; }
     }
     Ok(())
