@@ -22,7 +22,7 @@
 //!
 //! v1 limits, stated plainly:
 //! - 512-byte-sector volumes only (the sector callback this crate
-//!   standardised on), MBR partitioning, record and index-block sizes
+//!   standardised on), MBR and bounded GPT partitioning, record and index-block sizes
 //!   up to 4 KiB.
 //! - No $ATTRIBUTE_LIST following: a file fragmented across extension
 //!   MFT records exposes only the attributes stored in its base record.
@@ -476,7 +476,8 @@ where
                 }
                 Some(base_lcn) => {
                     let in_run = pos - run_start;
-                    let cluster = base_lcn + in_run / cluster_bytes;
+                    let Some(cluster) = base_lcn.checked_add(in_run / cluster_bytes) else { return done; };
+                    if cluster >= vol.cluster_count { return done; }
                     let in_cluster = in_run % cluster_bytes;
                     let lba = vol.part_lba as u64
                         + cluster * vol.sec_per_clus as u64
@@ -1040,114 +1041,124 @@ where
 }
 
 /// Inspect sector 0: if it is an NTFS boot sector (superfloppy), mount
-/// directly; otherwise scan MBR partitions of type 0x07 (shared with
-/// exFAT/HPFS — the OEM signature decides) for the first NTFS volume.
+/// directly; otherwise scan MBR type 0x07 or validated GPT Basic Data
+/// entries. The NTFS boot sector signature decides the filesystem.
 /// Mounting proves the volume against itself: $MFT record 0 must
 /// fixup-validate and yield its runlist, and the root directory record
 /// must load through that runlist carrying a filename index. The
 /// volume label is read from $Volume when present. `rec_buf` (at
 /// least the MFT record size) is caller-supplied scratch — see the
 /// module docs for why no record buffer is ever a local here.
-pub fn mount_volume<F>(rec_buf: &mut [u8], mut read_sec: F) -> Option<NtfsVolume>
+pub fn mount_volume<F>(rec_buf: &mut [u8], disk_sectors: u32, mut read_sec: F) -> Option<NtfsVolume>
 where
     F: FnMut(u32, &mut [u8; 512]) -> bool,
 {
     let mut sec0 = [0u8; 512];
-    if !read_sec(0, &mut sec0) {
+    if disk_sectors == 0 || !read_sec(0, &mut sec0) {
         return None;
     }
-    let mut candidates = [0u32; 5];
-    let mut ncand = 0usize;
-    if sec0[510] == 0x55 && sec0[511] == 0xAA {
-        for i in 0..4usize {
-            let p = 446 + i * 16;
-            let ptype = sec0[p + 4];
-            let start_lba = r32(&sec0, p + 8);
-            let num_secs = r32(&sec0, p + 12);
-            if ptype == 0x07 && start_lba > 0 && num_secs > 0 {
-                candidates[ncand] = start_lba;
-                ncand += 1;
+    if abi::gpt::has_protective_entry(&sec0) {
+        let mut found = None;
+        abi::gpt::visit_type(&sec0, disk_sectors, abi::gpt::BASIC_DATA, &mut read_sec, |span, read| {
+            found = mount_at(rec_buf, span.first, span.last - span.first + 1, |lba, out| read(lba, out));
+            found.is_some()
+        }).ok()?;
+        return found;
+    }
+    if sec0[510..] == [0x55, 0xaa] {
+        for e in sec0[446..510].chunks_exact(16) {
+            let start = r32(e, 8);
+            let len = r32(e, 12);
+            if e[4] == 0x07 && start != 0 && len != 0
+                && start.checked_add(len).is_some_and(|end| end <= disk_sectors)
+            {
+                if let Some(v) = mount_at(rec_buf, start, len, &mut read_sec) { return Some(v); }
             }
         }
     }
-    candidates[ncand] = 0;
-    ncand += 1;
+    mount_at(rec_buf, 0, disk_sectors, read_sec)
+}
 
-    for &part_lba in &candidates[..ncand] {
-        let mut vbr = [0u8; 512];
-        if !read_sec(part_lba, &mut vbr) {
-            continue;
-        }
-        let Some(mut vol) = parse_boot(&vbr, part_lba) else {
-            continue;
-        };
-        let rec_size = vol.mft_record_size as usize;
-        if rec_buf.len() < rec_size {
-            continue;
-        }
-        // Bootstrap: record 0 sits at the head of $MFT, whose first run
-        // begins at the boot sector's $MFT LCN by definition, so it can
-        // be read directly before any runlist is known. Sectors move
-        // through a 512-byte scratch, never a record-sized local.
-        let mft_start = part_lba as u64 + vol.mft_lcn * vol.sec_per_clus as u64;
-        let mut sec = [0u8; 512];
-        let mut ok = true;
-        for s in 0..rec_size / 512 {
-            let lba = mft_start + s as u64;
-            if lba > u32::MAX as u64 || !read_sec(lba as u32, &mut sec) {
-                ok = false;
-                break;
-            }
-            rec_buf[s * 512..(s + 1) * 512].copy_from_slice(&sec);
-        }
-        if !ok || !apply_fixup(&mut rec_buf[..rec_size], b"FILE") {
-            continue;
-        }
-        if !record_in_use(&rec_buf[..rec_size]) {
-            continue;
-        }
-        let Some(mft_data_off) = find_attr(&rec_buf[..rec_size], 0x80, true) else {
-            continue;
-        };
-        let Some(nr) = attr_nonresident(&rec_buf[..rec_size], mft_data_off) else {
-            continue;
-        };
-        let runs_len = nr.runs_end - nr.runs_off;
-        if runs_len > vol.mft_runlist.len() {
-            continue; // $MFT runlist beyond the v1 bound (module docs)
-        }
-        vol.mft_runlist[..runs_len]
-            .copy_from_slice(&rec_buf[nr.runs_off..nr.runs_end]);
-        vol.mft_runlist_len = runs_len as u16;
-        vol.mft_data_len = nr.data_len;
-        // The root directory must load through the captured runlist and
-        // carry a filename index, or this is not a volume we can serve.
-        if !read_record(&vol, ROOT_RECORD, rec_buf, &mut read_sec) {
-            continue;
-        }
-        if !record_in_use(&rec_buf[..rec_size])
-            || !record_is_dir(&rec_buf[..rec_size])
-            || find_filename_index_root(&rec_buf[..rec_size]).is_none()
-        {
-            continue;
-        }
-        // Label from $Volume's $VOLUME_NAME, when the record is there.
-        if read_record(&vol, VOLUME_RECORD, rec_buf, &mut read_sec)
-            && record_in_use(&rec_buf[..rec_size])
-        {
-            if let Some(off) = find_attr(&rec_buf[..rec_size], 0x60, true) {
-                if let Some(v) = attr_resident_value(&rec_buf[..rec_size], off) {
-                    let chars = core::cmp::min(v.len() / 2, 32);
-                    for i in 0..chars {
-                        vol.label[i] = r16(v, i * 2);
-                    }
-                    vol.label_len = chars as u8;
-                }
-            }
-        }
-        return Some(vol);
+fn mount_at(
+    rec_buf: &mut [u8],
+    part_lba: u32,
+    partition_sectors: u32,
+    mut read_sec: impl FnMut(u32, &mut [u8; 512]) -> bool,
+) -> Option<NtfsVolume> {
+    let mut vbr = [0u8; 512];
+    if !read_sec(part_lba, &mut vbr) {
+        return None;
     }
-    None
+    let mut vol = parse_boot(&vbr, part_lba)?;
+    if vol.total_sectors > u64::from(partition_sectors) { return None; }
+    let rec_size = vol.mft_record_size as usize;
+    if rec_buf.len() < rec_size {
+        return None;
+    }
+    // Bootstrap: record 0 sits at the head of $MFT, whose first run
+    // begins at the boot sector's $MFT LCN by definition, so it can
+    // be read directly before any runlist is known. Sectors move
+    // through a 512-byte scratch, never a record-sized local.
+    let mft_start = part_lba as u64 + vol.mft_lcn * vol.sec_per_clus as u64;
+    if mft_start + (rec_size / 512) as u64 > u64::from(part_lba) + vol.total_sectors {
+        return None;
+    }
+    let mut sec = [0u8; 512];
+    let mut ok = true;
+    for s in 0..rec_size / 512 {
+        let lba = mft_start + s as u64;
+        if lba > u32::MAX as u64 || !read_sec(lba as u32, &mut sec) {
+            ok = false;
+            break;
+        }
+        rec_buf[s * 512..(s + 1) * 512].copy_from_slice(&sec);
+    }
+    if !ok || !apply_fixup(&mut rec_buf[..rec_size], b"FILE") {
+        return None;
+    }
+    if !record_in_use(&rec_buf[..rec_size]) {
+        return None;
+    }
+    let Some(mft_data_off) = find_attr(&rec_buf[..rec_size], 0x80, true) else {
+        return None;
+    };
+    let Some(nr) = attr_nonresident(&rec_buf[..rec_size], mft_data_off) else {
+        return None;
+    };
+    let runs_len = nr.runs_end - nr.runs_off;
+    if runs_len > vol.mft_runlist.len() {
+        return None; // $MFT runlist beyond the v1 bound (module docs)
+    }
+    vol.mft_runlist[..runs_len]
+        .copy_from_slice(&rec_buf[nr.runs_off..nr.runs_end]);
+    vol.mft_runlist_len = runs_len as u16;
+    vol.mft_data_len = nr.data_len;
+    // The root directory must load through the captured runlist and
+    // carry a filename index, or this is not a volume we can serve.
+    if !read_record(&vol, ROOT_RECORD, rec_buf, &mut read_sec) {
+        return None;
+    }
+    if !record_in_use(&rec_buf[..rec_size])
+        || !record_is_dir(&rec_buf[..rec_size])
+        || find_filename_index_root(&rec_buf[..rec_size]).is_none()
+    {
+        return None;
+    }
+    // Label from $Volume's $VOLUME_NAME, when the record is there.
+    if read_record(&vol, VOLUME_RECORD, rec_buf, &mut read_sec)
+        && record_in_use(&rec_buf[..rec_size])
+    {
+        if let Some(off) = find_attr(&rec_buf[..rec_size], 0x60, true) {
+            if let Some(v) = attr_resident_value(&rec_buf[..rec_size], off) {
+                let chars = core::cmp::min(v.len() / 2, 32);
+                for i in 0..chars {
+                    vol.label[i] = r16(v, i * 2);
+                }
+                vol.label_len = chars as u8;
+            }
+        }
+    }
+    Some(vol)
 }
 
 #[cfg(test)]
@@ -1593,7 +1604,7 @@ mod tests {
 
     fn mount(img: &[u8]) -> Option<(NtfsVolume, [u8; 4096], [u8; 4096])> {
         let mut rec_buf = [0u8; 4096];
-        let vol = mount_volume(&mut rec_buf, |lba, out| {
+        let vol = mount_volume(&mut rec_buf, (img.len() / 512) as u32, |lba, out| {
             let off = lba as usize * 512;
             if off + 512 <= img.len() {
                 out.copy_from_slice(&img[off..off + 512]);
@@ -1646,6 +1657,52 @@ mod tests {
         let (vol, _, _) = mount(&img).expect("mount via MBR");
         assert_eq!(vol.part_lba, 40);
         assert_eq!(vol.cluster_count, TOTAL_CLUSTERS);
+    }
+
+    #[test]
+    fn gpt_ntfs_file_reads_and_corrupt_table_does_not_fall_back() {
+        fn crc(bytes: &[u8]) -> u32 {
+            !bytes.iter().fold(!0u32, |acc, b| {
+                (0..8).fold(acc ^ u32::from(*b), |v, _| {
+                    (v >> 1) ^ if v & 1 != 0 { 0xedb8_8320 } else { 0 }
+                })
+            })
+        }
+        let mut img = build_image(40);
+        let end = img.len() / 512 - 1;
+        let sectors = end + 34;
+        img.resize(sectors * 512, 0);
+        img[446..462].fill(0);
+        img[450] = 0xee;
+        w32(&mut img, 454, 1);
+        w32(&mut img, 458, sectors as u32 - 1);
+        img[1024..1040].copy_from_slice(&abi::gpt::BASIC_DATA);
+        img[1040] = 1;
+        w64(&mut img, 1056, 40);
+        w64(&mut img, 1064, end as u64);
+        let array_crc = crc(&img[1024..34 * 512]);
+        let h = &mut img[512..1024];
+        h[..8].copy_from_slice(b"EFI PART");
+        w32(h, 8, 0x0001_0000);
+        w32(h, 12, 92);
+        w64(h, 24, 1);
+        w64(h, 32, sectors as u64 - 1);
+        w64(h, 40, 34);
+        w64(h, 48, end as u64);
+        h[56] = 2;
+        w64(h, 72, 2);
+        w32(h, 80, 128);
+        w32(h, 84, 128);
+        w32(h, 88, array_crc);
+        let header_crc = crc(&h[..92]);
+        w32(h, 16, header_crc);
+        let (vol, mut rec, mut idx) = mount(&img).expect("mount GPT NTFS");
+        let file = find_path(&vol, &path("HELLO.TXT"), &mut rec, &mut idx, reader(&img)).unwrap();
+        let mut out = [0; 64];
+        let n = read_entry_data(&vol, &file, 0, &mut out, &mut rec, reader(&img));
+        assert_eq!(&out[..n], HELLO_PAYLOAD);
+        img[1024] ^= 1;
+        assert!(mount(&img).is_none());
     }
 
     #[test]
