@@ -1,0 +1,35 @@
+name: Integrated DynaBook game audio boot
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/game-audio-boot.yml'
+      - 'scripts/*game*'
+      - 'crates/cbprobe/asm/audprobe.asm'
+      - 'crates/gate1-svc/**'
+      - 'docs/drivers/game-audio-boot.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  game-audio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: docker build -t ferric-game-boot .
+      - run: docker run --rm -v "$PWD:/work" -w /work ferric-game-boot sh scripts/build-game-audio.sh
+      - name: Seal verified image to the exact checkout
+        run: |
+          mkdir "$RUNNER_TEMP/game-verified"
+          cp out/dynabook-game/GAMEAUD.IMG out/dynabook-game/README.md "$RUNNER_TEMP/game-verified/"
+          cd "$RUNNER_TEMP/game-verified"
+          git -C "$GITHUB_WORKSPACE" rev-parse HEAD > SOURCE.txt
+          sha256sum GAMEAUD.IMG README.md SOURCE.txt > SHA256SUMS
+          sha256sum --strict -c SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dynabook-integrated-game-audio
+          path: ${{ runner.temp }}/game-verified/
+          if-no-files-found: error
