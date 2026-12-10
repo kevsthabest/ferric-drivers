@@ -28,6 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - run: docker build -t ferric-vbe-check .
       - name: Check bank independence and 16-bit framebuffer readback in FreeDOS
@@ -52,7 +53,7 @@ jobs:
         run: |
           mkdir -p out/vbe-candidate
           cp out/VBECTL.COM out/vbe-candidate/
-          printf '%s\n' "$GITHUB_SHA" > out/vbe-candidate/SOURCE.txt
+          git rev-parse HEAD > out/vbe-candidate/SOURCE.txt
           (cd out/vbe-candidate && sha256sum VBECTL.COM SOURCE.txt | tee SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
