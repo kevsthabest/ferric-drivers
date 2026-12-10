@@ -144,3 +144,75 @@ pub extern "C" fn usbstand_ehci_prepare_once(arena_linear: u32) -> u32 {
         status
     }
 }
+
+#[cfg(feature = "emulated-ehci-run")]
+#[unsafe(no_mangle)]
+pub extern "C" fn usbstand_ehci_run_once(arena_linear: u32) -> u32 {
+    use ferric_usb_host::{ehci, ohci_admission::ARENA_BYTES};
+
+    unsafe extern "C" {
+        fn usbstand_set_command(selector: u32, command: u32);
+    }
+
+    if usbstand_can_unload() == 0 { return RETAINED; }
+    if unsafe { usbstand_fw_cfg() } != u32::from_le_bytes(*b"QEMU") { return 5; }
+    if unsafe { usbstand_fres_ready() } != FRES_READY { return 4; }
+    let Some(slot) = unique_ehci() else { return 3; };
+    let mut io = EhciIo { common: JemmPrepare { retained: false }, mapping: None };
+    let Some(initial) = io.read_pci(slot) else { return 2; };
+    if initial.id != 0x24cd8086 { return 2; }
+    if unsafe { usbstand_fres_register(OWNER) } != 0 { return 4; }
+    let prepared = match ehci_admission::prepare(&mut io, slot, arena_linear) {
+        Ok(prepared) => prepared,
+        Err(err) => {
+            if !io.common.retained {
+                io.common.retained |= unsafe { usbstand_fres_unregister(OWNER) } != 0;
+            }
+            if io.common.retained {
+                unsafe { *RETAIN.0.get() = true; }
+                return RETAINED;
+            }
+            return match err {
+                Error::InvalidArena | Error::InvalidPhysicalGeometry => 1,
+                Error::ClaimRefused | Error::PinRefused => 4,
+                _ => 2,
+            };
+        }
+    };
+    let Some((bar, linear, true)) = io.mapping else {
+        unsafe { *RETAIN.0.get() = true; }
+        return RETAINED;
+    };
+    if bar != prepared.bar() || io.read_pci(slot) != Some(initial) {
+        unsafe { *RETAIN.0.get() = true; }
+        return RETAINED;
+    }
+    // Beyond here hardware can have seen a queue pointer. Even a clean
+    // controller stop is not a write-drain witness: retain until power-off.
+    unsafe { *RETAIN.0.get() = true; }
+    let selector = 0x8000_0004 | (u32::from(slot.device()) << 11) | (u32::from(slot.function()) << 8);
+    let enabled = PciSnapshot { command: initial.command | 4, ..initial };
+    let mut attempted = false;
+    let mut sector = [0u8; 512];
+    let ok = unsafe {
+        ehci::emulated_read(&prepared, linear, &mut sector, || {
+            if io.read_pci(slot) != Some(initial) { return false; }
+            attempted = true;
+            usbstand_set_command(selector, u32::from(enabled.command));
+            io.read_pci(slot) == Some(enabled)
+        })
+    };
+    if !attempted { return RETAINED; }
+    let Some(current) = io.read_pci(slot) else { return RETAINED; };
+    if current.id != enabled.id || current.bar0 != enabled.bar0
+        || current.class_rev != enabled.class_rev || current.command == u16::MAX
+    {
+        return RETAINED;
+    }
+    let stopped = current.command == enabled.command && unsafe { ehci::emulated_halt() };
+    unsafe { usbstand_set_command(selector, u32::from(initial.command)) };
+    if !ok || !stopped || io.read_pci(slot) != Some(initial) { return RETAINED; }
+    let target = arena_linear + ARENA_BYTES - 512;
+    unsafe { core::ptr::copy_nonoverlapping(sector.as_ptr(), target as *mut u8, sector.len()); }
+    0
+}

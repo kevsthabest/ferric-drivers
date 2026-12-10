@@ -8,6 +8,10 @@ extern usbstand_can_unload
 extern usbstand_emulated_once,usbstand_emulated_block
 %define PREP_VERB 3
 %define PREP_REPLY 0x5545
+%elifdef USB_EHCI_RUN
+extern usbstand_ehci_run_once
+%define PREP_VERB 8
+%define PREP_REPLY 0x4549
 %elifdef USB_EHCI
 extern usbstand_ehci_prepare_once
 %define PREP_VERB 7
@@ -149,6 +153,15 @@ dispatch:
  push ecx
  push eax
  call usbstand_emulated_once
+ mov esp,edi
+ pop edi
+%elifdef USB_EHCI_RUN
+ push edi
+ mov edi,esp
+ mov esp,usbemu_stack_end
+ sub esp,12
+ push eax
+ call usbstand_ehci_run_once
  mov esp,edi
  pop edi
 %elifdef USB_EHCI
@@ -300,6 +313,11 @@ FRES_OP release,4,4
 
 
 %ifdef USB_EMU
+%define USB_QEMU_STACK 1
+%elifdef USB_EHCI_RUN
+%define USB_QEMU_STACK 1
+%endif
+%ifdef USB_QEMU_STACK
 section .bss align=16
 usbemu_stack: resb 16384
 usbemu_stack_end:
@@ -367,6 +385,9 @@ usbstand_map:
  pop ebx
  ret
 
+%endif
+
+%ifdef USB_QEMU_STACK
 ; PCI COMMAND only, 16-bit to avoid unrelated PCI STATUS W1C bits.
 global usbstand_set_command
 usbstand_set_command:
@@ -403,7 +424,11 @@ usbstand_ehci_commit:
  shr eax,12
  mov ecx,[esp+8]
  shr ecx,12
+%ifdef USB_EHCI_RUN
+ push dword 0x00120000           ; PC_CACHEDIS | PC_WRITEABLE, emulator run only
+%else
  push dword 0x00100000           ; PC_CACHEDIS, no PC_WRITEABLE
+%endif
  push ecx
  push dword 1
  push eax

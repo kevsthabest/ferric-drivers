@@ -51,3 +51,25 @@ without running activation code, build with
 `FERRIC_EHCI_TEST_RETENTION=1` and run the harness with `--retain`;
 the alternate EHCHOLD fixture verifies that retry and unloading of both
 the provider and broker are refused after the injected cleanup failure.
+
+## Emulator-only 512-byte high-speed read
+
+`FERRIC_EHCI_EMULATOR_READ=1 sh scripts/build-ehci-emulated-prepare.sh`
+builds the separate `EHCSECT.JLM` and `EHCSECT.COM` artifacts. They
+accept only the already-configured, idle QEMU EHCI controller with no
+companions or legacy support. This fixture uses the same typed broker
+claim and pinned arena, then reuses the integrated EHCI queue layout,
+port reset, enumeration and read-only SCSI stack. It does not assign a
+BAR, wake a controller, request BIOS handoff, or start a companion.
+Mastering is enabled only after reset with a positively checked idle
+controller and published queue readback. Before returning the sector,
+the fixture verifies controller halt and clears PCI mastering. It
+retains all published resources until guest power-off.
+
+Run `python3 scripts/test-ehci-emulated-read.py BASE.IMG IDLE-BIOS.BIN FRES.JLM`
+with the same disposable pinned fixture inputs. QEMU attaches one USB
+storage device to EHCI with read-only backing. The seed case must compare
+all 512 bytes of sector 7; blank data must fail byte verification and no
+device must fail the operation. Each case refuses retry and provider/broker
+unload after publication. This is not a mounted DOS drive, a shipping
+EHCI driver, a drain measurement, or a physical hardware test.

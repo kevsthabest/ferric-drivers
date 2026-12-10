@@ -2,6 +2,11 @@
 cpu 386
 bits 16
 org 0x100
+%ifdef USB_EHCI_RUN
+ ; Reuse the fixed 512-byte fixture check and resident-on-return path.
+%define USB_EMU 1
+%define USB_EMU_READ 1
+%endif
 %ifdef USB_EMU
 %ifdef USB_EMU_READ
 %define VERB 4
@@ -13,6 +18,12 @@ org 0x100
 %endif
 %endif
 %define MARKER 0x5545
+%ifdef USB_EHCI_RUN
+%undef VERB
+%undef MARKER
+%define VERB 8
+%define MARKER 0x4549
+%endif
 %elifdef USB_EHCI
 %define VERB 7
 %define MARKER 0x4548
@@ -131,6 +142,11 @@ report:
  pop ax
  test al,al
  jnz .eol
+%ifdef USB_EHCI_RUN
+ mov dx,verified_msg
+ mov ah,9
+ int 0x21
+%else
  mov [count],ah
  mov dx,dev_msg
  mov ah,9
@@ -155,6 +171,7 @@ report:
  mov ah,9
  int 0x21
 %endif
+%endif
 .eol:
 %endif
  mov dx,crlf
@@ -177,7 +194,11 @@ classes: db 0
 dev_msg: db ' devices=','$'
 classes_msg: db ' classes=','$'
 %ifdef USB_EMU_READ
+%ifdef USB_EHCI_RUN
+msg: db 'EHCSECT: status=','$'
+%else
 msg: db 'USBREAD: status=','$'
+%endif
 verified_msg: db ' sector=7 bytes=512 verified','$'
 expected_sector:
 %assign idx 0

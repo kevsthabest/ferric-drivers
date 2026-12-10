@@ -779,6 +779,13 @@ unsafe fn ehci_setup_dma(w: &mut EhciOut, dma_seg: u32) -> bool {
     let off = ((256 - (raw_phys & 0xFF)) & 0xFF) as usize;
     let dma_lin = raw_lin + off as u32;
     let dma_phys = raw_phys + off as u32;
+    unsafe { ehci_init_dma_at(dma_lin, dma_phys) };
+    true
+}
+
+/// Shared queue layout; the caller owns and has already pinned the arena.
+#[inline]
+unsafe fn ehci_init_dma_at(dma_lin: u32, dma_phys: u32) {
     unsafe {
         core::ptr::write_bytes(dma_lin as *mut u8, 0, EHCI_STRUCT_SPAN);
         // Skeleton async QH: a reclamation head pointing at itself,
@@ -811,20 +818,26 @@ unsafe fn ehci_setup_dma(w: &mut EhciOut, dma_seg: u32) -> bool {
     let st = ehci_state();
     st.dma_lin = dma_lin;
     st.dma_phys = dma_phys;
-    true
 }
 
 /// Reset the controller and start the async schedule on the skeleton
 /// QH. Every wait is bounded; a false return means the controller did
 /// not reach the running state and `brought_up` stays clear, so a
 /// later call retries from the top.
-unsafe fn ehci_reset_and_run(w: &mut EhciOut) -> bool {
+unsafe fn ehci_reset_and_run(
+    w: &mut EhciOut,
+    allow_stop_running: bool,
+    before_start: impl FnOnce(&mut EhciMmio) -> bool,
+) -> bool {
     let st = ehci_state();
     let mut regs = EhciMmio { op_base: st.op_base };
 
     // Stop first if a previous run (or the BIOS) left it running:
     // HCRESET is only meaningful from the halted state.
     if regs.op_read(regs::op::USBCMD) & regs::usbcmd::RUN != 0 {
+        if !allow_stop_running {
+            return false;
+        }
         let cmd = regs.op_read(regs::op::USBCMD);
         regs.op_write(regs::op::USBCMD, cmd & !regs::usbcmd::RUN);
         let mut stopped = false;
@@ -877,6 +890,9 @@ unsafe fn ehci_reset_and_run(w: &mut EhciOut) -> bool {
     // Polled driver: no EHCI interrupts are enabled in v1, matching
     // the design's no-IRQ stance.
     regs.op_write(regs::op::USBINTR, 0);
+    if !before_start(&mut regs) {
+        return false;
+    }
     // Preserve the interrupt-threshold field (USBCMD 23:16) across
     // the start write; the reset default is the conservative value.
     let cmd = regs.op_read(regs::op::USBCMD);
@@ -1744,7 +1760,7 @@ pub unsafe extern "C" fn gate1_ehci_bringup(dma_seg: u32, dst_lin: u32, cap: u32
         unsafe { ehci_bios_handoff(&mut w) };
         let mut ok = unsafe { ehci_setup_dma(&mut w, dma_seg) };
         if ok {
-            ok = unsafe { ehci_reset_and_run(&mut w) };
+            ok = unsafe { ehci_reset_and_run(&mut w, true, |_| true) };
         }
         if ok {
             unsafe { ehci_enable_companion1(&mut w) };
@@ -1763,6 +1779,94 @@ pub unsafe extern "C" fn gate1_ehci_bringup(dma_seg: u32, dst_lin: u32, cap: u32
     }
     unsafe { ehci_report_status(&mut w) };
     (w.pos as u32) | if fresh { 0x0001_0000 } else { 0 }
+}
+
+/// Read one 512-byte sector on the disposable emulator fixture using the
+/// integrated async transfer stack, but not the legacy PCI/BIOS setup.
+///
+/// # Safety
+/// The caller holds the exact prepared controller and pinned arena for this
+/// entire boot, owns an uncached writable mapping at `base`, and will verify
+/// halt and clear PCI master before ending the trial. It must not free any
+/// resource exposed here until guest power-off. The callback must enable
+/// bus mastering only if PCI identity, BAR and command are still as prepared.
+#[cfg(feature = "emulated-ehci-run")]
+pub unsafe fn emulated_read<Claim, Pin>(
+    prepared: &crate::ehci_admission::Prepared<Claim, Pin>,
+    base: u32,
+    sector: &mut [u8; 512],
+    enable_master: impl FnOnce() -> bool,
+) -> bool {
+    let (hcsparams, hccparams) = prepared.capability_parameters();
+    if HcsParams::from_raw(hcsparams).n_companions() != 0
+        || HccParams::from_raw(hccparams).eecp() != 0
+    {
+        return false;
+    }
+    let g = prepared.geometry();
+    let slot = prepared.slot();
+    let op_base = base + prepared.operational_offset();
+    *ehci_state() = EhciState {
+        dev: slot.device(), func: slot.function(), hcsparams, hccparams,
+        op_base, ..EhciState::new()
+    };
+    // No legacy calls to assign a BAR, wake the device, or obtain SMM
+    // ownership. The verified arena is laid out before we publish a QH.
+    unsafe { ehci_init_dma_at(g.linear(), g.physical()) };
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+    let mut report = EhciOut::new(&mut []);
+    if !unsafe {
+        ehci_reset_and_run(&mut report, false, |r| {
+            let status = r.op_read(regs::op::USBSTS);
+            let command = r.op_read(regs::op::USBCMD);
+            let bad = regs::usbcmd::HCRESET | regs::usbcmd::LIGHT_RESET
+                | regs::usbcmd::RUN | regs::usbcmd::PSE | regs::usbcmd::ASE;
+            status != u32::MAX && command != u32::MAX
+                && status & (regs::usbsts::HCHALTED | regs::usbsts::HOST_ERROR
+                    | regs::usbsts::ASYNC_STATUS | regs::usbsts::PERIODIC_STATUS)
+                    == regs::usbsts::HCHALTED
+                && command & bad == 0
+                && r.op_read(regs::op::USBINTR) == 0
+                && r.op_read(regs::op::CONFIGFLAG) == 0
+                && r.op_read(regs::op::CTRLDSSEGMENT) == 0
+                && r.op_read(regs::op::ASYNCLISTADDR) == g.physical()
+                && enable_master()
+        })
+    } {
+        return false;
+    }
+    let mut r = EhciMmio { op_base };
+    r.op_write(regs::op::CONFIGFLAG, regs::CONFIGFLAG_EHCI_ROUTES);
+    if r.op_read(regs::op::CONFIGFLAG) != regs::CONFIGFLAG_EHCI_ROUTES {
+        return false;
+    }
+    unsafe { ehci_port_pass() };
+    ehci_state().brought_up = true;
+    unsafe { ehci_enumerate_msc(&mut report) };
+    unsafe { ohci::msc_read_sector(7, sector) }
+}
+
+/// Stop the emulator controller. This is not a DMA drain witness.
+///
+/// # Safety
+/// The caller still owns the admitted PCI function, mapped registers and
+/// published memory, and has quiesced the sole polled USB client.
+#[cfg(feature = "emulated-ehci-run")]
+pub unsafe fn emulated_halt() -> bool {
+    let op_base = ehci_state().op_base;
+    if op_base == 0 {
+        return false;
+    }
+    let mut r = EhciMmio { op_base };
+    let halted = ferric_ehci::halt::request_halt(
+        &mut r, core::num::NonZeroU16::new(100).unwrap(),
+        || jemm_platform::delay_ms(1),
+    ).is_ok();
+    if !halted {
+        return false;
+    }
+    r.op_write(regs::op::CONFIGFLAG, regs::CONFIGFLAG_COMPANIONS_OWN);
+    r.op_read(regs::op::CONFIGFLAG) == regs::CONFIGFLAG_COMPANIONS_OWN
 }
 
 #[cfg(test)]

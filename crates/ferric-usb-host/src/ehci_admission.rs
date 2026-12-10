@@ -90,6 +90,11 @@ impl<Claim, Pin> Prepared<Claim, Pin> {
         HcsParams::from_raw(self.controller.hcs).n_ports()
     }
 
+    #[cfg(feature = "emulated-ehci-run")]
+    pub(crate) fn capability_parameters(&self) -> (u32, u32) {
+        (self.controller.hcs, self.controller.hcc)
+    }
+
     /// # Safety
     /// The caller must not have enabled bus mastering, started a schedule,
     /// or exposed any part of the arena to the controller.
