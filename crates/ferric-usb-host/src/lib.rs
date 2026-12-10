@@ -12,6 +12,9 @@ pub mod inventory;
 pub mod ohci;
 pub mod ohci_admission;
 pub mod ohci_idle;
+// Offline review fixture only; not linked into any DOS binary.
+#[cfg(test)]
+mod ohci_handoff;
 mod platform;
 
 use platform::{inb, mouse_feed_usb, mouse_set_present, outb, pci_read32, pci_write32};

@@ -19,3 +19,13 @@ The [historical integrated implementation](https://github.com/kevsthabest/ferric
 Look for an existing read-only register dump that distinguishes routing from emulation before adding diagnostics. If none exists, extend the passive fixture to report the two cause bits separately while preserving refusal behavior and all no-write guarantees. Do not assume the ownership request applies when only legacy emulation is enabled.
 
 For an IR-set controller, build and test a separate fail-closed handoff seam offline before considering native staging. Require exact primary function and unchanged aperture, no competing resident, one request, bounded observation of firmware acknowledgment, and a terminal refusal on timeout, unreadable state, or PCI drift. Test the never-acknowledges, legacy-emulation-only, and immediate reassertion cases; none may fall through to reset, PCI command rebinding, queue publication, or INT 33h installation. Acknowledgment alone is not DMA drain, and a sibling sharing the PCI device or IRQ is not admitted by a primary result. Preserve existing controller ownership and teardown gates until the transition into their preconditions is actually proven. Initial live work needs a separately reviewed isolated order, not a changed startup profile.
+
+## Offline fixture
+
+`ohci_handoff.rs` is included by the USB host crate's test runner only. It
+does not link into a DOS binary and has no PCI, MMIO, IRQ, reset, DMA, or hook
+backend. A mock supplies exact primary identity, topology, and both ownership
+flags, and records at most one abstract release request. Two stable clear
+samples are classified as acknowledgment only; neither success nor refusal
+can activate USB. The 20-poll cap bounds the mock; it is not a wall-clock
+guarantee for a future real backend. Run `sh scripts/run-host-tests.sh`.
