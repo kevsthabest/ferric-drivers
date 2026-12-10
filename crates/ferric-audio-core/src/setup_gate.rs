@@ -52,13 +52,15 @@ pub enum Setup {
     CodecOnly,
 }
 
+/// The read-only delay check must pass before any claims are taken.
 /// No controller mutation occurs unless all four claims succeed and the
 /// complete snapshot still matches. Once the codec callback is invoked, keep
 /// the resources even on an error: partial reset is not proof of a rollback.
 pub fn enter<B: Broker>(
-    broker: &mut B, original: State, plan: Irq11Plan, codec: impl FnOnce(&mut B) -> bool,
+    broker: &mut B, original: State, plan: Irq11Plan,
+    preflight: impl FnOnce(&mut B) -> bool, codec: impl FnOnce(&mut B) -> bool,
 ) -> Setup {
-    if !original.permits_codec(plan) { return Setup::ConfigRefused; }
+    if !original.permits_codec(plan) || !preflight(broker) { return Setup::ConfigRefused; }
     if !broker.register() { return Setup::BrokerRefused; }
     let claims = [
         Claim::Pci(original.audio), Claim::Pci(original.bridge),
@@ -99,7 +101,7 @@ mod tests {
     };
 
     #[derive(Debug, PartialEq, Eq)]
-    enum Step { Register, Take(Claim), Drop(Claim), Observe, Codec, Unregister }
+    enum Step { Register, Take(Claim), Drop(Claim), Observe, Preflight, Codec, Unregister }
     struct Model { steps: Vec<Step>, fail: Option<Claim>, drop_ok: bool, state: State }
     impl Model {
         fn new() -> Self { Self { steps: vec![], fail: None, drop_ok: true, state: STATE } }
@@ -131,11 +133,14 @@ mod tests {
     fn only_preconfigured_owned_unchanged_hardware_enters_codec() {
         let mut m = Model::new();
         assert_eq!(enter(&mut m, STATE, PLAN, |m| {
+            m.steps.push(Step::Preflight);
+            true
+        }, |m| {
             m.steps.push(Step::Codec);
             true
         }), Setup::CodecOnly);
         assert_eq!(m.steps, vec![
-            Step::Register, Step::Take(Claim::Pci(A)), Step::Take(Claim::Pci(R)),
+            Step::Preflight, Step::Register, Step::Take(Claim::Pci(A)), Step::Take(Claim::Pci(R)),
             Step::Take(Claim::Io256(STATE.base)), Step::Take(Claim::Irq11),
             Step::Observe, Step::Codec, Step::Observe,
         ]);
@@ -151,16 +156,26 @@ mod tests {
             State { voice_interrupt_enable: 1, ..STATE },
         ] {
             let mut m = Model::new();
-            assert_eq!(enter(&mut m, bad, PLAN, |_| unreachable!()), Setup::ConfigRefused);
+            assert_eq!(enter(&mut m, bad, PLAN, |_| unreachable!(), |_| unreachable!()), Setup::ConfigRefused);
             assert!(m.steps.is_empty());
         }
+    }
+
+    #[test]
+    fn unavailable_delay_refuses_before_claims_or_codec_writes() {
+        let mut m = Model::new();
+        assert_eq!(enter(&mut m, STATE, PLAN, |m| {
+            m.steps.push(Step::Preflight);
+            false
+        }, |_| unreachable!()), Setup::ConfigRefused);
+        assert_eq!(m.steps, vec![Step::Preflight]);
     }
 
     #[test]
     fn failed_claim_rolls_back_unmutated_resources_in_reverse_order() {
         let mut m = Model::new();
         m.fail = Some(Claim::Irq11);
-        assert_eq!(enter(&mut m, STATE, PLAN, |_| unreachable!()), Setup::BrokerRefused);
+        assert_eq!(enter(&mut m, STATE, PLAN, |_| true, |_| unreachable!()), Setup::BrokerRefused);
         assert_eq!(&m.steps[5..], &[
             Step::Drop(Claim::Io256(STATE.base)), Step::Drop(Claim::Pci(R)),
             Step::Drop(Claim::Pci(A)), Step::Unregister,
@@ -168,7 +183,7 @@ mod tests {
         let mut m = Model::new();
         m.fail = Some(Claim::Irq11);
         m.drop_ok = false;
-        assert_eq!(enter(&mut m, STATE, PLAN, |_| unreachable!()), Setup::Retained);
+        assert_eq!(enter(&mut m, STATE, PLAN, |_| true, |_| unreachable!()), Setup::Retained);
         assert_eq!(&m.steps[5..], &[Step::Drop(Claim::Io256(STATE.base))]);
     }
 
@@ -176,7 +191,7 @@ mod tests {
     fn late_drift_before_codec_rolls_back_but_later_errors_retain_all() {
         let mut m = Model::new();
         m.state.command = 5;
-        assert_eq!(enter(&mut m, STATE, PLAN, |_| unreachable!()), Setup::ConfigRefused);
+        assert_eq!(enter(&mut m, STATE, PLAN, |_| true, |_| unreachable!()), Setup::ConfigRefused);
         assert_eq!(&m.steps[5..], &[
             Step::Observe, Step::Drop(Claim::Irq11), Step::Drop(Claim::Io256(STATE.base)),
             Step::Drop(Claim::Pci(R)), Step::Drop(Claim::Pci(A)), Step::Unregister,
@@ -184,7 +199,7 @@ mod tests {
 
         for codec_ok in [true, false] {
             let mut m = Model::new();
-            assert_eq!(enter(&mut m, STATE, PLAN, |m| {
+            assert_eq!(enter(&mut m, STATE, PLAN, |_| true, |m| {
                 m.steps.push(Step::Codec);
                 m.state.irq_pin_line = 0x01ff;
                 codec_ok

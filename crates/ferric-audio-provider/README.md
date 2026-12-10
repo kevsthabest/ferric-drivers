@@ -49,7 +49,14 @@ an already level-triggered and masked IRQ11, and no voice interrupt
 enable. It claims both PCI functions, the 256-byte I/O range and IRQ11
 through pinned FRES FD07, re-reads, then applies only checked codec and
 reset writes. No BAR, PCI command, IRQ router, PIC or DMA programming
-is implemented; PIT channel 0 is latched only for bounded transport delays.
+is implemented. Setup and grade revalidation run on the private JLM stack.
+
+The delay source assumes the conventional DOS PIT0 18.2 Hz configuration
+(reload zero, i.e. 65,536, in mode 2 or 3). Do not use it with a timer TSR
+or a different reload. A bounded 5 ms delay must succeed before any claims
+or codec writes; this checks the delay path, not the programmed reload.
+A later delay failure after reset starts still retains resources, and does
+not prove that reset was released. PIT0 is only latched, never reprogrammed.
 
 Reply codes: 0 codec-only (not usable by VSBHDA), 1 no target M5451,
 2 unsupported or changed configuration, 3 integrated FD01 present,

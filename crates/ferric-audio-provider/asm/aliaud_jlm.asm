@@ -130,7 +130,13 @@ dispatch:
  mov dword [ebp+CLIENT_EBX],0 ; no setup/playback/lease capabilities
  mov dword [ebp+CLIENT_ECX],0 ; never publishes a lease ticket
 %ifdef AUDIO_SETUP
+ ; Grade 2 revalidates the held PCI/codec state through Rust too.
+ push edi
+ mov edi,esp
+ mov esp,aliaset_stack_end
  call aud_setup_grade
+ mov esp,edi
+ pop edi
 %else
  mov eax,1                   ; inventory-only
 %endif

@@ -153,8 +153,10 @@ impl CodecIo for Native {
         true
     }
     fn delay_us(&mut self, microseconds: u32) -> bool {
-        // PIT 0 latch, never reprogram timer or interrupt modes. Wait for
-        // >=2.386 count steps/us (conservative in mode 2 and mode 3).
+        // Assumes the conventional DOS PIT0 setup (reload 0 / 65536,
+        // mode 2 or 3). A shorter reload is not supported; small-reload
+        // wraps can refuse. Never reprogram PIT or interrupt modes.
+        // Require >=2.386 count steps/us (conservative for mode 2 or 3).
         fn sample() -> u16 {
             unsafe {
                 core::arch::asm!("out dx,al", in("dx") 0x43u16, in("al") 0u8,
@@ -206,7 +208,8 @@ pub extern "C" fn aud_setup_once() -> u32 {
     let Some(original) = native.observe() else { return 2; };
     native.original = Some(original);
     match setup_gate::enter(&mut native, original, plan,
-        |native| native.delay_us(50) && prepare_codec(native, AUDIO, bridge, base, false).is_ok())
+        |native| native.delay_us(5000),
+        |native| prepare_codec(native, AUDIO, bridge, base, false).is_ok())
     {
         Setup::ConfigRefused => 2,
         Setup::BrokerRefused => 4,
