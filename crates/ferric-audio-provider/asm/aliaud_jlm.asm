@@ -178,23 +178,25 @@ aliaset_stack: resb 8192
 aliaset_stack_end:
 section .text align=4
 
-; Check the pinned broker's name, version and function count. Do not
-; split ownership across a simultaneously loaded proposed FD0B broker.
+; Check the unified FD0B broker's name, version and function count.
+; Refuse a duplicate "FRES    " at FD07 while allowing CRASHLOG at FD07.
 global aud_setup_fres_ready
 aud_setup_fres_ready:
  push edi
  xor edi,edi
- mov eax,0xfd0b
+ mov eax,0xfd07
  VMMCall 48
  pop edi
  test ecx,ecx
  jz .find_pinned
  cmp dword [ecx+12],0x53455246
+ jne .find_pinned
+ cmp dword [ecx+16],0x20202020
  je .missing
 .find_pinned:
  push edi
  xor edi,edi
- mov eax,0xfd07
+ mov eax,0xfd0b
  VMMCall 48
  pop edi
  test ecx,ecx
@@ -208,7 +210,7 @@ aud_setup_fres_ready:
  cmp dword [ecx+52],5
  jb .missing
  int 0x20
- dw 0,0xfd07
+ dw 0,0xfd0b
  ret
 .missing:
  xor eax,eax
@@ -221,7 +223,7 @@ aud_setup_fres_ready:
   push dword [esp+4*%3]
 %endrep
   int 0x20
-  dw %2,0xfd07
+  dw %2,0xfd0b
   add esp,4*%3
   ret
 %endmacro
