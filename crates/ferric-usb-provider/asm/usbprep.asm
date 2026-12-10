@@ -223,7 +223,11 @@ expected_sector:
 %else
 %ifdef USB_EHCI_MOUNT
 %ifdef USB_EHCI_COEXIST
+%ifdef USB_EHCI_SHARED
+msg: db 'SHRFAT: status=','$'
+%else
 msg: db 'MIXFAT: status=','$'
+%endif
 %else
 msg: db 'EHCFAT: status=','$'
 %endif
@@ -240,5 +244,9 @@ msg: db 'USBPREP: status=','$'
 %endif
 crlf: db 13,10,'$'
 align 16, db 0
+%ifdef USB_EHCI_SHARED
+arena: times (3 * 16384) db 0
+%else
 arena: times 16384 db 0
+%endif
 program_end:

@@ -16,5 +16,7 @@ emulated-ohci = ["prepare-only", "ferric-usb-host/emulated-ohci"]
 emulated-ehci-fat = ["emulated-ehci-run"]
 emulated-ehci-coexist = ["emulated-ehci-fat"]
 
+emulated-ehci-shared = ["emulated-ehci-coexist", "ferric-usb-host/emulated-ehci-shared"]
+
 [dependencies]
 ferric-usb-host = { path = "../ferric-usb-host" }
