@@ -62,13 +62,13 @@ def qmp_mouse(proc: subprocess.Popen):
         ]})
     return release
 
-def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False):
+def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False, shared=False):
     root = Path(__file__).resolve().parent.parent
     suffix = "mouse-first" if mouse_first else "disk-first"
-    name = f"mixed-{suffix}" if mouse_dir else medium
+    name = f"shared-{medium}" if shared else f"mixed-{suffix}" if mouse_dir else medium
     log = out / f"ehci-fat-{name}.log"
-    client = "MIXFAT" if mouse_dir else "EHCFAT"
-    driver = "USBMIX.SYS" if mouse_dir else "USBRO.SYS"
+    client = "SHRFAT" if shared else "MIXFAT" if mouse_dir else "EHCFAT"
+    driver = "USBSHR.SYS" if shared else "USBMIX.SYS" if mouse_dir else "USBRO.SYS"
     with tempfile.TemporaryDirectory(prefix="ehci-fat-") as tmp:
         tmp = Path(tmp)
         image = tmp / "floppy.img"
@@ -80,7 +80,9 @@ def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False):
         subprocess.run(["mcopy", "-i", str(image), "::/CONFIG.SYS", str(config)], check=True)
         config.write_bytes(config.read_bytes() + f"\r\nDEVICE={driver}\r\n".encode("ascii"))
         copy_in(config, "CONFIG.SYS")
-        status = 0 if medium == "fat12" else 7
+        absent_companion = shared and medium == "no-companion"
+        old_owner = shared and medium == "old-owner"
+        status = 2 if absent_companion else 0 if medium == "fat12" or old_owner else 7
         marker = "FERRIC-DOS-EHCI-FAT12-FILE-READ"
         if status == 0:
             proof = tmp / "ROCHECK.COM"
@@ -92,7 +94,20 @@ def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False):
                 copy_in(mouse_dir / name_in, name_in)
         start_mouse = ["JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                        "USBM33 > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if mouse_dir else []
-        mouse_motion = ["M33TEST > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if mouse_dir else []
+        if shared and status == 0:
+            for source, staged in (("SHRM33.COM", "SHRM33.COM"),
+                                   ("SHRTEST.COM", "M33TEST.COM"),
+                                   ("SHROLD.COM", "M33OLD.COM")):
+                copy_in(root / "out" / source, staged)
+            if old_owner:
+                mouse_motion = ["M33OLD > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                                "SHRM33 > COM1", "IF ERRORLEVEL 6 GOTO BAD", "IF NOT ERRORLEVEL 5 GOTO BAD",
+                                "M33OLD CHECK > COM1", "IF ERRORLEVEL 1 GOTO BAD"]
+            else:
+                mouse_motion = ["SHRM33 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                                "M33TEST > COM1", "IF ERRORLEVEL 1 GOTO BAD"]
+        else:
+            mouse_motion = ["M33TEST > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if mouse_dir else []
         batch = tmp / "AUTOEXEC.BAT"
         commands = [
             "@ECHO OFF", "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
@@ -107,11 +122,15 @@ def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False):
                "ROCHECK > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                "TYPE C:\\HELLO.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD"]
                if status == 0 else []),
-            # Confirm a completed/ambiguous trial cannot be rerun or unload custody.
-            f"{client} > COM1", "IF ERRORLEVEL 8 GOTO BAD", "IF NOT ERRORLEVEL 7 GOTO BAD",
-            f"JLOAD -u {client}.JLM > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            # Missing companion refuses before any claims, so both unload.
+            # Successful/ambiguous trials leave custody held until power-off.
+            *([f"{client} > COM1", "IF ERRORLEVEL 8 GOTO BAD", "IF NOT ERRORLEVEL 7 GOTO BAD"]
+              if not absent_companion else []),
+            f"JLOAD -u {client}.JLM > COM1",
+            "IF ERRORLEVEL 1 GOTO BAD" if absent_companion else "IF NOT ERRORLEVEL 1 GOTO BAD",
             *(["JLOAD -u USBEMU.JLM > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD"] if mouse_dir else []),
-            "JLOAD -u FRES.JLM > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            "JLOAD -u FRES.JLM > COM1",
+            "IF ERRORLEVEL 1 GOTO BAD" if absent_companion else "IF NOT ERRORLEVEL 1 GOTO BAD",
             "ECHO EHCI-FAT-PASS > COM1", "GOTO DONE", ":BAD",
             "ECHO EHCI-FAT-BAD > COM1", ":DONE", "ECHO EHCI-FAT-DONE > COM1", "",
         ]
@@ -124,11 +143,20 @@ def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False):
         ]:
             copy_in(source, dest)
         args = [
-            "qemu-system-i386", "-machine", "pc", "-cpu", "pentium3", "-accel", "tcg", "-m", "64",
+            "qemu-system-i386", "-machine", "q35,usb=off" if shared else "pc", "-cpu", "pentium3", "-accel", "tcg", "-m", "64",
             "-display", "none", "-no-reboot", "-monitor", "none", "-nic", "none",
             "-bios", str(bios), "-serial", f"file:{log}", "-drive",
-            f"file={image},format=raw,if=floppy", "-boot", "a", "-device", "usb-ehci,id=ehci",
+            f"file={image},format=raw,if=floppy", "-boot", "a",
         ]
+        if shared:
+            args += ["-device", "ich9-usb-ehci1,id=ehci,addr=05.7,multifunction=on",
+                     "-device", "pci-ohci,id=c0,addr=05.0,multifunction=on,masterbus=ehci.0,firstport=0,num-ports=3",
+                     "-device", "usb-mouse,bus=ehci.0,port=2,usb_version=1"]
+            if not absent_companion:
+                args += ["-device", "pci-ohci,id=c1,addr=05.1,multifunction=on,masterbus=ehci.0,firstport=3,num-ports=3",
+                         "-device", "usb-kbd,bus=ehci.0,port=5,usb_version=1", "-qmp", "stdio"]
+        else:
+            args += ["-device", "usb-ehci,id=ehci"]
         if mouse_dir:
             args += ["-device", "pci-ohci,id=ohci", "-device", "usb-mouse,bus=ohci.0,port=1",
                      "-qmp", "stdio"]
@@ -136,7 +164,7 @@ def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False):
             disk = tmp / "stick.img"
             with disk.open("wb") as f:
                 f.truncate(4 * 1024 * 1024)
-            if medium == "fat12":
+            if medium == "fat12" or old_owner:
                 subprocess.run(["mkfs.fat", "-F", "12", "-n", "USBEHCIFAT", str(disk)], check=True)
                 payload = tmp / "HELLO.TXT"
                 payload.write_bytes((marker + "\r\n").encode("ascii"))
@@ -151,14 +179,14 @@ def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False):
         release_mouse = None
         released = False
         with (out / f"ehci-fat-{name}-stderr.txt").open("wb") as stderr:
-            io = subprocess.PIPE if mouse_dir else subprocess.DEVNULL
+            io = subprocess.PIPE if (mouse_dir or shared) else subprocess.DEVNULL
             proc = subprocess.Popen(args, stdin=io, stdout=io, stderr=stderr)
             try:
                 deadline = time.monotonic() + 70
                 while time.monotonic() < deadline:
                     if log.exists():
                         serial = log.read_text(errors="replace")
-                    if mouse_dir and release_mouse is None and "M33TEST: awaiting" in serial:
+                    if (mouse_dir or shared) and release_mouse is None and "M33TEST: awaiting" in serial:
                         release_mouse = qmp_mouse(proc)
                     if release_mouse is not None and not released and "M33TEST: release awaiting" in serial:
                         release_mouse()
@@ -178,7 +206,7 @@ def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False):
             raise SystemExit("EHCI medium unexpectedly changed")
         print(f"--- {name} ---\n{serial}", flush=True)
         statuses = [line for line in serial.splitlines() if line.startswith(f"{client}: status=")]
-        expected = [f"{client}: status={status}", f"{client}: status=7"]
+        expected = [f"{client}: status={status}"] + ([] if absent_companion else [f"{client}: status=7"])
         if statuses != expected or "EHCI-FAT-DONE" not in serial or "EHCI-FAT-PASS" not in serial:
             raise SystemExit(f"EHCI {medium}: failed, observed {statuses!r}")
         if status == 0 and ("USBEHCIFAT" not in serial or serial.splitlines().count(marker) != 2
@@ -192,6 +220,14 @@ def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False):
                     or not serial.index(marker) < serial.index(event) < serial.rindex(marker)
                     or (released and "M33TEST: release=verified" not in serial)):
                 raise SystemExit("OHCI mouse report missing between EHCI reads")
+        if shared and not absent_companion:
+            event = ("M33OLD: owner unchanged" if old_owner else
+                     "M33TEST: button=1 relative=13,-7 cleared=1 range=verified")
+            must_have = (("SHRM33: status=5",) if old_owner else
+                         ("SHRM33: status=0", "M33TEST: release=verified"))
+            if (event not in serial or any(proof not in serial for proof in must_have)
+                    or not serial.index(marker) < serial.index(event) < serial.rindex(marker)):
+                raise SystemExit("Shared OHCI INT 33h verdict missing between EHCI reads")
         print(f"EHCI {name}: PASS", flush=True)
 
 
@@ -203,10 +239,16 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, default=Path("out/ehci-fat-qemu"))
     parser.add_argument("--ohci-mouse-dir", type=Path,
                         help="run coexistence with verified USBEMU.JLM, USBM33.COM, M33TEST.COM")
+    parser.add_argument("--shared-companions", action="store_true")
     opts = parser.parse_args()
     opts.out.mkdir(parents=True, exist_ok=True)
     base, bios, broker, out = (p.resolve() for p in (opts.base, opts.bios, opts.broker, opts.out))
-    if opts.ohci_mouse_dir:
+    if opts.shared_companions:
+        if opts.ohci_mouse_dir:
+            parser.error("shared fixture owns both companion functions")
+        for media in ("fat12", "old-owner", "no-companion"):
+            run(base, bios, broker, out, media, shared=True)
+    elif opts.ohci_mouse_dir:
         for mouse_first in (False, True):
             run(base, bios, broker, out, "fat12", opts.ohci_mouse_dir.resolve(), mouse_first)
     else:

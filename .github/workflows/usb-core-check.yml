@@ -78,6 +78,8 @@ jobs:
             FERRIC_EHCI_EMULATOR_READ=3 sh scripts/build-ehci-emulated-prepare.sh
             python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --ohci-mouse-dir /mouse --out out/ehci-mixed-qemu
             python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --ohci-mouse-dir out --out out/ehci-mixed-current-qemu
+            FERRIC_EHCI_EMULATOR_READ=4 sh scripts/build-ehci-emulated-prepare.sh
+            python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --shared-companions --out out/ehci-shared-qemu
           '
       - uses: actions/upload-artifact@v4
         if: always()
@@ -93,4 +95,5 @@ jobs:
             out/ehci-fat-qemu/*.log
             out/ehci-mixed-qemu/*.log
             out/ehci-mixed-current-qemu/*.log
+            out/ehci-shared-qemu/*.log
           if-no-files-found: warn
