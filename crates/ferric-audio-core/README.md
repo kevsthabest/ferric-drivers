@@ -25,3 +25,21 @@ bare-metal target:
 rustc --edition=2024 --test crates/ferric-audio-core/src/lib.rs -o /tmp/ferric-audio-route-tests
 /tmp/ferric-audio-route-tests
 ```
+
+## Offline codec script
+
+The optional `offline-codec` feature models the existing revision-01
+M1533/M5451 reset and primary AC'97 power/ID/mixer sequence behind a
+caller-supplied transport. Its script refuses a changed device, invalid
+BAR, bus master on, reset readback mismatch, stalled sample timer,
+codec-busy timeout or unproven codec. It issues no speculative busy clear
+or IRQ/PIC/DMA/voice operations. A failure after mutation is not proof of
+rollback. A future hardware caller must separately claim the reset domain
+and establish D0, interrupt masking, I/O resources, and recovery rules.
+
+Neither ALIAUD.JLM nor the integrated build enables this feature. The
+existing integrated source, dependencies, and live reset/mixer behavior
+are unchanged.
+
+    rustc --edition=2024 --test --cfg 'feature="offline-codec"' crates/ferric-audio-core/src/lib.rs -o /tmp/ferric-audio-codec-tests
+    /tmp/ferric-audio-codec-tests

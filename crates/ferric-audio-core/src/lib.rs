@@ -3,6 +3,9 @@
 //! No PCI, port I/O, DMA, PIC or changes to the existing integrated driver.
 #![no_std]
 
+#[cfg(feature = "offline-codec")]
+pub mod codec;
+
 const HEADER: usize = 32;
 const ENTRY: usize = 16;
 const MAX_TABLE: usize = 4096;
