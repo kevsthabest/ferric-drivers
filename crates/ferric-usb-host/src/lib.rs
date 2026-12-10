@@ -15,3 +15,6 @@ mod platform;
 
 use platform::{inb, mouse_feed_usb, mouse_set_present, outb, pci_read32, pci_write32};
 use platform::jemm_platform;
+
+#[cfg(test)]
+mod ehci_companion_qtest;
