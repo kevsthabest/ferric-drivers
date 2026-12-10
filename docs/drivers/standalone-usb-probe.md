@@ -222,3 +222,28 @@ same checkout as EHCI, separately from the stock inventory and NEC
 refusal cases. The fresh mixed fixture covers DOS reads and both edges
 of the USB mouse click. The separate companion/BAR QTests are named in
 their documents. None of these tests changes a real boot profile.
+
+### DynaBook primary OHCI: read-only disk and mouse review candidate
+
+Build mode `FERRIC_USB_PREP=5` produces the separate NECMIX.JLM,
+NECMIX.COM and NECRO.SYS source-review build. It does not change
+the inventory, prepare-only, enumeration-only or emulator build.
+The client checks the candidate's admission marker before requesting
+startup and refuses if a real-mode INT 33h owner is already installed.
+
+This path uses the mode-4 DynaBook identity, live primary aperture,
+exclusive claim, arena pin and controller-idle checks. It does not
+assign PCI apertures or configure the EHCI or secondary OHCI. It
+publishes the limited real-mode mouse hook and read-only DOS block
+service only if both devices are usable on the primary OHCI bus.
+It checks PCI identity, command and sibling BAR aliasing before
+publishing those services and on each subsequent poll or block call.
+A mismatch stops new operations; it does not prove a hardware stop
+or permit releasing a pinned arena. The DOS block frontend refuses
+writes. No hotplug, eject, mouse callbacks, or unload after activation.
+
+CI runs the positive mixed session against the existing emulator-only
+provider, then checks that the native candidate refuses an absent
+broker, generic QEMU controllers, and an already-owned mouse vector.
+Neither path proves DynaBook port routing. Native output is not
+uploaded by CI or meant to be installed in the working profile.

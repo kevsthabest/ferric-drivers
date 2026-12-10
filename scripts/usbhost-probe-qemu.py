@@ -177,6 +177,25 @@ def main():
     target_start = sys.argv[3:] == ["--ss2000m-start"]
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    if sys.argv[3:] == ["--ss2000m-mixed"]:
+        load = ["JLOAD NECMIX.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD"]
+        unload = ["JLOAD -u NECMIX.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD"]
+        unloaded = "JLoad: 'NECMIX.JLM' unloaded successfully."
+        run(base, output, "ss2000m-mixed-no-broker", [
+            *load, "NECMIX > COM1", "IF ERRORLEVEL 5 GOTO BAD", "IF NOT ERRORLEVEL 4 GOTO BAD",
+            *unload,
+        ], True, ["NECMIX: status=4 reason=04", unloaded])
+        run(base, output, "ss2000m-mixed-refuses-non-nec", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", *load,
+            "NECMIX > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+            *unload, "JLOAD -u FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["NECMIX: status=3 reason=03", unloaded])
+        run(base, output, "ss2000m-mixed-keeps-old-mouse", [
+            "NECMOLD > COM1", "IF ERRORLEVEL 1 GOTO BAD", *load,
+            "NECMIX > COM1", "IF ERRORLEVEL 6 GOTO BAD", "IF NOT ERRORLEVEL 5 GOTO BAD",
+            "NECMOLD CHECK > COM1", "IF ERRORLEVEL 1 GOTO BAD", *unload,
+        ], True, ["NECMIX: status=5", "M33OLD: owner unchanged", unloaded])
+        return
     if target_start:
         run(base, output, "ss2000m-start-refuses-non-nec", [
             "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
