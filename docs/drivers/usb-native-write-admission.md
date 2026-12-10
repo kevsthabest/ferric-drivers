@@ -40,3 +40,34 @@ Separate QEMU evidence logs demonstrate the three read-only drive letters
 and the FAT and exFAT writer experiments; the ZIP contains **no writer**.
 This is a candidate for bench review, not a live hardware result or
 permission to stage the files.
+
+## First native FAT profile candidate (unbound)
+
+Build mode 16 emits distinct `NECFWR.JLM`, `NECFWR.COM`, `NECWRT.SYS`,
+and `USBRWMNT.COM` files. It reuses the native NEC controller checks and
+the existing FreeDOS request geometry, not the emulator's PCI admission.
+The default artifact embeds a disabled pin and cannot report the DOS
+write capability. The write driver refuses installation in that build.
+The original read-only mode and redirector binaries are not replaced.
+
+A future reviewed spare-media build needs a 1,048-byte `FATPIN01` record:
+eight literal ASCII magic bytes, one 1-based physical slot byte, three
+zero bytes, three little-endian u32 values (whole disk sectors,
+partition first LBA, partition size), then the complete 512-byte LBA 0
+and complete 512-byte selected volume boot sector from read-only
+inventory. Build mode 16 checks the separately supplied SHA-256 before
+embedding that record. The native runtime additionally validates the
+complete partition table, exact selected geometry, both sector pins and
+the same live media generation. The pin binds one FAT partition only;
+other volumes may be read, but their writes and explicit flushes are
+refused. Device serial/identity should also be verified by the later
+operator/coordinator independently of the sector pins: a clone of the
+spare disk would reproduce those bytes.
+
+The admitted map cannot be rebound. Loss of the medium, failed sector
+write, or failed cache synchronization retires writing for that boot;
+there is no automatic retry or fallback. A valid DOS sector batch can
+still have persisted a prefix after a transport error, so this is
+not journaling. Do not treat write completion as verification after a
+reboot. This draft is not a spare-media order, not an exFAT native write
+candidate, and has not been run on hardware.
