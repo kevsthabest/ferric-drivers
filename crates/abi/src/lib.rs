@@ -37,6 +37,7 @@
 #![deny(warnings)]
 
 pub mod fs_abi;
+pub mod gpt;
 pub mod hwscan;
 pub mod vbe_abi;
 

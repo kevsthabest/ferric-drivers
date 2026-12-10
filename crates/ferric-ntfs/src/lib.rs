@@ -126,7 +126,7 @@ fn ensure_mounted() -> Option<ntfs_ro::NtfsVolume> {
     }
     st.clear();
     let sc = scratch();
-    let vol = ntfs_ro::mount_volume(&mut sc.rec, core_read_sector);
+    let vol = ntfs_ro::mount_volume(&mut sc.rec, info.total_sectors, core_read_sector);
     st.vol = vol;
     st.mounted_gen = info.media_gen;
     vol
