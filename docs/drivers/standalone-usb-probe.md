@@ -116,3 +116,20 @@ boots the fixture on an isolated emulated controller, lists C: and reads
 a known file twice from a read-only FAT12 disk, with an absolute DOS write
 forced to return its write-protected error between the reads. It also runs blank and
 absent-device controls and checks that retained ownership cannot be released.
+
+For the mixed-controller QEMU test only, build with
+`FERRIC_EHCI_EMULATOR_READ=3` instead. This produces MIXFAT.JLM/COM
+and USBMIX.SYS, using a provisional FD0E device and FD07 owner. This
+keeps the OHCI mouse module on FD0C, and does not take FD0D from audio.
+USBMIX.SYS differs from USBRO.SYS only in the fixture ID it queries.
+Regular one-controller artifacts keep their previous IDs.
+
+Pass `--ohci-mouse-dir <directory>` to the same FAT test, pointing to the
+verified OHCI mouse fixture's USBEMU.JLM, USBM33.COM and M33TEST.COM
+from PR #108 (4b047f29a9923f2aac3b7cdf72fb92b110ccc708).
+Each disposable boot checks two file reads around a real USB mouse motion
+and button report via DOS INT 33h, write protection, and retained
+ownership of both drivers. The two runs reverse the controller startup
+order. The mouse and disk are on independent QEMU OHCI and EHCI devices;
+this is not a proof of routing or companion-controller ownership on a
+shared chipset, nor a hardware test.

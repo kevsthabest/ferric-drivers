@@ -3,6 +3,10 @@
 
 import argparse
 import hashlib
+import json
+import os
+import re
+import select
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,9 +14,56 @@ import tempfile
 import time
 
 
-def run(base, bios, broker, out, medium):
+def qmp_mouse(proc: subprocess.Popen):
+    pending = bytearray()
+    def message():
+        deadline = time.monotonic() + 4
+        while b"\n" not in pending:
+            remain = max(0, deadline - time.monotonic())
+            if not select.select([proc.stdout], [], [], remain)[0]:
+                raise TimeoutError("QEMU monitor reply")
+            data = os.read(proc.stdout.fileno(), 4096)
+            if not data:
+                raise EOFError("QEMU monitor closed")
+            pending.extend(data)
+            if len(pending) > 65536:
+                raise RuntimeError("oversized QEMU monitor reply")
+        line, _, tail = pending.partition(b"\n")
+        pending[:] = tail
+        return json.loads(line)
+    def command(cmd, args=None):
+        request = {"execute": cmd}
+        if args is not None:
+            request["arguments"] = args
+        proc.stdin.write(json.dumps(request).encode("ascii") + b"\n")
+        proc.stdin.flush()
+        while True:
+            reply = message()
+            if "return" in reply:
+                return reply["return"]
+            if "error" in reply:
+                raise RuntimeError(reply)
+    if "QMP" not in message():
+        raise RuntimeError("expected QMP greeting")
+    command("qmp_capabilities")
+    mice = command("human-monitor-command", {"command-line": "info mice"})
+    usb = re.findall(r"(?:^|\n)\s*\*?\s*Mouse #(\d+): *QEMU (?:USB|HID) Mouse", mice, re.I)
+    if len(usb) != 1:
+        raise RuntimeError(f"expected one emulated USB mouse: {mice!r}")
+    command("human-monitor-command", {"command-line": f"mouse_set {usb[0]}"})
+    command("input-send-event", {"events": [
+        {"type": "rel", "data": {"axis": "x", "value": 13}},
+        {"type": "rel", "data": {"axis": "y", "value": -7}},
+        {"type": "btn", "data": {"button": "left", "down": True}},
+    ]})
+
+def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False):
     root = Path(__file__).resolve().parent.parent
-    log = out / f"ehci-fat-{medium}.log"
+    suffix = "mouse-first" if mouse_first else "disk-first"
+    name = f"mixed-{suffix}" if mouse_dir else medium
+    log = out / f"ehci-fat-{name}.log"
+    client = "MIXFAT" if mouse_dir else "EHCFAT"
+    driver = "USBMIX.SYS" if mouse_dir else "USBRO.SYS"
     with tempfile.TemporaryDirectory(prefix="ehci-fat-") as tmp:
         tmp = Path(tmp)
         image = tmp / "floppy.img"
@@ -22,7 +73,7 @@ def run(base, bios, broker, out, medium):
 
         config = tmp / "CONFIG.SYS"
         subprocess.run(["mcopy", "-i", str(image), "::/CONFIG.SYS", str(config)], check=True)
-        config.write_bytes(config.read_bytes() + b"\r\nDEVICE=USBRO.SYS\r\n")
+        config.write_bytes(config.read_bytes() + f"\r\nDEVICE={driver}\r\n".encode("ascii"))
         copy_in(config, "CONFIG.SYS")
         status = 0 if medium == "fat12" else 7
         marker = "FERRIC-DOS-EHCI-FAT12-FILE-READ"
@@ -31,38 +82,51 @@ def run(base, bios, broker, out, medium):
             subprocess.run(["nasm", "-f", "bin", "-o", str(proof),
                             str(root / "scripts/ehci-fat-write-refusal.asm")], check=True)
             copy_in(proof, proof.name)
+        if mouse_dir:
+            for name_in in ("USBEMU.JLM", "USBM33.COM", "M33TEST.COM"):
+                copy_in(mouse_dir / name_in, name_in)
+        start_mouse = ["JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                       "USBM33 > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if mouse_dir else []
+        mouse_motion = ["M33TEST > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if mouse_dir else []
         batch = tmp / "AUTOEXEC.BAT"
         commands = [
             "@ECHO OFF", "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-            "JLOAD EHCFAT.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", "EHCFAT > COM1",
+            *(start_mouse if mouse_first else []),
+            f"JLOAD {client}.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", f"{client} > COM1",
             f"IF ERRORLEVEL {status + 1} GOTO BAD",
             *([f"IF NOT ERRORLEVEL {status} GOTO BAD"] if status else []),
+            *(start_mouse if not mouse_first else []),
             *(["DIR C:\\ > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                "TYPE C:\\HELLO.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+               *mouse_motion,
                "ROCHECK > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                "TYPE C:\\HELLO.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD"]
                if status == 0 else []),
             # Confirm a completed/ambiguous trial cannot be rerun or unload custody.
-            "EHCFAT > COM1", "IF ERRORLEVEL 8 GOTO BAD", "IF NOT ERRORLEVEL 7 GOTO BAD",
-            "JLOAD -u EHCFAT.JLM > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            f"{client} > COM1", "IF ERRORLEVEL 8 GOTO BAD", "IF NOT ERRORLEVEL 7 GOTO BAD",
+            f"JLOAD -u {client}.JLM > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            *(["JLOAD -u USBEMU.JLM > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD"] if mouse_dir else []),
             "JLOAD -u FRES.JLM > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
             "ECHO EHCI-FAT-PASS > COM1", "GOTO DONE", ":BAD",
             "ECHO EHCI-FAT-BAD > COM1", ":DONE", "ECHO EHCI-FAT-DONE > COM1", "",
         ]
         batch.write_bytes("\r\n".join(commands).encode("ascii"))
-        for source, name in [
-            (root / "out/EHCFAT.JLM", "EHCFAT.JLM"),
-            (root / "out/EHCFAT.COM", "EHCFAT.COM"),
-            (root / "out/USBRO.SYS", "USBRO.SYS"),
+        for source, dest in [
+            (root / f"out/{client}.JLM", f"{client}.JLM"),
+            (root / f"out/{client}.COM", f"{client}.COM"),
+            (root / f"out/{driver}", driver),
             (broker, "FRES.JLM"), (batch, "AUTOEXEC.BAT"),
         ]:
-            copy_in(source, name)
+            copy_in(source, dest)
         args = [
             "qemu-system-i386", "-machine", "pc", "-cpu", "pentium3", "-accel", "tcg", "-m", "64",
             "-display", "none", "-no-reboot", "-monitor", "none", "-nic", "none",
             "-bios", str(bios), "-serial", f"file:{log}", "-drive",
             f"file={image},format=raw,if=floppy", "-boot", "a", "-device", "usb-ehci,id=ehci",
         ]
+        if mouse_dir:
+            args += ["-device", "pci-ohci,id=ohci", "-device", "usb-mouse,bus=ohci.0,port=1",
+                     "-qmp", "stdio"]
         if medium != "absent":
             disk = tmp / "stick.img"
             with disk.open("wb") as f:
@@ -79,13 +143,18 @@ def run(base, bios, broker, out, medium):
             ]
         log.unlink(missing_ok=True)
         serial = ""
-        with (out / f"ehci-fat-{medium}-stderr.txt").open("wb") as stderr:
-            proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr)
+        sent = False
+        with (out / f"ehci-fat-{name}-stderr.txt").open("wb") as stderr:
+            io = subprocess.PIPE if mouse_dir else subprocess.DEVNULL
+            proc = subprocess.Popen(args, stdin=io, stdout=io, stderr=stderr)
             try:
                 deadline = time.monotonic() + 70
                 while time.monotonic() < deadline:
                     if log.exists():
                         serial = log.read_text(errors="replace")
+                    if mouse_dir and not sent and "M33TEST: awaiting" in serial:
+                        qmp_mouse(proc)
+                        sent = True
                     if "EHCI-FAT-DONE" in serial or proc.poll() is not None:
                         break
                     time.sleep(.2)
@@ -99,9 +168,9 @@ def run(base, bios, broker, out, medium):
                         proc.wait()
         if medium != "absent" and hashlib.sha256(disk.read_bytes()).digest() != disk_sha:
             raise SystemExit("EHCI medium unexpectedly changed")
-        print(f"--- {medium} ---\n{serial}", flush=True)
-        statuses = [line for line in serial.splitlines() if line.startswith("EHCFAT: status=")]
-        expected = [f"EHCFAT: status={status}", "EHCFAT: status=7"]
+        print(f"--- {name} ---\n{serial}", flush=True)
+        statuses = [line for line in serial.splitlines() if line.startswith(f"{client}: status=")]
+        expected = [f"{client}: status={status}", f"{client}: status=7"]
         if statuses != expected or "EHCI-FAT-DONE" not in serial or "EHCI-FAT-PASS" not in serial:
             raise SystemExit(f"EHCI {medium}: failed, observed {statuses!r}")
         if status == 0 and ("USBEHCIFAT" not in serial or serial.splitlines().count(marker) != 2
@@ -109,7 +178,12 @@ def run(base, bios, broker, out, medium):
             raise SystemExit("EHCI FAT12 drive listing or repeated file contents missing")
         if status != 0 and marker in serial:
             raise SystemExit("EHCI refused medium unexpectedly served the file")
-        print(f"EHCI {medium}: PASS", flush=True)
+        if mouse_dir:
+            event = "M33TEST: button=1 relative=13,-7 cleared=1 range=verified"
+            if ("USBM33: status=0" not in serial or event not in serial
+                    or not serial.index(marker) < serial.index(event) < serial.rindex(marker)):
+                raise SystemExit("OHCI mouse report missing between EHCI reads")
+        print(f"EHCI {name}: PASS", flush=True)
 
 
 if __name__ == "__main__":
@@ -118,7 +192,14 @@ if __name__ == "__main__":
     parser.add_argument("bios", type=Path)
     parser.add_argument("broker", type=Path)
     parser.add_argument("--out", type=Path, default=Path("out/ehci-fat-qemu"))
+    parser.add_argument("--ohci-mouse-dir", type=Path,
+                        help="run coexistence with verified USBEMU.JLM, USBM33.COM, M33TEST.COM")
     opts = parser.parse_args()
     opts.out.mkdir(parents=True, exist_ok=True)
-    for media in ("fat12", "blank", "absent"):
-        run(opts.base.resolve(), opts.bios.resolve(), opts.broker.resolve(), opts.out.resolve(), media)
+    base, bios, broker, out = (p.resolve() for p in (opts.base, opts.bios, opts.broker, opts.out))
+    if opts.ohci_mouse_dir:
+        for mouse_first in (False, True):
+            run(base, bios, broker, out, "fat12", opts.ohci_mouse_dir.resolve(), mouse_first)
+    else:
+        for media in ("fat12", "blank", "absent"):
+            run(base, bios, broker, out, media)
