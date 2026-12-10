@@ -1,5 +1,7 @@
 name: USB class helper checks
 on:
+  push:
+    branches: [agent/brocolli/nec-ohci-passive-observer-ci]
   pull_request:
     paths:
       - '.github/workflows/usb-core-check.yml'
