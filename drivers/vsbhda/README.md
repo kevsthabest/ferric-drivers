@@ -60,3 +60,24 @@ the regular media to return to Ferric audio.
 Upstream documents Jemm 5.84+ with QPIEMU for real-mode traps and HDPMI32i
 3.21+ for protected-mode games. This build uses the external module ABI in
 [VSBHDA 2.1 source](https://github.com/Baron-von-Riedesel/VSBHDA/tree/d14149613d26caa5680d65748c6b8ed0283a6d12).
+
+
+## Optional standalone provider compatibility probe
+
+Build with the existing VSBHDA/JWasm revision pins and
+`FERRIC_VSBHDA_PREVIEW=1` (pass `-e FERRIC_VSBHDA_PREVIEW=1` to Docker).
+The normal ALI5451.DRV is unchanged. The additional ALIPREV.DRV accepts only
+the FD0D ALIAUD preview ABI over HDPMI's V86 far-call interface. It restores
+the three borrowed DOS scratch bytes after JLOAD lookup, checks the exact
+version and reports the provider grade, and always returns no sound card.
+It never claims a playback lease, allocates DMA, starts a voice, or falls
+back to FERRIC.JLM. Recognition is not activation.
+
+Use the emulator smoke with the preview build drop and pinned HDPMI32I.EXE:
+
+    python3 crates/ferric-audio-provider/qemu-smoke.py /tmp/freedos-jemm.img out/FERRIC.JLM \
+        --vsbhda-dir out/vsbhda --hdpmi /tmp/HDPMI32I.EXE
+
+The second boot exercises the unmodified VSBHDA loader before ALIAUD
+loads, twice while the read-only provider is loaded, and after unloading
+it. Playback and hardware recipe binding are intentionally unavailable.

@@ -6,6 +6,7 @@ extern aud_preview_probe
 %define CLIENT_EAX 28
 %define CLIENT_EBX 16
 %define CLIENT_EDX 20
+%define CLIENT_ECX 24
 %define CLIENT_EFLAGS 48
 %define AUDIO_DDB 0xfd0d
 %define AUDIO_MARKER 0x414c
@@ -71,6 +72,8 @@ dispatch:
  mov dword [ebp+CLIENT_EBX],AUDIO_DDB
  cmp word [ebp+CLIENT_EAX],0
  je .version
+ cmp word [ebp+CLIENT_EAX],2
+ je .grade
  cmp word [ebp+CLIENT_EAX],1
  jne .unsupported
  call core_present
@@ -83,6 +86,12 @@ dispatch:
  jmp .reply
 .version:
  mov eax,0x0100 ; preview ABI 1.0, never a prepare capability
+ jmp .reply
+.grade:
+ ; ABI grade is not inventory, codec preparation, IRQ or DMA admission.
+ mov dword [ebp+CLIENT_EBX],0 ; no setup/playback/lease capabilities
+ mov dword [ebp+CLIENT_ECX],0 ; never publishes a lease ticket
+ mov eax,1                   ; inventory-only
  jmp .reply
 .unsupported:
  or dword [ebp+CLIENT_EFLAGS],1

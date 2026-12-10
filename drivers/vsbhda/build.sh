@@ -29,6 +29,14 @@ wcc386 -q -oxa -ms -ecc -5s -fp5 -fpi87 -wcd=111 -Isrcdrv -Iinclude -I"$WATCOM/h
 wlib -q -b -n helpers.lib owdrv/*.obj
 wlink format dos file ali.obj,owdrv/LIBMAIN32.obj name ALI5451.DRV \
     alias __sndcard_info=_ALI5451_sndcard_info lib helpers.lib,"$WATCOM/lib386/dos/clib3s.lib" op q,nodefaultlibs disable 1014
+# The alternative diagnoses the standalone V86 ABI, never selects audio.
+# Opt-in only: no change to the default ALI5451.DRV build or installation.
+if [ "${FERRIC_VSBHDA_PREVIEW:-0}" = 1 ]; then
+    wcc386 -q -oxa -ms -ecc -5s -fp5 -fpi87 -wcd=111 -Isrcdrv -Iinclude -I"$WATCOM/h" \
+        -fo=aliprev.obj "$src/ALIPREV.C"
+    wlink format dos file aliprev.obj,owdrv/LIBMAIN32.obj name ALIPREV.DRV \
+        alias __sndcard_info=_ALIPREV_sndcard_info lib helpers.lib,"$WATCOM/lib386/dos/clib3s.lib" op q,nodefaultlibs disable 1014
+fi
 # Upstream uses a lowercase stub path in Linux.mak.
 ln -sf RES res
 make -s -f Linux.mak ow/VSBHDA.EXE CC=wcc386 CPP=wpp386 LIB=wlib LINK=wlink ASM="$asm" USEJWL=0
@@ -44,8 +52,12 @@ offset, = unpack_from("<I", b, 0x3c)
 assert b[offset:offset+4] == b"PE\0\0"
 b[offset+1] = ord("X")
 p.write_bytes(b)
-drv = Path("ALI5451.DRV").read_bytes()
-assert drv[:2] == b"MZ" and unpack_from("<H", drv, 6)[0] == 0
+for name in ("ALI5451.DRV", "ALIPREV.DRV"):
+    path = Path(name)
+    if name == "ALIPREV.DRV" and not path.exists():
+        continue
+    drv = path.read_bytes()
+    assert drv[:2] == b"MZ" and unpack_from("<H", drv, 6)[0] == 0, name
 PYBUILD
 # Build the matching JLM in isolation from the default image outputs.
 mkdir "$work/ferric"
@@ -53,3 +65,6 @@ mkdir "$work/ferric"
 (cd "$work/ferric" && sh crates/gate1-svc/build.sh)
 cp ow/VSBHDA.EXE ALI5451.DRV VSBPREP.COM "$work/ferric/out/FERRIC.JLM" /opt/freedos/jemm/QPIEMU.DLL "$out/"
 
+if [ "${FERRIC_VSBHDA_PREVIEW:-0}" = 1 ]; then
+    cp ALIPREV.DRV "$out/"
+fi

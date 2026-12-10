@@ -1,5 +1,5 @@
 ; SPDX-License-Identifier: GPL-2.0-only
-; Empty: inventory. Exact /P or /S: verify legacy prepare/status verbs refuse.
+; Empty: inventory. /G: check ABI grade. /P or /S: legacy refusals.
 cpu 386
 bits 16
 org 100h
@@ -27,7 +27,12 @@ org 100h
  cmp al,'P'
  je .prep_arg
  cmp al,'S'
+ je .status_arg
+ cmp al,'G'
  jne .bad
+ mov bp,2
+ jmp .trailing
+.status_arg:
  mov bp,0x22
  jmp .trailing
 .prep_arg:
@@ -73,6 +78,8 @@ org 100h
  pop ds
  popf
  jc .unsupported
+ cmp word [verb],2
+ je .grade
  cmp word [verb],1
  jne .bad
  cmp dx,414ch
@@ -83,6 +90,8 @@ org 100h
  ja .bad
  jmp .exit
 .unsupported:
+ cmp word [verb],2
+ je .bad
  cmp word [verb],1
  je .bad
  cmp ax,4
@@ -92,6 +101,20 @@ org 100h
  cmp bx,0fd0dh
  jne .bad
  jmp .exit
+.grade:
+ cmp ax,1
+ jne .bad
+ test bx,bx
+ jnz .bad
+ test cx,cx
+ jnz .bad
+ cmp dx,414ch
+ jne .bad
+ mov dx,only_inventory
+ mov ah,9
+ int 21h
+ mov ax,4c00h
+ int 21h
 .bad:
  mov ax,8
  jmp .exit
@@ -117,4 +140,5 @@ org 100h
 entry dd 0
 verb dw 0
 msg db 'ALIINFO: status=','$'
+only_inventory db 'ALIINFO: inventory only; no setup or playback lease',13,10,'$'
 eol db 13,10,'$'
