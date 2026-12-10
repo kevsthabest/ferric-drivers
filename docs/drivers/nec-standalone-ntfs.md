@@ -28,7 +28,8 @@ DOS create/write/eject calls. NTFSUSB is an alternate build of the existing
 FD03 filesystem module, not a second owner to load alongside NTFS.JLM.
 
 For a reviewed, isolated proof, use a known file on the stick and compare
-the displayed size and CRC32; test mouse motion/buttons in the same boot.
+the displayed size and CRC32 (use a name such as `TEST.TXT`, without a
+leading backslash); test mouse motion/buttons in the same boot.
 Do not load older NEC tools, another mouse driver, Ferric.JLM, or another
 USB owner alongside NECBLK. Prepare media before boot; do not force-unload
 the driver after activation. Power-off is the exit from a retained boot.
@@ -41,3 +42,27 @@ Native mode 10 independently exercises absence, old client/provider, and
 wrong hardware refusals in QEMU. Neither is positive DynaBook evidence.
 
 This file-read test does not install a DOS drive letter. See the [partition and filesystem roadmap](usb-partition-support.md) for other combinations.
+
+## DOS mouse compatibility
+
+Use the COM and JLM from the same build. The COM checks for the transition
+queue capability before starting the controller. Existing coordinates, range
+and relative motion handling are retained. NECBLK now exposes AX=0021h
+software reset, draw/hide of a software cursor on the active BIOS text page,
+AX=0005h/0006h press/release counts and positions, and masked real-mode
+callbacks (AX=000Ch/0014h). It tracks changes per HID report, so a completed
+click is not discarded merely because AX=0003h reports the button up.
+
+Delivery is still polled from foreground INT 33h calls. There is no new
+timer or IRQ hook, protected-mode callback bridge, graphics overlay, PS/2
+coexistence, or special action for the fourth/fifth buttons. A client that
+only polls current button state can still miss a tap between polls. Apps
+that do not poll may need asynchronous input, which is not implied by
+foreground callback tests.
+
+Emulation tests exercise all three standard buttons, quick press/release,
+callback registers, and text-cell preservation. Real-machine acceptance
+still means actual clicks (short taps and holds) in Transport Tycoon Deluxe
+and a visible, actionable pointer in FreeDOS EDIT, while the same Ventoy
+file still returns the expected size and CRC. Keep the existing boot
+profiles and last verified package intact until that check is complete.

@@ -469,6 +469,18 @@ pub unsafe extern "C" fn usbstand_blk_read(lba: u32, out_lin: u32) -> u32 {
 pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 {
     use ferric_usb_host::ohci;
     let Some(state) = live_emu_block() else { return 0; };
+    #[cfg(feature = "block-readonly")]
+    if verb == 0x1e && state.mode == 5 {
+        // Poll once per DOS call, then drain reports without polling again.
+        // The OHCI bank contains four TDs; 16 slots leave room for a bank
+        // change during that single poll. All calls share the Jemm CLI gate.
+        if lba == 1 {
+            unsafe { ohci::gate1_usb_poll(); }
+        } else if lba != 0 {
+            return 0;
+        }
+        return unsafe { (&mut *DOS_REPORTS.0.get()).take() };
+    }
     if matches!(verb, 0x1c | 0x1d) && matches!(state.mode, 3 | 4 | 5) {
         unsafe { ohci::gate1_usb_poll(); }
         if verb == 0x1c {
@@ -505,6 +517,14 @@ unsafe impl Sync for MouseSample {}
 static EMU_MOUSE: MouseSample = MouseSample(UnsafeCell::new(0));
 #[cfg(feature = "emulated-ohci")]
 static EMU_EVENT: MouseSample = MouseSample(UnsafeCell::new(0));
+#[cfg(feature = "block-readonly")]
+struct DosReports(UnsafeCell<ferric_usb_host::dos_mouse::Reports>);
+#[cfg(feature = "block-readonly")]
+unsafe impl Sync for DosReports {}
+#[cfg(feature = "block-readonly")]
+static DOS_REPORTS: DosReports =
+    DosReports(UnsafeCell::new(ferric_usb_host::dos_mouse::Reports::new()));
+
 #[cfg(feature = "emulated-ohci")]
 #[unsafe(no_mangle)]
 pub extern "C" fn usb_host_mouse_present() {}
@@ -515,6 +535,8 @@ pub extern "C" fn usb_host_mouse_feed(dx: i32, dy: i32, buttons: u8) {
     let y = dy.clamp(-128,127) as i8 as u8;
     let sample = 0x0100_0000 | (u32::from(buttons) << 16)
         | (u32::from(y) << 8) | u32::from(x);
+    #[cfg(feature = "block-readonly")]
+    unsafe { (&mut *DOS_REPORTS.0.get()).feed(sample); }
     // Keep the last non-idle report through the DOS poll.
     let previous = unsafe { *EMU_EVENT.0.get() };
     let dx_sum = i32::from(previous as u8 as i8) + i32::from(x as i8);
