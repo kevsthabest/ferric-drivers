@@ -137,10 +137,11 @@ blk_read_sec:
 %ifdef EXFAT_USB_FIXTURE
 global blk_exfat_commit
 blk_exfat_commit:
-    push dword [esp + 8]
-    push dword [esp + 8]
+    push dword [esp + 12]
+    push dword [esp + 12]
+    push dword [esp + 12]
     CoreBlkCall 3
-    add esp, 8
+    add esp, 12
     ret
 %endif
 
@@ -305,9 +306,17 @@ DllMain:
     jz .attach_fail
 %ifdef NTFS_USB_RO
     ; Never patch native calls to legacy FD0C observer/mixed variants.
+%ifdef EXFAT_USB_FIXTURE
+    ; The v2 writer has a three-argument commit in slot 3. Do not
+    ; patch to the older four-entry fixture with a two-argument call.
+    cmp dword [ecx+12], 'XWR1'
+    jne .attach_fail
+    cmp dword [ecx+16], '6K  '
+%else
     cmp dword [ecx+12], 'NECB'
     jne .attach_fail
     cmp dword [ecx+16], 'LK  '
+%endif
     jne .attach_fail
 %ifdef EXFAT_USB_FIXTURE
     cmp dword [ecx+52], 4

@@ -752,11 +752,18 @@ pub(crate) use exfat_write_fixture::exfat_ro;
 // Dedicated ring-0 whole-file commit. This is absent on every native build.
 #[cfg(all(feature = "exfat-dos-fixture", not(feature = "ss2000m-start")))]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn usbstand_exfat_commit(src: u32, len: u32) -> u32 {
-    if !raw_block_live() || !(1..=4096).contains(&len) || src < 0x10000
-        || src.checked_add(len).is_none()
+pub unsafe extern "C" fn usbstand_exfat_commit(src: u32, len: u32, name: u32) -> u32 {
+    if !raw_block_live() || !(1..=abi::dos_create_name::MAX_CREATE_BYTES as u32).contains(&len)
+        || src < 0x10000 || src.checked_add(len).is_none()
+        || name < 0x10000 || name.checked_add(12).is_none()
     { return 0; }
     // The linked caller holds a private, validated JLM-owned request buffer.
     let payload = unsafe { core::slice::from_raw_parts(src as *const u8, len as usize) };
-    exfat_write_fixture::create_with_payload(payload)
+    let raw = unsafe { &*(name as *const [u8; 12]) };
+    let n = raw.iter().position(|&x| x == 0).unwrap_or(raw.len());
+    if raw[n..].iter().any(|&x| x != 0) { return 0; }
+    let Some(parsed) = abi::dos_create_name::parse(&raw[..n]) else { return 0; };
+    let mut wide = [0u16; 12];
+    for (dst, src) in wide.iter_mut().zip(parsed.ascii) { *dst = u16::from(src); }
+    exfat_write_fixture::create_with_payload(&wide[..n], payload, false)
 }

@@ -65,18 +65,22 @@ Mode 15's separate `USBXRW.JLM` exposes a private, whole-file create
 service; `EXFATWR.JLM` requires its exact four-entry test service table,
 and the native/read-only consumers still require three entries.
 `EXWRDIR D: 2` binds the test redirector on the disposable mixed fixture.
-FreeCOM can copy a new, nonempty root `NEW.BIN` of up to 4096 bytes and
-read it back. Bounded seeks and zero-count writes operate on the
+FreeCOM can copy new, nonempty root files with conservative 8.3
+names (ASCII letters, digits, underscore and hyphen), up to 16 KiB
+per file, and read them back. One file may be pending at a time; a
+successful commit permits subsequent distinct names. DOS device
+names are excluded. Bounded seeks and zero-count writes operate on the
 private buffer; this is needed for FreeCOM's pre-sizing behavior.
 Only final DOS close persists the buffer, with checked previous
 writer barriers. An explicit midstream commit is not acknowledged;
-overwrite, rename, delete and other writable names are not supported.
+Overwriting, subdirectories, long names, rename and delete are not supported.
 A midstream error cannot commit a buffered prefix. If a disk rejects
 the final write, the redirector returns DOS write fault on close
 and refuses further operations. Do not assume every DOS application's
 exit code reflects its close error.
 
-CI exercises real FreeDOS `COPY /B` on MBR and GPT, verifies disk and
+CI exercises two real FreeDOS `COPY /B` operations on each of MBR
+and GPT, refuses duplicate and oversized creates, verifies disk and
 floppy contents independently, and uses a separate DOS test against a
 write-protected QEMU device to check the close error. Nothing changes
 on the original images, FAT/NTFS partitions, native driver or legacy

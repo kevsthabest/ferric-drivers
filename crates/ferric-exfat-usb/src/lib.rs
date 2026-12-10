@@ -41,12 +41,12 @@ fn read_sector(lba: u32, sector: &mut [u8; 512]) -> bool {
 
 #[cfg(all(feature = "qemu-create-fixture", not(test)))]
 unsafe extern "C" {
-    fn blk_exfat_commit(src: u32, len: u32) -> u32;
+    fn blk_exfat_commit(src: u32, len: u32, name: u32) -> u32;
 }
 #[cfg(feature = "qemu-create-fixture")]
-fn commit_fixture(input: &[u8]) -> bool {
+fn commit_fixture(input: &[u8], name: &[u8; 12]) -> bool {
     #[cfg(not(test))]
-    { unsafe { blk_exfat_commit(input.as_ptr() as u32, input.len() as u32) == 1 } }
+    { unsafe { blk_exfat_commit(input.as_ptr() as u32, input.len() as u32, name.as_ptr() as u32) == 1 } }
     #[cfg(test)]
-    { let _ = input; false }
+    { let _ = (input, name); false }
 }
