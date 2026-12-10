@@ -440,10 +440,12 @@ pub extern "C" fn usbstand_ehci_block(verb: u32, lba: u32, ptr: u32) -> u32 {
             unsafe { *BLOCK.0.get() = None; }
             return 0;
         }
-        if verb == 0x1c {
+        if verb == 0x1b { return u32::from_le_bytes(*b"M33S"); }
+        if matches!(verb, 0x1c | 0x1d) {
             unsafe {
                 ohci::gate1_usb_poll();
-                return *SAMPLE.0.get();
+                if verb == 0x1c { return *SAMPLE.0.get(); }
+                return core::mem::replace(&mut *EVENT.0.get(), 0);
             }
         }
     }
@@ -475,6 +477,8 @@ struct Mouse(core::cell::UnsafeCell<u32>);
 unsafe impl Sync for Mouse {}
 #[cfg(feature = "emulated-ehci-shared")]
 static SAMPLE: Mouse = Mouse(core::cell::UnsafeCell::new(0));
+#[cfg(feature = "emulated-ehci-shared")]
+static EVENT: Mouse = Mouse(core::cell::UnsafeCell::new(0));
 
 #[cfg(feature = "emulated-ehci-shared")]
 #[unsafe(no_mangle)]
@@ -484,10 +488,17 @@ pub extern "C" fn usb_host_mouse_present() {}
 pub extern "C" fn usb_host_mouse_feed(dx: i32, dy: i32, buttons: u8) {
     let x = dx.clamp(-128, 127) as i8 as u8;
     let y = dy.clamp(-128, 127) as i8 as u8;
-    if x != 0 || y != 0 || buttons != 0 {
-        unsafe {
-            *SAMPLE.0.get() = 0x0100_0000 | (u32::from(buttons) << 16)
-                | (u32::from(y) << 8) | u32::from(x);
-        }
+    let sample = 0x0100_0000 | (u32::from(buttons) << 16)
+        | (u32::from(y) << 8) | u32::from(x);
+    unsafe {
+        let prev = *EVENT.0.get();
+        let dx_sum = i32::from(prev as u8 as i8) + i32::from(x as i8);
+        let dy_sum = i32::from((prev >> 8) as u8 as i8) + i32::from(y as i8);
+        *EVENT.0.get() = (sample & 0xffff_0000)
+            | (u32::from(dy_sum.clamp(-128, 127) as i8 as u8) << 8)
+            | u32::from(dx_sum.clamp(-128, 127) as i8 as u8);
+        // Low-level SHRMSE can peek without stealing the DOS consumer's
+        // signed movement or losing an actual button-up event.
+        if x != 0 || y != 0 || buttons != 0 { *SAMPLE.0.get() = sample; }
     }
 }

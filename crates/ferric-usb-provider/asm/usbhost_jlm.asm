@@ -137,7 +137,11 @@ dispatch:
  cmp word [ebp+CLIENT_EAX],0x1a
  je .emu_block
 %ifdef USB_EHCI_SHARED
+ cmp word [ebp+CLIENT_EAX],0x1b
+ je .emu_block
  cmp word [ebp+CLIENT_EAX],0x1c
+ je .emu_block
+ cmp word [ebp+CLIENT_EAX],0x1d
  je .emu_block
 %endif
 %endif
@@ -232,8 +236,8 @@ dispatch:
  mov esp,edi
  pop edi
 %ifdef USB_EHCI_SHARED
- cmp word [ebp+CLIENT_EAX],0x1c
- jne .block_word
+ cmp word [ebp+CLIENT_EAX],0x1b
+ jb .block_word
  mov [ebp+CLIENT_EAX],eax
  jmp .done
 .block_word:
