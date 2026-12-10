@@ -40,3 +40,31 @@ both. These are register observations, not permission to start or claims
 that the controller is idle. A changed, unreadable, or wrong device refuses.
 Neither mode issues a firmware release request. A separately reviewed native
 request backend and bounded timeout are still needed for a handoff attempt.
+
+## Fixed release protocol
+
+The hash-confirmed NECFLAG run returned `0031/0006`: firmware routing on,
+legacy emulation off. See the [hardware receipt](https://github.com/kevsthabest/ferric-drivers/pull/127#issuecomment-7597915626).
+This says nothing about idle, DMA, or an acknowledgment.
+
+The new `ohci_nec_release` core binds to the exact tested PCI identity and
+command, and requires the backend to establish an exclusive, non-aliasing
+aperture. It refuses before writing if routing is absent, emulation is set,
+the binding changes, the clock does not advance, or ownership-change
+notification is masked. OpenHCI §6.5.8 defines the ownership-change SMI;
+this first version requires OC and master interrupt enable to be set
+already rather than changing interrupt enables to solicit it. NECFLAG did
+not measure those enables. If they are masked on the actual machine, this
+version refuses without attempting a handoff.
+
+The only write exposed by the protocol is the exact OCR command dword, not
+a read-modify-write. The attempt latches before that write, even if the
+write returns ambiguously. It allows at most 20 polls in a one-second budget
+(including preflight), and requires two distinct clear observations inside
+the budget. Clock checks bracket each post-request observation; a late
+clear, returned after the deadline, does not count. Time is provided by the
+backend, which must independently guarantee bounded calls and a clock that
+advances with CPU interrupts masked. A software deadline cannot preempt a
+hung MMIO or SMI. No register-backed DOS transport or startup caller is
+wired by this change, and none of the existing binaries or boot profiles is
+changed. Acknowledgment is not controller idle or permission to start.
