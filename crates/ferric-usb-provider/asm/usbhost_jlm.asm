@@ -5,6 +5,11 @@ extern usbstand_inventory
 %ifdef USB_NEC_OBSERVE
 %define USB_DETACH_GUARD 1
 %define USB_READONLY_MAP 1
+%ifdef USB_NEC_FLAGS
+%define OBS_REPLY 0x4e46
+%else
+%define OBS_REPLY 0x4e4f
+%endif
 extern usbstand_nec_observe,usbstand_can_unload
 %endif
 %ifdef USB_PREP
@@ -290,7 +295,7 @@ dispatch:
  mov esp,edi
  pop edi
  mov [ebp+CLIENT_EAX],eax
- mov dword [ebp+CLIENT_EDX],0x4e4f
+ mov dword [ebp+CLIENT_EDX],OBS_REPLY
  jmp .done
 %endif
 .version:
@@ -299,7 +304,7 @@ dispatch:
 %ifdef USB_NEC_MIX
  mov dword [ebp+CLIENT_EDX],PREP_REPLY
 %elifdef USB_NEC_OBSERVE
- mov dword [ebp+CLIENT_EDX],0x4e4f
+ mov dword [ebp+CLIENT_EDX],OBS_REPLY
 %endif
  jmp .done
 .occupied:

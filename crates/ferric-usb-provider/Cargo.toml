@@ -15,6 +15,7 @@ ss2000m-prepare = ["prepare-only"]
 ss2000m-start = ["ss2000m-prepare", "emulated-ohci"]
 ss2000m-mixed = ["ss2000m-start"]
 ss2000m-observe = ["ss2000m-prepare"]
+ss2000m-ownership-flags = ["ss2000m-observe"]
 emulated-ohci = ["prepare-only", "ferric-usb-host/emulated-ohci"]
 
 emulated-ehci-fat = ["emulated-ehci-run"]

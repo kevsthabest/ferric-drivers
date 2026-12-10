@@ -2,6 +2,13 @@
 cpu 386
 bits 16
 org 0x100
+%ifdef USB_NEC_FLAGS
+%define OBS_REPLY 0x4e46
+%define OBS_NAME "NECFLAG"
+%else
+%define OBS_REPLY 0x4e4f
+%define OBS_NAME "NECOBS"
+%endif
  cld
  push cs
  pop ds
@@ -26,14 +33,14 @@ org 0x100
  jne unknown
  cmp bx,0xfd0c
  jne unknown
- cmp dx,0x4e4f
+ cmp dx,OBS_REPLY
  jne unknown
  mov ax,0x2e
  call far [entry]
  push cs
  pop ds
  jc unknown
- cmp dx,0x4e4f
+ cmp dx,OBS_REPLY
  jne unknown
  mov [status],al
  shr eax,16
@@ -85,6 +92,6 @@ hex16:
 entry: dd 0
 status: db 0
 command: dw 0xffff
-label_status: db 'NECOBS: status=','$'
+label_status: db OBS_NAME, ': status=','$'
 label_cmd: db ' cmd=','$'
 eol: db 13,10,'$'

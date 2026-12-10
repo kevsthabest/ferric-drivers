@@ -80,5 +80,7 @@ case "${FERRIC_USB_PREP:-0}" in
        python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --ss2000m-mixed ;;
     6) mcopy -i "$tmp/base.img" out/NECOBS.JLM out/NECOBS.COM ::/
        python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --ss2000m-observe ;;
+    7) mcopy -i "$tmp/base.img" out/NECFLAG.JLM out/NECFLAG.COM ::/
+       python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --ss2000m-flags ;;
     *) python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu ;;
 esac

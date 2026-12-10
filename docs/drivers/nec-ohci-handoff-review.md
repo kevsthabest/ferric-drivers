@@ -29,3 +29,14 @@ flags, and records at most one abstract release request. Two stable clear
 samples are classified as acknowledgment only; neither success nor refusal
 can activate USB. The 20-poll cap bounds the mock; it is not a wall-clock
 guarantee for a future real backend. Run `sh scripts/run-host-tests.sh`.
+
+## DOS preflight for the handoff
+
+Build mode 7 produces NECFLAG.JLM and NECFLAG.COM. It uses the same checked
+read-only aperture as NECOBS, with a different client marker to reject the
+wrong resident. Status `0030` means neither flag, `0031` means firmware
+interrupt routing only, `0032` means legacy emulation only, and `0033` means
+both. These are register observations, not permission to start or claims
+that the controller is idle. A changed, unreadable, or wrong device refuses.
+Neither mode issues a firmware release request. A separately reviewed native
+request backend and bounded timeout are still needed for a handoff attempt.

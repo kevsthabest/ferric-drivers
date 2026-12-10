@@ -177,14 +177,16 @@ def main():
     target_start = sys.argv[3:] == ["--ss2000m-start"]
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    if sys.argv[3:] == ["--ss2000m-observe"]:
-        run(base, output, "ss2000m-observe-refusals", [
-            "NECOBS > COM1", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
-            "JLOAD NECOBS.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-            "NECOBS > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
-            "JLOAD -u NECOBS.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-        ], True, ["NECOBS: status=0009 cmd=FFFF", "NECOBS: status=0003 cmd=FFFF",
-                  "JLoad: 'NECOBS.JLM' unloaded successfully."])
+    if sys.argv[3:] in (["--ss2000m-observe"], ["--ss2000m-flags"]):
+        image = "NECFLAG" if sys.argv[3:] == ["--ss2000m-flags"] else "NECOBS"
+        case = "ss2000m-flags-refusals" if image == "NECFLAG" else "ss2000m-observe-refusals"
+        run(base, output, case, [
+            f"{image} > COM1", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
+            f"JLOAD {image}.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            f"{image} > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+            f"JLOAD -u {image}.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, [f"{image}: status=0009 cmd=FFFF", f"{image}: status=0003 cmd=FFFF",
+                  f"JLoad: '{image}.JLM' unloaded successfully."])
         return
     if sys.argv[3:] == ["--ss2000m-mixed"]:
         load = ["JLOAD NECMIX.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD"]

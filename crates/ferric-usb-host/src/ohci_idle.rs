@@ -63,6 +63,32 @@ fn sample(read: &mut impl FnMut(u32) -> u32) -> Result<Snapshot, IdleError> {
     Ok(evidence)
 }
 
+/// Raw cause flags, separate from idle and ownership-release decisions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OwnershipFlags { pub routed_to_firmware: bool, pub emulation_enabled: bool }
+
+/// Compare only the relevant ownership registers, with the existing
+/// aperture/PCI verification performed by the caller before and after.
+pub fn ownership_flags(read: &mut impl FnMut(u32) -> u32) -> Result<OwnershipFlags, IdleError> {
+    fn get(read: &mut impl FnMut(u32) -> u32) -> Result<(u32, u32, Option<u32>), IdleError> {
+        let revision = read(0);
+        if revision == u32::MAX { return Err(IdleError::Unavailable); }
+        if revision & !0x100 != 0x10 { return Err(IdleError::UnsupportedRevision); }
+        let control = read(CONTROL);
+        if control == u32::MAX { return Err(IdleError::Unavailable); }
+        let legacy = if revision & 0x100 == 0 { None } else {
+            let value = read(0x100);
+            if value == u32::MAX { return Err(IdleError::Unavailable); }
+            Some(value)
+        };
+        Ok((revision, control, legacy))
+    }
+    let a = get(read)?;
+    if a != get(read)? { return Err(IdleError::StateChanged); }
+    Ok(OwnershipFlags { routed_to_firmware: a.1 & IR != 0,
+        emulation_enabled: a.2.is_some_and(|v| v & 1 != 0) })
+}
+
 /// Read the same controller coherently twice while the separate PCI owner
 /// holds it and has already confirmed bus master off. Only Reset and Suspend
 /// with no scheduled or published lists are candidates for an initial start.
@@ -82,6 +108,31 @@ pub fn observe(read: &mut impl FnMut(u32) -> u32) -> Result<(), IdleError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn separates_ir_emulation_both_and_neither() {
+        for ir in [false, true] {
+            for emu in [false, true] {
+                let actual = ownership_flags(&mut |offset| match offset {
+                    0 => 0x110, CONTROL => if ir { IR } else { 0 },
+                    0x100 => u32::from(emu), _ => panic!("unexpected register"),
+                });
+                assert_eq!(actual, Ok(OwnershipFlags { routed_to_firmware: ir, emulation_enabled: emu }));
+            }
+        }
+    }
+
+    #[test]
+    fn refuses_drift_and_unreadable_and_does_not_read_absent_legacy_register() {
+        let mut n = 0;
+        assert_eq!(ownership_flags(&mut |offset| match offset {
+            0 => 0x10, CONTROL => { n += 1; if n == 1 { IR } else { 0 } },
+            _ => panic!("unexpected register"),
+        }), Err(IdleError::StateChanged));
+        assert_eq!(ownership_flags(&mut |offset| match offset {
+            0 => 0x110, CONTROL => IR, 0x100 => u32::MAX, _ => panic!("unexpected register"),
+        }), Err(IdleError::Unavailable));
+    }
+
     fn idle(off: u32) -> u32 { if off == 0 { 0x10 } else { 0 } }
 
     #[test]

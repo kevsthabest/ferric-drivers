@@ -455,10 +455,15 @@ pub extern "C" fn usbstand_nec_observe() -> u32 {
     } else if !stable() {
         5
     } else {
-        let evidence = ferric_usb_host::ohci_idle::observe(&mut |offset| unsafe {
+        let mut read = |offset| unsafe {
             core::ptr::read_volatile((base as usize + offset as usize) as *const u32)
-        });
-        if !stable() { 5 } else { evidence.err().map_or(0, |reason| reason as u32) }
+        };
+        #[cfg(not(feature = "ss2000m-ownership-flags"))]
+        let result = ferric_usb_host::ohci_idle::observe(&mut read).map(|_| 0);
+        #[cfg(feature = "ss2000m-ownership-flags")]
+        let result = ferric_usb_host::ohci_idle::ownership_flags(&mut read).map(|flags|
+            0x30 | u32::from(flags.routed_to_firmware) | (u32::from(flags.emulation_enabled) << 1));
+        if !stable() { 5 } else { result.unwrap_or_else(|reason| reason as u32) }
     };
     if unsafe { usbstand_ehci_unmap(base) } != 1 {
         unsafe { *RETAIN.0.get() = true; }
