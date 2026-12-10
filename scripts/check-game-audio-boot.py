@@ -14,10 +14,22 @@ with tempfile.TemporaryDirectory(prefix="ferric-game-") as td:
     original = Path(sys.argv[1])
     assert original.stat().st_size == 1474560
     shutil.copyfile(original, image)
+    launcher = root / "GAMEAUD.BAT"
+    subprocess.run(["mcopy", "-i", str(image), "::/GAMEAUD.BAT", str(launcher)], check=True)
+    game_lines = launcher.read_text(encoding="ascii").splitlines()
+    # FreeCOM's CALL does not propagate the command's redirection to
+    # all commands in the child batch. Instrument the disposable copy.
+    serial_prefixes = ("A:\\JLOAD.EXE ", "A:\\HDPMI32I.EXE ", "A:\\AUDPROBE.COM ", "ECHO GAMEAUD:")
+    traced = [line + " > COM1" if line.startswith(serial_prefixes) else line
+              for line in game_lines]
+    if sum(a != b for a, b in zip(game_lines, traced)) != 7:
+        raise SystemExit("unexpected launch script; trace no longer covers it")
+    launcher.write_bytes(("\r\n".join(traced) + "\r\n").encode("ascii"))
+    subprocess.run(["mcopy", "-o", "-i", str(image), str(launcher), "::/GAMEAUD.BAT"], check=True)
     batch.write_bytes(
         b"@ECHO OFF\r\nECHO GAMEAUD-BOOT > COM1\r\n"
-        b"CALL A:\\GAMEAUD.BAT > COM1\r\n"
-        b"CALL A:\\GAMEAUD.BAT > COM1\r\nECHO GAMEAUD-SMOKE-DONE > COM1\r\n"
+        b"CALL A:\\GAMEAUD.BAT\r\n"
+        b"CALL A:\\GAMEAUD.BAT\r\nECHO GAMEAUD-SMOKE-DONE > COM1\r\n"
     )
     subprocess.run(["mcopy", "-o", "-i", str(image), str(batch), "::/AUTOEXEC.BAT"], check=True)
     with subprocess.Popen([
