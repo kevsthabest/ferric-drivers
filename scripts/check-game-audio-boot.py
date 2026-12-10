@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix="ferric-game-") as td:
     serial_prefixes = ("A:\\JLOAD.EXE ", "A:\\HDPMI32I.EXE ", "A:\\AUDPROBE.COM ", "ECHO GAMEAUD:")
     traced = [line + " > COM1" if line.startswith(serial_prefixes) else line
               for line in game_lines]
-    if sum(a != b for a, b in zip(game_lines, traced)) != 7:
+    if sum(a != b for a, b in zip(game_lines, traced)) != 8:
         raise SystemExit("unexpected launch script; trace no longer covers it")
     launcher.write_bytes(("\r\n".join(traced) + "\r\n").encode("ascii"))
     subprocess.run(["mcopy", "-o", "-i", str(image), str(launcher), "::/GAMEAUD.BAT"], check=True)
@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory(prefix="ferric-game-") as td:
                 except subprocess.TimeoutExpired:
                     proc.kill()
     print(transcript)
-    for marker in ("GAMEAUD-BOOT", "ALi M5451 (10B9:5451) not present",
+    for marker in ("GAMEAUD-BOOT", "GAMEAUD: 32-bit DPMI ready", "ALi M5451 (10B9:5451) not present",
                    "GAMEAUD: audio did not start", "GAMEAUD: startup already attempted",
                    "GAMEAUD-SMOKE-DONE"):
         if transcript.count(marker) != 1:

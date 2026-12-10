@@ -7,7 +7,30 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 sh crates/gate1-svc/build.sh
 nasm -DFERRIC_GAME_BOOT=1 -f bin crates/cbprobe/asm/audprobe.asm -o "$tmp/AUDPROBE.COM"
+# HDPMI can report a nonzero process status after successful TSR install.
+# Probe its advertised 32-bit entry instead of interpreting that exit code.
+cat > "$tmp/dpmiok.asm" <<'NASM'
+cpu 386
+bits 16
+org 100h
+ mov ax,1687h
+ int 2fh
+ test ax,ax
+ jnz fail
+ test bx,1
+ jz fail
+ mov ax,es
+ or ax,di
+ jz fail
+ mov ax,4c00h
+ int 21h
+fail:
+ mov ax,4c01h
+ int 21h
+NASM
+nasm -f bin "$tmp/dpmiok.asm" -o "$tmp/DPMIOK.COM"
 sh scripts/build-game-freedos-floppy.sh "$tmp/game.img"
+mcopy -i "$tmp/game.img" "$tmp/DPMIOK.COM" ::/
 mcopy -i "$tmp/game.img" out/FERRIC.JLM "$tmp/AUDPROBE.COM" \
   /opt/freedos/jemm/QPIEMU.DLL /opt/freedos/hdpmi/hdpmi32i.exe ::/
 python3 - "$tmp" <<'PY'
@@ -35,7 +58,9 @@ IF ERRORLEVEL 1 GOTO FAIL
 A:\JLOAD.EXE A:\QPIEMU.DLL
 IF ERRORLEVEL 1 GOTO FAIL
 A:\HDPMI32I.EXE -r
+A:\DPMIOK.COM
 IF ERRORLEVEL 1 GOTO FAIL
+ECHO GAMEAUD: 32-bit DPMI ready.
 A:\AUDPROBE.COM /SB
 IF ERRORLEVEL 1 GOTO FAIL
 SET BLASTER=A220 I5 D1 T4
