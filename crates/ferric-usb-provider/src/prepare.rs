@@ -469,6 +469,14 @@ pub unsafe extern "C" fn usbstand_blk_read(lba: u32, out_lin: u32) -> u32 {
 pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 {
     use ferric_usb_host::ohci;
     let Some(state) = live_emu_block() else { return 0; };
+    #[cfg(all(feature = "fat-write-fixture", not(feature = "ss2000m-start")))]
+    if (0x6b..=0x73).contains(&verb) {
+        return if state.mode == 5 { fat_write_fixture::dispatch(state, verb, lba, ptr) } else { 0 };
+    }
+    #[cfg(feature = "fat-units")]
+    if (0x60..=0x6a).contains(&verb) {
+        return if state.mode == 5 { fat_unit_dispatch(state, verb, lba, ptr) } else { 0 };
+    }
     if matches!(verb, 0x1c | 0x1d) && matches!(state.mode, 3 | 4 | 5) {
         unsafe { ohci::gate1_usb_poll(); }
         if verb == 0x1c {
@@ -495,6 +503,159 @@ pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 
         0x16 => unsafe { ohci::gate1_usb_msc_read_sec(lba, ptr) },
         _ => 0,
     }
+}
+
+#[cfg(feature = "fat-units")]
+struct FatState {
+    map: Option<ferric_usb_host::fat_units::FatUnits>,
+    assigned: u8,
+    pending: Option<u16>,
+}
+#[cfg(feature = "fat-units")]
+struct FatBinding(UnsafeCell<FatState>);
+#[cfg(feature = "fat-units")]
+unsafe impl Sync for FatBinding {}
+#[cfg(feature = "fat-units")]
+static FAT_UNITS: FatBinding =
+    FatBinding(UnsafeCell::new(FatState { map: None, assigned: 0, pending: None }));
+
+#[cfg(feature = "fat-units")]
+fn fat_info() -> Option<abi::fs_abi::BlkDevInfo> {
+    use abi::fs_abi::{BlkDevInfo, BLK_FLAG_EJECTED, BLK_FLAG_MEDIA_CHANGED, BLK_FLAG_READY};
+    let mut info = BlkDevInfo::empty();
+    let ok = unsafe { ferric_usb_host::ohci::gate1_blk_info((&mut info as *mut BlkDevInfo) as u32) };
+    (ok == 1 && info.sector_size == 512 && info.total_sectors != 0 && info.media_gen != 0
+        && info.flags & (BLK_FLAG_READY | BLK_FLAG_EJECTED | BLK_FLAG_MEDIA_CHANGED)
+            == BLK_FLAG_READY).then_some(info)
+}
+
+#[cfg(feature = "fat-units")]
+fn fat_live_generation() -> Option<u16> {
+    let probe = unsafe { ferric_usb_host::ohci::gate1_usb_msc_media_check() };
+    if probe as u16 != 1 { return None; }
+    fat_info().filter(|info| info.media_gen == (probe >> 16) as u16).map(|info| info.media_gen)
+}
+
+#[cfg(feature = "fat-units")]
+fn fat_unit_dispatch(state: EmuBlock, verb: u32, arg: u32, dst: u32) -> u32 {
+    use ferric_usb_host::{fat_units::FatUnits, ohci};
+    // Serialized by the Jemm V86 dispatch. Never replaced after publication.
+    let binding = unsafe { &mut *FAT_UNITS.0.get() };
+    if verb == 0x68 {
+        return u8::try_from(arg).ok().map_or(0, classify_mount_slot);
+    }
+    if verb == 0x69 || verb == 0x6a {
+        let Ok(key) = u16::try_from(arg) else { return 0; };
+        if verb == 0x6a {
+            if binding.pending == Some(key) { binding.pending = None; return 1; }
+            return 0;
+        }
+        if !(2..26).contains(&(key as u8)) || binding.pending.is_some()
+            || classify_mount_slot((key >> 8) as u8) != 1 { return 0; }
+        binding.pending = Some(key);
+        return 1;
+    }
+    if verb == 0x60 {
+        // DEVLOAD provides the DOS-assigned first drive. Refuse if it
+        // silently moved a selected mount to a different letter.
+        let selected = match binding.pending.take() {
+            Some(k) if arg == u32::from(k as u8) => Some((k >> 8) as u8),
+            Some(_) => return 0,
+            None if binding.assigned == 0 => None,
+            None => return 0,
+        };
+        if binding.map.is_none() {
+            let Some(info) = fat_info() else { return 0; };
+            let Ok(units) = FatUnits::discover(info.total_sectors,
+                || fat_live_generation().filter(|&g| g == info.media_gen),
+                |lba, out| unsafe { ohci::gate1_usb_msc_read_sec(lba, out.as_mut_ptr() as u32) == 1 },
+            ) else { return 0; };
+            binding.map = Some(units);
+        }
+        let Some(units) = binding.map.as_mut() else { return 0; };
+        let generation = fat_live_generation();
+        if let Some(selected) = selected {
+            let Some(i) = units.index_for_slot(selected) else { return 0; };
+            if binding.assigned & (1 << i) != 0 || units.unit(i, generation).is_none() {
+                return 0;
+            }
+            binding.assigned |= 1 << i;
+            return (u32::from(i) << 8) | 1;
+        }
+        if units.unit(0, generation).is_none() { return 0; }
+        let count = units.count();
+        binding.assigned = (1 << count) - 1;
+        return u32::from(count);
+    }
+    let Some(units) = binding.map.as_mut() else { return 0; };
+    if verb == 0x61 || verb == 0x62 {
+        let Some(index) = u8::try_from(arg).ok() else { return 0; };
+        if index >= 4 || binding.assigned & (1 << index) == 0 { return 0; }
+        let Some(unit) = units.unit(index, fat_live_generation()) else { return 0; };
+        if verb == 0x61 { return 1; }
+        if !fat_buffer(state, dst, 53) { return 0; }
+        let bpb = unit.dos_bpb();
+        unsafe {
+            core::ptr::write_bytes(dst as *mut u8, 0, 53);
+            core::ptr::copy_nonoverlapping(bpb.as_ptr(), dst as *mut u8, bpb.len());
+        }
+        return 1;
+    }
+    if !(0x64..=0x67).contains(&verb) || !fat_buffer(state, dst, 512) { return 0; }
+    // Reads stay relative to the validated, fixed unit; no DOS raw-LBA verb.
+    // Check current transport state before any transfer.
+    let index = (verb - 0x64) as u8;
+    if binding.assigned & (1 << index) == 0 { return 0; }
+    let Some(unit) = units.unit(index, fat_info().map(|i| i.media_gen)) else { return 0; };
+    let Some(lba) = unit.translate(arg, 1) else { return 0; };
+    // Read into private scratch, then recheck media before exposing bytes.
+    let mut out = [0; 512];
+    if unsafe { ohci::gate1_usb_msc_read_sec(lba, out.as_mut_ptr() as u32) } != 1 {
+        let _ = units.unit(0, None);
+        return 0;
+    }
+    if units.unit((verb - 0x64) as u8, fat_info().map(|i| i.media_gen)).is_none() { return 0; }
+    unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), dst as *mut u8, 512); }
+    1
+}
+
+#[cfg(feature = "fat-units")]
+fn classify_mount_slot(slot: u8) -> u32 {
+    use abi::partition::{self, Kind};
+    use ferric_usb_host::{fat_slots, ohci};
+    if !(1..=128).contains(&slot) { return 0; }
+    let Some(info) = fat_info() else { return 0; };
+    if fat_live_generation() != Some(info.media_gen) { return 0; }
+    let mut kind = 0;
+    let result = partition::visit(info.total_sectors,
+        |lba, out| unsafe { ohci::gate1_usb_msc_read_sec(lba, out.as_mut_ptr() as u32) == 1 },
+        |p, read| {
+            if p.slot != slot { return false; }
+            let mut b = [0u8; 512];
+            if read(p.first, &mut b) {
+                let large_fs = matches!(p.kind, Kind::GptBasic | Kind::Mbr(7));
+                kind = match &b[3..11] {
+                    b"EXFAT   " if large_fs => 2,
+                    b"NTFS    " if large_fs => 3,
+                    _ if !matches!(p.kind, Kind::Mbr(7)) && fat_slots::has_geometry(p, &b) => 1,
+                    _ => 0,
+                };
+            }
+            true
+        });
+    if result.is_ok() && fat_live_generation() == Some(info.media_gen) { kind } else { 0 }
+}
+
+#[cfg(all(feature = "fat-write-fixture", not(feature = "ss2000m-start")))]
+#[path = "fat_write_fixture.rs"]
+mod fat_write_fixture;
+
+#[cfg(feature = "fat-units")]
+fn fat_buffer(state: EmuBlock, dst: u32, len: u32) -> bool {
+    dst >= 0x500 && dst.checked_add(len).is_some_and(|end| {
+        end <= 0xa0000 &&
+            !(dst < state.arena_linear + ohci_admission::ARENA_BYTES && end > state.arena_linear)
+    })
 }
 
 #[cfg(feature = "emulated-ohci")]

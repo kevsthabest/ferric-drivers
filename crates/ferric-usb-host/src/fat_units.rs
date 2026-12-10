@@ -51,6 +51,11 @@ impl FatUnits {
 
     pub fn count(&self) -> u8 { self.count as u8 }
 
+    pub fn index_for_slot(&self, slot: u8) -> Option<u8> {
+        self.units.iter().position(|u| u.is_some_and(|f| f.partition.slot == slot))
+            .map(|i| i as u8)
+    }
+
     /// A stale/unavailable medium retires this map for the rest of the
     /// boot. A subsequent repeated generation cannot revive it.
     pub fn unit(&mut self, index: u8, current_generation: Option<u16>) -> Option<FatSlot> {

@@ -67,6 +67,10 @@ fn decode(p: Partition, vbr: &[u8; 512]) -> Option<FatSlot> {
     Some(FatSlot { partition: Partition { sectors: total, ..p }, kind: vol.kind, bpb })
 }
 
+pub fn has_geometry(p: Partition, boot: &[u8; 512]) -> bool {
+    decode(p, boot).is_some()
+}
+
 /// Yield mountable data partitions in stable table order, not EFI partitions.
 /// A non-FAT slot is skipped; loss of a required boot-sector read is an error.
 /// A caller building a cached unit table must publish it only on Ok.

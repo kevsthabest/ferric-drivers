@@ -222,6 +222,17 @@ dispatch:
 %endif
 %endif
 %ifdef usb_block_dispatch
+%ifdef USB_FAT_UNITS
+ cmp word [ebp+CLIENT_EAX],0x60
+ jb .not_fat_unit
+%ifdef USB_WRITE_FIXTURE
+ cmp word [ebp+CLIENT_EAX],0x73
+%else
+ cmp word [ebp+CLIENT_EAX],0x6a
+%endif
+ jbe .emu_block
+.not_fat_unit:
+%endif
  cmp word [ebp+CLIENT_EAX],0x15
  je .emu_block
  cmp word [ebp+CLIENT_EAX],0x16
@@ -370,6 +381,9 @@ dispatch:
 .version:
  mov dword [ebp+CLIENT_EAX],1
  mov dword [ebp+CLIENT_EBX],USB_DDB
+%ifdef USB_FAT_UNITS
+ mov dword [ebp+CLIENT_ECX],0x4641
+%endif
 %ifdef USB_NEC_MIX
  mov dword [ebp+CLIENT_EDX],PREP_REPLY
 %elifdef USB_NEC_OBSERVE
