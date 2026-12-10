@@ -12,6 +12,9 @@ make -s -C "$work/jwasm" -f GccUnix.mak -j4
 asm=$(find "$work/jwasm" -type f -name jwasm | head -1)
 cp -R /vsbhda "$work/vsb"
 cd "$work/vsb"
+if [ "${FERRIC_VSBHDA_GUARDED_REVIEW:-0}" = 1 ]; then
+    python3 "$src/patch_guarded_loader.py" "$work/vsb"
+fi
 export WATCOM=/opt/watcom
 export PATH="$WATCOM/binl64:$PATH"
 mkdir -p owdrv ow

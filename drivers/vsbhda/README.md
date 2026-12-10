@@ -114,3 +114,20 @@ consumer runs the lease checks on synthetic data and always returns
 satisfy the rehearsal ABI. No actual FD07 claim, PCI/PIC write, codec
 access, interrupt handler or DMA ring is involved. Do not install these
 fixtures in a working boot profile.
+
+### Guarded loader review build
+
+`FERRIC_VSBHDA_GUARDED_REVIEW=1` instruments the pinned VSBHDA loader in its
+private build directory; the default loader and integrated ALI5451 build
+do not change. The review executable's `/FGTEST` runs synthetic admission
+and teardown cases before device detection. It never selects a native
+guarded backend and is not a hardware package.
+
+The loader owns the transition from an installed handler and a verified
+pinned/routed DMA ring with IRQ masked to a positive arm acknowledgement.
+A clean refusal can unwind; a possibly mutating refusal keeps ownership.
+Uninstall runs the separate checked stop before tearing down the handler
+or releasing the ring. Ambiguous stop is sticky and does not retry. The
+native adapter must validate pre-existing or cold-start resources, provide
+persistent control transport after the install-time DOS scratch is freed,
+and prove actual quiescence. None of that is granted by the synthetic test.

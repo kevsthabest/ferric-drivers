@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Wire the fallible lifecycle into the pinned VSBHDA review build only."""
+import hashlib
+import shutil
+import sys
+from pathlib import Path
+
+VSBHDA_MAIN_SHA = "7546e865d809e3d8c27c771537dc2d65bf18c9956df30af0e20a3554e6f7ffa7"
+
+
+def once(text, old, new):
+    if text.count(old) != 1:
+        raise SystemExit(f"unexpected VSBHDA loader source at {old.splitlines()[0]}")
+    return text.replace(old, new, 1)
+
+
+def main(root):
+    main_file = root / "src" / "MAIN.C"
+    raw = main_file.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != VSBHDA_MAIN_SHA:
+        raise SystemExit("VSBHDA MAIN.C is not the pinned preimage")
+    text = raw.decode("ascii").replace("\r\n", "\n")
+    text = once(text, '#include "AU_CARDS.H"\n', '''#include "AU_CARDS.H"
+#include "ferric_loader_test.h"
+
+/* Review build only. The native backend has not been admitted. These hooks
+ * must be supplied by a distinct, reviewed integration before any device
+ * session uses the guarded branch. */
+static int ferric_ali_selected(void *h) { (void)h; return 0; }
+static int ferric_ali_ring_ready(void *h) { (void)h; return 0; }
+static int ferric_ali_arm(void *h) { (void)h; return FERRIC_CLEAN_REFUSAL; }
+static int ferric_ali_stop(void *h) { (void)h; return 0; }
+static void ferric_ali_publish_playing(void *h) { (void)h; }
+static void ferric_ali_release(void *h) { (void)h; }
+static struct ferric_loader_gate ferric_gate = { FERRIC_IDLE };
+static int ferric_selected;
+''')
+    text = once(text, '\tAU_close( gm.hAU );\n\tReleaseRes();', '''    if (ferric_selected) {
+        if (!ferric_close_checked(&ferric_gate, ferric_ali_stop, gm.hAU)) {
+            printf("Ferric audio: stop not verified; unload refused\\n");
+            return;
+        }
+    } else {
+        AU_close( gm.hAU );
+    }
+    ReleaseRes();
+    if (ferric_selected)
+        ferric_ali_release(gm.hAU);''')
+    text = once(text, '    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;',
+                '''    /* The offline check exits before any device detection or I/O. */
+    if (argc == 2 && !strcmp(argv[1], "/FGTEST")) {
+        int rc;
+        bOMode = OM_DOS;
+        rc = ferric_loader_test();
+        if (!rc)
+            printf("FERRIC-LOADER-GUARD-PASS\\n");
+        return rc;
+    }
+    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;''')
+    text = once(text, '    AU_setmixer_init( gm.hAU );\n\n    AU_setmixer_outs( gm.hAU, MIXER_SETMODE_ABSOLUTE, gvars.vol * 100/9 );',
+                '''    ferric_selected = ferric_ali_selected(gm.hAU);
+    /* Do not call codec mixer callbacks before admitting the guarded card. */
+    if (!ferric_selected) {
+        AU_setmixer_init( gm.hAU );
+        AU_setmixer_outs( gm.hAU, MIXER_SETMODE_ABSOLUTE, gvars.vol * 100/9 );
+    }''')
+    text = once(text, '        _InstallInt31( &gvars );\n        PIC_UnmaskIRQ( AU_getirq( gm.hAU ) );\n        AU_start( gm.hAU );',
+                '''        if (ferric_selected) {
+            unsigned ready = gm.bISR ? FERRIC_ISR_READY : 0;
+            unsigned irq = AU_getirq(gm.hAU);
+            unsigned irq_bit, unmask_bits;
+            if (irq < 3 || irq >= 16 || !_InstallInt31(&gvars))
+                goto errexit;
+            irq_bit = 1U << irq;
+            unmask_bits = irq_bit | (irq >= 8 ? 1U << 2 : 0);
+            if (ferric_ali_ring_ready(gm.hAU))
+                ready |= FERRIC_PINNED_ROUTE;
+            if (PIC_GetIRQMask() & irq_bit)
+                ready |= FERRIC_IRQ_MASKED;
+            if (ferric_start_checked(&ferric_gate, ready, ferric_ali_arm, gm.hAU) != FERRIC_STARTED)
+                goto errexit;
+            ferric_ali_publish_playing(gm.hAU);
+            PIC_UnmaskIRQ(irq);
+            if (PIC_GetIRQMask() & unmask_bits) {
+                ferric_gate.phase = FERRIC_HELD;
+                goto errexit;
+            }
+        } else {
+            _InstallInt31( &gvars );
+            PIC_UnmaskIRQ( AU_getirq( gm.hAU ) );
+            AU_start( gm.hAU );
+        }''')
+    text = once(text, 'errexit:\n    ReleaseRes();', '''errexit:
+    if (ferric_selected &&
+        !ferric_close_checked(&ferric_gate, ferric_ali_stop, gm.hAU)) {
+        /* Returning from main would release live DPMI resources. The
+           unavailable native backend must not substitute a normal exit. */
+        printf("Ferric audio: resources held; cold power-off required\\n");
+        for (;;) { }
+    }
+    ReleaseRes();
+    if (ferric_selected)
+        ferric_ali_release(gm.hAU);''')
+    main_file.write_bytes(text.replace("\n", "\r\n").encode("ascii"))
+    for name in ("ferric_loader_gate.h", "ferric_loader_test.h"):
+        shutil.copyfile(Path(__file__).parent / name, root / "src" / name)
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))

@@ -40,6 +40,8 @@ jobs:
         run: |
           cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=undefined drivers/vsbhda/test_alilease.c -o /tmp/test-alilease
           /tmp/test-alilease
+          cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=undefined drivers/vsbhda/test_ferric_loader.c -o /tmp/test-ferric-loader
+          /tmp/test-ferric-loader
       - name: Build pinned FD0B fixture
         run: |
           pin=5cc9048e5c8e6ee5d3f90f8e0d260501608cf347
@@ -63,7 +65,7 @@ jobs:
             test "$(git -C "$dir" rev-parse HEAD)" = "$2"
           done
           mkdir -p out/vsbhda
-          docker run --rm -e FERRIC_VSBHDA_MODEL=1 -e FERRIC_VSBHDA_STANDALONE=1 -v "$PWD:/src:ro" \
+          docker run --rm -e FERRIC_VSBHDA_MODEL=1 -e FERRIC_VSBHDA_STANDALONE=1 -e FERRIC_VSBHDA_GUARDED_REVIEW=1 -v "$PWD:/src:ro" \
             -v "$PWD/out/vsbhda:/drop" -v "$RUNNER_TEMP/audio-vsbhda:/vsbhda:ro" \
             -v "$RUNNER_TEMP/audio-jwasm:/jwasm:ro" ferric-audio-check sh /src/drivers/vsbhda/build.sh /drop
       - name: Verify real DOS ABI and refusals in QEMU
@@ -78,5 +80,5 @@ jobs:
             mcopy -i out/audio-freedos.img /tmp/CONFIG.SYS ::/
             python3 crates/ferric-audio-provider/qemu-smoke.py out/audio-freedos.img out/FERRIC.JLM \
               --review-fres /fres/FRES.JLM --review-fres-sha256 "$(cat /fres/FRES.sha256)" \
-              --rehearse --require-standalone-refusal --model-vsbhda-dir out/vsbhda --hdpmi /opt/freedos/hdpmi/hdpmi32i.exe
+              --rehearse --require-standalone-refusal --require-loader-guard --model-vsbhda-dir out/vsbhda --hdpmi /opt/freedos/hdpmi/hdpmi32i.exe
           '
