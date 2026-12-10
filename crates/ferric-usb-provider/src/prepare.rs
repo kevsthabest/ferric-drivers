@@ -189,8 +189,10 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
         fn usbstand_map(phys: u32) -> u32;
         fn usbstand_set_command(cfg: u32, command: u32);
     }
-    #[cfg(feature = "ss2000m-start")]
+    #[cfg(all(feature = "ss2000m-start", not(feature = "ss2000m-mixed")))]
     if client_mode != 0 { return start_exit(5, 0x05); }
+    #[cfg(feature = "ss2000m-mixed")]
+    if client_mode != 4 { return start_exit(5, 0x05); }
     #[cfg(not(feature = "ss2000m-start"))]
     if client_mode > 4 { return 5; }
     if usbstand_can_unload() == 0 { return start_exit(7, 0x07); }
@@ -252,7 +254,9 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
     }
     if matches!(client_mode, 2 | 3 | 4) {
         if let Ok((count, classes)) = result {
-            if io.read_pci(slot) == Some(enabled) {
+            if io.read_pci(slot) == Some(enabled)
+                && live_aperture_clear(enabled)
+            {
                 unsafe { *EMU_BLOCK.0.get() = Some(EmuBlock { slot, enabled, arena_linear, mode: client_mode }); }
                 return (u32::from(classes) << 16) | (u32::from(count) << 8);
             }
@@ -325,15 +329,25 @@ unsafe impl Sync for BlockState {}
 #[cfg(feature = "emulated-ohci")]
 static EMU_BLOCK: BlockState = BlockState(UnsafeCell::new(None));
 
-// Fixed read-only V86 service surface for the emulated FAT adapter.
+#[cfg(feature = "emulated-ohci")]
+fn live_aperture_clear(state: PciSnapshot) -> bool {
+    #[cfg(feature = "ss2000m-mixed")]
+    return ss2000m_aperture_clear(state.bar0);
+    #[cfg(not(feature = "ss2000m-mixed"))]
+    { let _ = state; true }
+}
+
+// Fixed read-only V86 service surface for the polled FAT and mouse adapters.
 // Never links a WRITE, cache flush, or eject entry.
 #[cfg(feature = "emulated-ohci")]
 #[unsafe(no_mangle)]
 pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 {
     use ferric_usb_host::ohci;
-    if cfg!(feature = "ss2000m-start") { return 0; }
+    if cfg!(all(feature = "ss2000m-start", not(feature = "ss2000m-mixed"))) { return 0; }
     let Some(state) = (unsafe { *EMU_BLOCK.0.get() }) else { return 0; };
-    if (JemmPrepare { retained: true }).read_pci(state.slot) != Some(state.enabled) {
+    if (JemmPrepare { retained: true }).read_pci(state.slot) != Some(state.enabled)
+        || !live_aperture_clear(state.enabled)
+    {
         unsafe { *EMU_BLOCK.0.get() = None; }
         return 0;
     }

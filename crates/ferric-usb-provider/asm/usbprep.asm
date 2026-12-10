@@ -27,7 +27,11 @@ org 0x100
 %endif
 %endif
 %endif
+%ifdef USB_NEC_MIX
+%define MARKER 0x4e4d
+%else
 %define MARKER 0x5545
+%endif
 %ifdef USB_EHCI_RUN
 %undef VERB
 %undef MARKER
@@ -74,6 +78,10 @@ start:
  jne .refuse
  cmp bx,USB_DDB
  jne .refuse
+%ifdef USB_NEC_MIX
+ cmp dx,MARKER
+ jne .refuse
+%endif
 %ifdef USB_EMU_INT33
  ; Own the vector only in a DOS boot with no existing active mouse.
  mov ax,0x3533
@@ -507,7 +515,12 @@ msg: db 'USBFAT: status=','$'
 %ifdef USB_EMU_MOUSE
 %ifdef USB_EMU_INT33
 %ifdef USB_EMU_MIX
+%ifdef USB_NEC_MIX
+msg: db 'NECMIX: status=','$'
+reason_msg: db ' reason=','$'
+%else
 msg: db 'USBMIX: status=','$'
+%endif
 %else
 msg: db 'USBM33: status=','$'
 %endif

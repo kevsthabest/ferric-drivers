@@ -8,7 +8,11 @@ extern usbstand_can_unload
 extern usbstand_emulated_once,usbstand_emulated_block
 %define usb_block_dispatch usbstand_emulated_block
 %define PREP_VERB 3
+%ifdef USB_NEC_MIX
+%define PREP_REPLY 0x4e4d
+%else
 %define PREP_REPLY 0x5545
+%endif
 %elifdef USB_EHCI_RUN
 %ifdef USB_EHCI_MOUNT
 extern usbstand_ehci_mount_once,usbstand_ehci_block
@@ -267,6 +271,9 @@ dispatch:
 .version:
  mov dword [ebp+CLIENT_EAX],1
  mov dword [ebp+CLIENT_EBX],USB_DDB
+%ifdef USB_NEC_MIX
+ mov dword [ebp+CLIENT_EDX],PREP_REPLY
+%endif
  jmp .done
 .occupied:
  mov dword [ebp+CLIENT_EAX],5
