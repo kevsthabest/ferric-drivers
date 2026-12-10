@@ -5,7 +5,7 @@
 struct fixture {
     uint32_t regs[64];
     unsigned writes, master_at, start_at, fail_at;
-    unsigned live_checks;
+    unsigned live_checks, idle_checks, fail_idle_at;
     uint16_t command;
     int route_ok, masked, bad_lba, bad_master;
 };
@@ -15,6 +15,12 @@ static int live(void *p, const struct ali_lease *l)
     struct fixture *f = p;
     ++f->live_checks;
     return f->route_ok && l->grant.port == 0xed00;
+}
+
+static int idle(void *p)
+{
+    struct fixture *f = p;
+    return ++f->idle_checks != f->fail_idle_at;
 }
 
 static int masked(void *p) { return ((struct fixture *)p)->masked; }
@@ -72,7 +78,7 @@ static int write8(void *p, uint16_t off, uint8_t x)
 }
 
 static const struct ali_voice_io ops = {
-    live, masked, mask, command, write_command, read32, write8, write32
+    live, idle, masked, mask, command, write_command, read32, write8, write32
 };
 
 static const struct ali_grant ticket = {
@@ -114,6 +120,12 @@ int main(void)
         assert(ali_voice0_arm(&a) == FERRIC_RETAIN && l.phase == ALI_ARMED);
         assert(!f.start_at && f.writes == i);
     }
+    reset(&f, &l, &a);
+    f.fail_idle_at = 1;
+    assert(ali_voice0_arm(&a) == FERRIC_CLEAN_REFUSAL && !f.writes);
+    reset(&f, &l, &a);
+    f.fail_idle_at = 2;
+    assert(ali_voice0_arm(&a) == FERRIC_RETAIN && !f.master_at);
     reset(&f, &l, &a);
     f.bad_lba = 1;
     assert(ali_voice0_arm(&a) == FERRIC_RETAIN && !f.master_at);

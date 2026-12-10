@@ -9,7 +9,7 @@ enum {
 
 static int complete(const struct ali_voice_adapter *a)
 {
-    return a && a->lease && a->io && a->io->live && a->io->irq_is_masked &&
+    return a && a->lease && a->io && a->io->live && a->io->engines_idle && a->io->irq_is_masked &&
         a->io->mask_irq && a->io->command && a->io->write_command &&
         a->io->read32 && a->io->write8 && a->io->write32;
 }
@@ -40,7 +40,8 @@ int ali_voice0_arm(void *opaque)
         a->rate < 4000 || a->rate > 48000 ||
         a->io->live(a->context, a->lease) != 1 || a->io->irq_is_masked(a->context) != 1 ||
         a->io->command(a->context, &command) != 1 || (command & 7) != 1 ||
-        !read_voice(a, AINTEN, &ainten) || ainten != 0)
+        !read_voice(a, AINTEN, &ainten) || ainten != 0 ||
+        a->io->engines_idle(a->context) != 1)
         return FERRIC_CLEAN_REFUSAL;
     if (!ali_begin_arm(a->lease, a->fresh))
         return FERRIC_CLEAN_REFUSAL;
@@ -59,6 +60,7 @@ int ali_voice0_arm(void *opaque)
         !read_voice(a, CIR, &cir) || (cir & 0x1f) != 0 ||
         !write_voice(a, CIR, cir | 0x3000) ||
         a->io->live(a->context, a->lease) != 1 || a->io->irq_is_masked(a->context) != 1 ||
+        a->io->engines_idle(a->context) != 1 ||
         a->io->command(a->context, &result) != 1 || result != command ||
         a->io->write_command(a->context, command | 4) != 1 ||
         a->io->command(a->context, &result) != 1 || result != (uint16_t)(command | 4) ||

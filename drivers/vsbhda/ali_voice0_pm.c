@@ -9,6 +9,12 @@ static int live(void *opaque, const struct ali_lease *lease)
         p->prove_current(p->owner, lease) == 1;
 }
 
+static int idle(void *opaque)
+{
+    struct ali_voice_pm *p = opaque;
+    return p && p->engines_idle && p->engines_idle(p->owner) == 1;
+}
+
 static int masked(void *opaque)
 {
     struct ali_voice_pm *p = opaque;
@@ -93,5 +99,5 @@ static int write32(void *opaque, uint16_t port, uint32_t value)
 }
 
 const struct ali_voice_io ali_voice_pm_ops = {
-    live, masked, mask, command, write_command, read32, write8, write32
+    live, idle, masked, mask, command, write_command, read32, write8, write32
 };

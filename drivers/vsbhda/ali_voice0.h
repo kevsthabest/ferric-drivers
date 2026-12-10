@@ -9,6 +9,8 @@ struct ali_voice_io {
     /* Trusted caller: exact broker ownership, live endpoint/route identity,
      * same installed ISR, same pinned ring. No writes in this check. */
     int (*live)(void *, const struct ali_lease *);
+    /* Prove no voice is still fetching; STOP or AINTEN alone is not proof. */
+    int (*engines_idle)(void *);
     int (*irq_is_masked)(void *);
     int (*mask_irq)(void *);
     /* These callbacks implement a 16-bit PCI command read/write. Never
