@@ -22,3 +22,19 @@ controller, DMA and interrupt lifetime. No physical run is requested.
 
 FD0C is provisional for this preview. FD0B is left available for the
 resource-broker ID proposed by ferric-drivers PR #87.
+
+## Opt-in prepare/release diagnostic
+
+Build separately with FERRIC_USB_PREP=1. USBPREP embeds its own unpublished
+16 KiB conventional-memory arena. It requires the reviewed FD07 FRES
+broker (DDB name and service ABI checked; a second FRES at FD0B is refused), chooses a single OHCI function
+on bus 0, borrows the broker claim and VDMAD pin, checks geometry and PCI
+state, then returns both resources. Ambiguous cleanup keeps the DOS arena
+resident and blocks module unload. No controller image, MMIO mapping,
+bus-master enable, or hardware stop is attempted.
+
+Status 0 is only a clean prepare/release. Status 1 means rejected
+memory geometry; 2 means controller state unready or changed; 3 means
+no unique OHCI function; 4 means broker/claim/pin refused; 5 means an
+incompatible or integrated resident; 7 means retained. The default
+inventory build stays byte-identical and has no prepare verb.

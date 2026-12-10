@@ -54,7 +54,8 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
         print(f"{name}: PASS", flush=True)
 
 def main():
-    base, output = map(Path, sys.argv[1:])
+    base, output = map(Path, sys.argv[1:3])
+    prepare = sys.argv[3:] == ["--prepare"]
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     run(base, output, "inventory", [
@@ -79,6 +80,24 @@ def main():
         "JLOAD FERRIC.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
         "USBINFO > COM1", "IF ERRORLEVEL 6 GOTO BAD", "IF NOT ERRORLEVEL 5 GOTO BAD",
     ], True, ["USBINFO: status=0 ohci=0001 ehci=0001", "USBINFO: status=5"])
+    if prepare:
+        run(base, output, "prepare-no-controller", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD USBHOST.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBPREP > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+            "JLOAD -u USBHOST.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD -u FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], False, ["USBPREP: status=3"])
+        run(base, output, "prepare-broker-absent", [
+            "JLOAD USBHOST.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBPREP > COM1", "IF ERRORLEVEL 5 GOTO BAD", "IF NOT ERRORLEVEL 4 GOTO BAD",
+            "JLOAD -u USBHOST.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["USBPREP: status=4"])
+        run(base, output, "prepare-legacy-late-refusal", [
+            "JLOAD USBHOST.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD FERRIC.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBPREP > COM1", "IF ERRORLEVEL 6 GOTO BAD", "IF NOT ERRORLEVEL 5 GOTO BAD",
+        ], True, ["USBPREP: status=5"])
 
 if __name__ == "__main__":
     main()

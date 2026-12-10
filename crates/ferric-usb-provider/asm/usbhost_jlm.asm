@@ -1,7 +1,10 @@
-; Inventory-only USB preview. FD0C, no hooks, no DMA, no register mapping.
+; USB preview. FD0C, no hooks, bus mastering, or register mapping.
 cpu 386
 bits 32
 extern usbstand_inventory
+%ifdef USB_PREP
+extern usbstand_prepare_once,usbstand_can_unload
+%endif
 %macro VMMCall 1
  int 0x20
  dw %1,1
@@ -13,6 +16,8 @@ extern usbstand_inventory
 %define CORE_DDB 0xfd01
 %define USB_DDB 0xfd0c
 %define INV_MARKER 0x5549
+%define PREP_MARKER 0x5550
+%define FRES_DDB 0xfd07
 
 section .data align=4
 global _ddb
@@ -48,6 +53,10 @@ core_present:
 
 global DllMain
 DllMain:
+%ifdef USB_PREP
+ cmp dword [esp+8],0
+ je .detach
+%endif
  cmp dword [esp+8],1
  jne .ok
  pushfd
@@ -57,6 +66,15 @@ DllMain:
  popfd
  xor eax,1
  ret 12
+%ifdef USB_PREP
+.detach:
+ pushfd
+ cli
+ cld
+ call usbstand_can_unload
+ popfd
+ ret 12
+%endif
 .ok:
  mov eax,1
  ret 12
@@ -69,6 +87,10 @@ dispatch:
  and dword [ebp+CLIENT_EFLAGS],~1
  cmp word [ebp+CLIENT_EAX],0
  je .version
+%ifdef USB_PREP
+ cmp word [ebp+CLIENT_EAX],2
+ je .prepare
+%endif
  cmp word [ebp+CLIENT_EAX],1
  jne .bad
  ; Also reject a core loaded after this probe-only module.
@@ -80,6 +102,24 @@ dispatch:
  mov dword [ebp+CLIENT_EDX],INV_MARKER
  mov dword [ebp+CLIENT_EAX],0
  jmp .done
+%ifdef USB_PREP
+.prepare:
+ ; A structurally normal denial still returns the prepare reply marker.
+ mov dword [ebp+CLIENT_EDX],PREP_MARKER
+ call core_present
+ test eax,eax
+ jnz .prepare_occupied
+ movzx eax,word [ebp+CLIENT_EBX]
+ shl eax,4
+ push eax
+ call usbstand_prepare_once
+ add esp,4
+ mov [ebp+CLIENT_EAX],eax
+ jmp .done
+.prepare_occupied:
+ mov dword [ebp+CLIENT_EAX],5
+ jmp .done
+%endif
 .version:
  mov dword [ebp+CLIENT_EAX],1
  mov dword [ebp+CLIENT_EBX],USB_DDB
@@ -117,3 +157,60 @@ usbstand_pci_read:
  mov eax,ecx
  popfd
  ret
+
+
+%ifdef USB_PREP
+; Accept only the existing FD07 FRES DDB identity and service table.
+; A future FD0B broker is not assumed compatible without a separate review.
+global usbstand_fres_ready
+usbstand_fres_ready:
+ ; Do not split ownership across two brokers. The proposed FD0B
+ ; broker is not invoked even if its name matches.
+ push edi
+ xor edi,edi
+ mov eax,0xfd0b
+ VMMCall 48
+ pop edi
+ test ecx,ecx
+ jz .check_pinned
+ cmp dword [ecx+12],0x53455246
+ je .missing
+.check_pinned:
+ push edi
+ xor edi,edi
+ mov eax,FRES_DDB
+ VMMCall 48
+ pop edi
+ test ecx,ecx
+ jz .missing
+ cmp dword [ecx+12],0x53455246 ; FRES
+ jne .missing
+ cmp dword [ecx+16],0x20202020
+ jne .missing
+ cmp dword [ecx+48],0
+ je .missing
+ cmp dword [ecx+52],5
+ jb .missing
+ int 0x20
+ dw 0,FRES_DDB
+ ret
+.missing:
+ xor eax,eax
+ ret
+
+%macro FRES_OP 3
+ global usbstand_fres_%1
+ usbstand_fres_%1:
+%rep %3
+  push dword [esp+4*%3]
+%endrep
+  int 0x20
+  dw %2,FRES_DDB
+  add esp,4*%3
+  ret
+%endmacro
+FRES_OP register,1,1
+FRES_OP unregister,2,1
+FRES_OP claim,3,4
+FRES_OP release,4,4
+%endif
