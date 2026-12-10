@@ -157,6 +157,17 @@ BIOS is back in mode 3, and clean DPMI mapping/selector release. The
 
 `crates/cbprobe/qemu_vbe_game_path_smoke.py` exercises this path on QEMU std
 VGA without Ferric.JLM: BIOS-only, with an idle VBE.JLM, and after unloading
-it. It verifies framebuffer access, not gameplay, palette accuracy,
-performance, banked modes, or real-hardware compatibility. Test an exact
-game/edition and its selected video mode on the target separately.
+it. A separate `VBECTL 800 /S /B /Q` leg runs before HDPMI32i starts: it
+checks native BIOS window A geometry and both `4F05h` bank selections,
+verifies that two non-overlapping windows preserve distinct words, and
+confirms text-mode restore. No VBE.JLM hooks are involved. It is a probe
+of the standard read/write VGA aperture, not support for every window
+geometry, and it does not verify gameplay, colour accuracy, performance,
+or real-hardware compatibility.
+
+The [checked-in DynaBook VBE capture](https://github.com/kevsthabest/ferric-dos/blob/main/docs/hardware/dynabook-ss2000m-vbe.txt)
+lists Trident's reported 16-bpp LFB modes: 640×480 at `0110h`/`0111h`,
+800×600 at `0113h`/`0114h`, and 1024×768 at `0116h`/`0117h`. It
+does not record component masks or bank window geometry. The recorded
+`/M` runs mapped 32-bpp LFBs; do not infer an exact 16-bpp colour
+format, banked readback, or a successful game from that capture.
