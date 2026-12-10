@@ -111,3 +111,13 @@ The combined disposable-QEMU `USBMIX.COM` boot uses the same DOS mouse
 subset and read-only FAT drive together. The regression reads the same
 file through C: before and after a verified INT 33h button/motion sample,
 and neither driver needs FERRIC.JLM.
+
+Build mode `FERRIC_USB_PREP=3` selects the documented SS 2000M primary
+NEC OHCI function (`00:0c.0`) instead of requiring exactly one OHCI on
+bus 0. It checks the companion functions and platform PCI identities
+before passing the exact slot to the unchanged prepare-only contract.
+It never uses historical BAR or command values. Older and later hardware
+captures differ, and the later snapshot has mastering enabled; this is
+not proof of fresh-boot state. An active primary still refuses admission.
+The separate `USBNEC.JLM` build cannot activate the controller, does not
+configure the companion/EHCI functions, and isn't a hardware test request.

@@ -32,6 +32,7 @@ fn pci(slot: Slot, off: u8) -> u32 {
     super::pci_bus0(slot.device(), slot.function(), off)
 }
 
+#[cfg(any(not(feature = "ss2000m-prepare"), feature = "emulated-ohci"))]
 fn unique_ohci() -> Option<Slot> {
     let mut selected = None;
     for device in 0..32 {
@@ -113,7 +114,11 @@ pub extern "C" fn usbstand_prepare_once(arena_linear: u32) -> u32 {
     if usbstand_can_unload() == 0 { return RETAINED; }
     // The pinned preview broker is identified and queried by the stub.
     if unsafe { usbstand_fres_ready() } != FRES_READY { return 4; }
-    let Some(slot) = unique_ohci() else { return 3; };
+    #[cfg(feature = "ss2000m-prepare")]
+    let selected = ferric_usb_host::inventory::ss2000m_primary_ohci(super::pci_bus0);
+    #[cfg(not(feature = "ss2000m-prepare"))]
+    let selected = unique_ohci();
+    let Some(slot) = selected else { return 3; };
     if unsafe { usbstand_fres_register(OWNER) } != 0 { return 4; }
     let mut io = JemmPrepare { retained: false };
     let status = match ohci_admission::prepare(&mut io, slot, arena_linear) {
