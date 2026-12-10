@@ -26,6 +26,10 @@ case "${FERRIC_USB_PREP:-0}" in
        nasm -f bin -o out/M33TEST.COM crates/ferric-usb-provider/asm/m33test.asm
        nasm -DOLD_OWNER=1 -f bin -o out/M33OLD.COM crates/ferric-usb-provider/asm/m33test.asm
        nasm -DUSB_RO_FIXTURE=1 -f bin -o out/USBRO.SYS crates/cbprobe/asm/usbdrv.asm ;;
+    4) image=NECENUM; feature=ss2000m-start; define="-DUSB_PREP=1 -DUSB_EMU=1 -DUSB_NEC_START=1"
+       additional="-u usbstand_emulated_once -u usbstand_emulated_block -u usbstand_can_unload"
+       keep="--keep-symbol=usbstand_emulated_once --keep-symbol=usbstand_emulated_block --keep-symbol=usbstand_can_unload"
+       nasm -DUSB_EMU=1 -DUSB_NEC_START=1 -f bin -o out/NECRUN.COM crates/ferric-usb-provider/asm/usbprep.asm ;;
     *) echo "Invalid USB prepare build mode" >&2; exit 1 ;;
 esac
 cargo build --release -p ferric-usb-provider --target targets/i386-unknown-none.json ${feature:+--features "$feature"}
@@ -42,7 +46,7 @@ else
         case "$symbol" in
             usbstand_pci_read|usbstand_fres_ready|usbstand_fres_register|usbstand_fres_unregister|usbstand_fres_claim|usbstand_fres_release) ;;
             usbstand_fw_cfg|usbstand_map|usbstand_set_command|usb_host_port_read8|usb_host_port_write8|usb_host_delay_ms|usb_host_mouse_feed|usb_host_mouse_present)
-                test "$image" = USBEMU ;;
+                test "$image" = USBEMU || test "$image" = NECENUM ;;
             *) echo "Unexpected prepare dependency: $symbol" >&2; exit 1 ;;
         esac
     done

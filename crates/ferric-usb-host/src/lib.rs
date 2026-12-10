@@ -9,6 +9,7 @@ pub mod fat_ro;
 pub mod inventory;
 pub mod ohci;
 pub mod ohci_admission;
+pub mod ohci_idle;
 mod platform;
 
 use platform::{inb, mouse_feed_usb, mouse_set_present, outb, pci_read32, pci_write32};

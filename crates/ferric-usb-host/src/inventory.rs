@@ -87,6 +87,15 @@ pub fn ss2000m_primary_ohci(mut read: impl FnMut(u8, u8, u8) -> u32)
     crate::ohci_admission::Slot::bus0(0x0c, 0)
 }
 
+/// Restrict the active candidate to the primary aperture seen in both
+/// archived captures, verified anew as the exact BAR. Siblings need not be
+/// assigned, but cannot use that page or advertise an unknown decode.
+pub fn ss2000m_start_aperture(primary: u32, companion: u32, ehci: u32) -> bool {
+    primary == 0xf7eb_f000 && [companion, ehci].into_iter().all(|bar| {
+        bar != u32::MAX && (bar == 0 || (bar & 1 == 0 && bar & !0xfff != primary))
+    })
+}
+
 #[cfg(test)]
 mod ss2000m_test {
     use super::*;
@@ -102,6 +111,17 @@ mod ss2000m_test {
             (0x0c, 2, 8) => 0x0c03_2002,
             _ => panic!("selector read an address outside the identity witness"),
         }
+    }
+
+    #[test]
+    fn start_aperture_refuses_changed_primary_and_peer_aliases() {
+        assert!(ss2000m_start_aperture(0xf7eb_f000, 0, 0));
+        assert!(ss2000m_start_aperture(0xf7eb_f000, 0xf7eb_e000, 0xf7eb_df00));
+        assert!(!ss2000m_start_aperture(0xf7eb_e000, 0, 0));
+        assert!(!ss2000m_start_aperture(0xf7eb_f000, 0xf7eb_f000, 0));
+        assert!(!ss2000m_start_aperture(0xf7eb_f000, 0, 0xf7eb_ff00));
+        assert!(!ss2000m_start_aperture(0xf7eb_f000, 0, u32::MAX));
+        assert!(!ss2000m_start_aperture(0xf7eb_f000, 1, 0));
     }
 
     #[test]

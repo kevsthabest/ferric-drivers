@@ -10,6 +10,7 @@ crate-type = ["staticlib"]
 [features]
 prepare-only = []
 ss2000m-prepare = ["prepare-only"]
+ss2000m-start = ["ss2000m-prepare", "emulated-ohci"]
 emulated-ohci = ["prepare-only", "ferric-usb-host/emulated-ohci"]
 
 [dependencies]

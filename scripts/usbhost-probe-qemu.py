@@ -145,8 +145,20 @@ def main():
     prepare = sys.argv[3:] == ["--prepare"]
     emulated = sys.argv[3:] == ["--emulated"]
     target = sys.argv[3:] == ["--ss2000m"]
+    target_start = sys.argv[3:] == ["--ss2000m-start"]
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    if target_start:
+        run(base, output, "ss2000m-start-refuses-non-nec", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD NECENUM.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBINFO > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "NECRUN > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+            "JLOAD -u NECENUM.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD -u FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["USBINFO: status=0 ohci=0001 ehci=0001", "NECRUN: status=3",
+                  "JLoad: 'NECENUM.JLM' unloaded successfully."])
+        return
     if target:
         run(base, output, "ss2000m-refuses-non-nec", [
             "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",

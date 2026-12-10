@@ -1535,24 +1535,32 @@ unsafe fn enumerate_running_bus(base: u32, dma_lin: u32, dma_phys: u32) {
     ohci_state().summary.stage = 5;
 }
 
-/// Entry for the disposable QEMU fixture, not for a physical device.
+/// Reusable initial OHCI activation from a prepared ownership token.
+/// Currently used only by the disposable QEMU adapter.
 ///
 /// # Safety
-/// The fixture owns the exact mapped controller, has bus mastering off and a
-/// pinned private arena, and must keep these resources until the guest exits.
-/// enable_master must validate that the PCI identity, BAR and command did not
-/// change and verify the command write before returning true.
+/// The caller must own this exact uncached BAR mapping, provide nonaliasing
+/// callbacks for the claimed PCI function, serialize with other clients and
+/// retain the claim/mapping/arena once activation is attempted. The first
+/// callback must reverify the exact PCI identity/BAR and bus mastering off
+/// without writes. The second must repeat that verification and enable
+/// bus mastering with verified readback only for the same function.
 #[cfg(feature = "emulated-ohci")]
-pub unsafe fn emulated_enumeration(
+pub unsafe fn start_prepared_ohci(
     base: u32,
-    g: crate::ohci_admission::Geometry,
+    prepared: &crate::ohci_admission::Prepared<impl Sized, impl Sized>,
     client_mode: u32,
+    mut pci_still_unstarted: impl FnMut() -> bool,
     enable_master: impl FnOnce() -> bool,
 ) -> Option<(u8, u8)> {
-    let revision = unsafe { mmio_r32(base, HC_REVISION) };
-    if revision != 0x10 || !unsafe { emulated_stop(base) } {
+    if !pci_still_unstarted()
+        || crate::ohci_idle::check(&mut |offset| unsafe { mmio_r32(base, offset as usize) }).is_err()
+        || !pci_still_unstarted()
+        || !unsafe { emulated_stop(base) }
+    {
         return None;
     }
+    let g = prepared.geometry();
     let irq_mask = 0xc000_007f;
     let hcca = g.descriptor_physical;
     let dma = g.descriptor_linear;
