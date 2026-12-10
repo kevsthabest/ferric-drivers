@@ -33,3 +33,6 @@ pub extern "C" fn usbstand_inventory() -> u32 {
     #[cfg(not(target_arch = "x86"))]
     0
 }
+
+#[cfg(all(target_arch = "x86", feature = "fat-write-fixture", not(feature = "ss2000m-start")))]
+pub(crate) use prepare::exfat_ro;

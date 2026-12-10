@@ -470,7 +470,11 @@ pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 
     use ferric_usb_host::ohci;
     let Some(state) = live_emu_block() else { return 0; };
     #[cfg(all(feature = "fat-write-fixture", not(feature = "ss2000m-start")))]
-    if (0x6b..=0x73).contains(&verb) {
+    if verb == 0x71 {
+        return if state.mode == 5 { exfat_write_fixture::create(lba, ptr) } else { 0 };
+    }
+    #[cfg(all(feature = "fat-write-fixture", not(feature = "ss2000m-start")))]
+    if (0x6b..=0x70).contains(&verb) {
         return if state.mode == 5 { fat_write_fixture::dispatch(state, verb, lba, ptr) } else { 0 };
     }
     #[cfg(feature = "fat-units")]
@@ -738,3 +742,9 @@ pub extern "C" fn usbstand_nec_observe() -> u32 {
     }
     cmd | status
 }
+
+#[cfg(all(feature = "fat-write-fixture", not(feature = "ss2000m-start")))]
+#[path = "exfat_write_fixture.rs"]
+mod exfat_write_fixture;
+#[cfg(all(feature = "fat-write-fixture", not(feature = "ss2000m-start")))]
+pub(crate) use exfat_write_fixture::exfat_ro;

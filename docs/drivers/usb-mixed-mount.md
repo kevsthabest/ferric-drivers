@@ -34,3 +34,27 @@ Ordinary output is covered; write-with-verify is intentionally refused
 in this experimental mode. Native FAT writes and standalone exFAT
 writes still require independent review and additional qualification.
 NTFS remains read-only; this implementation has no NTFS journal writer.
+
+### Fixed exFAT writer rehearsal (QEMU only)
+
+The emulator writer build (mode 14, not part of the native package)
+also has a fixed test operation with just one eligible slot. On the
+generated mixed fixtures it creates `NEW.BIN` on slot 2, after checking
+the exFAT boot sectors, geometry, seed file and media generation. There
+is no caller-selected name, payload, or sector range. After the first
+possible mutation it never retries in that boot. It flushes the dirty
+flag, flushes data and allocation before publishing the nonempty
+stream, flushes the directory update, then clears the dirty flag and
+flushes again. A failure is not reported as a successful create.
+A partial write or interrupted operation may require filesystem repair;
+this rehearsal is not a guarantee of atomicity on physical hardware.
+
+The MBR and GPT legs mount the result using the unchanged read-only
+redirector. A FreeDOS `COPY` of the new 1,301-byte file and existing
+seed must match byte-for-byte. Wrong slot and repeat calls must refuse,
+and ordinary DOS writes via the redirector must still refuse. QEMU
+writes only a temporary copy; the harness checks the original image,
+both boot sectors, persisted payload, and every sector outside the
+selected exFAT partition. This tests an exFAT write through emulated
+OHCI hardware, not a writable DOS drive letter, native storage,
+journaled NTFS writes, or the existing integrated exFAT setup.

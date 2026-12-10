@@ -69,7 +69,7 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
         fat_storage: bool = False, fat16_copy: bool = False, mouse_event: bool = False,
         want_patterns: tuple[str, ...] = (), ntfs_disk: Path | None = None,
         copied_files: dict[str, bytes] | None = None, disk_label: str = "NTFS",
-        writable_fat: tuple[int, int, bytes] | None = None):
+        writable_fat: tuple[int, int, bytes] | None = None, writable_exfat: bool = False):
     with tempfile.TemporaryDirectory(prefix="usbhost-qemu-") as work:
         work = Path(work)
         image, log = work / "qemu.img", output / f"{name}.log"
@@ -121,7 +121,7 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                 raise ValueError(f"{disk_label} fixture requires the standalone OHCI hub, without a second disk")
             ntfs_digest = hashlib.sha256(ntfs_disk.read_bytes()).hexdigest()
             stick_image, access = ntfs_disk, "on"
-            if writable_fat is not None:
+            if writable_fat is not None or writable_exfat:
                 # QEMU can modify only this private copy of the generated fixture.
                 stick_image, access = work / "disposable-rw.img", "off"
                 shutil.copyfile(ntfs_disk, stick_image)
@@ -207,6 +207,24 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                     raise SystemExit(f"{name}: persisted FAT output differs from requested bytes")
                 with log.open("a") as evidence:
                     evidence.write("FAT write persisted; all sectors outside its partition unchanged\n")
+            if writable_exfat:
+                start, end = 139264 * 512, (139264 + 96) * 512
+                before, after = ntfs_disk.read_bytes(), stick_image.read_bytes()
+                if len(before) != len(after) or before[:start] != after[:start] or before[end:] != after[end:]:
+                    raise SystemExit(f"{name}: write escaped the exFAT partition")
+                # This fixed fixture starts with a clean main and backup VBR.
+                # After all flushes, neither boot sector may differ.
+                for offset in (0, 12 * 512):
+                    at = start + offset
+                    if before[at:at+512] != after[at:at+512]:
+                        raise SystemExit(f"{name}: exFAT boot sector did not return to clean state")
+                # The fixture uses a contiguous three-cluster file. Check the
+                # persisted payload independently from DOS and the writer.
+                payload = bytes(((i * 29) ^ (i >> 2)) & 255 for i in range(1301))
+                if after[start:end].count(payload) != 1 or payload in before[start:end]:
+                    raise SystemExit(f"{name}: persisted exFAT payload missing or ambiguous")
+                with log.open("a") as evidence:
+                    evidence.write("exFAT data persisted, both VBRs clean, sectors outside partition unchanged\n")
         print(f"{name}: PASS", flush=True)
 
 def main():
@@ -235,6 +253,27 @@ def main():
         ], True, ["NTFSCHK: NTFSUSB.JLM is not loaded", "NECBLK: status=9", "NECNEW: status=5",
                   "NECBLK: status=4 reason=04", "NECBLK: status=3 reason=03",
                   "JLoad: 'NECBLK.JLM' unloaded successfully."])
+        return
+    if sys.argv[3:] == ["--mixed-exfat-write"]:
+        bios = Path(os.environ["FERRIC_USB_IDLE_BIOS"]).resolve(strict=True)
+        disks = Path(os.environ["FERRIC_USB_MIXED_DIR"]).resolve(strict=True)
+        marker = "EXFAT FIXTURE: create flushed; wrong slot and replay refused"
+        for style in ("mbr", "gpt"):
+            run(base, output, f"mixed-exfat-write-{style}", [
+                "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD USBFRW.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "USBFRW > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "EXFATWRT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD EXFATRO.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "EREDIR D: 2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"COPY D:\NEW.BIN A:\NEW.BIN > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"COPY D:\PROBE.TXT A:\SEED.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "DROCHK > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            ], True, [marker, "EXFAT-REDIRECTOR-ACCESS-DENIED"],
+                bios=bios, hub_hid=True, ntfs_disk=(disks / f"{style}.img").resolve(strict=True),
+                disk_label="Mixed USB", writable_exfat=True,
+                copied_files={"NEW.BIN": bytes(((i * 29) ^ (i >> 2)) & 255 for i in range(1301)),
+                              "SEED.TXT": b"Ferric standalone read-only exFAT\r\n"})
         return
     if sys.argv[3:] == ["--mixed-mount"]:
         bios = Path(os.environ["FERRIC_USB_IDLE_BIOS"]).resolve(strict=True)
