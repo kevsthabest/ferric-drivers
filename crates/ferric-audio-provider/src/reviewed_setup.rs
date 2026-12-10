@@ -223,41 +223,10 @@ pub extern "C" fn aud_setup_once() -> u32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn aud_setup_playback(out_port: *mut u32) -> u32 {
-    if out_port.is_null() { return 1; }
-    if grade() == 0 {
-        let rc = aud_setup_once();
-        if rc != 0 { return rc; }
-    }
-    if grade() != 2 { return 7; }
-    let Some(held) = (unsafe { *HELD.0.get() }) else { set_grade(1); return 7; };
-    let mut io = Native {
-        bridge: held.state.bridge, base: held.state.base,
-        plan: held.plan, original: Some(held.state),
-    };
-    if io.observe() != Some(held.state) {
-        set_grade(1);
-        return 7;
-    }
-    // Enable PCI bus mastering on 00:06.0 (I/O + Bus Master = 5) without echoing W1C status.
-    let Some(cmd) = cfg(AUDIO, 4) else { set_grade(1); return 7; };
-    if cmd & 7 != 1 { set_grade(1); return 7; }
-    unsafe { aud_setup_cfg_write(selector(AUDIO, 4), (cmd & 0xffff) | 4); }
-    if cfg(AUDIO, 4).is_none_or(|v| v & 7 != 5) {
-        set_grade(1);
-        return 7;
-    }
-    set_grade(3);
-    unsafe { *out_port = u32::from(held.state.base); }
-    0
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn aud_setup_grade() -> u32 {
     match grade() {
         0 => 1,
         1 => 3,
-        3 => 4,
         _ => {
             if let Some(held) = unsafe { *HELD.0.get() } {
                 let mut io = Native {

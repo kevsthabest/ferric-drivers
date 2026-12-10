@@ -86,7 +86,12 @@ def main():
     parser.add_argument("--rehearse", action="store_true", help="test the ALISIM Jemm fixture")
     parser.add_argument("--model-vsbhda-dir", type=Path,
                         help="exercise ALIMODEL.DRV through the real VSBHDA loader")
+    parser.add_argument("--require-standalone-refusal", action="store_true",
+                        help="require the ALISTAND refusal driver in the model build drop")
     args = parser.parse_args()
+    if args.require_standalone_refusal and (
+            not args.model_vsbhda_dir or not (args.model_vsbhda_dir / "ALISTAND.DRV").is_file()):
+        parser.error("ALISTAND.DRV required for the standalone refusal leg")
     if args.review_fres_sha256 is not None and (
             not args.review_fres or not re.fullmatch(r"[0-9a-f]{64}", args.review_fres_sha256)):
         parser.error("--review-fres-sha256 requires --review-fres and a lowercase SHA-256")
@@ -179,6 +184,29 @@ def main():
         if (reports != [missing, refused, refused, model, model, missing]
                 or serial.count("Error: VSBHDA not installed.") != 6):
             raise SystemExit("ALIMODEL VSBHDA ABI or no-card invariant failed")
+
+    if args.model_vsbhda_dir and (args.model_vsbhda_dir / "ALISTAND.DRV").is_file():
+        vsb = "VSBHDA /DF:ALISTAND.DRV /B2 > COM1"
+        commands = [
+            "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "HDPMI32I -r > COM1", vsb,
+            "JLOAD ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb,
+            "JLOAD -u ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb, vsb,
+            "JLOAD -u ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb,
+            *COMMANDS[-6:],
+        ]
+        serial = run(args.base, [
+            (ROOT / "out/ALIAUD.JLM", "ALIAUD.JLM"), (ROOT / "out/ALIASET.JLM", "ALIASET.JLM"),
+            (qpiemu, "QPIEMU.DLL"), (hdpmi, "HDPMI32I.EXE"),
+            (drop / "ALISTAND.DRV", "ALISTAND.DRV"), (drop / "VSBHDA.EXE", "VSBHDA.EXE"),
+        ], commands)
+        reports = [line.strip() for line in serial.splitlines() if line.startswith("ALISTAND:")]
+        missing = "ALISTAND: ALIASET.JLM (FD0D) not loaded"
+        legacy = "ALISTAND: provider ABI mismatch"
+        held = "ALISTAND: playback held; no card installed"
+        if reports != [missing, legacy, held, held, missing] or serial.count("Error: VSBHDA not installed.") != 5:
+            raise SystemExit("ALISTAND playback exclusion failed")
 
     if args.vsbhda_dir:
         qpiemu = pinned(args.vsbhda_dir / "QPIEMU.DLL",

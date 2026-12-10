@@ -78,23 +78,5 @@ jobs:
             mcopy -i out/audio-freedos.img /tmp/CONFIG.SYS ::/
             python3 crates/ferric-audio-provider/qemu-smoke.py out/audio-freedos.img out/FERRIC.JLM \
               --review-fres /fres/FRES.JLM --review-fres-sha256 "$(cat /fres/FRES.sha256)" \
-              --rehearse --model-vsbhda-dir out/vsbhda --hdpmi /opt/freedos/hdpmi/hdpmi32i.exe
+              --rehearse --require-standalone-refusal --model-vsbhda-dir out/vsbhda --hdpmi /opt/freedos/hdpmi/hdpmi32i.exe
           '
-      - name: Seal standalone audio review bundle
-        run: |
-          bundle="$RUNNER_TEMP/audio-standalone-review"
-          mkdir -p "$bundle"
-          install -m 0644 "$RUNNER_TEMP/audio-fres/out/FRES.JLM" "$bundle/FRES.JLM"
-          install -m 0644 out/ALIASET.JLM out/ALISCHK.COM "$bundle/"
-          install -m 0644 out/vsbhda/VSBHDA.EXE out/vsbhda/ALISTAND.DRV out/vsbhda/QPIEMU.DLL "$bundle/"
-          (
-            cd "$bundle"
-            sha256sum FRES.JLM ALIASET.JLM ALISCHK.COM VSBHDA.EXE ALISTAND.DRV QPIEMU.DLL > SHA256SUMS
-            sha256sum --strict --check SHA256SUMS
-          )
-      - name: Upload standalone audio review bundle
-        uses: actions/upload-artifact@v4
-        with:
-          name: audio-standalone-review-${{ github.sha }}
-          path: ${{ runner.temp }}/audio-standalone-review/
-          if-no-files-found: error
