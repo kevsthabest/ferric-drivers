@@ -44,6 +44,33 @@ old_end:
  jne fail
  cmp bx,3
  jne fail
+ mov ax,7
+ mov cx,100
+ mov dx,329
+ int 0x33
+ mov ax,8
+ mov cx,90
+ mov dx,120
+ int 0x33
+ ; Inverted ranges must not replace a valid application range.
+ mov ax,7
+ mov cx,400
+ mov dx,200
+ int 0x33
+ mov ax,0x31
+ int 0x33
+ cmp ax,100
+ jne fail
+ cmp bx,90
+ jne fail
+ cmp cx,329
+ jne fail
+ cmp dx,120
+ jne fail
+ mov ax,4
+ mov cx,320
+ mov dx,100
+ int 0x33
  mov dx,await
  mov ah,9
  int 0x21
@@ -62,7 +89,7 @@ poll:
  jb poll
  jmp fail
 sample:
- cmp cx,333
+ cmp cx,329
  jne fail
  cmp dx,93
  jne fail
@@ -76,6 +103,16 @@ sample:
  int 0x33
  or cx,dx
  jnz fail
+ mov ax,4
+ mov cx,0
+ mov dx,1000
+ int 0x33
+ mov ax,3
+ int 0x33
+ cmp cx,100
+ jne fail
+ cmp dx,120
+ jne fail
  mov dx,proof
  mov ah,9
  int 0x21
@@ -89,7 +126,7 @@ fail:
  int 0x21
 start: dw 0
 await: db 'M33TEST: awaiting',13,10,'$'
-proof: db 'M33TEST: button=1 relative=13,-7 cleared=1',13,10,'$'
+proof: db 'M33TEST: button=1 relative=13,-7 cleared=1 range=verified',13,10,'$'
 bad: db 'M33TEST: FAIL',13,10,'$'
 
 %endif

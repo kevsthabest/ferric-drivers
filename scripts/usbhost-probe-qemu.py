@@ -226,7 +226,7 @@ def main():
             "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "USBM33 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "M33TEST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-        ], True, ["USBM33: status=0", "M33TEST: button=1 relative=13,-7 cleared=1"],
+        ], True, ["USBM33: status=0", "M33TEST: button=1 relative=13,-7 cleared=1 range=verified"],
             bios=bios, hub_hid=True, mouse_event=True)
         run(base, output, "emulated-ohci-int33-existing-owner", [
             "M33OLD > COM1", "IF ERRORLEVEL 1 GOTO BAD",
@@ -244,7 +244,7 @@ def main():
             "TYPE C:\\HELLO.TXT > COM1",
             "M33TEST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "TYPE C:\\HELLO.TXT > COM1",
-        ], True, ["USBMIX: status=0", "M33TEST: button=1 relative=13,-7 cleared=1"],
+        ], True, ["USBMIX: status=0", "M33TEST: button=1 relative=13,-7 cleared=1 range=verified"],
             bios=bios, hub_hid=True, mouse_event=True, mass_storage=True, fat_storage=True,
             counts={"FERRIC-STANDALONE-USB-FAT-READ": 2})
         run(base, output, "emulated-ohci-no-broker", [
