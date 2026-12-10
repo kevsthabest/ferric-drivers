@@ -1,9 +1,18 @@
-; USB preview. FD0C, no hooks, bus mastering, or register mapping.
+; USB preview. FD0C, no DOS hooks. USB_EMU is only for disposable QEMU.
 cpu 386
 bits 32
 extern usbstand_inventory
 %ifdef USB_PREP
-extern usbstand_prepare_once,usbstand_can_unload
+extern usbstand_can_unload
+%ifdef USB_EMU
+extern usbstand_emulated_once
+%define PREP_VERB 3
+%define PREP_REPLY 0x5545
+%else
+extern usbstand_prepare_once
+%define PREP_VERB 2
+%define PREP_REPLY 0x5550
+%endif
 %endif
 %macro VMMCall 1
  int 0x20
@@ -12,11 +21,11 @@ extern usbstand_prepare_once,usbstand_can_unload
 %define CLIENT_EAX 28
 %define CLIENT_EBX 16
 %define CLIENT_EDX 20
+%define CLIENT_ECX 24
 %define CLIENT_EFLAGS 48
 %define CORE_DDB 0xfd01
 %define USB_DDB 0xfd0c
 %define INV_MARKER 0x5549
-%define PREP_MARKER 0x5550
 %define FRES_DDB 0xfd07
 
 section .data align=4
@@ -88,7 +97,7 @@ dispatch:
  cmp word [ebp+CLIENT_EAX],0
  je .version
 %ifdef USB_PREP
- cmp word [ebp+CLIENT_EAX],2
+ cmp word [ebp+CLIENT_EAX],PREP_VERB
  je .prepare
 %endif
  cmp word [ebp+CLIENT_EAX],1
@@ -105,16 +114,32 @@ dispatch:
 %ifdef USB_PREP
 .prepare:
  ; A structurally normal denial still returns the prepare reply marker.
- mov dword [ebp+CLIENT_EDX],PREP_MARKER
+ mov dword [ebp+CLIENT_EDX],PREP_REPLY
  call core_present
  test eax,eax
  jnz .prepare_occupied
  movzx eax,word [ebp+CLIENT_EBX]
  shl eax,4
+%ifdef USB_EMU
+ ; Enumerating hubs uses nested calls and buffers: don't borrow Jemm's stack.
+ push edi
+ mov edi,esp
+ mov esp,usbemu_stack_end
+ sub esp,12
+ push eax
+ call usbstand_emulated_once
+ mov esp,edi
+ pop edi
+%else
  push eax
  call usbstand_prepare_once
  add esp,4
+%endif
  mov [ebp+CLIENT_EAX],eax
+%ifdef USB_EMU
+ shr eax,16
+ mov [ebp+CLIENT_ECX],eax
+%endif
  jmp .done
 .prepare_occupied:
  mov dword [ebp+CLIENT_EAX],5
@@ -213,4 +238,82 @@ FRES_OP register,1,1
 FRES_OP unregister,2,1
 FRES_OP claim,3,4
 FRES_OP release,4,4
+%endif
+
+
+%ifdef USB_EMU
+section .bss align=16
+usbemu_stack: resb 16384
+usbemu_stack_end:
+section .text align=4
+
+; QEMU fw_cfg signature at selector zero. No writes to the data port.
+global usbstand_fw_cfg
+usbstand_fw_cfg:
+ xor eax,eax
+ mov dx,0x510
+ out dx,ax
+ inc dx
+ in al,dx
+ mov ah,al
+ in al,dx
+ xchg al,ah
+ mov ecx,eax
+ in al,dx
+ mov ah,al
+ in al,dx
+ xchg al,ah
+ shl eax,16
+ or eax,ecx
+ ret
+
+; Single-page uncached system mapping, as in integrated jlm_map_mmio.
+global usbstand_map
+usbstand_map:
+ push ebx
+ mov ebx,[esp+8]
+ push dword 0
+ push dword 1
+ push dword 0x80080000
+ VMMCall 0x27
+ add esp,12
+ cmp eax,0xffffffff
+ je .fail
+ test eax,eax
+ jz .fail
+ push eax
+ shr eax,12
+ shr ebx,12
+ push dword 0x40120000
+ push ebx
+ push dword 1
+ push eax
+ VMMCall 0x2a
+ add esp,16
+ test eax,eax
+ pop eax
+ jz .fail
+ pop ebx
+ ret
+.fail:
+ xor eax,eax
+ pop ebx
+ ret
+
+; PCI COMMAND only, 16-bit to avoid unrelated PCI STATUS W1C bits.
+global usbstand_set_command
+usbstand_set_command:
+ mov ecx,[esp+4]
+ mov dx,0xcf8
+ in eax,dx
+ push eax
+ mov eax,ecx
+ out dx,eax
+ mov dx,0xcfc
+ mov eax,[esp+12]
+ out dx,ax
+ mov dx,0xcf8
+ pop eax
+ out dx,eax
+ ret
 %endif

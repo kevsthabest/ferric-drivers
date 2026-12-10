@@ -14,7 +14,8 @@ OK = "USBHOST-CHECKS-OK"
 
 def run(base: Path, output: Path, name: str, commands: list[str], devices: bool, want: list[str], *, bios: Path | None = None,
         counts: dict[str, int] | None = None,
-        hub_hid: bool = False, want_patterns: tuple[str, ...] = ()):
+        hub_hid: bool = False, mass_storage: bool = False,
+        want_patterns: tuple[str, ...] = ()):
     with tempfile.TemporaryDirectory(prefix="usbhost-qemu-") as work:
         work = Path(work)
         image, log = work / "qemu.img", output / f"{name}.log"
@@ -36,6 +37,12 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
             args += ["-device", "usb-hub,bus=ohci.0,port=1",
                      "-device", "usb-mouse,bus=ohci.0,port=1.1",
                      "-device", "usb-kbd,bus=ohci.0,port=1.2"]
+        if mass_storage:
+            stick = work / "empty-usb.img"
+            with stick.open("wb") as drive:
+                drive.truncate(4 * 1024 * 1024)
+            args += ["-drive", f"file={stick},format=raw,if=none,readonly=on,id=stick",
+                     "-device", "usb-storage,bus=ohci.0,port=1.3,drive=stick"]
         if bios is not None:
             args += ["-bios", str(bios)]
         serial = ""
@@ -70,8 +77,32 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
 def main():
     base, output = map(Path, sys.argv[1:3])
     prepare = sys.argv[3:] == ["--prepare"]
+    emulated = sys.argv[3:] == ["--emulated"]
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    if emulated:
+        bios = Path(os.environ["FERRIC_USB_IDLE_BIOS"]).resolve(strict=True)
+        for name, attached, count, classes in (
+            ("emulated-ohci-hub-hid-storage", True, "04", "07"),
+            ("emulated-ohci-empty", False, "00", "00"),
+        ):
+            run(base, output, name, [
+                "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "USBRUN > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD -u USBEMU.JLM > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+                "USBINFO > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "USBRUN > COM1", "IF ERRORLEVEL 8 GOTO BAD", "IF NOT ERRORLEVEL 7 GOTO BAD",
+            ], True, [f"USBRUN: status=0 devices={count} classes={classes}",
+                      "JLoad: 'USBEMU.JLM' failed to unload.", "USBINFO: status=0",
+                      "USBRUN: status=7"],
+                bios=bios, hub_hid=attached, mass_storage=attached)
+        run(base, output, "emulated-ohci-no-broker", [
+            "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBRUN > COM1", "IF ERRORLEVEL 5 GOTO BAD", "IF NOT ERRORLEVEL 4 GOTO BAD",
+            "JLOAD -u USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["USBRUN: status=4"], bios=bios, hub_hid=True)
+        return
     run(base, output, "inventory", [
         "USBINFO > COM1", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
         "JLOAD USBHOST.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
