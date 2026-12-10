@@ -144,8 +144,20 @@ def main():
     base, output = map(Path, sys.argv[1:3])
     prepare = sys.argv[3:] == ["--prepare"]
     emulated = sys.argv[3:] == ["--emulated"]
+    target = sys.argv[3:] == ["--ss2000m"]
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    if target:
+        run(base, output, "ss2000m-refuses-non-nec", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD USBNEC.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBINFO > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBPREP > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+            "JLOAD -u USBNEC.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD -u FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["USBINFO: status=0 ohci=0001 ehci=0001", "USBPREP: status=3",
+                  "JLoad: 'USBNEC.JLM' unloaded successfully."])
+        return
     if emulated:
         bios = Path(os.environ["FERRIC_USB_IDLE_BIOS"]).resolve(strict=True)
         for name, attached, count, classes in (

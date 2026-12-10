@@ -6,7 +6,10 @@ mkdir -p out
 image=USBHOST
 case "${FERRIC_USB_PREP:-0}" in
     0) feature=; define=; additional=; keep= ;;
-    1) feature=prepare-only; define=-DUSB_PREP=1
+    1|3) feature=prepare-only; define=-DUSB_PREP=1
+       if [ "${FERRIC_USB_PREP:-0}" = 3 ]; then
+           image=USBNEC; feature=ss2000m-prepare
+       fi
        additional="-u usbstand_prepare_once -u usbstand_can_unload"
        keep="--keep-symbol=usbstand_prepare_once --keep-symbol=usbstand_can_unload"
        nasm -f bin -o out/USBPREP.COM crates/ferric-usb-provider/asm/usbprep.asm
