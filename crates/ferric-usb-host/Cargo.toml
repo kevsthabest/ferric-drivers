@@ -13,6 +13,7 @@ ferric-ehci = { path = "../ferric-ehci" }
 ferric-usb-core = { path = "../ferric-usb-core" }
 
 [features]
+scoped-msc = []
 emulated-ohci = []
 emulated-ehci-run = []
 emulated-ehci-shared = ["emulated-ehci-run", "emulated-ohci"]

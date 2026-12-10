@@ -100,3 +100,23 @@ startup; there is no physical validation of the native path here.
 CI reviews mode 17 with both pins absent and uploads only that
 default-disabled package, plus mode-18 logs. Real spare-media
 enabling, boot menu updates, and testing are all deferred.
+
+### Post-review safeguards
+
+The scoped provider no longer treats a rejected cache synchronization as a
+durable write. A failed sector read requests sense immediately and retires
+the transport generation even if sense is unavailable. Scoped read paths
+also check live readiness; cross-writer retirement prevents the other
+filesystem from continuing after uncertain I/O. Older, non-scoped USB
+builds retain their existing flush compatibility behavior.
+
+The unbound native review package is copied to a separate directory
+before emulator builds. Its allowlisted files include the broker and
+build provenance. Member hashes are checked again after emulator tests.
+
+The combined candidate also uses the revised polled mouse handler: reset
+disables the old callback before consuming queued reports; repeated show
+does not accumulate a positive cursor count; and a callback can show or
+hide immediately without recursively polling USB. Keep the first physical
+mouse check read-only and isolated: EDIT cursor restoration and short
+Transport Tycoon Deluxe clicks are still hardware test items.

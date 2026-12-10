@@ -63,7 +63,8 @@ if [ "${FERRIC_USB_EXFAT_COPY:-0}" = 1 ]; then
             echo "79f79e4bd9a485675b28731de41163421000c281777d78c29292159a57ca5e70  $tmp/devload.asm" | sha256sum -c -
             nasm -f bin -o "$tmp/DEVLOAD.COM" "$tmp/devload.asm"
             nasm -DDRIVE_LETTER=69 -f bin -o "$tmp/NROCHK.COM" scripts/ntfs-redir-refusal.asm
-            mcopy -i "$tmp/base.img" "$tmp/DEVLOAD.COM" "$tmp/NROCHK.COM" ::/ ;;
+            nasm -f bin -o "$tmp/M33TEST.COM" scripts/scoped-usb-mouse-qemu.asm
+            mcopy -i "$tmp/base.img" "$tmp/DEVLOAD.COM" "$tmp/NROCHK.COM" "$tmp/M33TEST.COM" ::/ ;;
         *) exit 2 ;;
     esac
     python3 - "$tmp" <<'PYDATA'

@@ -28,3 +28,5 @@ use platform::jemm_platform;
 mod ehci_companion_qtest;
 
 pub mod fat_write_scope;
+
+pub mod dos_mouse;

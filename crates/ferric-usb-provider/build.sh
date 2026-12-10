@@ -110,7 +110,7 @@ case "${FERRIC_USB_PREP:-0}" in
                if [ "$FERRIC_USB_PREP" = 18 ]; then
                    image=USBXPN; feature=scoped-exfat-write
                fi
-               define="$define -DUSB_EXFAT_DOS_FIXTURE=1 -DUSB_NATIVE_EXFAT_WRITER=1"
+               define="$define -DUSB_EXFAT_DOS_FIXTURE=1 -DUSB_NATIVE_EXFAT_WRITER=1 -DUSB_DOS_MOUSE_V2=1"
                additional="$additional -u usbstand_exfat_commit"
                keep="$keep --keep-symbol=usbstand_exfat_commit"
                exfat_path=$(mktemp)

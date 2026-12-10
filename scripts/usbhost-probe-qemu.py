@@ -324,8 +324,9 @@ def main():
                 r"COPY /B D:\GAME_01.SAV A:\RESULT.BIN > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                 r"TYPE E:\PROBE.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                 "NROCHK > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "M33TEST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             ], True, ["SCOPED FAT WRITE", "NREDIR: read-only NTFS mounted as E:",
-                      "NTFS partition four has a different file.", "NTFS-REDIRECTOR-ACCESS-DENIED"], bios=bios, hub_hid=True,
+                      "NTFS partition four has a different file.", "NTFS-REDIRECTOR-ACCESS-DENIED", "M33TEST: OHCI press/release and DOS cursor PASS"], bios=bios, hub_hid=True, mouse_event=True,
                 ntfs_disk=(disks / f"{style}.img").resolve(strict=True), disk_label="Mixed USB",
                 writable_fat=(102400 * 512, 32768 * 512, b"SCOPED FAT WRITE\r\n"),
                 writable_exfat=(first,), copied_files={"RESULT.BIN": first})
