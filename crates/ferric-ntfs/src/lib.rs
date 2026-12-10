@@ -9,6 +9,8 @@
 #![deny(warnings)]
 
 pub mod ntfs_ro;
+#[cfg(feature = "dos-redirector")]
+mod redir;
 
 use abi::fs_abi::{
     BLK_FLAG_EJECTED, BLK_FLAG_READY, BlkDevInfo, blk_abi_compatible,

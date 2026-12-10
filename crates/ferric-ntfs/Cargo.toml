@@ -7,5 +7,8 @@ license.workspace = true
 [lib]
 crate-type = ["staticlib"]
 
+[features]
+dos-redirector = []
+
 [dependencies]
 abi = { path = "../abi" }

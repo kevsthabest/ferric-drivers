@@ -54,6 +54,15 @@ if [ -n "${FERRIC_USB_BASE_IMAGE_OUT:-}" ]; then
     cp "$tmp/base.img" "$FERRIC_USB_BASE_IMAGE_OUT"
     exit 0
 fi
+if [ "${FERRIC_USB_NTFS_REDIR:-0}" = 1 ]; then
+    test "${FERRIC_USB_PREP:-0}" = 11
+    mcopy -i "$tmp/base.img" out/USBBLK.JLM out/USBBLK.COM out/NTFSRED.JLM out/NREDIR.COM ::/
+    mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
+    nasm -f bin -o "$tmp/NROTEST.COM" scripts/ntfs-redir-refusal.asm
+    mcopy -i "$tmp/base.img" "$tmp/NROTEST.COM" ::/
+    python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --ntfs-redir
+    exit 0
+fi
 mcopy -i "$tmp/base.img" out/USBINFO.COM ::/
 case "${FERRIC_USB_PREP:-0}" in
 0|1)
