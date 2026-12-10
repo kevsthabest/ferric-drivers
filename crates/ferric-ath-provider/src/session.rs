@@ -59,42 +59,45 @@ impl Link{
         t.transmit(&frame[..n],0x0d)
     }
     pub fn receive(&mut self,io:&mut impl TransportIo,region:Region,out:&mut [u8])->Result<Option<usize>,Error>{
-        let mut raw=[0u8;1600];let mut t=Transport{io,region,sta:self.sta,ap:self.ap,rx_index:self.rx_index};
-        let result=t.receive_raw(&mut raw,1);self.rx_index=t.rx_index;
-        let Some(n)=result?else{return Ok(None);};
-        let decoded=match &mut self.raw_rx {
-            Some(rx)=>rx.receive(out,&mut raw[..n],&self.sta,&self.ap),
-            None=>ferric_ath5k::packet::receive_eth(out,&raw[..n],&self.sta,&self.ap,true),
-        };
-        match decoded {
-            Some((ferric_ath5k::packet::RxEthAction::Deliver,n))=>Ok(Some(n)),
-            Some((ferric_ath5k::packet::RxEthAction::Eapol,n))=>{
-                let mut reply=[0u8;256];
-                let mut group=self.sta;group[0]|=1;
-                let mut rotation=None;
-                let step=connection::group_rekey(&mut self.connected,&out[14..n],&mut reply,|key,index|{
-                    if self.raw_rx.is_some(){rotation=Some((*key,index));true}
-                    else{transport::install_group_checked(io,index,key,&group)}
-                })?;
-                if let Some((key,index))=rotation{
-                    let rx=self.raw_rx.as_mut().ok_or(Error::KeyInstall)?;
-                    if !rx.rotate_group(key,index,self.connected.handshake.group_rsc()){
-                        return Err(Error::KeyInstall);
+        let mut raw=[0u8;1600];
+        for _ in 0..ferric_ath5k::dma::RX_DESC_COUNT {
+            let mut t=Transport{io,region,sta:self.sta,ap:self.ap,rx_index:self.rx_index};
+            let result=t.receive_raw(&mut raw,0);self.rx_index=t.rx_index;
+            let Some(n)=result?else{return Ok(None);};
+            let decoded=match &mut self.raw_rx {
+                Some(rx)=>rx.receive(out,&mut raw[..n],&self.sta,&self.ap),
+                None=>ferric_ath5k::packet::receive_eth(out,&raw[..n],&self.sta,&self.ap,true),
+            };
+            match decoded {
+                Some((ferric_ath5k::packet::RxEthAction::Deliver,n))=>return Ok(Some(n)),
+                Some((ferric_ath5k::packet::RxEthAction::Eapol,n))=>{
+                    let mut reply=[0u8;256];
+                    let mut group=self.sta;group[0]|=1;
+                    let mut rotation=None;
+                    let step=connection::group_rekey(&mut self.connected,&out[14..n],&mut reply,|key,index|{
+                        if self.raw_rx.is_some(){rotation=Some((*key,index));true}
+                        else{transport::install_group_checked(io,index,key,&group)}
+                    })?;
+                    if let Some((key,index))=rotation{
+                        let rx=self.raw_rx.as_mut().ok_or(Error::KeyInstall)?;
+                        if !rx.rotate_group(key,index,self.connected.handshake.group_rsc()){
+                            return Err(Error::KeyInstall);
+                        }
                     }
-                }
-                if let connection::Rekey::Reply(n)=step{
-                    let mut eth=[0u8;270];eth[..6].copy_from_slice(&self.ap);
-                    eth[6..12].copy_from_slice(&self.sta);eth[12..14].copy_from_slice(&[0x88,0x8e]);
-                    eth[14..14+n].copy_from_slice(&reply[..n]);
-                    // Encrypt each retry with a fresh PN. Never reuse a nonce.
-                    let mut ack=false;
-                    for _ in 0..3{if self.send(io,region,&eth[..14+n]){ack=true;break;}}
-                    if !ack{return Err(Error::Transport);}
-                }
-                Ok(None)
-            },
-            _=>Ok(None)
+                    if let connection::Rekey::Reply(n)=step{
+                        let mut eth=[0u8;270];eth[..6].copy_from_slice(&self.ap);
+                        eth[6..12].copy_from_slice(&self.sta);eth[12..14].copy_from_slice(&[0x88,0x8e]);
+                        eth[14..14+n].copy_from_slice(&reply[..n]);
+                        // Encrypt each retry with a fresh PN. Never reuse a nonce.
+                        let mut ack=false;
+                        for _ in 0..3{if self.send(io,region,&eth[..14+n]){ack=true;break;}}
+                        if !ack{return Err(Error::Transport);}
+                    }
+                },
+                _=>{}
+            }
         }
+        Ok(None)
     }
 }
 

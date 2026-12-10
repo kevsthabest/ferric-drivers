@@ -211,7 +211,7 @@ mod tests{
         fn read(&mut self,o:usize)->u32{match o{8=>self.regs[0],12=>self.regs[1],_=>0}}
         fn write(&mut self,o:usize,v:u32){match o{8=>{self.regs[0]=if v==4{self.starts+=1;4}else{0};},12=>self.regs[1]=v,
             0x989c=>{assert_eq!(self.regs[0],0);self.retunes+=1;},
-            0x98d8|0x9860=>assert_eq!(self.regs[0],0),
+            0x9814|0x98d8|0x9860=>assert_eq!(self.regs[0],0),
             _=>panic!("unexpected radio access {o:#x}")}}
         fn delay_ms(&mut self,_:u32)->bool{
             if self.starts==6&&self.regs[0]==4&&let Some(subtype)=self.sample.take(){

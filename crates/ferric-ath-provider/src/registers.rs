@@ -9,7 +9,14 @@ impl RegisterIo for Mmio{
         if self.0!=0&&o<=0xfffc&&o&3==0{unsafe{core::ptr::write_volatile((self.0 as usize+o)as *mut u32,v)}}
     }
     fn delay_ms(&mut self,ms:u32)->bool{delay(ms)}
+    fn spin_us_hint(&mut self){spin_us()}
 }
+#[cfg(target_arch="x86")]
+fn spin_us(){
+    unsafe{core::arch::asm!("in al, 0x80",out("al") _,options(nomem,nostack));}
+}
+#[cfg(not(target_arch="x86"))]
+fn spin_us(){}
 #[cfg(target_arch="x86")]
 fn delay(ms:u32)->bool{
     // PIT channel 0 mode 3 counts down by two. Reject implausibly large

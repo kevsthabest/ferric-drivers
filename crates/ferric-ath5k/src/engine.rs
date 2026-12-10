@@ -83,6 +83,23 @@ fn wait_tx_empty(io: &mut impl RegisterIo, limit: u32) -> Result<(), StopError> 
     Err(StopError::Timeout)
 }
 
+/// Fast hot-path check for QCU 0 only (avoids polling all 10 QCU status regs per TX).
+pub fn wait_tx_q0_idle(io: &mut impl RegisterIo) -> Result<(), StopError> {
+    for _ in 0..10 {
+        let enabled = read_valid(io, AR5K_QCU_TXE)?;
+        if enabled & TX_QUEUE_0 == 0 {
+            let pending = read_valid(io, AR5K_QCU_STS_BASE)? & AR5K_QCU_STS_FRMPENDCNT;
+            if pending == 0 {
+                return Ok(());
+            }
+        }
+        if !io.delay_ms(1) {
+            return Err(StopError::Timer);
+        }
+    }
+    Err(StopError::Timeout)
+}
+
 /// Before replacing a descriptor or reusing its buffer, also refuse a
 /// disable request retained by an earlier failed stop. Retry stop explicitly.
 pub fn wait_tx_idle(io: &mut impl RegisterIo) -> Result<(), StopError> {
@@ -302,6 +319,45 @@ pub fn mask_irqs(io:&mut impl RegisterIo)->bool{
     if io.read(0x24)==u32::MAX{return false;}
     io.write(0x24,0);io.write(0xa0,0);
     io.read(0x24)==0 && io.read(0xa0)==0
+}
+/// Enable or disable AR2413 RXOK hardware interrupts (matches gate1-svc).
+pub fn set_irq_rx(io:&mut impl RegisterIo,enable:bool){
+    io.write(0x24,0);
+    let _=io.read(0x24);
+    let _=io.read(0xc0);
+    io.write(0x80,u32::MAX);
+    let _=io.read(0x80);
+    if enable {
+        io.write(0xa0,1);
+        io.write(0x24,1);
+        let _=io.read(0x24);
+    } else {
+        io.write(0xa0,0);
+        let _=io.read(0xa0);
+    }
+}
+/// Acknowledge AR2413 interrupts on shared level-triggered PCI IRQ 11.
+/// Returns non-zero PISR bits if the card owned the interrupt, 0 otherwise.
+pub fn ack_irq(io:&mut impl RegisterIo)->u32{
+    let pend=io.read(0x4008);
+    if pend==u32::MAX||(pend&1)==0{return 0;}
+    let pisr=io.read(0xc0);
+    if pisr==u32::MAX{return 0;}
+    if pisr!=0{
+        io.write(0x80,pisr);
+        let _=io.read(0x80);
+    }
+    pisr
+}
+/// If RX DMA halted (e.g. RXORN/RXEOL), re-arm RXDP + RXE cleanly.
+pub fn rearm_rx_if_halted(io:&mut impl RegisterIo,physical:u32)->bool{
+    let cr=io.read(AR5K_CR);
+    if cr==u32::MAX||(cr&AR5K_CR_RXE)!=0{return false;}
+    if physical==0||physical&15!=0{return false;}
+    io.write(0x0c,physical);
+    io.write(AR5K_CR,AR5K_CR_RXE);
+    let _=io.read(AR5K_CR);
+    true
 }
 /// Start RX only with a prepared ring and an active DMA lease.
 pub fn start_rx(io:&mut impl RegisterIo,physical:u32)->bool{

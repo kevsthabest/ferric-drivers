@@ -445,6 +445,16 @@ pub fn ar2413_set_channel_2g(io: &mut impl RegisterIo, freq_mhz: u16) -> bool {
         return false;
     };
     {
+        if let Some((dsc_man, dsc_exp)) = compute_ofdm_timings(freq_mhz) {
+            let t3 = io.read(AR5K_PHY_TIMING_3);
+            if t3 != u32::MAX {
+                io.write(AR5K_PHY_TIMING_3,
+                    (t3 & !(AR5K_PHY_TIMING_3_DSC_MAN | AR5K_PHY_TIMING_3_DSC_EXP))
+                        | ((dsc_man << AR5K_PHY_TIMING_3_DSC_MAN_S) & AR5K_PHY_TIMING_3_DSC_MAN)
+                        | ((dsc_exp << AR5K_PHY_TIMING_3_DSC_EXP_S) & AR5K_PHY_TIMING_3_DSC_EXP),
+                );
+            }
+        }
         io.write(AR5K_RF_BUFFER, rf_lo);
         io.write(AR5K_RF_BUFFER_CONTROL_5, rf_hi);
         if !io.delay_ms(3){return false;}
@@ -460,6 +470,14 @@ pub fn ar2413_set_channel_2g(io: &mut impl RegisterIo, freq_mhz: u16) -> bool {
         }
     }
     false
+}
+
+/// Trigger non-blocking noise-floor calibration (called periodically while connected).
+pub fn trigger_nf_cal(io: &mut impl RegisterIo) {
+    let agc = io.read(AR5K_PHY_AGCCTL);
+    if agc != u32::MAX && (agc & AR5K_PHY_AGCCTL_NF) == 0 {
+        io.write(AR5K_PHY_AGCCTL, agc | AR5K_PHY_AGCCTL_NF);
+    }
 }
 
 #[cfg(test)]

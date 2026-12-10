@@ -23,6 +23,13 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build -t ferric-drivers-build .
+      - run: docker run --rm -v "$PWD:/work" -w /tmp ferric-drivers-build cargo test --manifest-path /work/Cargo.toml -p ferric-res -p ferric-hw -p ferric-cardbus -p ferric-cb-provider -p ferric-ath5k -p ferric-ath-provider -p wifi-core
+      - run: docker run --rm -v "$PWD:/work" -w /tmp ferric-drivers-build cargo test --manifest-path /work/Cargo.toml -p ferric-ath-provider --features "retained-bench,connect-checkpoints,auto-beacon,packet-telemetry,reconnect-bench"
+      - run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm binutils
+          python3 -m pip install --quiet unicorn
+          python3 scripts/test_athpkt.py -v
+          python3 scripts/test_athconn_preflight.py -v
       - run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/build-standalone-wifi-preview.sh
       - uses: actions/upload-artifact@v4
         with:

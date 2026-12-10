@@ -6,6 +6,7 @@ extern ath_version,ath_probe,ath_shutdown,ath_query,ath_trace,ath_map_trace,ath_
 extern ath_dos_netdiag
 %endif
 extern ath_packet_api,ath_packet_ready,ath_packet_busy,ath_upcall_next,ath_upcall_after
+extern ath_irq_ack,ath_irq_enable,ath_timer_tick
 extern ath_arena_check,ath_image_retained,ath_prepare_only
 extern ath_stub_validate,ath_dos_scan,ath_dos_connect,ath_connect_policy,ath_disconnect,ath_connection_state
 %ifdef RECONNECT_BENCH
@@ -13,6 +14,7 @@ extern ath_dos_rejoin
 %endif
 %define PKT_BRIDGE_VECTOR 0xF1
 %define TIMER_VECTOR 0x1C
+%define IRQ11_VECTOR 0x73
 %define VMM_SIMULATE_FAR_RET 13
 %define VMM_SIMULATE_FAR_CALL 11
 %define VMM_BEGIN_NEST_EXEC 23
@@ -41,7 +43,7 @@ extern ath_dos_rejoin
 %endmacro
 %macro FRESCall 1
  int 0x20
- dw %1,0xFD07
+ dw %1,0xFD0B
 %endmacro
 %macro CBCall 1
  int 0x20
@@ -51,8 +53,10 @@ section .data align=4
 services: dd ath_version
 _pkt_oldvec: dd 0
 timer_oldvec: dd 0
+irq11_oldvec: dd 0
 bridge_hooked: dd 0
 timer_hooked: dd 0
+irq11_hooked: dd 0
 claim60: dd 0
 claimf1: dd 0
 net_in_upcall: dd 0
@@ -88,8 +92,7 @@ ath_saved_esp: resd 1
 alignb 16
 ath_r0_stack: resb 8192
 ath_r0_stack_top:
-%ifdef PACKET_BENCH
-; Keep Rust away from Jemm's small monitor stack. F1 may run in a
+; Always keep Rust off Jemm's small monitor stack. F1 may run in a
 ; reflected real-mode receiver; never share it with receive polling.
 pkt_r0_active: resd 1
 alignb 16
@@ -98,7 +101,6 @@ pkt_r0_stack_top:
 alignb 16
 poll_r0_stack: resb 8192
 poll_r0_stack_top:
-%endif
 section .text align=4
 global ath_arena_bounds
 ath_arena_bounds:
@@ -723,6 +725,11 @@ packet_install:
     VMMCall VMM_HOOK_V86_INT_CHAIN
     jc .rollback
     mov dword [timer_hooked],1
+    mov eax,IRQ11_VECTOR
+    mov esi,_irq11_hookproc
+    VMMCall VMM_HOOK_V86_INT_CHAIN
+    jc .rollback
+    mov dword [irq11_hooked],1
 %ifdef PACKET_BENCH
     ; Do not publish over an incumbent that changed during admission.
     mov eax,[old_vector]
@@ -733,6 +740,9 @@ packet_install:
     mov [stub_segment],eax
     shl eax,16
     mov [0x180],eax
+    push dword 1
+    call ath_irq_enable
+    add esp,4
     xor eax,eax
     ret
 .rollback:
@@ -759,7 +769,7 @@ packet_remove:
     jnz .fail
     mov eax,[stub_segment]
     test eax,eax
-    jz .timer
+    jz .irq11
     shl eax,16
     ; Refuse if another owner replaced our vector.
     cmp [0x180],eax
@@ -772,6 +782,17 @@ packet_remove:
     mov dword [eax+4],0x064E83E5
     mov dword [eax+8],0x90CF5D01
     mov dword [stub_segment],0
+.irq11:
+    push dword 0
+    call ath_irq_enable
+    add esp,4
+    cmp dword [irq11_hooked],0
+    je .timer
+    mov eax,IRQ11_VECTOR
+    mov esi,_irq11_hookproc
+    VMMCall VMM_UNHOOK_V86_INT_CHAIN
+    jc .fail
+    mov dword [irq11_hooked],0
 .timer:
     cmp dword [timer_hooked],0
     je .bridge
@@ -830,6 +851,7 @@ _pkt_hookproc:
     call packet_owns_vector
     test eax,eax
     jz .not_owner
+%endif
     ; A public client may call from an RX callback, when Rust polling
     ; has already returned. Do not reset the F1 stack if F1 itself nests.
     cmp dword [pkt_r0_active],0
@@ -849,11 +871,6 @@ _pkt_hookproc:
     or dword [ebp+20],0x0d00
     or dword [ebp+CLIENT_EFLAGS],1
 .handled:
-%else
-    push ebp
-    call ath_packet_api
-    add esp,4
-%endif
     popad
     popfd
     clc
@@ -866,6 +883,43 @@ _pkt_hookproc:
 .chain:
     stc
     ret
+ dd irq11_oldvec
+_irq11_hookproc:
+    pushfd
+    cli
+    cld
+    pushad
+%ifdef PACKET_BENCH
+    call packet_owns_vector
+    test eax,eax
+    jz .irq11_chain
+%else
+    cmp dword [stub_segment],0
+    je .irq11_chain
+%endif
+    cmp dword [pkt_r0_active],0
+    jne .irq11_chain
+    mov eax,esp
+    mov esp,poll_r0_stack_top
+    push eax
+    call ath_irq_ack
+    pop esp
+    test eax,eax
+    jz .irq11_chain
+    call _net_drain_upcalls
+    ; AR2413 owned and acknowledged this level-triggered PCI IRQ 11.
+    mov al,0x20
+    out 0xA0,al
+    out 0x20,al
+    popad
+    popfd
+    clc
+    ret
+.irq11_chain:
+    popad
+    popfd
+    stc
+    ret
  dd timer_oldvec
 timer_hook:
     pushfd
@@ -876,12 +930,17 @@ timer_hook:
     call packet_owns_vector
     test eax,eax
     jz .done
-    cmp dword [pkt_r0_active],0
-    jne .done
 %else
     cmp dword [stub_segment],0
     je .done
 %endif
+    cmp dword [pkt_r0_active],0
+    jne .done
+    mov eax,esp
+    mov esp,poll_r0_stack_top
+    push eax
+    call ath_timer_tick
+    pop esp
     call _net_drain_upcalls
 .done:
     popad
@@ -893,22 +952,18 @@ _net_drain_upcalls:
     cmp dword [net_in_upcall], 0
     jne .net_upcalls_reentered
     mov dword [net_in_upcall], 1
-    mov dword [net_budget], 16
+    mov dword [net_budget], 48
 .net_upcall_loop:
     cmp dword [net_budget],0
     je .net_upcalls_done
     dec dword [net_budget]
-%ifdef PACKET_BENCH
     mov eax,esp
     mov esp,poll_r0_stack_top
     push eax
-%endif
     push net_upcall_buf
     call ath_upcall_next
     add esp,4
-%ifdef PACKET_BENCH
     pop esp
-%endif
     or eax, eax
     jz .net_upcalls_done
     push esi
@@ -969,17 +1024,13 @@ _net_drain_upcalls:
     rep movsd
     pop edi
     pop esi
-%ifdef PACKET_BENCH
     mov eax,esp
     mov esp,poll_r0_stack_top
     push eax
-%endif
     push net_upcall_buf
     call ath_upcall_after
     add esp,4
-%ifdef PACKET_BENCH
     pop esp
-%endif
     jmp .net_upcall_loop
 .net_upcalls_done:
     mov dword [net_in_upcall], 0
@@ -1017,10 +1068,14 @@ DllMain:
  cmp eax,0x10000
  jne .fail
  xor edi,edi
- mov eax,0xFD07
+ mov eax,0xFD0B
  VMMCall 48
  test ecx,ecx
  jz .fail
+ cmp dword [ecx+12],'FRES'
+ jne .fail
+ cmp dword [ecx+16],'    '
+ jne .fail
  cmp dword [ecx+48],0
  je .fail
  cmp dword [ecx+52],5

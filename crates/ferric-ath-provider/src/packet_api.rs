@@ -28,7 +28,7 @@ fn linear(seg:u32,off:u32,len:usize)->Option<u32>{
 }
 fn word(c:&mut [u32;19],i:usize,v:u32){c[i]=(c[i]&0xffff0000)|(v&0xffff);}
 fn error(c:&mut [u32;19],code:u32){c[EDX]=(c[EDX]&!0xff00)|(code<<8);c[FLAGS]|=1;}
-fn copy_out(dst:u32,src:&[u8]){for (i,b) in src.iter().enumerate(){unsafe{core::ptr::write_volatile((dst as usize+i)as *mut u8,*b)}}}
+fn copy_out(dst:u32,src:&[u8]){unsafe{core::ptr::copy_nonoverlapping(src.as_ptr(),dst as *mut u8,src.len());}}
 fn active(p:&Packet,h:usize)->bool{h>=1&&h<=4&&p.regs[h-1].active}
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_packet_callback_active()->u32{u32::from(packet().phase!=0)}
@@ -80,13 +80,16 @@ pub unsafe extern "C" fn ath_upcall_next(out:*mut u32)->u32{
     let p=packet();let o=unsafe{&mut *out.cast::<[u32;8]>()};
     if p.phase==2{let r=p.regs[p.handle];*o=[r.receiver,1,p.len as u32,(p.handle+1)as u32,p.dest>>16,p.dest&65535,0,0];return 1;}
     if p.phase!=0||state().link.is_none(){return 0;}
-    let n=unsafe{ath_receive_internal(p.frame.as_mut_ptr(),1600)}as usize;
-    if !(14..=1514).contains(&n){return 0;}
-    let et=u16::from_be_bytes([p.frame[12],p.frame[13]]);
-    let allow=p.mode!=1&&(p.mode!=2||p.frame[0]&1==0)&&(p.frame[0]&1==0||p.frame[..6]==[255;6]);
-    let target=p.regs.iter().position(|r|r.active&&(r.filter.is_none()||r.filter==Some(et)));
-    if let Some(h)=target.filter(|_|allow){p.handle=h;p.len=n;p.phase=1;*o=[p.regs[h].receiver,0,n as u32,(h+1)as u32,0,0,0,0];1}
-    else{p.stats[6]=p.stats[6].wrapping_add(1);0}
+    for _ in 0..8 {
+        let n=unsafe{ath_receive_internal(p.frame.as_mut_ptr(),1600)}as usize;
+        if !(14..=1514).contains(&n){return 0;}
+        let et=u16::from_be_bytes([p.frame[12],p.frame[13]]);
+        let allow=p.mode!=1&&(p.mode!=2||p.frame[0]&1==0)&&(p.frame[0]&1==0||p.frame[..6]==[255;6]);
+        let target=p.regs.iter().position(|r|r.active&&(r.filter.is_none()||r.filter==Some(et)));
+        if let Some(h)=target.filter(|_|allow){p.handle=h;p.len=n;p.phase=1;*o=[p.regs[h].receiver,0,n as u32,(h+1)as u32,0,0,0,0];return 1;}
+        p.stats[6]=p.stats[6].wrapping_add(1);
+    }
+    0
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ath_upcall_after(out:*const u32){
