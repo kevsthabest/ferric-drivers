@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""USBHOST inventory and legacy-core refusal on disposable FreeDOS floppies."""
+"""USBHOST inventory, refusal, and unstarted resource ownership in FreeDOS."""
+import os
 import shutil
 import subprocess
 import sys
@@ -10,7 +11,8 @@ from pathlib import Path
 DONE = "USBHOST-DONE"
 OK = "USBHOST-CHECKS-OK"
 
-def run(base: Path, output: Path, name: str, commands: list[str], devices: bool, want: list[str]):
+def run(base: Path, output: Path, name: str, commands: list[str], devices: bool, want: list[str], *, bios: Path | None = None,
+        counts: dict[str, int] | None = None):
     with tempfile.TemporaryDirectory(prefix="usbhost-qemu-") as work:
         work = Path(work)
         image, log = work / "qemu.img", output / f"{name}.log"
@@ -28,6 +30,8 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                 "-drive", f"file={image},format=raw,if=floppy", "-boot", "a"]
         if devices:
             args += ["-device", "pci-ohci", "-device", "usb-ehci"]
+        if bios is not None:
+            args += ["-bios", str(bios)]
         serial = ""
         with (output / f"{name}-stderr.txt").open("wb") as stderr:
             proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr)
@@ -51,6 +55,9 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
         missing = [line for line in [*want, OK, DONE] if line not in serial]
         if missing or "USBHOST-CHECKS-BAD" in serial:
             raise SystemExit(f"{name}: FAIL; missing {missing}")
+        for line, count in (counts or {}).items():
+            if serial.count(line) != count:
+                raise SystemExit(f"{name}: FAIL; expected {count} occurrences of {line!r}")
         print(f"{name}: PASS", flush=True)
 
 def main():
@@ -81,6 +88,22 @@ def main():
         "USBINFO > COM1", "IF ERRORLEVEL 6 GOTO BAD", "IF NOT ERRORLEVEL 5 GOTO BAD",
     ], True, ["USBINFO: status=0 ohci=0001 ehci=0001", "USBINFO: status=5"])
     if prepare:
+        if bios := os.environ.get("FERRIC_USB_IDLE_BIOS"):
+            # This BIOS assigns PCI BARs normally, but does not activate USB.
+            # No guest setup tool writes PCI command bits on behalf of this test.
+            run(base, output, "prepare-idle-ohci", [
+                "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD USBHOST.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "USBINFO > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "USBPREP > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "USBPREP > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD -u USBHOST.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD -u FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            ], True, [
+                "USBINFO: status=0 ohci=0001 ehci=0001",
+                "JLoad: 'USBHOST.JLM' unloaded successfully.",
+                "JLoad: 'FRES.JLM' unloaded successfully.",
+            ], bios=Path(bios).resolve(), counts={"USBPREP: status=0": 2})
         run(base, output, "prepare-no-controller", [
             "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "JLOAD USBHOST.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",

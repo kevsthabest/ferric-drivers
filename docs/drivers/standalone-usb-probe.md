@@ -38,3 +38,14 @@ memory geometry; 2 means controller state unready or changed; 3 means
 no unique OHCI function; 4 means broker/claim/pin refused; 5 means an
 incompatible or integrated resident; 7 means retained. The default
 inventory build stays byte-identical and has no prepare verb.
+
+### Emulated ownership check
+
+The USB CI prepares and releases twice in the same disposable FreeDOS/Jemm
+session with the pinned FD07 broker, then unloads both modules. For this case
+only, a pinned SeaBIOS build assigns PCI BARs as usual but skips USB bring-up,
+so the emulated OHCI starts with bus mastering off without any guest tool
+changing the PCI command register. The stock-firmware inventory and refusal
+cases still run independently. This verifies the real broker/VDMAD acquisition
+and release path. It does not activate OHCI, exercise USB transfers, establish
+DMA drain, or qualify a physical controller.

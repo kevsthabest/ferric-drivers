@@ -7,6 +7,7 @@ on:
       - 'crates/ferric-usb-host/**'
       - 'crates/ferric-usb-provider/**'
       - 'scripts/test-usbhost-probe-qemu.sh'
+      - 'scripts/build-usb-idle-bios.sh'
       - 'scripts/usbhost-probe-qemu.py'
       - 'crates/ferric-ehci/**'
       - 'crates/gate1-svc/**'
@@ -35,7 +36,12 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/usb-fres" b2119f7e5cb1fb4e01c391621486ee5ab92265d2
           docker run --rm -v "$RUNNER_TEMP/usb-fres:/work" -w /work ferric-drivers-build sh crates/ferric-res/build.sh
           docker run --rm -v "$RUNNER_TEMP/usb-fres/out:/fres:ro" -v "$PWD:/work" -w /work ferric-drivers-build cp /fres/FRES.JLM out/PREPFRES.JLM
-      - run: docker run --rm -e FERRIC_USB_PREP=1 -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
+      - name: Build the idle PCI OHCI fixture BIOS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends acpica-tools
+          sh scripts/build-usb-idle-bios.sh "$RUNNER_TEMP/usb-idle-bios.bin"
+      - run: docker run --rm -e FERRIC_USB_PREP=1 -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
