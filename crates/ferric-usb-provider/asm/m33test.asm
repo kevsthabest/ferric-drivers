@@ -113,6 +113,38 @@ sample:
  jne fail
  cmp dx,120
  jne fail
+ ; Verify the release is delivered, not left stuck as a held click.
+ test bx,1
+ jz fail
+ mov dx,await_release
+ mov ah,9
+ int 0x21
+ xor ax,ax
+ int 0x1a
+ mov [start],dx
+poll_release:
+ mov ax,3
+ int 0x33
+ test bx,1
+ jz released
+ xor ax,ax
+ int 0x1a
+ sub dx,[start]
+ cmp dx,91
+ jb poll_release
+ jmp fail
+released:
+ cmp cx,100
+ jne fail
+ cmp dx,120
+ jne fail
+ mov ax,0x0b
+ int 0x33
+ or cx,dx
+ jnz fail
+ mov dx,release_proof
+ mov ah,9
+ int 0x21
  mov dx,proof
  mov ah,9
  int 0x21
@@ -126,6 +158,8 @@ fail:
  int 0x21
 start: dw 0
 await: db 'M33TEST: awaiting',13,10,'$'
+await_release: db 'M33TEST: release awaiting',13,10,'$'
+release_proof: db 'M33TEST: release=verified',13,10,'$'
 proof: db 'M33TEST: button=1 relative=13,-7 cleared=1 range=verified',13,10,'$'
 bad: db 'M33TEST: FAIL',13,10,'$'
 
