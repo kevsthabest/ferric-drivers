@@ -7,6 +7,7 @@ on:
       - 'crates/ferric-vbe/**'
       - 'crates/cbprobe/asm/vbectl.asm'
       - 'crates/cbprobe/qemu_vbe_game_path_smoke.py'
+      - 'crates/cbprobe/test_vbectl_mode_selection.py'
       - 'crates/gate1-svc/elf32_to_coff.py'
       - 'crates/gate1-svc/jlm_merge.ld'
       - 'scripts/check_readonly.py'
@@ -42,7 +43,23 @@ jobs:
             cat out/vbe-game-mode.log
             exit "$rc"
           '
-      - uses: actions/upload-artifact@v4
+      - name: Check the same DOS executable against synthetic BIOS mode tables
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-unicorn
+          /usr/bin/python3 crates/cbprobe/test_vbectl_mode_selection.py out/VBECTL.COM
+      - name: Pin verified VBE candidate bytes
+        run: |
+          mkdir -p out/vbe-candidate
+          cp out/VBECTL.COM out/vbe-candidate/
+          printf '%s\n' "$GITHUB_SHA" > out/vbe-candidate/SOURCE.txt
+          (cd out/vbe-candidate && sha256sum VBECTL.COM SOURCE.txt | tee SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vbe-dos-candidate
+          path: out/vbe-candidate/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: vbe-game-mode-transcript

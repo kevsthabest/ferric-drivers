@@ -6,7 +6,7 @@
 ;                                DPMI INT 31h AX=0800h (HDPMI32i), draw color
 ;                                bars + white border, wait for key (unless /Q),
 ;                                and restore 80x25 text mode (AX=0003h).
-;   /S                           Require a 16-bit LFB mode (no 32-bpp preference).
+;   /S                           Require RGB565 (no 32-bpp preference).
 ;   /B                           Exercise native BIOS window A instead of LFB.
 ;   VBECTL TEXT                  Force restore to 80x25 text mode (AX=0003h).
 ;
@@ -935,6 +935,8 @@ bank_bios10:
         ret
 
 bank_text:
+        push cs
+        pop es                               ; leave the VGA aperture segment
         mov ax, 3
         call bank_bios10
         mov ax, 0x0F00
@@ -1060,6 +1062,34 @@ find_lfb_mode:
         mov al, [want_bpp]
         cmp [mode_info + 25], al
         jne .fl_next
+        mov dx, [mode_info + 16]              ; banked / VBE 2 pitch
+        mov si, mode_info + 31                ; banked / VBE 2 color fields
+        cmp byte [bank_mode], 0
+        je .fl_linear
+        test word [mode_info + 0], 0x0040     ; D6: windowed access unavailable
+        jnz .fl_next
+        jmp .fl_color
+.fl_linear:
+        cmp al, 16
+        jne .fl_color
+        cmp word [vbe_info + 4], 0x0300
+        jb .fl_color
+        mov dx, [mode_info + 50]              ; VBE 3 linear pitch
+        mov si, mode_info + 54                ; VBE 3 linear color fields
+.fl_color:
+        cmp al, 16
+        jne .fl_phys
+        cmp byte [mode_info + 27], 6           ; direct color, not packed-pixel
+        jne .fl_next
+        cmp word [si + 0], 0x0B05             ; red:   5 bits at bit 11
+        jne .fl_next
+        cmp word [si + 2], 0x0506             ; green: 6 bits at bit 5
+        jne .fl_next
+        cmp word [si + 4], 0x0005             ; blue:  5 bits at bit 0
+        jne .fl_next
+        cmp byte [si + 6], 0                  ; no reserved/alpha bits
+        jne .fl_next
+.fl_phys:
         cmp dword [mode_info + 40], 0
         je .fl_next
         mov [sel_mode], cx
@@ -1069,8 +1099,7 @@ find_lfb_mode:
         mov [sel_h], ax
         mov al, [mode_info + 25]
         mov [sel_bpp], al
-        mov ax, [mode_info + 16]
-        mov [sel_pitch], ax
+        mov [sel_pitch], dx
         mov eax, [mode_info + 40]
         mov [sel_phys], eax
         ret

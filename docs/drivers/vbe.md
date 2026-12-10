@@ -185,5 +185,13 @@ python3 crates/cbprobe/qemu_vbe_game_path_smoke.py out/vbe-freedos.img /opt/free
 
 The disposable boot checks the banked window without DPMI, then native
 16-bit LFB modes with no provider, with VBE.JLM present, and after unload.
+`/S` checks the exact RGB565 direct-color mask sizes and positions instead
+of assuming every reported 16-bpp mode is RGB565. VBE 3 linear tests use the
+linear masks and pitch; the banked test uses the banked fields and skips modes
+that set the window-unavailable bit. A synthetic BIOS regression exercises
+these decisions on the same binary, including 5:5:5 reported as 16 bpp.
+
 No Ferric.JLM, protected-mode game or physical DynaBook is part of the
-workflow. Only the serial transcript is published.
+workflow. A green run publishes the serial transcript and the exact tested
+`VBECTL.COM` candidate with its source commit and checksum manifest. Matching
+these pins is input to an isolated hardware qualification, not a hardware pass.
