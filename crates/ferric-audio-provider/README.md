@@ -12,10 +12,13 @@ appears later. The existing VSBHDA drivers are unchanged.
 - AX=0001: read-only inventory, same ID/marker and carry clear.
   AX=0 only means an IRQ11 route plan is available; 1 means no bus-0 M5451;
   2 means ambiguous or unsupported configuration; 3 means FD01 is present.
+- AX=0002: read-only provider grade. AX=1 means inventory-only, BX=0
+  advertises no setup/playback capability, CX=0 means no lease ticket,
+  DX=414C with carry clear. No chip access occurs for this query.
 - Unsupported verbs (including legacy prepare 002B and status 0022):
   carry set, AX=4, no client register changes beyond the reply fields, and no
   output record published.
-- DOS ALIINFO checks the ABI and probes. Exact switches /P and /S make
+- DOS ALIINFO checks the ABI and probes; /G verifies the grade. /P and /S make
   the negative prepare/status calls. Status 8 denotes a malformed client
   request or incompatible reply; 9 denotes absent FD0D.
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Read-only ALIAUD V86 smoke in an isolated FreeDOS/Jemm floppy."""
 from pathlib import Path
+import argparse
+import hashlib
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 
@@ -12,6 +13,7 @@ COMMANDS = [
     "ALIINFO > COM1", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
     "JLOAD ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
     "ALIINFO > COM1", "IF ERRORLEVEL 2 GOTO BAD", "IF NOT ERRORLEVEL 1 GOTO BAD",
+    "ALIINFO /G > COM1", "IF ERRORLEVEL 1 GOTO BAD",
     "ALIINFO /P > COM1", "IF ERRORLEVEL 5 GOTO BAD", "IF NOT ERRORLEVEL 4 GOTO BAD",
     "ALIINFO /S > COM1", "IF ERRORLEVEL 5 GOTO BAD", "IF NOT ERRORLEVEL 4 GOTO BAD",
     "JLOAD -u ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
@@ -25,18 +27,16 @@ COMMANDS = [
 ]
 
 
-def main():
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: qemu-smoke.py <FreeDOS/Jemm boot floppy> <FERRIC.JLM fixture>")
-    base, integrated = (Path(a).resolve(strict=True) for a in sys.argv[1:])
+def run(base, files, commands):
     with tempfile.TemporaryDirectory(prefix="aliaud-qemu-") as temp:
         temp = Path(temp)
         image, log, batch = (temp / name for name in ("audio.img", "qemu.log", "AUTOEXEC.BAT"))
         shutil.copyfile(base, image)
-        batch.write_bytes(("\r\n".join(["@ECHO OFF", *COMMANDS, ""])).encode("ascii"))
-        shutil.copyfile(integrated, temp / "FERRIC.JLM")
-        files = [batch, ROOT / "out/ALIAUD.JLM", ROOT / "out/ALIINFO.COM", temp / "FERRIC.JLM"]
-        subprocess.run(["mcopy", "-o", "-i", str(image), *map(str, files), "::/"], check=True)
+        batch.write_bytes(("\r\n".join(["@ECHO OFF", *commands, ""])).encode("ascii"))
+        # Pass both host paths and explicit DOS destinations to mcopy; no need
+        # for the supplied fixture's host file name to match its DOS name.
+        for path, name in [(batch, "AUTOEXEC.BAT"), *files]:
+            subprocess.run(["mcopy", "-o", "-i", str(image), str(path), "::/" + name], check=True)
         proc = subprocess.Popen([
             "qemu-system-i386", "-machine", "pc", "-cpu", "pentium3", "-accel", "tcg",
             "-m", "64", "-display", "none", "-no-reboot", "-monitor", "none", "-nic", "none",
@@ -61,11 +61,63 @@ def main():
                     proc.kill()
                     proc.wait()
         print(serial)
-        statuses = [line.strip() for line in serial.splitlines() if line.startswith("ALIINFO:")]
-        expected = ["ALIINFO: status=" + str(code) for code in (9, 1, 4, 4, 9, 9)]
-        if (statuses != expected or "ALIAUD-SMOKE-PASS" not in serial
-                or "ALIAUD-SMOKE-DONE" not in serial or "ALIAUD-SMOKE-FAIL" in serial):
+        if ("ALIAUD-SMOKE-PASS" not in serial or "ALIAUD-SMOKE-DONE" not in serial
+                or "ALIAUD-SMOKE-FAIL" in serial):
             raise SystemExit("ALIAUD smoke failed")
+        return serial
+
+
+def pinned(path, expected):
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        raise SystemExit(f"{path.name} does not match the pinned fixture hash")
+    return path
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("base", type=Path, help="scratch FreeDOS/Jemm boot floppy")
+    parser.add_argument("integrated", type=Path, help="FERRIC.JLM fixture")
+    parser.add_argument("--vsbhda-dir", type=Path, help="opt-in build drop with ALIPREV.DRV")
+    parser.add_argument("--hdpmi", type=Path, help="pinned HDPMI32I.EXE")
+    args = parser.parse_args()
+    if bool(args.vsbhda_dir) != bool(args.hdpmi):
+        parser.error("--vsbhda-dir and --hdpmi must be supplied together")
+    common = [(ROOT / "out/ALIAUD.JLM", "ALIAUD.JLM"),
+              (ROOT / "out/ALIINFO.COM", "ALIINFO.COM")]
+    serial = run(args.base, [*common, (args.integrated, "FERRIC.JLM")], COMMANDS)
+    statuses = [line.strip() for line in serial.splitlines() if line.startswith("ALIINFO: status=")]
+    expected = ["ALIINFO: status=" + str(code) for code in (9, 1, 4, 4, 9, 9)]
+    if (statuses != expected
+            or "ALIINFO: inventory only; no setup or playback lease" not in serial):
+        raise SystemExit("ALIAUD real-mode ABI mismatch")
+
+    if args.vsbhda_dir:
+        qpiemu = pinned(args.vsbhda_dir / "QPIEMU.DLL",
+                        "005ed2b78820043cbc740e655c4821a9c9bfd8695391a7a05a8ae8799727de26")
+        hdpmi = pinned(args.hdpmi,
+                       "f6913b490ef30b709d94323889e2f857aa0d1bee0638e09ba6d9a917d3cb34e8")
+        vsb = "VSBHDA /DF:ALIPREV.DRV /B2 > COM1"
+        commands = [
+            "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "HDPMI32I -r > COM1",
+            vsb,
+            "JLOAD ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            vsb, vsb,
+            "JLOAD -u ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            vsb,
+            *COMMANDS[-6:],
+        ]
+        serial = run(args.base, [
+            *common, (qpiemu, "QPIEMU.DLL"), (hdpmi, "HDPMI32I.EXE"),
+            (args.vsbhda_dir / "ALIPREV.DRV", "ALIPREV.DRV"),
+            (args.vsbhda_dir / "VSBHDA.EXE", "VSBHDA.EXE"),
+        ], commands)
+        preview = [line.strip() for line in serial.splitlines() if line.startswith("ALIPREV:")]
+        missing = "ALIPREV: standalone provider not found"
+        grade = "ALIPREV: ABI 1.0 inventory only; no playback lease"
+        if (preview != [missing, grade, grade, missing]
+                or serial.count("Error: VSBHDA not installed.") != 4):
+            raise SystemExit("VSBHDA standalone consumer ABI or lifetime mismatch")
 
 
 if __name__ == "__main__":
