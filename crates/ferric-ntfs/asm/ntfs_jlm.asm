@@ -10,7 +10,13 @@
 cpu 386
 bits 32
 
+%ifdef EXFAT_USB_ONLY
+NTFS_DEVICE_ID          equ 0xFD02
+REDIR_COOKIE            equ 0x4552
+%else
 NTFS_DEVICE_ID          equ 0xFD03
+REDIR_COOKIE            equ 0x4e52
+%endif
 %ifdef NTFS_USB_RO
 FERRIC_CORE_DEVICE_ID   equ 0xFD0C
 %else
@@ -52,9 +58,11 @@ BLK_SVC_READ_SEC        equ 2
 extern ntfs_redir_call, ntfs_redir_attach, ntfs_redir_attached
 %endif
 extern ntfs_jlm_init
+%ifndef EXFAT_USB_ONLY
 extern ntfs_jlm_dir
 extern ntfs_jlm_open
 extern ntfs_jlm_read_chunk
+%endif
 
 section .data align=4
 
@@ -73,7 +81,11 @@ _ddb:
     db 0                    ; +08 DDB_Dev_Major_Version
     db 1                    ; +09 DDB_Dev_Minor_Version
     dw 0                    ; +10 DDB_Flags
+%ifdef EXFAT_USB_ONLY
+    db "EXFATRO "          ; +12 DDB_Name (8 bytes)
+%else
     db "NTFS    "           ; +12 DDB_Name (8 bytes)
+%endif
     dd 0x80000000           ; +20 DDB_Init_Order
     dd _jlm_control_proc    ; +24 DDB_Control_Proc
     dd _v86_dispatch        ; +28 DDB_V86_API_Proc
@@ -139,12 +151,14 @@ _v86_dispatch:
     cmp eax, 0x31
     je .redir_attach
 %endif
+%ifndef EXFAT_USB_ONLY
     cmp eax, 0x32
     je .do_dir
     cmp eax, 0x33
     je .do_open
     cmp eax, 0x34
     je .do_read
+%endif
     mov word [ebp + CLIENT_EAX], 0xFFFF
 %ifdef NTFS_USB_RO
     popfd
@@ -155,7 +169,7 @@ _v86_dispatch:
     mov word [ebp + CLIENT_EAX], 0x0001
     mov word [ebp + CLIENT_EBX], NTFS_DEVICE_ID
 %ifdef NTFS_REDIRECT
-    mov word [ebp + CLIENT_EDX], 0x4e52
+    mov word [ebp + CLIENT_EDX], REDIR_COOKIE
 %endif
 %ifdef NTFS_USB_RO
     popfd
@@ -171,6 +185,10 @@ _v86_dispatch:
     mov ecx, ntfs_redir_call
     jmp .redir_dispatch
 .redir_attach:
+    ; Legacy XREDIR uses 0031h for a different exFAT query packet.
+    ; It must not bind a slot to the new provider by accident.
+    cmp word [ebp + CLIENT_EDX], REDIR_COOKIE
+    jne .redir_refuse
     movzx eax, word [ebp + CLIENT_EBX]
     mov ecx, ntfs_redir_attach
 .redir_dispatch:
@@ -184,8 +202,13 @@ _v86_dispatch:
     mov word [ebp + CLIENT_EAX], ax
     popfd
     ret
+.redir_refuse:
+    mov word [ebp + CLIENT_EAX],0
+    popfd
+    ret
 %endif
 
+%ifndef EXFAT_USB_ONLY
 .do_dir:
     movzx eax, word [ebp + CLIENT_ES]
     shl eax, 4
@@ -241,6 +264,8 @@ _v86_dispatch:
     popfd
 %endif
     ret
+
+%endif
 
 ; PE32 DLL entry point (stdcall: hModule, ulReason, pvReserved).
 global DllMain

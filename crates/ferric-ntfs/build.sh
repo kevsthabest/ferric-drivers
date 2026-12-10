@@ -8,7 +8,9 @@ cd "${ROOT_DIR}"
 OUT_DIR="${ROOT_DIR}/out"
 mkdir -p "${OUT_DIR}"
 
+PKG=ferric-ntfs
 LIB_A="target/i386-unknown-none/release/libferric_ntfs.a"
+BASE_KEEP='-u ntfs_jlm_init -u ntfs_jlm_dir -u ntfs_jlm_open -u ntfs_jlm_read_chunk'
 JLM_RUST_OBJ="${OUT_DIR}/ferric_ntfs_jlm.o"
 JLM_RUST_COFF="${OUT_DIR}/ferric_ntfs_jlm_coff.obj"
 JLM_STUB_OBJ="${OUT_DIR}/ntfs_jlm_stub.obj"
@@ -22,16 +24,21 @@ case "${FERRIC_NTFS_USB_RO:-0}" in
     2) MODULE=NTFSRED; NTFS_DEFINE='-DNTFS_USB_RO=1 -DNTFS_REDIRECT=1'
        NTFS_FEATURE=dos-redirector
        NTFS_KEEP='-u ntfs_redir_call -u ntfs_redir_attach -u ntfs_redir_attached' ;;
-    *) echo 'Invalid NTFS build mode' >&2; exit 1 ;;
+    3) MODULE=EXFATRO; NTFS_DEFINE='-DNTFS_USB_RO=1 -DNTFS_REDIRECT=1 -DEXFAT_USB_ONLY=1'
+       PKG=ferric-exfat-usb
+       LIB_A="target/i386-unknown-none/release/libferric_exfat_usb.a"
+       BASE_KEEP='-u ntfs_jlm_init'
+       NTFS_KEEP='-u ntfs_redir_call -u ntfs_redir_attach -u ntfs_redir_attached' ;;
+    *) echo 'Invalid NTFS build mode'  >&2; exit 1 ;;
 esac
 echo "[ferric-ntfs] 1/5 Building freestanding 32-bit Rust NTFS module (i386-unknown-none)..."
-cargo build --release -p ferric-ntfs --target targets/i386-unknown-none.json ${NTFS_FEATURE:+--features "$NTFS_FEATURE"}
+cargo build --release -p "$PKG" --target targets/i386-unknown-none.json ${NTFS_FEATURE:+--features "$NTFS_FEATURE"}
 JLM_DLL="${OUT_DIR}/${MODULE}.DLL"
 JLM_PX="${OUT_DIR}/${MODULE}.JLM"
 
 echo "[ferric-ntfs] 2/5 Partial-linking Rust object and verifying 386 purity..."
 ld -m elf_i386 -r --gc-sections -T crates/gate1-svc/jlm_merge.ld \
-    -u ntfs_jlm_init -u ntfs_jlm_dir -u ntfs_jlm_open -u ntfs_jlm_read_chunk $NTFS_KEEP \
+     $BASE_KEEP $NTFS_KEEP \
     "${LIB_A}" -o "${JLM_RUST_OBJ}"
 python3 scripts/check_386_purity.py --require-code "${JLM_RUST_OBJ}"
 
@@ -53,13 +60,13 @@ data = bytearray(open(sys.argv[1], "rb").read())
 pe_off = struct.unpack_from("<I", data, 0x3C)[0]
 assert data[pe_off : pe_off + 4] == b"PE\x00\x00", f"unexpected PE sig at {pe_off:#x}"
 data[pe_off : pe_off + 4] = b"PX\x00\x00"
-if Path(sys.argv[2]).stem in {"NTFSUSB", "NTFSRED"}:
+if Path(sys.argv[2]).stem in {"NTFSUSB", "NTFSRED", "EXFATRO"}:
     struct.pack_into("<I", data, pe_off + 8, int(os.environ.get("SOURCE_DATE_EPOCH", "0")))
 open(sys.argv[2], "wb").write(data)
 PY
 
 echo "[ferric-ntfs] 5/5 Verifying read-only guardrail..."
-python3 scripts/check_readonly.py crates/ferric-ntfs
+python3 scripts/check_readonly.py "crates/$PKG"
 python3 scripts/check_readonly.py --disasm "${JLM_DLL}"
 
 JLM_SIZE="$(wc -c < "${JLM_PX}")"
@@ -73,5 +80,11 @@ fi
 
 if [ "$MODULE" = NTFSRED ]; then
     nasm -DNTFS_REDIRECT=1 -f bin -o "${OUT_DIR}/NREDIR.COM" crates/cbprobe/asm/xredir.asm
+    python3 scripts/check_asm_purity.py crates/cbprobe/asm/xredir.asm
+fi
+
+if [ "$MODULE" = EXFATRO ]; then
+    python3 scripts/check_readonly.py crates/ferric-ntfs/src/redir.rs crates/ferric-exfat/src/exfat_ro.rs
+    nasm -DNTFS_REDIRECT=1 -DEXFAT_REDIRECT=1 -f bin -o "${OUT_DIR}/EREDIR.COM" crates/cbprobe/asm/xredir.asm
     python3 scripts/check_asm_purity.py crates/cbprobe/asm/xredir.asm
 fi

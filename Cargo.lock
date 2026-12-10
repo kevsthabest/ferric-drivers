@@ -18,6 +18,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferric-exfat-usb"
+version = "0.1.0"
+dependencies = [
+ "abi",
+]
+
+[[package]]
 name = "ferric-ntfs"
 version = "0.1.0"
 dependencies = [

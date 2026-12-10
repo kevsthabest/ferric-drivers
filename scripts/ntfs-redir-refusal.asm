@@ -18,12 +18,14 @@ org 0x100
  jnc bad
  cmp ax,5
  jne bad
+%ifndef EXFAT_FIXTURE
  mov dx, reserved
  mov ax,0x3d00       ; reserved NTFS metadata is not a DOS file
  int 0x21
  jnc bad
  cmp ax,2
  jne bad
+%endif
  mov dx, ok
  mov ah,9
  int 0x21
@@ -35,4 +37,8 @@ bad:
 existing: db 'C:\PROBE.TXT',0
 absent:   db 'C:\NEWTST.TXT',0
 reserved: db 'C:\$MFT',0
+%ifdef EXFAT_FIXTURE
+ok:       db 'EXFAT-REDIRECTOR-ACCESS-DENIED',13,10,'$'
+%else
 ok:       db 'NTFS-REDIRECTOR-ACCESS-DENIED',13,10,'$'
+%endif

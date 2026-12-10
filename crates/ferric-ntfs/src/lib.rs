@@ -10,6 +10,8 @@
 
 pub mod ntfs_ro;
 #[cfg(feature = "dos-redirector")]
+mod dos_backend;
+#[cfg(feature = "dos-redirector")]
 mod redir;
 
 use abi::fs_abi::{

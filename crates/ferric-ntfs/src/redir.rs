@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! Read-only FreeDOS INT 2Fh back end for NTFS. Reuses the XREDIR
-//! request packet and the 8.3 name/pattern helpers from the exFAT
-//! redirector. Does not link any exFAT code or block output services.
-use super::{core_read_sector, ntfs_ro, scratch, blk_dev_info, BlkDevInfo};
+//! Common read-only FreeDOS INT 2Fh request core for USB filesystems.
+//! Filesystem-specific operations are isolated in the selected backend.
+use super::{dos_backend as fs, blk_dev_info, BlkDevInfo};
 use abi::fs_abi::{BLK_FLAG_EJECTED, BLK_FLAG_MEDIA_CHANGED, BLK_FLAG_READY};
 use core::cell::UnsafeCell;
-use ntfs_ro::{NtfsEntry, NtfsVolume};
+use fs::{Entry, Volume};
 
 pub fn dos_name_83(name: &[u16]) -> Option<[u8; 11]> {
     let mut out = [b' '; 11];
@@ -173,9 +172,9 @@ fn ours(p: &[u8], drive: u8) -> bool {
 }
 
 #[derive(Clone, Copy)]
-struct Open { addr: u32, psp: u16, entry: NtfsEntry }
+struct Open { addr: u32, psp: u16, entry: Entry }
 struct Binding {
-    volume: NtfsVolume,
+    volume: Volume,
     generation: u16,
     capacity: u32,
     drive: u8,
@@ -209,7 +208,7 @@ pub extern "C" fn ntfs_redir_attach(arg: u32) -> u32 {
         return 0;
     }
     let Some(info) = dev_info() else { return 0; };
-    let Some(volume) = ntfs_ro::mount_slot(&mut scratch().rec, info.total_sectors, slot, core_read_sector) else {
+    let Some(volume) = fs::mount(info.total_sectors, slot) else {
         return 0;
     };
     let mut b = Binding { volume, generation: info.media_gen, capacity: info.total_sectors, drive,
@@ -222,16 +221,14 @@ pub extern "C" fn ntfs_redir_attach(arg: u32) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn ntfs_redir_attached() -> u32 { u32::from(binding().is_some()) }
 
-fn entry(vol: &NtfsVolume, p: &[u8]) -> Option<NtfsEntry> {
+fn entry(vol: &Volume, p: &[u8]) -> Option<Entry> {
     let mut wide = [0u16; 128];
     let p = p.get(2..)?;
     for (word, &b) in wide.iter_mut().zip(p) { *word = u16::from(b); }
-    let sc = scratch();
-    ntfs_ro::find_path(vol, &wide[..p.len()], &mut sc.rec, &mut sc.indx, core_read_sector)
-        .filter(|e| e.record >= 16)
+    fs::find(vol, &wide[..p.len()])
 }
-fn attrs(e: &NtfsEntry) -> u8 { ATTR_READONLY | if e.is_dir { ATTR_DIR } else { ATTR_ARCHIVE } }
-fn name(e: &NtfsEntry) -> Option<[u8; 11]> {
+fn attrs(e: &Entry) -> u8 { ATTR_READONLY | if e.is_dir { ATTR_DIR } else { ATTR_ARCHIVE } }
+fn name(e: &Entry) -> Option<[u8; 11]> {
     (!e.name_truncated).then(|| dos_name_83(&e.name[..e.name_len as usize])).flatten()
 }
 fn open(req: &Req, b: &mut Binding, p: &[u8], extended: bool) {
@@ -260,7 +257,7 @@ fn open(req: &Req, b: &mut Binding, p: &[u8], extended: bool) {
     copy(sft + 0x20, &short);
     req.ok(u16::from(extended));
 }
-fn read(req: &Req, b: &mut Binding, e: NtfsEntry) {
+fn read(req: &Req, b: &mut Binding, e: Entry) {
     let dta = far(get16(req.sda + SDA_DTA + 2), get16(req.sda + SDA_DTA));
     let pos = u64::from(get32(req.x + SFT_POS));
     let count = u32::from(get16(req.p + 4)).min(e.data_len.saturating_sub(pos) as u32);
@@ -273,8 +270,7 @@ fn read(req: &Req, b: &mut Binding, e: NtfsEntry) {
     let mut done = 0;
     while done < count {
         let n = (count - done).min(512) as usize;
-        let got = ntfs_ro::read_entry_data(&b.volume, &e, pos + u64::from(done),
-            &mut buf[..n], &mut scratch().rec, core_read_sector);
+        let got = fs::read(&b.volume, &e, pos + u64::from(done), &mut buf[..n]);
         if got != n || !ready(b) {
             b.retired = true;
             return req.fail(30);
@@ -293,7 +289,7 @@ fn fill_dir(req: &Req, short: &[u8; 11], attr: u8, bytes: u32) {
     put16(dir + 0x18, 0x21);
     put32(dir + 0x1c, bytes);
 }
-fn find(req: &Req, vol: &NtfsVolume, first_path: Option<&[u8]>) {
+fn find(req: &Req, vol: &Volume, first_path: Option<&[u8]>) {
     let dm = if first_path.is_some() { req.sda + SDA_DM } else { req.x };
     if !range(dm, 21) || overlap(dm, 21, req.p, REQ_LEN)
         || overlap(dm, 21, req.cds, 88)
@@ -302,9 +298,9 @@ fn find(req: &Req, vol: &NtfsVolume, first_path: Option<&[u8]>) {
     let (dir, mask, resume);
     if let Some(p) = first_path {
         let (part, _) = split_path(p);
-        dir = if part.len() <= 3 { ntfs_ro::ROOT_RECORD as u32 } else {
+        dir = if part.len() <= 3 { fs::root(vol) } else {
             let Some(record) = entry(vol, part).filter(|e| e.is_dir)
-                .and_then(|e| u32::try_from(e.record).ok()) else { return req.fail(3); };
+                .and_then(|e| fs::dir(&e)) else { return req.fail(3); };
             record
         };
         for (i, v) in pattern.iter_mut().enumerate() { *v = get8(req.sda + SDA_FCB + i as u32); }
@@ -338,11 +334,10 @@ fn find(req: &Req, vol: &NtfsVolume, first_path: Option<&[u8]>) {
     }
     let mut seen = 0u16;
     let mut hit = None;
-    let sc = scratch();
-    ntfs_ro::for_each_dir_entry(vol, u64::from(dir), &mut sc.rec, &mut sc.indx, core_read_sector, |e| {
+    fs::each(vol, dir, |e| {
         if seen == u16::MAX { return false; }
         seen += 1;
-        if seen > resume && e.record >= 16 && e.data_len <= u64::from(u32::MAX)
+        if seen > resume && e.data_len <= u64::from(u32::MAX)
             && attr_matches(mask, attrs(e)) {
             if let Some(short) = name(e).filter(|n| fcb_match(&pattern, n)) {
                 hit = Some((short, attrs(e), e.data_len as u32));
