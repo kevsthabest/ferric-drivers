@@ -156,7 +156,7 @@ def main():
             "NECRUN > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
             "JLOAD -u NECENUM.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "JLOAD -u FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-        ], True, ["USBINFO: status=0 ohci=0001 ehci=0001", "NECRUN: status=3",
+        ], True, ["USBINFO: status=0 ohci=0001 ehci=0001", "NECRUN: status=3 reason=03",
                   "JLoad: 'NECENUM.JLM' unloaded successfully."])
         return
     if target:

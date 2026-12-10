@@ -192,7 +192,22 @@ report:
 %ifdef USB_EMU
  pop ax
  test al,al
+%ifdef USB_NEC_START
+ jz .normal_report
+ mov dx,reason_msg
+ mov ah,9
+ int 0x21
+ mov dl,[classes]
+ shr dl,4
+ call hex
+ mov dl,[classes]
+ and dl,15
+ call hex
+ jmp .eol
+.normal_report:
+%else
  jnz .eol
+%endif
 %ifdef USB_EMU_MOUSE
 %ifndef USB_EMU_INT33
  mov dx,proof_msg
@@ -458,6 +473,7 @@ start_tick: dw 0
 %else
 %ifdef USB_NEC_START
 msg: db 'NECRUN: status=','$'
+reason_msg: db ' reason=','$'
 %else
 msg: db 'USBRUN: status=','$'
 %endif
