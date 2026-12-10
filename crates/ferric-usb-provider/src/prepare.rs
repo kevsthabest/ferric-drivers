@@ -461,6 +461,17 @@ pub unsafe extern "C" fn usbstand_blk_info(out_lin: u32) -> u32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn usbstand_blk_read(lba: u32, out_lin: u32) -> u32 {
     if !raw_block_live() { return 0; }
+    #[cfg(feature = "scoped-fat-write")]
+    {
+        let Some(generation) = fat_live_generation() else { stop_scoped_writes(); return 0; };
+        let ok = unsafe { ferric_usb_host::ohci::gate1_usb_msc_read_sec(lba, out_lin) } == 1;
+        if !ok || fat_live_generation() != Some(generation) {
+            stop_scoped_writes();
+            return 0;
+        }
+        1
+    }
+    #[cfg(not(feature = "scoped-fat-write"))]
     unsafe { ferric_usb_host::ohci::gate1_usb_msc_read_sec(lba, out_lin) }
 }
 
@@ -484,6 +495,13 @@ pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 
     #[cfg(feature = "fat-units")]
     if (0x60..=0x6a).contains(&verb) {
         return if state.mode == 5 { fat_unit_dispatch(state, verb, lba, ptr) } else { 0 };
+    }
+    #[cfg(feature = "scoped-exfat-write")]
+    if verb == 0x1e && state.mode == 5 {
+        // One real OHCI poll, then consume the queued reports individually.
+        if lba == 1 { unsafe { ohci::gate1_usb_poll(); } }
+        else if lba != 0 { return 0; }
+        return unsafe { (&mut *DOS_REPORTS.0.get()).take() };
     }
     if matches!(verb, 0x1c | 0x1d) && matches!(state.mode, 3 | 4 | 5) {
         unsafe { ohci::gate1_usb_poll(); }
@@ -614,15 +632,29 @@ fn fat_unit_dispatch(state: EmuBlock, verb: u32, arg: u32, dst: u32) -> u32 {
     // Check current transport state before any transfer.
     let index = (verb - 0x64) as u8;
     if binding.assigned & (1 << index) == 0 { return 0; }
-    let Some(unit) = units.unit(index, fat_info().map(|i| i.media_gen)) else { return 0; };
+    #[cfg(feature = "scoped-fat-write")]
+    let seen = fat_live_generation();
+    #[cfg(not(feature = "scoped-fat-write"))]
+    let seen = fat_info().map(|i| i.media_gen);
+    let Some(unit) = units.unit(index, seen) else { return 0; };
     let Some(lba) = unit.translate(arg, 1) else { return 0; };
     // Read into private scratch, then recheck media before exposing bytes.
     let mut out = [0; 512];
     if unsafe { ohci::gate1_usb_msc_read_sec(lba, out.as_mut_ptr() as u32) } != 1 {
         let _ = units.unit(0, None);
+        #[cfg(feature = "scoped-fat-write")]
+        stop_scoped_writes();
         return 0;
     }
-    if units.unit((verb - 0x64) as u8, fat_info().map(|i| i.media_gen)).is_none() { return 0; }
+    #[cfg(feature = "scoped-fat-write")]
+    let checked = fat_live_generation();
+    #[cfg(not(feature = "scoped-fat-write"))]
+    let checked = fat_info().map(|i| i.media_gen);
+    if units.unit(index, checked).is_none() {
+        #[cfg(feature = "scoped-fat-write")]
+        stop_scoped_writes();
+        return 0;
+    }
     unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), dst as *mut u8, 512); }
     1
 }
@@ -674,6 +706,13 @@ unsafe impl Sync for MouseSample {}
 static EMU_MOUSE: MouseSample = MouseSample(UnsafeCell::new(0));
 #[cfg(feature = "emulated-ohci")]
 static EMU_EVENT: MouseSample = MouseSample(UnsafeCell::new(0));
+#[cfg(feature = "scoped-exfat-write")]
+struct DosReports(UnsafeCell<ferric_usb_host::dos_mouse::Reports>);
+#[cfg(feature = "scoped-exfat-write")]
+unsafe impl Sync for DosReports {}
+#[cfg(feature = "scoped-exfat-write")]
+static DOS_REPORTS: DosReports = DosReports(UnsafeCell::new(ferric_usb_host::dos_mouse::Reports::new()));
+
 #[cfg(feature = "emulated-ohci")]
 #[unsafe(no_mangle)]
 pub extern "C" fn usb_host_mouse_present() {}
@@ -684,6 +723,9 @@ pub extern "C" fn usb_host_mouse_feed(dx: i32, dy: i32, buttons: u8) {
     let y = dy.clamp(-128,127) as i8 as u8;
     let sample = 0x0100_0000 | (u32::from(buttons) << 16)
         | (u32::from(y) << 8) | u32::from(x);
+    #[cfg(feature = "scoped-exfat-write")]
+    unsafe { (&mut *DOS_REPORTS.0.get()).feed(sample); }
+
     // Keep the last non-idle report through the DOS poll.
     let previous = unsafe { *EMU_EVENT.0.get() };
     let dx_sum = i32::from(previous as u8 as i8) + i32::from(x as i8);

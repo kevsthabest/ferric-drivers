@@ -41,8 +41,8 @@ pub(super) fn commit(slot: u8, name: &[u16], payload: &[u8]) -> u32 {
         fat_info().is_some_and(|i| scope.same_media(i.total_sectors, g))
     };
     if !alive() { *lane = Lane::Retired; stop_scoped_writes(); return 0; }
-    let Some(i) = fat_info() else { *lane = Lane::Retired; return 0; };
-    let Some(vol) = exfat_ro::mount_slot_ro(i.total_sectors, slot, raw) else { *lane = Lane::Retired; return 0; };
+    let Some(i) = fat_info() else { *lane = Lane::Retired; stop_scoped_writes(); return 0; };
+    let Some(vol) = exfat_ro::mount_slot_ro(i.total_sectors, slot, raw) else { *lane = Lane::Retired; stop_scoped_writes(); return 0; };
     let bad = Cell::new(false);
     let read = |lba, b: &mut [u8; 512]| {
         let ok = !bad.get() && scope.contains(lba) && raw(lba, b);
@@ -53,14 +53,14 @@ pub(super) fn commit(slot: u8, name: &[u16], payload: &[u8]) -> u32 {
     let mut backup = [0; 512];
     if vol.part_lba != p.first || !read(p.first, &mut boot) || !read(p.first + 12, &mut backup)
         || !clean_geometry(p, &boot) || boot != backup
-    { *lane = Lane::Retired; return 0; }
+    { *lane = Lane::Retired; stop_scoped_writes(); return 0; }
     // Reverify both full boot regions, not just their primary VBRs.
     // Reuse one bounded 11-sector buffer on the private provider stack.
     let mut region = [0u8; 11 * 512];
     for start in [p.first, p.first + 12] {
         for (i, b) in region.chunks_exact_mut(512).enumerate() {
             let sector: &mut [u8; 512] = b.try_into().unwrap();
-            if !read(start + i as u32, sector) { *lane = Lane::Retired; return 0; }
+            if !read(start + i as u32, sector) { *lane = Lane::Retired; stop_scoped_writes(); return 0; }
         }
         let expected = exfat_ro::boot_checksum(&region).to_le_bytes();
         let mut check = [0; 512];

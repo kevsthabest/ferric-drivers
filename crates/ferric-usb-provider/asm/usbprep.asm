@@ -88,6 +88,10 @@ start:
  cmp dx,MARKER
  jne .refuse
 %endif
+%ifdef USB_DOS_MOUSE_V2
+ cmp si,0x4d33
+ jne .refuse
+%endif
 %ifdef USB_EMU_INT33
  ; Own the vector only in a DOS boot with no existing active mouse.
  mov ax,0x3533
@@ -294,9 +298,26 @@ report:
  int 0x21
  ret
 %ifdef USB_EMU_INT33
-; Deliberately limited fixture: detection, state, consumable mickeys.
-; No cursor rendering, callback, or production replacement of DOS mouse drivers.
+; NECBLK adds DOS transitions and cursor support. Other fixtures retain their ABI.
 int33_handler:
+%ifdef USB_DOS_MOUSE_V2
+ cmp ax,0x21
+ je .detect
+ cmp ax,1
+ je .show
+ cmp ax,2
+ je .hide
+ cmp ax,5
+ je .press
+ cmp ax,6
+ je .release
+ cmp ax,0x0a
+ je .text_shape
+ cmp ax,0x0c
+ je .callback
+ cmp ax,0x14
+ je .swap_callback
+%endif
  cmp ax,0
  je .detect
  cmp ax,3
@@ -316,7 +337,15 @@ int33_handler:
  push ds
  push cs
  pop ds
+%ifdef USB_DOS_MOUSE_V2
+ ; A prior DOS client's callback may no longer point to live code.
+ ; Disable it before draining queued reports, then clear the counters.
+ mov word [callback_mask],0
+%endif
  call int33_collect
+%ifdef USB_DOS_MOUSE_V2
+ call mouse_reset
+%endif
  mov word [mickey_x],0
  mov word [mickey_y],0
  mov word [min_x],0
@@ -347,6 +376,9 @@ int33_handler:
  mov [mouse_x],cx
  mov [mouse_y],dx
  call int33_clamp
+%ifdef USB_DOS_MOUSE_V2
+ call cursor_refresh
+%endif
  pop ds
  iret
 .horizontal:
@@ -368,6 +400,9 @@ int33_handler:
  mov [max_y],dx
 .range_set:
  call int33_clamp
+%ifdef USB_DOS_MOUSE_V2
+ call cursor_refresh
+%endif
 .preserve:
  pop ds
  iret
@@ -392,11 +427,28 @@ int33_handler:
  mov word [mickey_y],0
  pop ds
  iret
+%ifdef USB_DOS_MOUSE_V2
+ %include "crates/ferric-usb-provider/asm/dos_mouse.inc"
+%endif
 int33_collect:
  pushad
  push es
+%ifdef USB_DOS_MOUSE_V2
+ cmp byte [mouse_busy],0
+ jne .busy
+ mov byte [mouse_busy],1
+ mov bx,1
+ mov di,16
+.next:
+ push di
+ xor dx,dx
+ mov ax,0x1e
+ call far [entry]
+ pop di
+%else
  mov ax,0x1d
  call far [entry]
+%endif
  push cs
  pop ds
  test eax,0x0100_0000
@@ -437,8 +489,20 @@ int33_collect:
  mov [mouse_y],dx
  shr eax,16
  and ax,7
+%ifdef USB_DOS_MOUSE_V2
+ call mouse_transitions
+ xor bx,bx
+ dec di
+ jnz .next
+%else
  mov [button_state],ax
+%endif
 .done:
+%ifdef USB_DOS_MOUSE_V2
+ call cursor_refresh
+ mov byte [mouse_busy],0
+.busy:
+%endif
  pop es
  popad
  ret

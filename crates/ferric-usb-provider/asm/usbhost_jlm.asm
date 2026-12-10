@@ -67,6 +67,7 @@ extern usbstand_prepare_once
 %endmacro
 %define CLIENT_EAX 28
 %define CLIENT_EDI 0
+%define CLIENT_ESI 4
 %define CLIENT_ES 60
 %define CLIENT_EBX 16
 %define CLIENT_EDX 20
@@ -268,6 +269,10 @@ dispatch:
  je .emu_block
  cmp word [ebp+CLIENT_EAX],0x1d
  je .emu_block
+%ifdef USB_DOS_MOUSE_V2
+ cmp word [ebp+CLIENT_EAX],0x1e
+ je .emu_block
+%endif
 %elifdef USB_EHCI_SHARED
  cmp word [ebp+CLIENT_EAX],0x1b
  je .emu_block
@@ -403,6 +408,9 @@ dispatch:
  jmp .done
 %endif
 .version:
+%ifdef USB_DOS_MOUSE_V2
+ mov dword [ebp+CLIENT_ESI],0x4d33
+%endif
  mov dword [ebp+CLIENT_EAX],1
  mov dword [ebp+CLIENT_EBX],USB_DDB
 %ifdef USB_FAT_UNITS

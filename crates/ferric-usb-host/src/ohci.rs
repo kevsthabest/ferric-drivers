@@ -738,6 +738,11 @@ impl UsbMscState {
         }
     }
 
+    #[cfg(feature = "scoped-msc")]
+    fn retire_after_failed_io(&mut self) {
+        let _ = self.apply_tur_outcome(TurOutcome::Error);
+    }
+
     fn mark_ejected(&mut self) {
         self.ready = false;
         self.ejected = true;
@@ -2965,7 +2970,16 @@ pub(crate) unsafe fn msc_read_sector(lba: u32, out: &mut [u8; 512]) -> bool {
         return false;
     }
     let cdb = build_scsi_read10_cdb(lba, 1);
-    unsafe { msc_bot_cmd_ro(base, dma_lin, dma_phys, &cdb, Some(out)) }
+    let ok = unsafe { msc_bot_cmd_ro(base, dma_lin, dma_phys, &cdb, Some(out)) };
+    #[cfg(feature = "scoped-msc")]
+    if !ok {
+        // Read may have consumed unit attention before a later TUR sees
+        // it. Collect sense immediately and retire even if sense is lost
+        // or a later command would succeed. Never re-arm this boot.
+        let _ = unsafe { msc_request_sense(base, dma_lin, dma_phys) };
+        ohci_state().msc.retire_after_failed_io();
+    }
+    ok
 }
 
 /// Gate 3: 512-byte sector write via USB MSC SCSI `WRITE(10)` (`0x2A`) Bulk-Out.
@@ -3008,6 +3022,12 @@ pub(crate) unsafe fn msc_write_sector(lba: u32, data: &[u8; 512]) -> bool {
     false
 }
 
+// Compatibility for the legacy non-scoped USB driver only. A device
+// rejecting the command is not a durability acknowledgement.
+const fn sync_rejection_is_success(sense_key: u8) -> bool {
+    !cfg!(feature = "scoped-msc") && sense_key == SCSI_SENSE_ILLEGAL_REQ
+}
+
 /// Gate 3: Flush USB Mass Storage write cache via SCSI `SYNCHRONIZE CACHE(10)` (`0x35`).
 /// USB flash sticks without a write-back cache may report `ILLEGAL REQUEST` (`0x05`);
 /// that is cleared via `REQUEST SENSE` and treated as a benign flush success.
@@ -3036,7 +3056,7 @@ pub(crate) unsafe fn msc_sync_cache() -> bool {
             let _ = ohci_state().msc.apply_tur_outcome(outcome);
             return false;
         }
-        return sense_key == SCSI_SENSE_ILLEGAL_REQ;
+        return sync_rejection_is_success(sense_key);
     }
     false
 }
@@ -4031,3 +4051,26 @@ pub unsafe fn shared_bind_mouse(base: u32, g: crate::ohci_admission::Geometry) -
 }
 
 // Same boot-mouse queue layout as the independently verified #108 fixture.
+
+#[cfg(all(test, feature = "scoped-msc"))]
+mod scoped_msc_tests {
+    use super::*;
+    #[test]
+    fn lost_sense_then_good_tur_cannot_revive_failed_read_generation() {
+        let mut m = UsbMscState::ZERO;
+        m.active = true;
+        m.ready = true;
+        m.media_gen = 4;
+        m.retire_after_failed_io();
+        assert_eq!(m.apply_tur_outcome(TurOutcome::Ready), MediaCheckResult::NotReady);
+        assert!(!m.ready);
+        assert!(m.media_changed);
+        assert_eq!(m.media_gen, 5);
+    }
+    #[test]
+    fn rejected_sync_is_never_durable() {
+        for key in 0..=15 {
+            assert!(!sync_rejection_is_success(key));
+        }
+    }
+}
