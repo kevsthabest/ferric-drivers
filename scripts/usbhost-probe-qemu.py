@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """USBHOST inventory, refusal, and unstarted resource ownership in FreeDOS."""
+import hashlib
 import json
 import os
 import re
@@ -60,7 +61,7 @@ def qmp_mouse(proc: subprocess.Popen):
 def run(base: Path, output: Path, name: str, commands: list[str], devices: bool, want: list[str], *, bios: Path | None = None,
         counts: dict[str, int] | None = None,
         hub_hid: bool = False, mass_storage: bool = False, seed_sector: bool = False,
-        fat_storage: bool = False, mouse_event: bool = False,
+        fat_storage: bool = False, fat16_copy: bool = False, mouse_event: bool = False,
         want_patterns: tuple[str, ...] = ()):
     with tempfile.TemporaryDirectory(prefix="usbhost-qemu-") as work:
         work = Path(work)
@@ -68,7 +69,7 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
         if log.exists():
             log.unlink()
         shutil.copyfile(base, image)
-        if fat_storage:
+        if fat_storage or fat16_copy:
             config = work / "CONFIG.SYS"
             subprocess.run(["mcopy", "-i", str(image), "::/CONFIG.SYS", str(config)], check=True)
             config.write_bytes(config.read_bytes() + b"DEVICE=USBRO.SYS\r\n")
@@ -91,7 +92,7 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
         if mass_storage:
             stick = work / "empty-usb.img"
             with stick.open("wb") as drive:
-                drive.truncate(4 * 1024 * 1024)
+                drive.truncate((16 if fat16_copy else 4) * 1024 * 1024)
                 if seed_sector:
                     drive.seek(7 * 512)
                     drive.write(bytes(((i * 17 + 3) ^ (i >> 3)) & 255 for i in range(512)))
@@ -100,6 +101,12 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                 payload = work / "HELLO.TXT"
                 payload.write_bytes(b"FERRIC-STANDALONE-USB-FAT-READ\r\n")
                 subprocess.run(["mcopy", "-i", str(stick), str(payload), "::/HELLO.TXT"], check=True)
+            if fat16_copy:
+                subprocess.run(["mkfs.fat", "-F", "16", "-s", "2", "-n", "USBFAT16", str(stick)], check=True)
+                payload = work / "PAYLOAD.BIN"
+                payload.write_bytes(bytes(((i * 17 + 37) ^ (i >> 5)) & 255 for i in range(16387)))
+                subprocess.run(["mcopy", "-i", str(stick), str(payload), "::/PAYLOAD.BIN"], check=True)
+                initial_digest = hashlib.sha256(stick.read_bytes()).hexdigest()
             args += ["-drive", f"file={stick},format=raw,if=none,readonly=on,id=stick",
                      "-device", "usb-storage,bus=ohci.0,port=1.3,drive=stick"]
         if bios is not None:
@@ -138,6 +145,18 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
         for line, count in (counts or {}).items():
             if serial.count(line) != count:
                 raise SystemExit(f"{name}: FAIL; expected {count} occurrences of {line!r}")
+        if fat16_copy:
+            copied = work / "OHCI.BIN"
+            subprocess.run(["mcopy", "-i", str(image), "::/OHCI.BIN", str(copied)], check=True)
+            actual = copied.read_bytes()
+            if actual != payload.read_bytes():
+                raise SystemExit(f"{name}: 16-bit FAT file copy mismatch ({len(actual)} bytes)")
+            if hashlib.sha256(stick.read_bytes()).hexdigest() != initial_digest:
+                raise SystemExit(f"{name}: read-only USB backing changed")
+            verified = f"FAT16 copy: {len(actual)} bytes SHA256 {hashlib.sha256(actual).hexdigest()}"
+            with log.open("a") as evidence:
+                evidence.write(verified + "\n")
+            print(verified, flush=True)
         print(f"{name}: PASS", flush=True)
 
 def main():
@@ -209,6 +228,14 @@ def main():
         ], True, ["USBFAT: status=0 devices=04 classes=07", "USBREADONLY",
                   "FERRIC-STANDALONE-USB-FAT-READ", "JLoad: 'USBEMU.JLM' failed to unload."],
             bios=bios, hub_hid=True, mass_storage=True, fat_storage=True)
+        run(base, output, "emulated-ohci-dos-fat16-copy", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBFAT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "DIR C:\\ > COM1",
+            "COPY C:\\PAYLOAD.BIN /B A:\\OHCI.BIN /B > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["USBFAT: status=0 devices=04 classes=07", "USBFAT16"],
+            bios=bios, hub_hid=True, mass_storage=True, fat16_copy=True)
         run(base, output, "emulated-ohci-mouse", [
             "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
