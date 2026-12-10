@@ -11,6 +11,13 @@ name = "ferric-audio-core"
 version = "0.1.0"
 
 [[package]]
+name = "ferric-audio-provider"
+version = "0.1.0"
+dependencies = [
+ "ferric-audio-core",
+]
+
+[[package]]
 name = "ferric-ehci"
 version = "0.1.0"
 

@@ -1,0 +1,11 @@
+[package]
+name = "ferric-audio-provider"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-only"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+ferric-audio-core = { path = "../ferric-audio-core" }
