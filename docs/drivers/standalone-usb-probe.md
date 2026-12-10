@@ -141,3 +141,9 @@ activation, and exercises the common start path under the separate QEMU
 adapter. It does not claim the actual NEC will admit, that its hardware
 ports work, or that DOS HID/disk services are ready on the laptop.
 No hardware run is requested and CI does not distribute this binary.
+
+A separate OHCI regression uses a read-only FAT16 image. FreeDOS copies
+a 16,387-byte file across many sectors and clusters from C: to its
+disposable A: boot floppy. The host verifies every copied byte and that
+the USB disk image did not change. This exercises a normal DOS file
+operation, not just one sector or a short TYPE of a directory file.
