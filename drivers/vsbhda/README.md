@@ -131,3 +131,19 @@ or releasing the ring. Ambiguous stop is sticky and does not retry. The
 native adapter must validate pre-existing or cold-start resources, provide
 persistent control transport after the install-time DOS scratch is freed,
 and prove actual quiescence. None of that is granted by the synthetic test.
+
+The standalone review build also compiles the M5451 voice 0 adapter and
+its protected-mode port transport without linking either into ALISTAND.
+The voice code checks the current broker-backed route, handler, and
+pinned ring before any writes. It programs the ring with bus mastering
+off, checks the programmed address and PCI command readback, then issues
+START last. IRQ unmasking remains a loader operation. Tests inject a
+failure at every write and verify no implicit retry or release.
+
+For a first attended game run, use a session-owned ring retained until
+full power-off rather than claim a safe hot unload. The quiet helper can
+mask device and host IRQ, request STOP, and clear PCI bus mastering, but
+returns a teardown veto even if readback succeeds. Register names match
+the [Linux ALi driver](https://code.googlesource.com/linux/torvalds/linux/+/bfdc0edd11f9501b891a069b5bbd3b16731941e1/sound/pci/ali5451/ali5451.c)
+and the existing Ferric playback path; register readback is not DMA-drain
+evidence. No native FD0B admission or protected-mode ownership is implied.

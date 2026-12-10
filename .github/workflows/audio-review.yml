@@ -42,6 +42,8 @@ jobs:
           /tmp/test-alilease
           cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=undefined drivers/vsbhda/test_ferric_loader.c -o /tmp/test-ferric-loader
           /tmp/test-ferric-loader
+          cc -std=c99 -Wall -Wextra -Werror -Wno-unused-function -pedantic -fsanitize=undefined drivers/vsbhda/ali_voice0.c drivers/vsbhda/test_ali_voice0.c -o /tmp/test-ali-voice0
+          /tmp/test-ali-voice0
       - name: Build pinned FD0B fixture
         run: |
           pin=5cc9048e5c8e6ee5d3f90f8e0d260501608cf347
