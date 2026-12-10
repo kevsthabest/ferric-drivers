@@ -1,0 +1,5 @@
+[package]
+name = "ferric-audio-core"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-only"
