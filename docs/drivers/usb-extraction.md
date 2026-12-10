@@ -21,10 +21,30 @@
    USB input, wheel and buttons, and real-mode plus DPMI callbacks. Keep
    the legacy owner exclusive until the new frontend has parity.
 
-The current slices share class helpers and separate the existing platform glue.
-No USB driver is newly loadable. This move changes no registers, interrupt
-vectors, or installed profiles.
-Keep the integrated drivers until their replacements have evidence.
+## Standalone status
+
+The default inventory and opt-in prepare/release modules don't activate
+a controller. The separate disposable FreeDOS fixtures do: the OHCI
+fixture reads FAT12 and copies a FAT16 file to the boot floppy; the EHCI
+fixture reads FAT12 at high speed. Independent buses work in either load
+order. On the shared emulator topology, the same DOS session reads the
+EHCI drive and uses an OHCI mouse through a limited real-mode INT 33h
+service. These are read-only drives, not replacements for the integrated
+write/eject/media-change service or the full mouse implementation.
+
+See the [USB inventory and OHCI fixtures](standalone-usb-probe.md) and
+[shared EHCI/OHCI cases](standalone-ehci-companion.md) for exact build
+modes and test commands. The NEC start build is source-review only;
+don't reuse the emulator binaries on a physical controller. Its admission
+requires already-decoded PCI resources and refuses an unexpected live
+state. Archived BAR values do not authorize programming an address.
+
+Keep the working integrated driver and boot profile in place until the
+standalone native path is reviewed and verified. The practical checks
+for a new standalone profile are a read from a disposable USB drive and
+mouse movement and click through a DOS application in the same boot.
+Drive writes, hotplug/eject and mouse callbacks are separate capabilities,
+not inferred from those checks.
 
 ## Teardown prerequisite for the new resident
 
