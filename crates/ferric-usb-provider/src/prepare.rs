@@ -136,3 +136,109 @@ pub extern "C" fn usbstand_prepare_once(arena_linear: u32) -> u32 {
         status
     }
 }
+
+// The emulator fixture is a separate binary. There is no activation entry
+// in either USBHOST build. Support only QEMU's fixed PCI OHCI identity.
+#[cfg(feature = "emulated-ohci")]
+#[unsafe(no_mangle)]
+pub extern "C" fn usbstand_emulated_once(arena_linear: u32) -> u32 {
+    use ferric_usb_host::ohci;
+    unsafe extern "C" {
+        fn usbstand_fw_cfg() -> u32;
+        fn usbstand_map(phys: u32) -> u32;
+        fn usbstand_set_command(cfg: u32, command: u32);
+    }
+    if usbstand_can_unload() == 0 { return 7; }
+    if unsafe { usbstand_fw_cfg() } != u32::from_le_bytes(*b"QEMU") { return 5; }
+    if unsafe { usbstand_fres_ready() } != FRES_READY { return 4; }
+    let Some(slot) = unique_ohci() else { return 3; };
+    let mut io = JemmPrepare { retained: false };
+    let Some(initial) = io.read_pci(slot) else { return 2; };
+    // The emulator BIOS assigns and decodes the BAR but does not start USB.
+    // Require memory decode on and bus mastering off. Do not rewrite the BAR.
+    if initial.id != 0x003f_106b || initial.command & 6 != 2 { return 2; }
+    if unsafe { usbstand_fres_register(OWNER) } != 0 { return 4; }
+    let prepared = match ohci_admission::prepare(&mut io, slot, arena_linear) {
+        Ok(p) => p,
+        Err(_) => {
+            if !io.retained {
+                io.retained |= unsafe { usbstand_fres_unregister(OWNER) } != 0;
+            }
+            if io.retained {
+                unsafe { *RETAIN.0.get() = true; }
+                return 7;
+            }
+            return 4;
+        }
+    };
+    let cfg = 0x8000_0004 | (u32::from(slot.device()) << 11)
+        | (u32::from(slot.function()) << 8);
+    // From here on, keep the claim, mapped page and DOS arena for the
+    // rest of this guest boot. Controller stop is not permission to free.
+    unsafe { *RETAIN.0.get() = true; }
+    if io.read_pci(slot) != Some(initial) { return 7; }
+    let base = unsafe { usbstand_map(prepared.bar()) };
+    if base == 0 { return 7; }
+    let mut master_attempted = false;
+    let enabled = PciSnapshot { command: initial.command | 4, ..initial };
+    let result = unsafe {
+        ohci::emulated_enumeration(base, prepared.geometry(), || {
+            if io.read_pci(slot) != Some(initial) { return false; }
+            master_attempted = true;
+            usbstand_set_command(cfg, u32::from(enabled.command));
+            io.read_pci(slot) == Some(enabled)
+        })
+    };
+    // Best-effort stop after a possible master enable. Only write PCI when
+    // the exact function still reports the expected identity and BAR.
+    if !master_attempted { return 7; }
+    let Some(current) = io.read_pci(slot) else { return 7; };
+    if current.id != initial.id || current.bar0 != initial.bar0
+        || current.class_rev != initial.class_rev || current.command == u16::MAX
+    { return 7; }
+    let stopped = unsafe { ohci::emulated_stop(base) };
+    unsafe { usbstand_set_command(cfg, u32::from(initial.command)); }
+    if !stopped || io.read_pci(slot) != Some(initial) { return 7; }
+    match result {
+        Some((count, classes)) => (u32::from(classes) << 16) | (u32::from(count) << 8),
+        None => 7,
+    }
+}
+
+#[cfg(feature = "emulated-ohci")]
+#[unsafe(no_mangle)]
+pub extern "C" fn usb_host_port_read8(port: u16) -> u8 {
+    let val: u8;
+    unsafe { core::arch::asm!("in al,dx", in("dx") port, out("al") val, options(nomem, nostack)); }
+    val
+}
+#[cfg(feature = "emulated-ohci")]
+#[unsafe(no_mangle)]
+pub extern "C" fn usb_host_port_write8(port: u16, val: u8) {
+    unsafe { core::arch::asm!("out dx,al", in("dx") port, in("al") val, options(nomem, nostack)); }
+}
+#[cfg(feature = "emulated-ohci")]
+#[unsafe(no_mangle)]
+pub extern "C" fn usb_host_delay_ms(ms: u32) {
+    unsafe fn pit0_read() -> u16 {
+        {
+            usb_host_port_write8(0x43, 0x00); // latch Channel 0 count without altering mode/reload
+            let lo = usb_host_port_read8(0x40) as u16;
+            let hi = usb_host_port_read8(0x40) as u16;
+            lo | (hi << 8)
+        }
+    }
+    // PIT runs at 1,193,182 Hz (Mode 3 square-wave decrements by 2 per tick ->
+    // ~2,386 counts/ms; Mode 2 rate-generator -> ~1,193 counts/ms).
+    let target = ms.saturating_mul(2386);
+    let max_iters = ms.saturating_mul(200_000).max(200_000);
+    let mut prev = unsafe { pit0_read() };
+    let mut elapsed: u32 = 0;
+    let mut iters: u32 = 0;
+    while elapsed < target && iters < max_iters {
+        let cur = unsafe { pit0_read() };
+        elapsed = elapsed.saturating_add(prev.wrapping_sub(cur) as u32);
+        prev = cur;
+        iters += 1;
+    }
+}

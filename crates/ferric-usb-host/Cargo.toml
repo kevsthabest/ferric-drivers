@@ -11,3 +11,6 @@ crate-type = ["rlib"]
 abi = { path = "../abi" }
 ferric-ehci = { path = "../ferric-ehci" }
 ferric-usb-core = { path = "../ferric-usb-core" }
+
+[features]
+emulated-ohci = []

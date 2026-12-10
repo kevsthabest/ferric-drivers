@@ -55,3 +55,21 @@ behind one internal routine. The integrated regression boot checks that
 the unchanged USBPROBE client still finds the hub and both HID devices on
 their expected downstream ports. That check exercises the existing
 FERRIC.JLM entry, not standalone activation or delivery to DOS mouse apps.
+
+### Disposable-QEMU enumeration fixture
+
+Build mode `FERRIC_USB_PREP=2` creates separate **USBEMU.JLM / USBRUN.COM**
+for QEMU only, with the pinned idle BIOS above. The two normal USBHOST
+builds have no start verb. The fixture checks QEMU fw_cfg and its OHCI
+PCI identity, then uses the same exclusive broker claim, checked BAR
+and locked conventional-memory arena as USBPREP. Only after reset and
+descriptor readback does it enable bus mastering and use the shared
+enumerator. At the end it verifies controller stop and bus mastering off.
+It keeps the arena and broker claim resident until guest power-off even
+when stop succeeds; the stop result is not a DMA drain witness.
+
+The DOS result reports a descriptor/device count and discovery class
+bits (1 mouse, 2 keyboard, 4 mass storage, 8 gamepad). These are not
+installed DOS services: no INT 33h, disk mount, or read/write services
+are provided. QEMU CI checks the hub and three devices, an empty bus,
+and refusal without the broker. Do not stage this fixture on the laptop.

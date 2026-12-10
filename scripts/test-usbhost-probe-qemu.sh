@@ -45,7 +45,10 @@ PY
 mcopy -i "$tmp/base.img" "$tmp/KERNEL.SYS" ::/KERNEL.SYS
 mcopy -i "$tmp/base.img" /opt/freedos/command.com ::/COMMAND.COM
 mcopy -i "$tmp/base.img" /opt/freedos/jemm/JEMMEX.EXE /opt/freedos/jemm/JLOAD.EXE ::/
-mcopy -i "$tmp/base.img" out/USBHOST.JLM out/USBINFO.COM out/FERRIC.JLM ::/
+mcopy -i "$tmp/base.img" out/USBINFO.COM ::/
+if [ "${FERRIC_USB_PREP:-0}" != 2 ]; then
+    mcopy -i "$tmp/base.img" out/USBHOST.JLM out/FERRIC.JLM ::/
+fi
 printf 'DEVICE=JEMMEX.EXE NOEMS D=64\r\nFILES=20\r\nBUFFERS=10\r\nLASTDRIVE=E\r\nSHELL=COMMAND.COM /P\r\n' > "$tmp/CONFIG.SYS"
 mcopy -i "$tmp/base.img" "$tmp/CONFIG.SYS" ::/
 case "${FERRIC_USB_PREP:-0}" in
@@ -56,5 +59,8 @@ case "${FERRIC_USB_PREP:-0}" in
            mcopy -i "$tmp/base.img" "$tmp/USBPROBE.COM" ::/
        fi
        python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --prepare ;;
+    2) mcopy -i "$tmp/base.img" out/USBEMU.JLM out/USBRUN.COM ::/
+       mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
+       python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --emulated ;;
     *) python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu ;;
 esac

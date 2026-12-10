@@ -33,6 +33,8 @@ const HC_REVISION: usize = 0x00;
 const HC_CONTROL: usize = 0x04;
 const HC_COMMAND_STATUS: usize = 0x08;
 const HC_INTERRUPT_STATUS: usize = 0x0C;
+#[cfg(feature = "emulated-ohci")]
+const HC_INTERRUPT_ENABLE: usize = 0x10;
 const HC_INTERRUPT_DISABLE: usize = 0x14;
 const HC_HCCA: usize = 0x18;
 const HC_CONTROL_HEAD_ED: usize = 0x20;
@@ -1473,6 +1475,83 @@ unsafe fn enumerate_running_bus(base: u32, dma_lin: u32, dma_phys: u32) {
     }
 
     ohci_state().summary.stage = 5;
+}
+
+/// Entry for the disposable QEMU fixture, not for a physical device.
+///
+/// # Safety
+/// The fixture owns the exact mapped controller, has bus mastering off and a
+/// pinned private arena, and must keep these resources until the guest exits.
+/// enable_master must validate that the PCI identity, BAR and command did not
+/// change and verify the command write before returning true.
+#[cfg(feature = "emulated-ohci")]
+pub unsafe fn emulated_enumeration(
+    base: u32,
+    g: crate::ohci_admission::Geometry,
+    enable_master: impl FnOnce() -> bool,
+) -> Option<(u8, u8)> {
+    let revision = unsafe { mmio_r32(base, HC_REVISION) };
+    if revision != 0x10 || !unsafe { emulated_stop(base) } {
+        return None;
+    }
+    let irq_mask = 0xc000_007f;
+    let hcca = g.descriptor_physical;
+    let dma = g.descriptor_linear;
+    unsafe {
+        core::ptr::write_bytes(dma as *mut u8, 0, 3072);
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+        mmio_w32(base, HC_INTERRUPT_DISABLE, irq_mask);
+        mmio_w32(base, HC_CONTROL_HEAD_ED, 0);
+        mmio_w32(base, HC_BULK_HEAD_ED, 0);
+        mmio_w32(base, HC_HCCA, hcca);
+        let fi = OHCI_FI_DEFAULT;
+        mmio_w32(base, HC_FM_INTERVAL, (((fi - 210) * 6) / 7) << 16 | fi);
+        mmio_w32(base, HC_PERIODIC_START, fi * 9 / 10);
+        if mmio_r32(base, HC_HCCA) != hcca
+            || mmio_r32(base, HC_CONTROL_HEAD_ED) != 0
+            || mmio_r32(base, HC_BULK_HEAD_ED) != 0
+            || mmio_r32(base, HC_INTERRUPT_ENABLE) != 0
+            || !enable_master()
+        {
+            return None;
+        }
+        // Only the control schedule is needed for passive discovery.
+        mmio_w32(base, HC_CONTROL, HC_CTRL_HCFS_OPERATIONAL | HC_CTRL_CLE);
+        if mmio_r32(base, HC_CONTROL) & (HC_CTRL_IR | HC_CTRL_HCFS_MASK | 0x3c)
+            != HC_CTRL_HCFS_OPERATIONAL | HC_CTRL_CLE
+        {
+            return None;
+        }
+        ohci_reset();
+        ohci_state().next_addr = 1;
+        enumerate_running_bus(base, dma, hcca);
+    }
+    let st = ohci_state();
+    // Discovery bits, not active DOS services or a claimed storage mount.
+    let classes = u8::from(st.mouse.active) | (u8::from(st.kbd.active) << 1)
+        | (u8::from(st.msc.active) << 2) | (u8::from(st.joy.active) << 3);
+    Some((st.summary.dev_count, classes))
+}
+
+/// Controller-side evidence only. This is never a memory-release witness.
+///
+/// # Safety
+/// The fixture must own the controller, its mapping and DMA lease.
+#[cfg(feature = "emulated-ohci")]
+pub unsafe fn emulated_stop(base: u32) -> bool {
+    struct Regs(u32);
+    impl ferric_usb_core::ohci_stop::OhciStopRegs for Regs {
+        fn read(&mut self, off: u32) -> u32 {
+            unsafe { mmio_r32(self.0, off as usize) }
+        }
+        fn write(&mut self, off: u32, value: u32) {
+            unsafe { mmio_w32(self.0, off as usize, value) }
+        }
+    }
+    ferric_usb_core::ohci_stop::request_stop(
+        &mut Regs(base), core::num::NonZeroU16::new(20).unwrap(),
+        || jemm_platform::delay_ms(1),
+    ).is_ok()
 }
 
 /// FFI entry for JLM V86 API `AX=0x0010` (`USBPROBE.COM`): discover the primary
