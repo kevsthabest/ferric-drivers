@@ -81,6 +81,19 @@ jobs:
             out/NECFLAG.SHA
             out/usbhost-qemu/ss2000m-flags-refusals.log
           if-no-files-found: error
+      - name: Build and exercise the isolated NEC release candidate
+        run: |
+          docker run --rm -e FERRIC_USB_PREP=8 -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh && cd out && sha256sum NECREL.JLM NECREL.COM > NECREL.SHA'
+      - name: Upload the NEC release candidate for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: nec-ownership-release-${{ github.sha }}
+          path: |
+            out/NECREL.JLM
+            out/NECREL.COM
+            out/NECREL.SHA
+            out/usbhost-qemu/ss2000m-release-refusals.log
+          if-no-files-found: error
       - name: Verify standalone EHCI ownership and storage in FreeDOS
         run: |
           docker run --rm -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '

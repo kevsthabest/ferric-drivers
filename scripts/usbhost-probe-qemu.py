@@ -177,6 +177,16 @@ def main():
     target_start = sys.argv[3:] == ["--ss2000m-start"]
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    if sys.argv[3:] == ["--ss2000m-release"]:
+        run(base, output, "ss2000m-release-refusals", [
+            "NECREL > COM1", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
+            "JLOAD NECREL.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "NECFLAG > COM1", "IF ERRORLEVEL 9 GOTO BAD", "IF NOT ERRORLEVEL 8 GOTO BAD",
+            "NECREL > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+            "JLOAD -u NECREL.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["NECREL: status=0009 cmd=FFFF", "NECFLAG: status=0008 cmd=FFFF",
+                  "NECREL: status=0003 cmd=FFFF", "JLoad: 'NECREL.JLM' unloaded successfully."])
+        return
     if sys.argv[3:] in (["--ss2000m-observe"], ["--ss2000m-flags"]):
         image = "NECFLAG" if sys.argv[3:] == ["--ss2000m-flags"] else "NECOBS"
         case = "ss2000m-flags-refusals" if image == "NECFLAG" else "ss2000m-observe-refusals"

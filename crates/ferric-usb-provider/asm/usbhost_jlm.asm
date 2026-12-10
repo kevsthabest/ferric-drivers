@@ -5,12 +5,20 @@ extern usbstand_inventory
 %ifdef USB_NEC_OBSERVE
 %define USB_DETACH_GUARD 1
 %define USB_READONLY_MAP 1
-%ifdef USB_NEC_FLAGS
+%ifdef USB_NEC_RELEASE
+%define OBS_REPLY 0x4e52
+%define OBS_VERB 0x2f
+%define OBS_ENTRY usbstand_nec_release
+%elifdef USB_NEC_FLAGS
 %define OBS_REPLY 0x4e46
 %else
 %define OBS_REPLY 0x4e4f
 %endif
-extern usbstand_nec_observe,usbstand_can_unload
+%ifndef USB_NEC_RELEASE
+%define OBS_VERB 0x2e
+%define OBS_ENTRY usbstand_nec_observe
+%endif
+extern OBS_ENTRY,usbstand_can_unload
 %endif
 %ifdef USB_PREP
 %define USB_DETACH_GUARD 1
@@ -136,7 +144,7 @@ dispatch:
  cmp word [ebp+CLIENT_EAX],0
  je .version
 %ifdef USB_NEC_OBSERVE
- cmp word [ebp+CLIENT_EAX],0x2e
+ cmp word [ebp+CLIENT_EAX],OBS_VERB
  je .nec_observe
 %endif
 %ifdef USB_PREP
@@ -291,7 +299,7 @@ dispatch:
  push edi
  mov edi,esp
  mov esp,nec_observe_stack_end
- call usbstand_nec_observe
+ call OBS_ENTRY
  mov esp,edi
  pop edi
  mov [ebp+CLIENT_EAX],eax
@@ -343,6 +351,30 @@ usbstand_pci_read:
 
 
 %ifdef USB_PREP
+%define USB_FRES_OPS 1
+%endif
+%ifdef USB_NEC_RELEASE
+%define USB_FRES_OPS 1
+global usbstand_nec_no_competitor
+usbstand_nec_no_competitor:
+ call core_present
+ test eax,eax
+ jnz .busy
+ push edi
+ xor edi,edi
+ mov eax,0xfd0e
+ VMMCall 48
+ pop edi
+ xor eax,eax
+ test ecx,ecx
+ jnz .busy
+ inc eax
+ ret
+.busy:
+ xor eax,eax
+ ret
+%endif
+%ifdef USB_FRES_OPS
 ; Accept only the unified FD0B FRES DDB identity and service table.
 ; Refuse a duplicate FRES at FD07 while allowing CRASHLOG at FD07.
 global usbstand_fres_ready
@@ -525,7 +557,9 @@ usbstand_ehci_commit:
  shr eax,12
  mov ecx,[esp+8]
  shr ecx,12
-%ifdef USB_EHCI_RUN
+%ifdef USB_NEC_RELEASE
+ push dword 0x00120000           ; only the fixed, admitted NEC aperture
+%elifdef USB_EHCI_RUN
  push dword 0x00120000           ; PC_CACHEDIS | PC_WRITEABLE, emulator run only
 %else
  push dword 0x00100000           ; PC_CACHEDIS, no PC_WRITEABLE

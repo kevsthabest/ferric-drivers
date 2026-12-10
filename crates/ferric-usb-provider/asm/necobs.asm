@@ -1,13 +1,20 @@
-; Read only: no INT 33h install, no resident DOS program, no hardware writes.
+; Fixed client only: no INT 33h install, residency, or direct hardware I/O.
 cpu 386
 bits 16
 org 0x100
-%ifdef USB_NEC_FLAGS
+%ifdef USB_NEC_RELEASE
+%define OBS_REPLY 0x4e52
+%define OBS_NAME "NECREL"
+%define OBS_VERB 0x2f
+%elifdef USB_NEC_FLAGS
 %define OBS_REPLY 0x4e46
 %define OBS_NAME "NECFLAG"
 %else
 %define OBS_REPLY 0x4e4f
 %define OBS_NAME "NECOBS"
+%endif
+%ifndef USB_NEC_RELEASE
+%define OBS_VERB 0x2e
 %endif
  cld
  push cs
@@ -35,7 +42,7 @@ org 0x100
  jne unknown
  cmp dx,OBS_REPLY
  jne unknown
- mov ax,0x2e
+ mov ax,OBS_VERB
  call far [entry]
  push cs
  pop ds

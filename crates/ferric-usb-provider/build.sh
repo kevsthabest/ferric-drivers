@@ -46,6 +46,11 @@ case "${FERRIC_USB_PREP:-0}" in
        keep="--keep-symbol=usbstand_nec_observe --keep-symbol=usbstand_can_unload"
        nasm -DUSB_NEC_FLAGS=1 -f bin -o out/NECFLAG.COM crates/ferric-usb-provider/asm/necobs.asm
        python3 scripts/check_asm_purity.py crates/ferric-usb-provider/asm/necobs.asm ;;
+    8) image=NECREL; feature=ss2000m-release; define="-DUSB_NEC_OBSERVE=1 -DUSB_NEC_RELEASE=1"
+       additional="-u usbstand_nec_release -u usbstand_can_unload"
+       keep="--keep-symbol=usbstand_nec_release --keep-symbol=usbstand_can_unload"
+       nasm -DUSB_NEC_RELEASE=1 -f bin -o out/NECREL.COM crates/ferric-usb-provider/asm/necobs.asm
+       python3 scripts/check_asm_purity.py crates/ferric-usb-provider/asm/necobs.asm ;;
     *) echo "Invalid USB prepare build mode" >&2; exit 1 ;;
 esac
 cargo build --release -p ferric-usb-provider --target targets/i386-unknown-none.json ${feature:+--features "$feature"}
@@ -57,6 +62,12 @@ objcopy --strip-unneeded --keep-symbol=usbstand_inventory $keep out/usbhost_core
 python3 scripts/check_386_purity.py --require-code out/usbhost_core.o
 if [ "$image" = NECOBS ] || [ "$image" = NECFLAG ]; then
     expected=$(printf '%s\n' usbstand_ehci_commit usbstand_ehci_reserve usbstand_ehci_unmap usbstand_pci_read)
+    test "$(nm --undefined-only out/usbhost_core.o | awk '{print $2}' | LC_ALL=C sort)" = "$expected"
+elif [ "$image" = NECREL ]; then
+    expected=$(printf '%s\n' usbstand_ehci_commit usbstand_ehci_reserve usbstand_ehci_unmap \
+        usbstand_fres_claim usbstand_fres_ready usbstand_fres_register \
+        usbstand_fres_release usbstand_fres_unregister usbstand_nec_no_competitor \
+        usbstand_pci_read)
     test "$(nm --undefined-only out/usbhost_core.o | awk '{print $2}' | LC_ALL=C sort)" = "$expected"
 elif [ "${FERRIC_USB_PREP:-0}" = 0 ]; then
     test "$(nm --undefined-only out/usbhost_core.o | awk '{print $2}')" = usbstand_pci_read

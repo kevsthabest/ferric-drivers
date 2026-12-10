@@ -159,7 +159,11 @@ pub extern "C" fn usbstand_prepare_once(arena_linear: u32) -> u32 {
 
 // Active adapters are separate opt-in builds. The two normal USBHOST
 // builds and the SS 2000M prepare-only build have no activation entry.
-#[cfg(any(feature = "ss2000m-start", feature = "ss2000m-observe"))]
+#[cfg(feature = "ss2000m-release")]
+#[path = "nec_release.rs"]
+mod nec_release;
+
+#[cfg(any(feature = "ss2000m-start", feature = "ss2000m-observe", feature = "ss2000m-release"))]
 fn ss2000m_aperture_clear(primary: u32) -> bool {
     ferric_usb_host::inventory::ss2000m_start_aperture(
         primary, super::pci_bus0(0x0c, 1, 0x10), super::pci_bus0(0x0c, 2, 0x10),

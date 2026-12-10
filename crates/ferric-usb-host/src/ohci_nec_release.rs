@@ -99,6 +99,10 @@ pub struct Attempt {
 }
 
 impl Attempt {
+    pub const fn new() -> Self {
+        Self { consumed: false }
+    }
+
     pub fn run(&mut self, io: &mut impl Io) -> Outcome {
         use Outcome::{NoRequest, StopAfterRequest};
         use Refusal::*;

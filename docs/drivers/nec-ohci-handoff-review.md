@@ -68,3 +68,40 @@ advances with CPU interrupts masked. A software deadline cannot preempt a
 hung MMIO or SMI. No register-backed DOS transport or startup caller is
 wired by this change, and none of the existing binaries or boot profiles is
 changed. Acknowledgment is not controller idle or permission to start.
+
+## Isolated DOS release candidate
+
+Mode 8 builds **NECREL.JLM / NECREL.COM**, not a replacement NECMIX.
+They use a new reply marker and verb; NECOBS, NECFLAG, NECMIX and the
+integrated path stay unchanged. The original BIOS request protocol is
+used without its fall-through. This candidate maps only the pinned
+primary OHCI page and can issue only the literal OCR write. It does not
+set PCI command bits, write legacy/interrupt enables, reset the device,
+allocate DMA buffers, access the sibling controller's MMIO, publish USB
+queues, or install a mouse/disk service.
+
+Admission requires a clean isolated boot with no other USB owner, the
+existing FD0B FRES broker and primary PCI claim, exact primary/companion
+PCI topology, a non-aliasing aperture, command 0006, and live firmware
+routing with emulation off and notification already enabled. The fixture
+also rejects registered FD01 or FD0E throughout. Unknown third-party
+DOS drivers are excluded by the reviewed boot, not by PCI evidence.
+
+The clock uses the original DOS PIT source, using 8254 read-back without
+changing any timer programming. The isolated boot must retain the BIOS
+binary mode 2 or mode 3 and 65536 reload; mode, wrap-shape and count-gap
+checks reject detectable mismatches. Reads are spin-capped. This is a
+nominal software deadline on that stock setup, not an independent
+external watchdog; it cannot bound a stuck MMIO/SMI or detect a stall
+that aliases an entire counter cycle. No PM timer work is required.
+
+`0040` is acknowledgment only (nonzero DOS status by design); a
+pre-request refusal is `005x`, a stop after a possible request is
+`006x`. Low digits 0–7 respectively mean state/identity, routing absent,
+legacy enabled, notification masked, timing, uncertain write, routing
+reasserted, or no stable acknowledgment. `0007` indicates uncertain
+cleanup; `0041` indicates a retained attempt. After any possible OCR,
+retain the claim and module until cold recovery; do not retry or force
+unload. Neither a successful result nor a refusal advances the NECMIX
+startup state. The separate idle/bus-master admission is still required.
+Review the exact CI bundle and isolated order before any physical run.
