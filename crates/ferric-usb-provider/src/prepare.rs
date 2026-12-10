@@ -141,7 +141,7 @@ pub extern "C" fn usbstand_prepare_once(arena_linear: u32) -> u32 {
 // in either USBHOST build. Support only QEMU's fixed PCI OHCI identity.
 #[cfg(feature = "emulated-ohci")]
 #[unsafe(no_mangle)]
-pub extern "C" fn usbstand_emulated_once(arena_linear: u32) -> u32 {
+pub extern "C" fn usbstand_emulated_once(arena_linear: u32, read_sector: u32) -> u32 {
     use ferric_usb_host::ohci;
     unsafe extern "C" {
         fn usbstand_fw_cfg() -> u32;
@@ -182,7 +182,7 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32) -> u32 {
     let mut master_attempted = false;
     let enabled = PciSnapshot { command: initial.command | 4, ..initial };
     let result = unsafe {
-        ohci::emulated_enumeration(base, prepared.geometry(), || {
+        ohci::emulated_enumeration(base, prepared.geometry(), read_sector == 1, || {
             if io.read_pci(slot) != Some(initial) { return false; }
             master_attempted = true;
             usbstand_set_command(cfg, u32::from(enabled.command));

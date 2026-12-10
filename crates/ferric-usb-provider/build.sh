@@ -14,7 +14,8 @@ case "${FERRIC_USB_PREP:-0}" in
     2) image=USBEMU; feature=emulated-ohci; define="-DUSB_PREP=1 -DUSB_EMU=1"
        additional="-u usbstand_emulated_once -u usbstand_can_unload"
        keep="--keep-symbol=usbstand_emulated_once --keep-symbol=usbstand_can_unload"
-       nasm -DUSB_EMU=1 -f bin -o out/USBRUN.COM crates/ferric-usb-provider/asm/usbprep.asm ;;
+       nasm -DUSB_EMU=1 -f bin -o out/USBRUN.COM crates/ferric-usb-provider/asm/usbprep.asm
+       nasm -DUSB_EMU=1 -DUSB_EMU_READ=1 -f bin -o out/USBREAD.COM crates/ferric-usb-provider/asm/usbprep.asm ;;
     *) echo "Invalid USB prepare build mode" >&2; exit 1 ;;
 esac
 cargo build --release -p ferric-usb-provider --target targets/i386-unknown-none.json ${feature:+--features "$feature"}

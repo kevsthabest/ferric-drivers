@@ -73,3 +73,9 @@ bits (1 mouse, 2 keyboard, 4 mass storage, 8 gamepad). These are not
 installed DOS services: no INT 33h, disk mount, or read/write services
 are provided. QEMU CI checks the hub and three devices, an empty bus,
 and refusal without the broker. Do not stage this fixture on the laptop.
+
+`USBREAD.COM` is a second emulator-only client. It issues a read-only
+bulk transfer for one fixed 512-byte sector using the detected mass-storage
+device, then verifies every returned byte after the controller has stopped.
+CI exercises both the expected sector and a blank disk that must fail byte
+verification. This is a real storage transfer, not a DOS drive-letter mount.

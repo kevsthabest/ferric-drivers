@@ -1488,6 +1488,7 @@ unsafe fn enumerate_running_bus(base: u32, dma_lin: u32, dma_phys: u32) {
 pub unsafe fn emulated_enumeration(
     base: u32,
     g: crate::ohci_admission::Geometry,
+    read_fixture_sector: bool,
     enable_master: impl FnOnce() -> bool,
 ) -> Option<(u8, u8)> {
     let revision = unsafe { mmio_r32(base, HC_REVISION) };
@@ -1525,6 +1526,27 @@ pub unsafe fn emulated_enumeration(
         ohci_reset();
         ohci_state().next_addr = 1;
         enumerate_running_bus(base, dma, hcca);
+    }
+    if read_fixture_sector {
+        if !ohci_state().msc.active {
+            return None;
+        }
+        {
+            let st = ohci_state();
+            st.mapped_lin = base;
+            st.dma_lin = g.arena_linear;
+            st.dma_phys = g.arena_physical;
+            st.base_off = (dma - g.arena_linear) as usize;
+        }
+        // No SCSI writes: the existing initialization uses inquiry,
+        // readiness/capacity and reads, followed by the one fixed READ(10).
+        unsafe { msc_init_drive(base, dma, hcca) };
+        let mut sector = [0u8; 512];
+        if !unsafe { msc_read_sector(7, &mut sector) } {
+            return None;
+        }
+        let dest = g.arena_linear + crate::ohci_admission::ARENA_BYTES - 512;
+        unsafe { core::ptr::copy_nonoverlapping(sector.as_ptr(), dest as *mut u8, sector.len()) };
     }
     let st = ohci_state();
     // Discovery bits, not active DOS services or a claimed storage mount.
