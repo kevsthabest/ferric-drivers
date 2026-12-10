@@ -1545,6 +1545,10 @@ pub enum StartError {
     Master,
     Schedule,
     Client,
+    StorageAbsent,
+    StorageUnready,
+    MouseAbsent,
+    MouseSchedule,
 }
 
 #[cfg(feature = "emulated-ohci")]
@@ -1554,6 +1558,8 @@ impl StartError {
             Self::PciDrift => 0x11, Self::Reset => 0x12, Self::DescriptorReadback => 0x13,
             Self::Master => 0x14, Self::Schedule => 0x15, Self::Client => 0x16,
             Self::Idle(reason) => reason as u8,
+            Self::StorageAbsent => 0x34, Self::StorageUnready => 0x35,
+            Self::MouseAbsent => 0x36, Self::MouseSchedule => 0x37,
         }
     }
 }
@@ -1614,9 +1620,10 @@ pub unsafe fn start_prepared_ohci(
         ohci_state().next_addr = 1;
         enumerate_running_bus(base, dma, hcca);
     }
-    if matches!(client_mode, 1 | 2 | 4) {
+    // The read-only block mode publishes sectors without requiring FAT.
+    if matches!(client_mode, 1 | 2 | 4 | 5) {
         if !ohci_state().msc.active {
-            return Err(StartError::Client);
+            return Err(if client_mode == 5 { StartError::StorageAbsent } else { StartError::Client });
         }
         {
             let st = ohci_state();
@@ -1627,7 +1634,7 @@ pub unsafe fn start_prepared_ohci(
         }
         // No SCSI writes: the existing initialization uses inquiry,
         // readiness/capacity and reads, followed by the one fixed READ(10).
-        unsafe { msc_init_drive(base, dma, hcca) };
+        unsafe { msc_init_drive(base, dma, hcca, client_mode == 5) };
         if client_mode == 1 {
             let mut sector = [0u8; 512];
             if !unsafe { msc_read_sector(7, &mut sector) } {
@@ -1635,6 +1642,10 @@ pub unsafe fn start_prepared_ohci(
             }
             let dest = g.arena_linear + crate::ohci_admission::ARENA_BYTES - 512;
             unsafe { core::ptr::copy_nonoverlapping(sector.as_ptr(), dest as *mut u8, sector.len()) };
+        } else if client_mode == 5 {
+            if !ohci_state().msc.ready || ohci_state().msc.total_sectors == 0 {
+                return Err(StartError::StorageUnready);
+            }
         } else if !ohci_state().msc.ready || ohci_state().msc.vol.is_none() {
             return Err(StartError::Client);
         }
@@ -1643,8 +1654,10 @@ pub unsafe fn start_prepared_ohci(
     // Discovery bits, not active DOS services or a claimed storage mount.
     let classes = u8::from(st.mouse.active) | (u8::from(st.kbd.active) << 1)
         | (u8::from(st.msc.active) << 2) | (u8::from(st.joy.active) << 3);
-    if matches!(client_mode, 3 | 4) {
-        if !st.mouse.active { return Err(StartError::Client); }
+    if matches!(client_mode, 3 | 4 | 5) {
+        if !st.mouse.active {
+            return Err(if client_mode == 5 { StartError::MouseAbsent } else { StartError::Client });
+        }
         st.mapped_lin = base;
         st.dma_lin = g.arena_linear;
         st.dma_phys = g.arena_physical;
@@ -1653,7 +1666,9 @@ pub unsafe fn start_prepared_ohci(
         st.kbd.active = false;
         st.joy.active = false;
         let head = unsafe { arm_mouse_periodic(base, dma, hcca, 0, st) };
-        if head == 0 { return Err(StartError::Client); }
+        if head == 0 {
+            return Err(if client_mode == 5 { StartError::MouseSchedule } else { StartError::Client });
+        }
         unsafe {
             for i in 0..32 {
                 dma_w32(dma, i * 4, head);
@@ -1920,7 +1935,7 @@ pub unsafe extern "C" fn gate1_usb_init(dma_seg: u32, dst_lin: u32) -> u32 {
 
     if st.msc.active {
         unsafe {
-            msc_init_drive(base, dma_lin, dma_phys);
+            msc_init_drive(base, dma_lin, dma_phys, false);
         }
     }
 
@@ -2555,7 +2570,7 @@ pub(crate) unsafe fn bind_ehci_msc(
         m.max_pkt0 = if max_pkt0 == 0 { 64 } else { max_pkt0 };
         m.tag = 1;
     }
-    unsafe { msc_init_drive(0, 0, 0) };
+    unsafe { msc_init_drive(0, 0, 0, false) };
     let m = &ohci_state().msc;
     (
         m.ready,
@@ -2775,7 +2790,7 @@ unsafe fn msc_request_sense(base: u32, dma_lin: u32, dma_phys: u32) -> Option<(u
 
 /// Initialize the bound USB Mass Storage drive (INQUIRY, TEST UNIT READY, READ CAPACITY(10),
 /// and read-only MBR/FAT mount).
-unsafe fn msc_init_drive(base: u32, dma_lin: u32, dma_phys: u32) {
+unsafe fn msc_init_drive(base: u32, dma_lin: u32, dma_phys: u32, require_exact_capacity: bool) {
     let (addr, ep_in, ep_out, mp0) = {
         let m = &ohci_state().msc;
         (m.addr, m.ep_in, m.ep_out, m.max_pkt0)
@@ -2826,7 +2841,9 @@ unsafe fn msc_init_drive(base: u32, dma_lin: u32, dma_phys: u32) {
         | ((cap[5] as u32) << 16)
         | ((cap[6] as u32) << 8)
         | (cap[7] as u32);
-    if blk_sz != 512 {
+    // READ CAPACITY(10) saturates at FFFFFFFFh. Do not publish that
+    // response as the exact device geometry of a standalone block reader.
+    if blk_sz != 512 || (require_exact_capacity && last_lba == u32::MAX) {
         return;
     }
     {
@@ -3767,8 +3784,12 @@ mod tests {
         assert_eq!(r8.buttons, 0x0A); // low 4 bits = buttons 2 & 4
     }
 
+    // Both FFI tests mutate the single controller state.
+    static GAMEPORT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn gameport_disconnected_returns_0xff_and_ignores_writes() {
+        let _guard = GAMEPORT_TEST_LOCK.lock().unwrap();
         let mut gp = GameportState::new();
         assert!(!gp.connected);
         assert_eq!(gp.read(0), 0xFF);
@@ -3843,6 +3864,7 @@ mod tests {
 
     #[test]
     fn gameport_bios_int15_ah84_dispatch() {
+        let _guard = GAMEPORT_TEST_LOCK.lock().unwrap();
         ohci_reset();
         let mut regs = [0u32; 19];
         regs[7] = 0x8400; // AH=84h

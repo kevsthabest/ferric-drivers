@@ -27,7 +27,10 @@ extern usbstand_can_unload
 extern usbstand_emulated_once,usbstand_emulated_block
 %define usb_block_dispatch usbstand_emulated_block
 %define PREP_VERB 3
-%ifdef USB_NEC_TAKEOVER
+%ifdef USB_BLOCK_RO
+%define PREP_REPLY 0x4e42
+extern usbstand_blk_version,usbstand_blk_info,usbstand_blk_read
+%elifdef USB_NEC_TAKEOVER
 %define PREP_REPLY 0x4e54
 %elifdef USB_NEC_MIX
 %define PREP_REPLY 0x4e4d
@@ -72,7 +75,11 @@ extern usbstand_prepare_once
 %define USB_DDB_NAME "USBMIX  "
 %else
 %define USB_DDB 0xfd0c
+%ifdef USB_BLOCK_RO
+%define USB_DDB_NAME "NECBLK  "
+%else
 %define USB_DDB_NAME "USBHOST "
+%endif
 %endif
 %define INV_MARKER 0x5549
 %define FRES_DDB 0xfd0b
@@ -87,10 +94,58 @@ _ddb:
  db USB_DDB_NAME
  dd 0x80000000,control,dispatch
  dd 0,0,0,0
+%ifdef USB_BLOCK_RO
+ dd usb_block_services,3
+%else
  dd 0,0
+%endif
  dd 0,0,80,0,0,0
+%ifdef USB_BLOCK_RO
+usb_block_services:
+ dd block_version,block_info,block_read
+%endif
 
 section .text align=4
+%ifdef USB_BLOCK_RO
+; Native DDB calls, not exported by the DOS V86 dispatch. Callers own
+; their kernel-linear destinations; use the controller's private stack.
+%macro blk_header 0
+ pushfd
+ cli
+ cld
+ push edi
+ mov edi,esp
+ mov esp,usbemu_stack_end
+%endmacro
+%macro blk_footer 0
+ mov esp,edi
+ pop edi
+ popfd
+ ret
+%endmacro
+block_version:
+ blk_header
+ call usbstand_blk_version
+ blk_footer
+block_info:
+ blk_header
+ sub esp,12
+ push dword [edi+12]
+ call usbstand_blk_info
+ blk_footer
+block_read:
+ blk_header
+ sub esp,8
+ push dword [edi+16]
+ push dword [edi+12]
+ call usbstand_blk_read
+ blk_footer
+global usbstand_core_absent
+usbstand_core_absent:
+ call core_present
+ xor eax,1
+ ret
+%endif
 control:
  clc
  ret
@@ -161,6 +216,10 @@ dispatch:
  je .prepare
  cmp word [ebp+CLIENT_EAX],7
  je .prepare
+%ifdef USB_BLOCK_RO
+ cmp word [ebp+CLIENT_EAX],8
+ je .prepare
+%endif
 %endif
 %ifdef usb_block_dispatch
  cmp word [ebp+CLIENT_EAX],0x15

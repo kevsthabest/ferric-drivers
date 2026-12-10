@@ -43,8 +43,9 @@ with image.open("r+b") as f:
     f.write(sector)
 PY
 mcopy -i "$tmp/base.img" "$tmp/KERNEL.SYS" ::/KERNEL.SYS
-mcopy -i "$tmp/base.img" /opt/freedos/command.com ::/COMMAND.COM
-mcopy -i "$tmp/base.img" /opt/freedos/jemm/JEMMEX.EXE /opt/freedos/jemm/JLOAD.EXE ::/
+freedos="${FERRIC_USB_FREEDOS_DIR:-/opt/freedos}"
+mcopy -i "$tmp/base.img" "$freedos/command.com" ::/COMMAND.COM
+mcopy -i "$tmp/base.img" "$freedos/jemm/JEMMEX.EXE" "$freedos/jemm/JLOAD.EXE" ::/
 printf 'DEVICE=JEMMEX.EXE NOEMS D=64\r\nFILES=20\r\nBUFFERS=10\r\nLASTDRIVE=E\r\nSHELL=COMMAND.COM /P\r\n' > "$tmp/CONFIG.SYS"
 mcopy -i "$tmp/base.img" "$tmp/CONFIG.SYS" ::/
 # Reuse the same pinned DOS/Jemm boot image in the standalone EHCI suites.
@@ -87,5 +88,11 @@ case "${FERRIC_USB_PREP:-0}" in
     9) mcopy -i "$tmp/base.img" out/NECNEW.JLM out/NECNEW.COM out/NECMIX.COM ::/
        mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
        python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --ss2000m-takeover ;;
+    10) mcopy -i "$tmp/base.img" out/NECBLK.JLM out/NECBLK.COM out/NECMIX.JLM out/NECNEW.COM out/NTFSUSB.JLM out/NTFSCHK.COM ::/
+        mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
+        python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --ss2000m-block ;;
+    11) mcopy -i "$tmp/base.img" out/USBBLK.JLM out/USBBLK.COM out/NTFSUSB.JLM out/NTFSCHK.COM out/M33TEST.COM ::/
+        mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
+        python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --emulated-ntfs ;;
     *) python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu ;;
 esac

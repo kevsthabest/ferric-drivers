@@ -56,6 +56,17 @@ case "${FERRIC_USB_PREP:-0}" in
        keep="--keep-symbol=usbstand_emulated_once --keep-symbol=usbstand_emulated_block --keep-symbol=usbstand_can_unload"
        nasm $define -DUSB_EMU_MOUSE=1 -DUSB_EMU_INT33=1 -DUSB_EMU_MIX=1 -f bin -o out/NECNEW.COM crates/ferric-usb-provider/asm/usbprep.asm
        nasm -DUSB_RO_FIXTURE=1 -f bin -o out/NECNEW.SYS crates/cbprobe/asm/usbdrv.asm ;;
+    10|11) image=NECBLK; feature=ss2000m-block
+       define="-DUSB_PREP=1 -DUSB_EMU=1 -DUSB_NEC_MIX=1 -DUSB_BLOCK_RO=1"
+       if [ "$FERRIC_USB_PREP" = 10 ]; then
+           define="$define -DUSB_NEC_START=1 -DUSB_NEC_TAKEOVER=1"
+       else
+           image=USBBLK; feature=block-readonly
+       fi
+       additional="-u usbstand_emulated_once -u usbstand_emulated_block -u usbstand_can_unload -u usbstand_blk_version -u usbstand_blk_info -u usbstand_blk_read"
+       keep="--keep-symbol=usbstand_emulated_once --keep-symbol=usbstand_emulated_block --keep-symbol=usbstand_can_unload --keep-symbol=usbstand_blk_version --keep-symbol=usbstand_blk_info --keep-symbol=usbstand_blk_read"
+       nasm $define -DUSB_NEC_START=1 -DUSB_EMU_MOUSE=1 -DUSB_EMU_INT33=1 -DUSB_EMU_MIX=1 -f bin -o "out/$image.COM" crates/ferric-usb-provider/asm/usbprep.asm
+       ;;
     *) echo "Invalid USB prepare build mode" >&2; exit 1 ;;
 esac
 cargo build --release -p ferric-usb-provider --target targets/i386-unknown-none.json ${feature:+--features "$feature"}
@@ -74,10 +85,10 @@ elif [ "$image" = NECREL ]; then
         usbstand_fres_release usbstand_fres_unregister usbstand_nec_no_competitor \
         usbstand_pci_read)
     test "$(nm --undefined-only out/usbhost_core.o | awk '{print $2}' | LC_ALL=C sort)" = "$expected"
-elif [ "$image" = NECNEW ]; then
+elif [ "$image" = NECNEW ] || [ "$image" = NECBLK ]; then
     for symbol in $(nm --undefined-only out/usbhost_core.o | awk '{print $2}'); do
         case "$symbol" in
-          usbstand_ehci_commit|usbstand_ehci_reserve|usbstand_ehci_unmap|usbstand_fres_claim|usbstand_fres_ready|usbstand_fres_register|usbstand_fres_release|usbstand_fres_unregister|usbstand_nec_no_competitor|usbstand_pci_read|usbstand_set_command|usb_host_port_read8|usb_host_port_write8|usb_host_delay_ms|usb_host_mouse_feed|usb_host_mouse_present) ;;
+          usbstand_ehci_commit|usbstand_ehci_reserve|usbstand_ehci_unmap|usbstand_fres_claim|usbstand_fres_ready|usbstand_fres_register|usbstand_fres_release|usbstand_fres_unregister|usbstand_nec_no_competitor|usbstand_pci_read|usbstand_set_command|usbstand_core_absent|usb_host_port_read8|usb_host_port_write8|usb_host_delay_ms|usb_host_mouse_feed|usb_host_mouse_present) ;;
           *) echo "Unexpected NECNEW dependency: $symbol" >&2; exit 1 ;;
         esac
     done
@@ -88,7 +99,8 @@ else
         case "$symbol" in
             usbstand_pci_read|usbstand_fres_ready|usbstand_fres_register|usbstand_fres_unregister|usbstand_fres_claim|usbstand_fres_release) ;;
             usbstand_fw_cfg|usbstand_map|usbstand_set_command|usb_host_port_read8|usb_host_port_write8|usb_host_delay_ms|usb_host_mouse_feed|usb_host_mouse_present)
-                test "$image" = USBEMU || test "$image" = NECENUM || test "$image" = NECMIX ;;
+                test "$image" = USBEMU || test "$image" = NECENUM || test "$image" = NECMIX || test "$image" = USBBLK ;;
+            usbstand_core_absent) test "$image" = USBBLK ;;
             *) echo "Unexpected prepare dependency: $symbol" >&2; exit 1 ;;
         esac
     done
@@ -98,7 +110,9 @@ for entry in $entries; do
     case "$image:$entry" in
         USBEMU:gate1_usb_msc_bpb|USBEMU:gate1_usb_msc_read_sec|USBEMU:gate1_usb_msc_media_check|USBEMU:gate1_usb_poll|\
         NECMIX:gate1_usb_msc_bpb|NECMIX:gate1_usb_msc_read_sec|NECMIX:gate1_usb_msc_media_check|NECMIX:gate1_usb_poll|\
-        NECNEW:gate1_usb_msc_bpb|NECNEW:gate1_usb_msc_read_sec|NECNEW:gate1_usb_msc_media_check|NECNEW:gate1_usb_poll) ;;
+        NECNEW:gate1_usb_msc_bpb|NECNEW:gate1_usb_msc_read_sec|NECNEW:gate1_usb_msc_media_check|NECNEW:gate1_usb_poll|\
+        NECBLK:gate1_usb_msc_bpb|NECBLK:gate1_usb_msc_read_sec|NECBLK:gate1_usb_msc_media_check|NECBLK:gate1_usb_poll|\
+        USBBLK:gate1_usb_msc_bpb|USBBLK:gate1_usb_msc_read_sec|USBBLK:gate1_usb_msc_media_check|USBBLK:gate1_usb_poll) ;;
         *) echo "Unexpected controller/runtime entry: $entry" >&2; exit 1 ;;
     esac
 done

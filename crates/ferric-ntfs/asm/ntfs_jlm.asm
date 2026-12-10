@@ -11,7 +11,11 @@ cpu 386
 bits 32
 
 NTFS_DEVICE_ID          equ 0xFD03
+%ifdef NTFS_USB_RO
+FERRIC_CORE_DEVICE_ID   equ 0xFD0C
+%else
 FERRIC_CORE_DEVICE_ID   equ 0xFD01
+%endif
 DLL_PROCESS_ATTACH      equ 1
 DLL_PROCESS_DETACH      equ 0
 VMM_SIMULATE_FAR_RET    equ 13
@@ -115,6 +119,11 @@ _jlm_control_proc:
 
 ; V86-mode API dispatcher (INT 2Fh AX=1684h BX=0xFD03 far call).
 _v86_dispatch:
+%ifdef NTFS_USB_RO
+    pushfd
+    cli
+    cld
+%endif
     VMMCall VMM_SIMULATE_FAR_RET
     and dword [ebp + CLIENT_EFLAGS], ~1     ; clear CF
     movzx eax, word [ebp + CLIENT_EAX]
@@ -127,11 +136,17 @@ _v86_dispatch:
     cmp eax, 0x34
     je .do_read
     mov word [ebp + CLIENT_EAX], 0xFFFF
+%ifdef NTFS_USB_RO
+    popfd
+%endif
     ret
 
 .ping:
     mov word [ebp + CLIENT_EAX], 0x0001
     mov word [ebp + CLIENT_EBX], NTFS_DEVICE_ID
+%ifdef NTFS_USB_RO
+    popfd
+%endif
     ret
 
 .do_dir:
@@ -149,6 +164,9 @@ _v86_dispatch:
     add esp, 8
     pop esp
     mov word [ebp + CLIENT_EAX], ax
+%ifdef NTFS_USB_RO
+    popfd
+%endif
     ret
 
 .do_open:
@@ -164,6 +182,9 @@ _v86_dispatch:
     add esp, 4
     pop esp
     mov word [ebp + CLIENT_EAX], ax
+%ifdef NTFS_USB_RO
+    popfd
+%endif
     ret
 
 .do_read:
@@ -179,6 +200,9 @@ _v86_dispatch:
     add esp, 4
     pop esp
     mov word [ebp + CLIENT_EAX], ax
+%ifdef NTFS_USB_RO
+    popfd
+%endif
     ret
 
 ; PE32 DLL entry point (stdcall: hModule, ulReason, pvReserved).
@@ -193,7 +217,7 @@ DllMain:
     ret 12
 
 .attach:
-    ; Verify FERRIC.JLM (0xFD01) is registered before issuing any CoreBlkCall
+    ; Verify the selected block transport before issuing any CoreBlkCall
     ; (otherwise JEMM's Int20_Handler calls Crash_Cur_VM on missing device ID).
     push edi
     mov eax, FERRIC_CORE_DEVICE_ID
@@ -202,6 +226,24 @@ DllMain:
     pop edi
     test ecx, ecx
     jz .attach_fail
+%ifdef NTFS_USB_RO
+    ; Never patch native calls to legacy FD0C observer/mixed variants.
+    cmp dword [ecx+12], 'NECB'
+    jne .attach_fail
+    cmp dword [ecx+16], 'LK  '
+    jne .attach_fail
+    cmp dword [ecx+52], 3
+    jne .attach_fail
+    mov eax,[ecx+48]
+    test eax,eax
+    jz .attach_fail
+    cmp dword [eax],0
+    je .attach_fail
+    cmp dword [eax+4],0
+    je .attach_fail
+    cmp dword [eax+8],0
+    je .attach_fail
+%endif
     mov edx, esp
     mov esp, ntfs_r0_stack_top
     push edx
