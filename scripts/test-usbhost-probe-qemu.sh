@@ -45,12 +45,18 @@ PY
 mcopy -i "$tmp/base.img" "$tmp/KERNEL.SYS" ::/KERNEL.SYS
 mcopy -i "$tmp/base.img" /opt/freedos/command.com ::/COMMAND.COM
 mcopy -i "$tmp/base.img" /opt/freedos/jemm/JEMMEX.EXE /opt/freedos/jemm/JLOAD.EXE ::/
+printf 'DEVICE=JEMMEX.EXE NOEMS D=64\r\nFILES=20\r\nBUFFERS=10\r\nLASTDRIVE=E\r\nSHELL=COMMAND.COM /P\r\n' > "$tmp/CONFIG.SYS"
+mcopy -i "$tmp/base.img" "$tmp/CONFIG.SYS" ::/
+# Reuse the same pinned DOS/Jemm boot image in the standalone EHCI suites.
+# Nothing from a driver artifact has been staged at this point.
+if [ -n "${FERRIC_USB_BASE_IMAGE_OUT:-}" ]; then
+    cp "$tmp/base.img" "$FERRIC_USB_BASE_IMAGE_OUT"
+    exit 0
+fi
 mcopy -i "$tmp/base.img" out/USBINFO.COM ::/
 if [ "${FERRIC_USB_PREP:-0}" != 2 ]; then
     mcopy -i "$tmp/base.img" out/USBHOST.JLM out/FERRIC.JLM ::/
 fi
-printf 'DEVICE=JEMMEX.EXE NOEMS D=64\r\nFILES=20\r\nBUFFERS=10\r\nLASTDRIVE=E\r\nSHELL=COMMAND.COM /P\r\n' > "$tmp/CONFIG.SYS"
-mcopy -i "$tmp/base.img" "$tmp/CONFIG.SYS" ::/
 case "${FERRIC_USB_PREP:-0}" in
     1) mcopy -i "$tmp/base.img" out/USBPREP.COM ::/
        mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
