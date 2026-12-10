@@ -4,6 +4,10 @@
 use core::cell::UnsafeCell;
 use ferric_usb_host::ohci_admission::{self, PciSnapshot, PrepareError, PrepareIo, Slot};
 
+#[cfg(feature = "emulated-ehci-prepare")]
+#[path = "ehci_prepare.rs"]
+mod ehci;
+
 const OWNER: u32 = 0xfd0c;
 const FRES_READY: u32 = 0x0001_0000;
 const PCI_RESOURCE: u32 = 1;
