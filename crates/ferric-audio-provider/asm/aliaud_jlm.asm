@@ -4,7 +4,7 @@ cpu 386
 bits 32
 extern aud_preview_probe
 %ifdef AUDIO_SETUP
-extern aud_setup_once, aud_setup_grade, aud_setup_can_unload
+extern aud_setup_once, aud_setup_grade, aud_setup_can_unload, aud_setup_route
 %endif
 %define CLIENT_EAX 28
 %define CLIENT_EBX 16
@@ -99,6 +99,8 @@ dispatch:
  je .setup
  cmp word [ebp+CLIENT_EAX],4
  je .playback
+ cmp word [ebp+CLIENT_EAX],5
+ je .route
 %endif
  cmp word [ebp+CLIENT_EAX],1
  jne .unsupported
@@ -113,8 +115,10 @@ dispatch:
 .version:
 %ifdef AUDIO_SETUP
  mov dword [ebp+CLIENT_ECX],0x484c ; playback is explicitly held
+ mov eax,0x0101 ; adds read-only scalar route status
+%else
+ mov eax,0x0100 ; inventory ABI
 %endif
- mov eax,0x0100 ; preview ABI 1.0, never a prepare capability
  jmp .reply
 %ifdef AUDIO_SETUP
 .setup:
@@ -129,6 +133,33 @@ dispatch:
  call aud_setup_once
  mov esp,edi
  pop edi
+ jmp .reply
+.route:
+ ; Route report is available only on the explicitly held codec setup build.
+ mov dword [ebp+CLIENT_EBX],0
+ cmp word [ebp+CLIENT_ECX],0x524f
+ jne .route_bad
+ mov dword [ebp+CLIENT_ECX],0
+ call core_present
+ test eax,eax
+ jnz .occupied
+ push edi
+ mov edi,esp
+ mov esp,aliaset_stack_end
+ call aud_setup_route
+ mov esp,edi
+ pop edi
+ test eax,eax
+ jz .route_unavailable
+ mov [ebp+CLIENT_EBX],eax
+ mov dword [ebp+CLIENT_ECX],0x0b01 ; IRQ 11, M5451 revision 1
+ xor eax,eax
+ jmp .reply
+.route_bad:
+ mov dword [ebp+CLIENT_ECX],0
+ jmp .unsupported
+.route_unavailable:
+ mov eax,2
  jmp .reply
 .playback:
  ; Quarantine old callers too: no hardware access, owner claim or grant.

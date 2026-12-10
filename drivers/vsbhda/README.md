@@ -147,3 +147,12 @@ returns a teardown veto even if readback succeeds. Register names match
 the [Linux ALi driver](https://code.googlesource.com/linux/torvalds/linux/+/bfdc0edd11f9501b891a069b5bbd3b16731941e1/sound/pci/ali5451/ali5451.c)
 and the existing Ferric playback path; register readback is not DMA-drain
 evidence. No native FD0B admission or protected-mode ownership is implied.
+
+The held ALIASET review provider (ABI 1.1) also reports an already
+prepared codec route through a scalar V86 call (AX=5, CX=524Fh). The
+consumer checks the exact provider version, reply marker, aligned I/O
+range, IRQ 11 and revision 1. The route read uses the same far pointer
+as the initial provider lookup; it does not access the DOS scratch after
+lookup. Status 2 or 3 with empty address fields means no admissible
+route. A successful status is codec-only: no PCI mastering, IRQ unmask,
+DMA ticket or ring grant. The loader still never installs ALISTAND.

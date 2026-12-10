@@ -222,6 +222,24 @@ pub extern "C" fn aud_setup_once() -> u32 {
     }
 }
 
+// Scalar status only: no foreign pointer, IRQ/DMA permission or claims.
+#[unsafe(no_mangle)]
+pub extern "C" fn aud_setup_route() -> u32 {
+    if grade() != 2 || unsafe { aud_setup_fres_ready() } != 0x0001_0000 {
+        return 0;
+    }
+    let Some(held) = (unsafe { *HELD.0.get() }) else { return 0; };
+    let mut io = Native {
+        bridge: held.state.bridge, base: held.state.base,
+        plan: held.plan, original: Some(held.state),
+    };
+    if io.observe() == Some(held.state) {
+        u32::from(held.state.base)
+    } else {
+        0
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn aud_setup_grade() -> u32 {
     match grade() {

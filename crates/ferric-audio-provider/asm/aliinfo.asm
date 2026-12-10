@@ -72,7 +72,11 @@ org 100h
  xor ax,ax
  call far [entry]
  jc .bad
+%ifdef AUDIO_SETUP
+ cmp ax,0101h
+%else
  cmp ax,0100h
+%endif
  jne .bad
  cmp bx,0fd0dh
  jne .bad

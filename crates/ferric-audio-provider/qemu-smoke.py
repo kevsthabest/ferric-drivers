@@ -213,6 +213,9 @@ def main():
         missing = "ALISTAND: ALIASET.JLM (FD0D) not loaded"
         legacy = "ALISTAND: provider ABI mismatch"
         held = "ALISTAND: playback held; no card installed"
+        routes = [line.strip() for line in serial.splitlines() if line.startswith("ALIROUTE:")]
+        if routes != ["ALIROUTE: no prepared codec route"] * 2:
+            raise SystemExit("ALISTAND scalar route refusal did not match")
         if reports != [missing, legacy, held, held, missing] or serial.count("Error: VSBHDA not installed.") != 5:
             raise SystemExit("ALISTAND playback exclusion failed")
 
