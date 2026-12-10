@@ -57,8 +57,7 @@ jobs:
       - run: docker run --rm -e FERRIC_USB_PREP=5 -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
       - name: Build and exercise the passive NEC observer
         run: |
-          docker run --rm -e FERRIC_USB_PREP=6 -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
-          (cd out && sha256sum NECOBS.JLM NECOBS.COM > NECOBS.SHA)
+          docker run --rm -e FERRIC_USB_PREP=6 -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh && cd out && sha256sum NECOBS.JLM NECOBS.COM > NECOBS.SHA'
       - name: Upload passive NEC observer for review
         uses: actions/upload-artifact@v4
         with:
