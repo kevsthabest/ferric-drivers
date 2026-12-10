@@ -5,6 +5,7 @@ use abi::partition;
 
 pub const PIN_BYTES: usize = 1048;
 pub const MAGIC: &[u8; 8] = b"FATPIN01";
+pub const EXFAT_MAGIC: &[u8; 8] = b"EXFPIN01";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Pin<'a> {
@@ -17,7 +18,13 @@ pub struct Pin<'a> {
 }
 impl<'a> Pin<'a> {
     pub fn parse(bytes: &'a [u8; PIN_BYTES]) -> Option<Self> {
-        if &bytes[..8] != MAGIC || !(1..=128).contains(&bytes[8])
+        Self::parse_kind(bytes, MAGIC)
+    }
+    pub fn parse_exfat(bytes: &'a [u8; PIN_BYTES]) -> Option<Self> {
+        Self::parse_kind(bytes, EXFAT_MAGIC)
+    }
+    fn parse_kind(bytes: &'a [u8; PIN_BYTES], magic: &[u8; 8]) -> Option<Self> {
+        if &bytes[..8] != magic || !(1..=128).contains(&bytes[8])
             || bytes[9..12] != [0; 3] { return None; }
         let n = |i| u32::from_le_bytes(bytes[i..i+4].try_into().unwrap());
         let (capacity, start, count) = (n(12), n(16), n(20));
@@ -25,10 +32,15 @@ impl<'a> Pin<'a> {
         Some(Self { slot: bytes[8], capacity, start, count,
             sector0: &bytes[24..536], boot: &bytes[536..] })
     }
+    pub fn bind(self, capacity: u32, generation: u16,
+        read: impl FnMut(u32, &mut [u8; 512]) -> bool) -> Option<Scope> {
+        self.bind_checked(capacity, generation, read, crate::fat_slots::has_geometry)
+    }
     /// Read independently of the filesystem's cached unit map and validate
     /// the complete MBR/GPT table before the candidate is armed.
-    pub fn bind(self, capacity: u32, generation: u16,
-        mut read: impl FnMut(u32, &mut [u8; 512]) -> bool) -> Option<Scope> {
+    pub fn bind_checked(self, capacity: u32, generation: u16,
+        mut read: impl FnMut(u32, &mut [u8; 512]) -> bool,
+        geometry: impl Fn(partition::Partition, &[u8; 512]) -> bool) -> Option<Scope> {
         if capacity != self.capacity || generation == 0 { return None; }
         let mut found = None;
         partition::visit(capacity, |lba, out| {
@@ -37,7 +49,7 @@ impl<'a> Pin<'a> {
             if p.slot != self.slot { return false; }
             let mut boot = [0; 512];
             if (p.first, p.sectors) == (self.start, self.count) && r(p.first, &mut boot)
-                && boot == self.boot && crate::fat_slots::has_geometry(p, &boot)
+                && boot == self.boot && geometry(p, &boot)
             {
                 found = Some(Scope { partition: p, capacity, generation });
             }
@@ -53,6 +65,10 @@ pub struct Scope {
     generation: u16,
 }
 impl Scope {
+    pub const fn partition(self) -> partition::Partition { self.partition }
+    pub fn contains(self, lba: u32) -> bool {
+        lba.checked_sub(self.partition.first).is_some_and(|i| i < self.partition.sectors)
+    }
     pub fn same_media(self, capacity: u32, generation: Option<u16>) -> bool {
         capacity == self.capacity && generation == Some(self.generation)
     }
@@ -102,6 +118,11 @@ mod tests {
     #[test]
     fn disabled_wrong_disk_wrong_vbr_and_wrong_slot_refuse() {
         assert!(Pin::parse(&[0; PIN_BYTES]).is_none());
+        assert!(Pin::parse_exfat(&[0; PIN_BYTES]).is_none());
+        let mut ex = fixture();
+        ex[..8].copy_from_slice(EXFAT_MAGIC);
+        assert!(Pin::parse(&ex).is_none());
+        assert!(Pin::parse_exfat(&ex).is_some());
         let expected = fixture();
         let pin = Pin::parse(&expected).unwrap();
         for (sector, byte) in [(0, 13), (10, 43)] {
@@ -122,6 +143,11 @@ mod tests {
         let expected = fixture();
         let scope = Pin::parse(&expected).unwrap().bind(500,9,|l,b|read(&expected,l,b)).unwrap();
         assert!(scope.same_media(500,Some(9)));
+        assert!(!scope.contains(0));
+        assert!(!scope.contains(9));
+        assert!(scope.contains(10));
+        assert!(scope.contains(409));
+        assert!(!scope.contains(410));
         assert!(!scope.same_media(500,Some(10)));
         assert!(!scope.same_media(500,None));
         let mut unit = None;

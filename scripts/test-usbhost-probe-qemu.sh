@@ -55,7 +55,17 @@ if [ -n "${FERRIC_USB_BASE_IMAGE_OUT:-}" ]; then
     exit 0
 fi
 if [ "${FERRIC_USB_EXFAT_COPY:-0}" = 1 ]; then
-    test "${FERRIC_USB_PREP:-0}" = 15
+    case "${FERRIC_USB_PREP:-0}" in
+        15) provider=USBXRW; redir=EXFATWR; install=EXWRDIR ;;
+        18) provider=USBXPN; redir=EXFATNX; install=EXNWRDIR
+            mcopy -i "$tmp/base.img" out/NTFSNX.JLM out/NXREDIR.COM out/USBXWMNT.COM out/NECWRT.SYS ::/
+            curl -fsSL https://raw.githubusercontent.com/FDOS/devload/7f1f0877972dea3ec1d8b6d9d3473e46cba44608/devload.asm -o "$tmp/devload.asm"
+            echo "79f79e4bd9a485675b28731de41163421000c281777d78c29292159a57ca5e70  $tmp/devload.asm" | sha256sum -c -
+            nasm -f bin -o "$tmp/DEVLOAD.COM" "$tmp/devload.asm"
+            nasm -DDRIVE_LETTER=69 -f bin -o "$tmp/NROCHK.COM" scripts/ntfs-redir-refusal.asm
+            mcopy -i "$tmp/base.img" "$tmp/DEVLOAD.COM" "$tmp/NROCHK.COM" ::/ ;;
+        *) exit 2 ;;
+    esac
     python3 - "$tmp" <<'PYDATA'
 from pathlib import Path
 import sys
@@ -66,7 +76,7 @@ PYDATA
     nasm -f bin -o "$tmp/XCLOSE.COM" scripts/exfat-copy-close-refusal.asm
     nasm -DOVERSIZE_TEST=1 -f bin -o "$tmp/XOVER.COM" scripts/exfat-copy-close-refusal.asm
     nasm -DDUPLICATE_TEST=1 -f bin -o "$tmp/XDUP.COM" scripts/exfat-copy-close-refusal.asm
-    mcopy -i "$tmp/base.img" "$tmp/INPUT.BIN" "$tmp/SECOND.SAV" "$tmp/XCLOSE.COM" "$tmp/XOVER.COM" "$tmp/XDUP.COM" out/USBXRW.JLM out/USBXRW.COM out/EXFATWR.JLM out/EXWRDIR.COM ::/
+    mcopy -i "$tmp/base.img" "$tmp/INPUT.BIN" "$tmp/SECOND.SAV" "$tmp/XCLOSE.COM" "$tmp/XOVER.COM" "$tmp/XDUP.COM" "out/$provider.JLM" "out/$provider.COM" "out/$redir.JLM" "out/$install.COM" ::/
     mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
     python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --mixed-exfat-copy
     exit 0

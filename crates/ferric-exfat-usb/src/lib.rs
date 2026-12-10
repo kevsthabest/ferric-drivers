@@ -44,9 +44,12 @@ unsafe extern "C" {
     fn blk_exfat_commit(src: u32, len: u32, name: u32) -> u32;
 }
 #[cfg(feature = "qemu-create-fixture")]
-fn commit_fixture(input: &[u8], name: &[u8; 12]) -> bool {
+fn commit_fixture(input: &[u8], name: &[u8; 12], slot: u8) -> bool {
     #[cfg(not(test))]
-    { unsafe { blk_exfat_commit(input.as_ptr() as u32, input.len() as u32, name.as_ptr() as u32) == 1 } }
+    { {
+        let key = input.len() as u32 | if cfg!(feature = "native-exfat-candidate") { u32::from(slot) << 16 } else { 0 };
+        unsafe { blk_exfat_commit(input.as_ptr() as u32, key, name.as_ptr() as u32) == 1 }
+    } }
     #[cfg(test)]
-    { let _ = (input, name); false }
+    { let _ = (input, name, slot); false }
 }

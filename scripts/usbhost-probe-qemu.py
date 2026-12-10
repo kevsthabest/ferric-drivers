@@ -69,7 +69,7 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
         fat_storage: bool = False, fat16_copy: bool = False, mouse_event: bool = False,
         want_patterns: tuple[str, ...] = (), ntfs_disk: Path | None = None,
         copied_files: dict[str, bytes] | None = None, disk_label: str = "NTFS",
-        writable_fat: tuple[int, int, bytes] | None = None, writable_exfat: tuple[bytes, ...] = ()):
+        writable_fat: tuple[int, int, bytes] | None = None, writable_exfat: tuple[bytes, ...] = (), scratch_unchanged: bool = False):
     with tempfile.TemporaryDirectory(prefix="usbhost-qemu-") as work:
         work = Path(work)
         image, log = work / "qemu.img", output / f"{name}.log"
@@ -121,7 +121,7 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                 raise ValueError(f"{disk_label} fixture requires the standalone OHCI hub, without a second disk")
             ntfs_digest = hashlib.sha256(ntfs_disk.read_bytes()).hexdigest()
             stick_image, access = ntfs_disk, "on"
-            if writable_fat is not None or writable_exfat:
+            if writable_fat is not None or writable_exfat or scratch_unchanged:
                 # QEMU can modify only this private copy of the generated fixture.
                 stick_image, access = work / "disposable-rw.img", "off"
                 shutil.copyfile(ntfs_disk, stick_image)
@@ -193,12 +193,19 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                 raise SystemExit(f"{name}: read-only {disk_label} backing changed")
             with log.open("a") as evidence:
                 evidence.write(f"{disk_label} image unchanged: SHA256 {ntfs_digest}\n")
+            if scratch_unchanged and hashlib.sha256(stick_image.read_bytes()).hexdigest() != ntfs_digest:
+                raise SystemExit(f"{name}: write-refusal scratch image changed")
             if writable_fat is not None:
                 start, size, payload = writable_fat
                 original = ntfs_disk.read_bytes()
                 after = stick_image.read_bytes()
-                if len(original) != len(after) or original[:start] != after[:start] or original[start+size:] != after[start+size:]:
-                    raise SystemExit(f"{name}: a write escaped the FAT partition")
+                # Mixed mode explicitly allows the two independently pinned filesystems.
+                tail_start = 139264 * 512
+                tail_end = (139264 + 96) * 512
+                masked = (after[:tail_start] + original[tail_start:tail_end] + after[tail_end:]
+                          if writable_exfat else after)
+                if len(original) != len(after) or original[:start] != masked[:start] or original[start+size:] != masked[start+size:]:
+                    raise SystemExit(f"{name}: a write escaped the pinned partition(s)")
                 if original[start:start+size] == after[start:start+size]:
                     raise SystemExit(f"{name}: the FAT partition did not change")
                 written = work / "written.txt"
@@ -206,12 +213,16 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                 if written.read_bytes() != payload:
                     raise SystemExit(f"{name}: persisted FAT output differs from requested bytes")
                 with log.open("a") as evidence:
-                    evidence.write("FAT write persisted; all sectors outside its partition unchanged\n")
+                    evidence.write("FAT write persisted; all sectors outside selected partition(s) unchanged\n")
             if writable_exfat:
                 start, end = 139264 * 512, (139264 + 96) * 512
                 before, after = ntfs_disk.read_bytes(), stick_image.read_bytes()
+                if writable_fat:
+                    fat_start, fat_size, _ = writable_fat
+                    fat_end = fat_start + fat_size
+                    before = before[:fat_start] + after[fat_start:fat_end] + before[fat_end:]
                 if len(before) != len(after) or before[:start] != after[:start] or before[end:] != after[end:]:
-                    raise SystemExit(f"{name}: write escaped the exFAT partition")
+                    raise SystemExit(f"{name}: write escaped the pinned partition(s)")
                 # This fixed fixture starts with a clean main and backup VBR.
                 # After all flushes, neither boot sector may differ.
                 for offset in (0, 12 * 512):
@@ -224,7 +235,7 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                     if after[start:end].count(payload) != 1 or payload in before[start:end]:
                         raise SystemExit(f"{name}: persisted exFAT payload missing or ambiguous")
                 with log.open("a") as evidence:
-                    evidence.write("exFAT data persisted, both VBRs clean, sectors outside partition unchanged\n")
+                    evidence.write("exFAT data persisted, both VBRs clean, sectors outside selected partition(s) unchanged\n")
         print(f"{name}: PASS", flush=True)
 
 def main():
@@ -259,13 +270,32 @@ def main():
         disks = Path(os.environ["FERRIC_USB_MIXED_DIR"]).resolve(strict=True)
         first = bytes(((i * 29) ^ (i >> 2)) & 255 for i in range(11001))
         second = bytes(((i * 23 + 17) ^ (i >> 4)) & 255 for i in range(6357))
-        for style in ("mbr", "gpt"):
-            run(base, output, f"mixed-exfat-copy-{style}", [
+        scoped = os.environ.get("FERRIC_USB_PREP") == "18"
+        provider, redir, install = ("USBXPN", "EXFATNX", "EXNWRDIR") if scoped else ("USBXRW", "EXFATWR", "EXWRDIR")
+        attach = [
+            f"JLOAD {provider}.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            f"{provider} > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            f"JLOAD {redir}.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            f"{install} D: 2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ]
+        if scoped and os.environ.get("FERRIC_USB_SCOPE_REFUSAL") == "1":
+            run(base, output, "mixed-scoped-write-unbound-refusal", [
+                "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", *attach,
+                "USBXWMNT C: 1 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+                "XCLOSE > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            ], True, ["USBMOUNT: mount did not claim the requested drive",
+                      "EXFAT DOS CLOSE: write fault reported; file not accessible"],
+                bios=bios, hub_hid=True, ntfs_disk=(disks / "mbr.img").resolve(strict=True),
+                disk_label="Unbound mixed USB", scratch_unchanged=True)
+            return
+        styles = [os.environ["FERRIC_USB_MIXED_STYLE"]] if scoped else ["mbr", "gpt"]
+        for style in styles:
+            run(base, output, f"mixed-exfat-copy-{'scoped-' if scoped else ''}{style}", [
                 "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-                "JLOAD USBXRW.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-                "USBXRW > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-                "JLOAD EXFATWR.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-                "EXWRDIR D: 2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                *attach,
+                *(["JLOAD NTFSNX.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                   "USBXWMNT E: 4 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                   r"TYPE E:\PROBE.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if scoped else []),
                 "XOVER > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                 r"COPY /B A:\INPUT.BIN D:\GAME_01.SAV > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                 r"COPY /B A:\SECOND.SAV D:\CHAPTER2.DAT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
@@ -280,12 +310,29 @@ def main():
                 disk_label="Mixed USB", writable_exfat=(first, second),
                 copied_files={"RESULT.BIN": first, "RESULT2.BIN": second,
                               "SEED.TXT": b"Ferric standalone read-only exFAT\r\n"})
-        run(base, output, "mixed-exfat-copy-readonly-refusal", [
+        if scoped:
+            style = styles[0]
+            run(base, output, f"mixed-scoped-write-{style}", [
+                "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                *attach,
+                "JLOAD NTFSNX.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "USBXWMNT E: 4 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "USBXWMNT C: 1 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"ECHO SCOPED FAT WRITE>C:\NEW.TXT",
+                r"TYPE C:\NEW.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"COPY /B A:\INPUT.BIN D:\GAME_01.SAV > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"COPY /B D:\GAME_01.SAV A:\RESULT.BIN > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"TYPE E:\PROBE.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "NROCHK > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            ], True, ["SCOPED FAT WRITE", "NREDIR: read-only NTFS mounted as E:",
+                      "NTFS partition four has a different file.", "NTFS-REDIRECTOR-ACCESS-DENIED"], bios=bios, hub_hid=True,
+                ntfs_disk=(disks / f"{style}.img").resolve(strict=True), disk_label="Mixed USB",
+                writable_fat=(102400 * 512, 32768 * 512, b"SCOPED FAT WRITE\r\n"),
+                writable_exfat=(first,), copied_files={"RESULT.BIN": first})
+        if "mbr" not in styles: return
+        run(base, output, "mixed-exfat-copy-scoped-readonly-refusal" if scoped else "mixed-exfat-copy-readonly-refusal", [
             "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-            "JLOAD USBXRW.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-            "USBXRW > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-            "JLOAD EXFATWR.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-            "EXWRDIR D: 2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            *attach,
             "XCLOSE > COM1", "IF ERRORLEVEL 1 GOTO BAD",
         ], True, ["EXFAT DOS CLOSE: write fault reported; file not accessible"],
             bios=bios, hub_hid=True, ntfs_disk=(disks / "mbr.img").resolve(strict=True),

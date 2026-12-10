@@ -9,6 +9,7 @@ crate-type = ["staticlib"]
 
 [features]
 qemu-create-fixture = []
+native-exfat-candidate = ["qemu-create-fixture"]
 dos-redirector = [] # Shared adapter cfg; never used by the exFAT build.
 
 [dependencies]
