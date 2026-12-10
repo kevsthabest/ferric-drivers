@@ -36,6 +36,11 @@ case "${FERRIC_USB_PREP:-0}" in
        nasm -DUSB_EMU=1 -DUSB_NEC_START=1 -DUSB_NEC_MIX=1 -DUSB_EMU_MOUSE=1 -DUSB_EMU_INT33=1 -DUSB_EMU_MIX=1 -f bin -o out/NECMIX.COM crates/ferric-usb-provider/asm/usbprep.asm
        nasm -DUSB_RO_FIXTURE=1 -f bin -o out/NECRO.SYS crates/cbprobe/asm/usbdrv.asm
        nasm -DOLD_OWNER=1 -f bin -o out/NECMOLD.COM crates/ferric-usb-provider/asm/m33test.asm ;;
+    6) image=NECOBS; feature=ss2000m-observe; define="-DUSB_NEC_OBSERVE=1"
+       additional="-u usbstand_nec_observe -u usbstand_can_unload"
+       keep="--keep-symbol=usbstand_nec_observe --keep-symbol=usbstand_can_unload"
+       nasm -f bin -o out/NECOBS.COM crates/ferric-usb-provider/asm/necobs.asm
+       python3 scripts/check_asm_purity.py crates/ferric-usb-provider/asm/necobs.asm ;;
     *) echo "Invalid USB prepare build mode" >&2; exit 1 ;;
 esac
 cargo build --release -p ferric-usb-provider --target targets/i386-unknown-none.json ${feature:+--features "$feature"}
@@ -45,7 +50,10 @@ ld -m elf_i386 -r --gc-sections -T crates/gate1-svc/jlm_merge.ld -u usbstand_inv
 # Remove names referenced only by garbage-collected controller sections.
 objcopy --strip-unneeded --keep-symbol=usbstand_inventory $keep out/usbhost_core.o
 python3 scripts/check_386_purity.py --require-code out/usbhost_core.o
-if [ "${FERRIC_USB_PREP:-0}" = 0 ]; then
+if [ "$image" = NECOBS ]; then
+    expected=$(printf '%s\n' usbstand_ehci_commit usbstand_ehci_reserve usbstand_ehci_unmap usbstand_pci_read)
+    test "$(nm --undefined-only out/usbhost_core.o | awk '{print $2}' | LC_ALL=C sort)" = "$expected"
+elif [ "${FERRIC_USB_PREP:-0}" = 0 ]; then
     test "$(nm --undefined-only out/usbhost_core.o | awk '{print $2}')" = usbstand_pci_read
 else
     for symbol in $(nm --undefined-only out/usbhost_core.o | awk '{print $2}'); do

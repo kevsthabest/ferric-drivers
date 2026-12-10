@@ -1,0 +1,90 @@
+; Read only: no INT 33h install, no resident DOS program, no hardware writes.
+cpu 386
+bits 16
+org 0x100
+ cld
+ push cs
+ pop ds
+ mov ax,0x1684
+ mov bx,0xfd0c
+ xor di,di
+ mov es,di
+ int 0x2f
+ push cs
+ pop ds
+ mov ax,es
+ or ax,di
+ jz missing
+ mov [entry],di
+ mov [entry+2],es
+ xor ax,ax
+ call far [entry]
+ push cs
+ pop ds
+ jc unknown
+ cmp ax,1
+ jne unknown
+ cmp bx,0xfd0c
+ jne unknown
+ cmp dx,0x4e4f
+ jne unknown
+ mov ax,0x2e
+ call far [entry]
+ push cs
+ pop ds
+ jc unknown
+ cmp dx,0x4e4f
+ jne unknown
+ mov [status],al
+ shr eax,16
+ mov [command],ax
+ jmp report
+missing:
+ mov byte [status],9
+ jmp report
+unknown:
+ mov byte [status],8
+report:
+ mov dx,label_status
+ call puts
+ movzx ax,byte [status]
+ call hex16
+ mov dx,label_cmd
+ call puts
+ mov ax,[command]
+ call hex16
+ mov dx,eol
+ call puts
+ mov al,[status]
+ mov ah,0x4c
+ int 0x21
+puts:
+ mov ah,9
+ int 0x21
+ ret
+hex16:
+ mov bx,ax
+ mov cx,4
+.next:
+ rol bx,4
+ mov dl,bl
+ and dl,15
+ add dl,'0'
+ cmp dl,'9'
+ jbe .emit
+ add dl,7
+.emit:
+ push bx
+ push cx
+ mov ah,2
+ int 0x21
+ pop cx
+ pop bx
+ loop .next
+ ret
+entry: dd 0
+status: db 0
+command: dw 0xffff
+label_status: db 'NECOBS: status=','$'
+label_cmd: db ' cmd=','$'
+eol: db 13,10,'$'

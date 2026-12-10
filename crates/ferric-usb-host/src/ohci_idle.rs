@@ -68,6 +68,12 @@ fn sample(read: &mut impl FnMut(u32) -> u32) -> Result<Snapshot, IdleError> {
 /// with no scheduled or published lists are candidates for an initial start.
 /// Root-hub change bits do not need to be stationary.
 pub fn check(read: &mut impl FnMut(u32) -> u32) -> Result<(), IdleError> {
+    observe(read)
+}
+
+/// Classify two read-only snapshots. When bus mastering is still on, an OK
+/// observation is evidence only, not DMA quiescence or permission to start.
+pub fn observe(read: &mut impl FnMut(u32) -> u32) -> Result<(), IdleError> {
     let first = sample(read)?;
     let second = sample(read)?;
     if first != second { Err(IdleError::StateChanged) } else { Ok(()) }

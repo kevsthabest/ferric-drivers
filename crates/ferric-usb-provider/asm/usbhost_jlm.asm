@@ -2,7 +2,13 @@
 cpu 386
 bits 32
 extern usbstand_inventory
+%ifdef USB_NEC_OBSERVE
+%define USB_DETACH_GUARD 1
+%define USB_READONLY_MAP 1
+extern usbstand_nec_observe,usbstand_can_unload
+%endif
 %ifdef USB_PREP
+%define USB_DETACH_GUARD 1
 extern usbstand_can_unload
 %ifdef USB_EMU
 extern usbstand_emulated_once,usbstand_emulated_block
@@ -90,7 +96,7 @@ core_present:
 
 global DllMain
 DllMain:
-%ifdef USB_PREP
+%ifdef USB_DETACH_GUARD
  cmp dword [esp+8],0
  je .detach
 %endif
@@ -103,7 +109,7 @@ DllMain:
  popfd
  xor eax,1
  ret 12
-%ifdef USB_PREP
+%ifdef USB_DETACH_GUARD
 .detach:
  pushfd
  cli
@@ -124,6 +130,10 @@ dispatch:
  and dword [ebp+CLIENT_EFLAGS],~1
  cmp word [ebp+CLIENT_EAX],0
  je .version
+%ifdef USB_NEC_OBSERVE
+ cmp word [ebp+CLIENT_EAX],0x2e
+ je .nec_observe
+%endif
 %ifdef USB_PREP
  cmp word [ebp+CLIENT_EAX],PREP_VERB
  je .prepare
@@ -268,11 +278,28 @@ dispatch:
  mov dword [ebp+CLIENT_EDX],0
  jmp .done
 %endif
+%ifdef USB_NEC_OBSERVE
+.nec_observe:
+ call core_present
+ test eax,eax
+ jnz .occupied
+ push edi
+ mov edi,esp
+ mov esp,nec_observe_stack_end
+ call usbstand_nec_observe
+ mov esp,edi
+ pop edi
+ mov [ebp+CLIENT_EAX],eax
+ mov dword [ebp+CLIENT_EDX],0x4e4f
+ jmp .done
+%endif
 .version:
  mov dword [ebp+CLIENT_EAX],1
  mov dword [ebp+CLIENT_EBX],USB_DDB
 %ifdef USB_NEC_MIX
  mov dword [ebp+CLIENT_EDX],PREP_REPLY
+%elifdef USB_NEC_OBSERVE
+ mov dword [ebp+CLIENT_EDX],0x4e4f
 %endif
  jmp .done
 .occupied:
@@ -465,7 +492,17 @@ usbstand_set_command:
  ret
 %endif
 
+%ifdef USB_NEC_OBSERVE
+section .bss align=16
+ resb 4096
+nec_observe_stack_end:
+section .text align=4
+%endif
+
 %ifdef USB_EHCI
+%define USB_READONLY_MAP 1
+%endif
+%ifdef USB_READONLY_MAP
 ; Split reserve / commit / free so the EHCI adapter can retain the broker
 ; on ambiguous cleanup. Same VMM services as VBE.JLM, but no PC_WRITEABLE.
 global usbstand_ehci_reserve
