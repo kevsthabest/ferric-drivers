@@ -1,4 +1,4 @@
-"""Exercise game-style BIOS/DPMI 16-bpp LFB with no Ferric core.
+"""Exercise native banked VBE and BIOS/DPMI 16-bpp LFB with no Ferric core.
 
 Pass a disposable FreeDOS FAT12 fixture containing KERNEL.SYS, COMMAND.COM,
 JEMMEX.EXE and JLOAD.EXE plus the Dockerfile-pinned HDPMI32i executable.
@@ -33,8 +33,9 @@ def main() -> int:
         )
         batch = work / "AUTOEXEC.BAT"
         batch.write_bytes(
-            b"@ECHO OFF\r\nHDPMI32I -r > COM1\r\n"
-            b"ECHO VBE_GAME_BIOS_ONLY > COM1\r\n"
+            b"@ECHO OFF\r\nECHO VBE_GAME_BIOS_ONLY > COM1\r\n"
+            b"VBECTL 800 /S /B /Q > COM1\r\nIF ERRORLEVEL 1 GOTO BAD\r\n"
+            b"HDPMI32I -r > COM1\r\n"
             b"VBECTL 800 /S /Q > COM1\r\nIF ERRORLEVEL 1 GOTO BAD\r\n"
             b"JLOAD VBE.JLM > COM1\r\nIF ERRORLEVEL 1 GOTO BAD\r\n"
             b"ECHO VBE_GAME_IDLE_PROVIDER > COM1\r\n"
@@ -96,6 +97,7 @@ def main() -> int:
         return int(
             passes != expected
             or not re.search(r"^VBECTL: MAP ONLY mode=0x[0-9A-F]+ 800x600x16 ", text, re.MULTILINE)
+            or text.count("VBECTL: BANKED window A two-window readback PASS") != 1
             or any(offset < 0 for offset in offsets)
             or offsets != sorted(offsets)
             or "VBE_GAME_PATH_BAD" in text

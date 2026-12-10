@@ -6,7 +6,8 @@
 ;                                DPMI INT 31h AX=0800h (HDPMI32i), draw color
 ;                                bars + white border, wait for key (unless /Q),
 ;                                and restore 80x25 text mode (AX=0003h).
-;   /S                           Require a 16-bit LFB mode (no 32-bpp preference).
+;   /S                           Require RGB565 (no 32-bpp preference).
+;   /B                           Exercise native BIOS window A instead of LFB.
 ;   VBECTL TEXT                  Force restore to 80x25 text mode (AX=0003h).
 ;
 ; Strictly 386 baseline, read-only storage, safe text-mode restore.
@@ -283,8 +284,7 @@ start:
         cmp byte [accel_2d_mode], 0
         jne do_vbe_jlm_2d
 
-        ; If /B (banked pure real-mode test), skip DPMI completely and test
-        ; VBE AX=4F02h (without LFB bit) + AX=4F05h window 0 at 0xA000:0000.
+        ; /B stays in real mode and tests two non-overlapping BIOS windows.
         cmp byte [bank_mode], 0
         jne .do_banked_test
 
@@ -840,43 +840,112 @@ start:
         mov ax, 0x4C06
         int 0x21
 
-; --- Pure real-mode banked VBE test (/B): no DPMI, writes 64 KiB bank 0 ---
+; --- Pure real-mode banked VBE diagnostic (/B), standard VGA window A ---
 .do_banked_test:
+        test word [mode_info + 0], 0x0040     ; ModeAttributes bit 6: windowed unavailable
+        jnz .bank_unsupported
+        mov al, [mode_info + 2]               ; WinAAttributes
+        and al, 7
+        cmp al, 7                             ; window exists, readable, writable
+        jne .bank_unsupported
+        cmp word [mode_info + 8], 0xA000       ; standard VGA aperture only
+        jne .bank_unsupported
+        mov cx, [mode_info + 4]               ; WinGranularity in KiB
+        mov ax, [mode_info + 6]               ; WinSize in KiB
+        test cx, cx
+        jz .bank_unsupported
+        cmp ax, cx
+        jb .bank_unsupported
+        cmp ax, 64
+        ja .bank_unsupported
+        add ax, cx
+        dec ax
+        xor dx, dx
+        div cx                                ; first non-overlapping window
+        mov [bank_probe], ax
+        mul cx
+        movzx eax, ax
+        shl eax, 10
+        add eax, 2
+        cmp eax, [fb_size]
+        ja .bank_unsupported
+
         mov ax, 0x4F02
-        mov bx, [sel_mode]                      ; no bit 14 -> banked window
-        int 0x10
+        mov bx, [sel_mode]                    ; native banked mode, no bit 14
+        call bank_bios10
         cmp ax, 0x004F
         jne .bank_fail
-        ; Select bank 0
-        mov ax, 0x4F05
-        xor bx, bx
         xor dx, dx
-        int 0x10
-        ; Fill first 64 KiB (top band of screen) with bright cyan/white stripes
-        push es
-        mov ax, 0xA000
-        mov es, ax
-        xor di, di
-        mov cx, 0x8000
-        mov ax, 0x07FF
-        rep stosw
-        pop es
+        call .select_bank
+        jne .bank_fail
+        mov word [es:0], 0x07E0
+
+        mov dx, [bank_probe]
+        call .select_bank
+        jne .bank_fail
+        mov word [es:0], 0xF800
+
+        xor dx, dx
+        call .select_bank
+        jne .bank_fail
+        cmp word [es:0], 0x07E0                 ; different banks must not alias
+        jne .bank_fail
+        mov dx, [bank_probe]
+        call .select_bank
+        jne .bank_fail
+        cmp word [es:0], 0xF800
+        jne .bank_fail
+
         cmp byte [quiet_mode], 0
         jne .bank_restore
         xor ax, ax
         int 0x16
 .bank_restore:
-        mov ax, 0x0003
-        int 0x10
+        call bank_text
+        jne .bank_fail_report
         mov si, msg_bank_ok
         call print_str_rm
         mov ax, 0x4C00
         int 0x21
+.bank_unsupported:
+        mov si, msg_bank_unsupported
+        call print_str_rm
+        mov ax, 0x4C02
+        int 0x21
 .bank_fail:
-        mov si, msg_mode_fail
+        call bank_text
+.bank_fail_report:
+        mov si, msg_bank_fail
         call print_str_rm
         mov ax, 0x4C06
         int 0x21
+.select_bank:
+        mov ax, 0x4F05
+        xor bx, bx                            ; set window A, DX=bank
+        call bank_bios10
+        mov cx, 0xA000
+        mov es, cx
+        cmp ax, 0x004F
+        ret
+
+bank_bios10:
+        push ds
+        push es
+        int 0x10
+        pop es
+        pop ds
+        ret
+
+bank_text:
+        push cs
+        pop es                               ; leave the VGA aperture segment
+        mov ax, 3
+        call bank_bios10
+        mov ax, 0x0F00
+        call bank_bios10
+        and al, 0x7F
+        cmp al, 3
+        ret
 
 %include "crates/cbprobe/asm/vbebench_gpu.inc"
 %include "crates/cbprobe/asm/vbebench_upload.inc"
@@ -995,6 +1064,34 @@ find_lfb_mode:
         mov al, [want_bpp]
         cmp [mode_info + 25], al
         jne .fl_next
+        mov dx, [mode_info + 16]              ; banked / VBE 2 pitch
+        mov si, mode_info + 31                ; banked / VBE 2 color fields
+        cmp byte [bank_mode], 0
+        je .fl_linear
+        test word [mode_info + 0], 0x0040     ; D6: windowed access unavailable
+        jnz .fl_next
+        jmp .fl_color
+.fl_linear:
+        cmp al, 16
+        jne .fl_color
+        cmp word [vbe_info + 4], 0x0300
+        jb .fl_color
+        mov dx, [mode_info + 50]              ; VBE 3 linear pitch
+        mov si, mode_info + 54                ; VBE 3 linear color fields
+.fl_color:
+        cmp al, 16
+        jne .fl_phys
+        cmp byte [mode_info + 27], 6           ; direct color, not packed-pixel
+        jne .fl_next
+        cmp word [si + 0], 0x0B05             ; red:   5 bits at bit 11
+        jne .fl_next
+        cmp word [si + 2], 0x0506             ; green: 6 bits at bit 5
+        jne .fl_next
+        cmp word [si + 4], 0x0005             ; blue:  5 bits at bit 0
+        jne .fl_next
+        cmp byte [si + 6], 0                  ; no reserved/alpha bits
+        jne .fl_next
+.fl_phys:
         cmp dword [mode_info + 40], 0
         je .fl_next
         mov [sel_mode], cx
@@ -1004,8 +1101,7 @@ find_lfb_mode:
         mov [sel_h], ax
         mov al, [mode_info + 25]
         mov [sel_bpp], al
-        mov ax, [mode_info + 16]
-        mov [sel_pitch], ax
+        mov [sel_pitch], dx
         mov eax, [mode_info + 40]
         mov [sel_phys], eax
         ret
@@ -1555,6 +1651,7 @@ bench_gpu:      db 0
 bench_upload:   db 0
 msg_upload_args: db 'VBEBENCH: /U and /G are mutually exclusive',13,10,'$'
 force16:  db 0
+bank_probe:     dw 0
 bench_release_failed: db 0
 msg_gpu_preflight: db 'VBEBENCH: provider unavailable, active, or failed preflight',13,10,'$'
 bench_error:    db 0
@@ -1619,7 +1716,9 @@ msg_map_fail:   db 'VBECTL: ERROR DPMI 0800h LFB physical mapping failed', 13, 1
 msg_sel_fail:   db 'VBECTL: ERROR DPMI LDT selector setup failed', 13, 10, '$'
 msg_mode_fail:  db 'VBECTL: ERROR VBE AX=4F02h mode switch failed', 13, 10, '$'
 msg_text_ok:    db 'VBECTL: restored 80x25 text mode (0x03)', 13, 10, '$'
-msg_bank_ok:    db 'VBECTL: BANKED mode switch + 0xA000 write PASS', 13, 10, '$'
+msg_bank_ok:    db 'VBECTL: BANKED window A two-window readback PASS', 13, 10, '$'
+msg_bank_unsupported: db 'VBECTL: ERROR mode has no supported VGA read/write window A',13,10,'$'
+msg_bank_fail:  db 'VBECTL: ERROR banked mode, bank selection, readback, or text restore failed',13,10,'$'
 msg_step0:      db 'VBECTL: [0] VBE mode found, entering DPMI...', 13, 10, '$'
 msg_step1:      db 'VBECTL: [1] DPMI entered, mapping LFB...', 13, 10, '$'
 msg_step2:      db 'VBECTL: [2] LFB mapped, setting 32-bit LDT selector...', 13, 10, '$'

@@ -157,6 +157,41 @@ BIOS is back in mode 3, and clean DPMI mapping/selector release. The
 
 `crates/cbprobe/qemu_vbe_game_path_smoke.py` exercises this path on QEMU std
 VGA without Ferric.JLM: BIOS-only, with an idle VBE.JLM, and after unloading
-it. It verifies framebuffer access, not gameplay, palette accuracy,
-performance, banked modes, or real-hardware compatibility. Test an exact
-game/edition and its selected video mode on the target separately.
+it. A separate `VBECTL 800 /S /B /Q` leg runs before HDPMI32i starts: it
+checks native BIOS window A geometry and both `4F05h` bank selections,
+verifies that two non-overlapping windows preserve distinct words, and
+confirms text-mode restore. No VBE.JLM hooks are involved. It is a probe
+of the standard read/write VGA aperture, not support for every window
+geometry, and it does not verify gameplay, colour accuracy, performance,
+or real-hardware compatibility.
+
+The [checked-in DynaBook VBE capture](https://github.com/kevsthabest/ferric-dos/blob/main/docs/hardware/dynabook-ss2000m-vbe.txt)
+lists Trident's reported 16-bpp LFB modes: 640×480 at `0110h`/`0111h`,
+800×600 at `0113h`/`0114h`, and 1024×768 at `0116h`/`0117h`. It
+does not record component masks or bank window geometry. The recorded
+`/M` runs mapped 32-bpp LFBs; do not infer an exact 16-bpp colour
+format, banked readback, or a successful game from that capture.
+
+### Reproduce the game-mode check
+
+Run the VBE game-mode workflow or reproduce it in the pinned build container:
+
+```sh
+sh crates/ferric-vbe/build.sh
+nasm -f bin -o out/VBECTL.COM crates/cbprobe/asm/vbectl.asm
+sh scripts/build-freedos-qemu-floppy.sh out/vbe-freedos.img
+python3 crates/cbprobe/qemu_vbe_game_path_smoke.py out/vbe-freedos.img /opt/freedos/hdpmi/hdpmi32i.exe
+```
+
+The disposable boot checks the banked window without DPMI, then native
+16-bit LFB modes with no provider, with VBE.JLM present, and after unload.
+`/S` checks the exact RGB565 direct-color mask sizes and positions instead
+of assuming every reported 16-bpp mode is RGB565. VBE 3 linear tests use the
+linear masks and pitch; the banked test uses the banked fields and skips modes
+that set the window-unavailable bit. A synthetic BIOS regression exercises
+these decisions on the same binary, including 5:5:5 reported as 16 bpp.
+
+No Ferric.JLM, protected-mode game or physical DynaBook is part of the
+workflow. A green run publishes the serial transcript and the exact tested
+`VBECTL.COM` candidate with its source commit and checksum manifest. Matching
+these pins is input to an isolated hardware qualification, not a hardware pass.
