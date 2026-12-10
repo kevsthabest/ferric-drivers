@@ -28,7 +28,7 @@ impl Pending {
 pub(super) fn create(req: &Req, b: &mut Binding, path: &[u8], extended: bool) {
     let actual = path.get(2..).map(|p| p.strip_prefix(b"\\").unwrap_or(p));
     let Some(name) = actual.and_then(dos_create_name::parse) else { return req.fail(5); };
-    if b.pending.addr != 0 || b.slot != 2
+    if b.pending.addr != 0 || (!cfg!(feature = "native-exfat-candidate") && b.slot != 2)
         || (extended && get16(req.sda + SDA_EXT_ACTION) & 0xf0 != 0x10)
         || entry(&b.volume, path).is_some() || !ready(b)
     { return req.fail(5); }
@@ -98,7 +98,7 @@ pub(super) fn handles(req: &Req, b: &mut Binding, verb: u16) -> bool {
             b.pending.addr = 0;
             if b.pending.failed || b.pending.length == 0 || !ready(b) {
                 req.fail(29);
-            } else if !crate::commit_fixture(&data[..b.pending.length], &b.pending.name) {
+            } else if !crate::commit_fixture(&data[..b.pending.length], &b.pending.name, b.slot) {
                 b.retired = true;
                 req.fail(29);
             } else {

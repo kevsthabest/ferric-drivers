@@ -1,12 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Fixed-operation QEMU test. Not a DOS filesystem write API.
-#[allow(dead_code)]
-#[path = "../../ferric-exfat/src/exfat_ro.rs"]
-pub(crate) mod exfat_ro;
-#[allow(dead_code)]
-#[path = "../../ferric-exfat/src/exfat_rw.rs"]
-mod exfat_rw;
-
+use super::exfat_transaction::{self, exfat_ro};
 use super::{fat_info, fat_live_generation, Flag};
 use core::cell::{Cell, UnsafeCell};
 use ferric_usb_host::ohci;
@@ -27,7 +21,6 @@ pub(super) fn create(slot: u32, ptr: u32) -> u32 {
 
 pub(super) fn create_with_payload(name: &[u16], payload: &[u8], one_shot: bool) -> u32 {
     if payload.is_empty() || payload.len() > abi::dos_create_name::MAX_CREATE_BYTES || unsafe { *USED.0.get() } { return 0; }
-    let len = payload.len() as u64;
     let Some(info) = fat_info() else { return 0; };
     let generation = info.media_gen;
     let alive = || fat_live_generation() == Some(generation);
@@ -78,16 +71,7 @@ pub(super) fn create_with_payload(name: &[u16], payload: &[u8], one_shot: bool) 
         ok
     };
     let flush = || !failed.get() && alive() && unsafe { ohci::gate1_usb_msc_flush() == 1 };
-    if !exfat_rw::set_volume_dirty(&vol, true, read, write) || !flush() { return 0; }
-    let Some(loc) = exfat_rw::create_entry(&vol, vol.root_cluster, None, name, 0x20,
-        (1 << 21) | (1 << 16), read, write) else { return 0; };
-    let mut alloc = exfat_rw::Alloc::EMPTY;
-    if !exfat_rw::ensure_capacity(&vol, &mut alloc, len, read, write)
-        || exfat_rw::write_with_cursor(&vol, &alloc, &mut (0, 0, 0), 0, payload, read, write) != payload.len()
-        || !flush()
-    { return 0; }
-    if !exfat_rw::patch_stream(&vol, &loc, Some((alloc.first_cluster, len, len, alloc.no_fat_chain)), None, read, write) || !flush() { return 0; }
-    if !exfat_rw::set_volume_dirty(&vol, false, read, write) || !flush() { return 0; }
+    if !exfat_transaction::commit(&vol, name, payload, read, write, flush) { return 0; }
     if !alive() { return 0; }
     if !one_shot { unsafe { *USED.0.get() = false; } }
     1

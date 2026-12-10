@@ -71,3 +71,32 @@ still have persisted a prefix after a transport error, so this is
 not journaling. Do not treat write completion as verification after a
 reboot. This draft is not a spare-media order, not an exFAT native write
 candidate, and has not been run on hardware.
+
+## Combined offline candidate
+
+Mode 17 builds the distinct native `NECXWR.JLM`/loader with
+`NECWRT.SYS`, `USBXWMNT.COM`, and companion `EXFATNX.JLM` (use
+`EXNWRDIR.COM`) and `NTFSNX.JLM` (use `NXREDIR.COM`). The scoped
+exFAT commit is available only to the exact new provider identity;
+NTFS imports only existing read services and cannot write. The stable
+three-entry read-only stack remains separate. When the optional FAT
+pin is absent, the writer SYS refuses; the normal read-only FAT
+driver remains a separate choice.
+
+The exFAT record has the identical layout as the FAT record, with
+eight literal bytes `EXFPIN01`; its SHA-256 is supplied separately.
+Standalone exFAT admits exactly one clean, single-FAT, 512-byte-sector
+volume per build, with its exact slot/range and disk/volume boot
+sectors pinned, both boot regions independently verified at commit,
+and a stable in-session generation. One new nonempty root 8.3
+file at a time, up to 16 KiB; duplicate, overwrite, rename and delete
+are not supported. Only a successful final close with checked cache
+barriers counts. An uncertain write or cache result retires both
+writers for that boot.
+
+Mode 18 is the QEMU-only build of the same scoped writer paths with
+synthetic media pins. It uses QEMU's separately checked controller
+startup; there is no physical validation of the native path here.
+CI reviews mode 17 with both pins absent and uploads only that
+default-disabled package, plus mode-18 logs. Real spare-media
+enabling, boot menu updates, and testing are all deferred.

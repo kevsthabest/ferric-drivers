@@ -469,7 +469,7 @@ pub unsafe extern "C" fn usbstand_blk_read(lba: u32, out_lin: u32) -> u32 {
 pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 {
     use ferric_usb_host::ohci;
     let Some(state) = live_emu_block() else { return 0; };
-    #[cfg(feature = "ss2000m-fat-write")]
+    #[cfg(feature = "scoped-fat-write")]
     if (0x6b..=0x70).contains(&verb) {
         return if state.mode == 5 { native_fat_write::dispatch(state, verb, lba, ptr) } else { 0 };
     }
@@ -750,13 +750,22 @@ pub extern "C" fn usbstand_nec_observe() -> u32 {
 #[cfg(all(feature = "fat-write-fixture", not(feature = "ss2000m-start")))]
 #[path = "exfat_write_fixture.rs"]
 mod exfat_write_fixture;
-#[cfg(all(feature = "fat-write-fixture", not(feature = "ss2000m-start")))]
-pub(crate) use exfat_write_fixture::exfat_ro;
+#[cfg(any(feature = "scoped-exfat-write", all(feature = "fat-write-fixture", not(feature = "ss2000m-start"))))]
+#[path = "exfat_transaction.rs"]
+mod exfat_transaction;
+#[cfg(any(feature = "scoped-exfat-write", all(feature = "fat-write-fixture", not(feature = "ss2000m-start"))))]
+pub(crate) use exfat_transaction::exfat_ro;
 
-// Dedicated ring-0 whole-file commit. This is absent on every native build.
-#[cfg(all(feature = "exfat-dos-fixture", not(feature = "ss2000m-start")))]
+// Dedicated ring-0 whole-file commit, absent on all read-only releases.
+#[cfg(any(feature = "scoped-exfat-write", all(feature = "exfat-dos-fixture", not(feature = "ss2000m-start"))))]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn usbstand_exfat_commit(src: u32, len: u32, name: u32) -> u32 {
+pub unsafe extern "C" fn usbstand_exfat_commit(src: u32, len_slot: u32, name: u32) -> u32 {
+    let len = len_slot & 0xffff;
+    let slot = len_slot >> 16;
+    #[cfg(not(feature = "scoped-exfat-write"))]
+    if slot != 0 { return 0; }
+    #[cfg(feature = "scoped-exfat-write")]
+    if !(1..=128).contains(&slot) { return 0; }
     if !raw_block_live() || !(1..=abi::dos_create_name::MAX_CREATE_BYTES as u32).contains(&len)
         || src < 0x10000 || src.checked_add(len).is_none()
         || name < 0x10000 || name.checked_add(12).is_none()
@@ -769,9 +778,28 @@ pub unsafe extern "C" fn usbstand_exfat_commit(src: u32, len: u32, name: u32) ->
     let Some(parsed) = abi::dos_create_name::parse(&raw[..n]) else { return 0; };
     let mut wide = [0u16; 12];
     for (dst, src) in wide.iter_mut().zip(parsed.ascii) { *dst = u16::from(src); }
+    #[cfg(feature = "scoped-exfat-write")]
+    return native_exfat_write::commit(slot as u8, &wide[..n], payload);
+    #[cfg(not(feature = "scoped-exfat-write"))]
     exfat_write_fixture::create_with_payload(&wide[..n], payload, false)
 }
 
-#[cfg(feature = "ss2000m-fat-write")]
+#[cfg(feature = "scoped-fat-write")]
 #[path = "native_fat_write.rs"]
 mod native_fat_write;
+
+#[cfg(feature = "scoped-exfat-write")]
+#[path = "native_exfat_write.rs"]
+mod native_exfat_write;
+
+
+#[cfg(feature = "scoped-fat-write")]
+static STOP_SCOPED_WRITES: Flag = Flag(UnsafeCell::new(false));
+#[cfg(feature = "scoped-fat-write")]
+fn scoped_writes_stopped() -> bool {
+    unsafe { *STOP_SCOPED_WRITES.0.get() }
+}
+#[cfg(feature = "scoped-fat-write")]
+fn stop_scoped_writes() {
+    unsafe { *STOP_SCOPED_WRITES.0.get() = true; }
+}

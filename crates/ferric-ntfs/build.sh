@@ -21,18 +21,27 @@ NTFS_KEEP=
 case "${FERRIC_NTFS_USB_RO:-0}" in
     0) ;;
     1) MODULE=NTFSUSB; NTFS_DEFINE=-DNTFS_USB_RO=1 ;;
-    2) MODULE=NTFSRED; NTFS_DEFINE='-DNTFS_USB_RO=1 -DNTFS_REDIRECT=1'
+    2|6) MODULE=NTFSRED; NTFS_DEFINE='-DNTFS_USB_RO=1 -DNTFS_REDIRECT=1'
        NTFS_FEATURE=dos-redirector
-       NTFS_KEEP='-u ntfs_redir_call -u ntfs_redir_attach -u ntfs_redir_attached' ;;
-    3|4) MODULE=EXFATRO; NTFS_DEFINE='-DNTFS_USB_RO=1 -DNTFS_REDIRECT=1 -DEXFAT_USB_ONLY=1'
+       NTFS_KEEP='-u ntfs_redir_call -u ntfs_redir_attach -u ntfs_redir_attached'
+       if [ "$FERRIC_NTFS_USB_RO" = 6 ]; then
+           MODULE=NTFSNX
+           NTFS_DEFINE="$NTFS_DEFINE -DNATIVE_EXFAT_PROVIDER=1"
+       fi ;;
+    3|4|5) MODULE=EXFATRO; NTFS_DEFINE='-DNTFS_USB_RO=1 -DNTFS_REDIRECT=1 -DEXFAT_USB_ONLY=1'
        PKG=ferric-exfat-usb
        LIB_A="target/i386-unknown-none/release/libferric_exfat_usb.a"
        BASE_KEEP='-u ntfs_jlm_init'
        NTFS_KEEP='-u ntfs_redir_call -u ntfs_redir_attach -u ntfs_redir_attached'
-       if [ "$FERRIC_NTFS_USB_RO" = 4 ]; then
+       if [ "$FERRIC_NTFS_USB_RO" != 3 ]; then
            MODULE=EXFATWR
            NTFS_FEATURE=qemu-create-fixture
            NTFS_DEFINE="$NTFS_DEFINE -DEXFAT_USB_FIXTURE=1"
+           if [ "$FERRIC_NTFS_USB_RO" = 5 ]; then
+               MODULE=EXFATNX
+               NTFS_FEATURE="$NTFS_FEATURE,native-exfat-candidate"
+               NTFS_DEFINE="$NTFS_DEFINE -DNATIVE_EXFAT_PROVIDER=1"
+           fi
        fi ;;
     *) echo 'Invalid NTFS build mode'  >&2; exit 1 ;;
 esac
@@ -65,7 +74,7 @@ data = bytearray(open(sys.argv[1], "rb").read())
 pe_off = struct.unpack_from("<I", data, 0x3C)[0]
 assert data[pe_off : pe_off + 4] == b"PE\x00\x00", f"unexpected PE sig at {pe_off:#x}"
 data[pe_off : pe_off + 4] = b"PX\x00\x00"
-if Path(sys.argv[2]).stem in {"NTFSUSB", "NTFSRED", "EXFATRO", "EXFATWR"}:
+if Path(sys.argv[2]).stem in {"NTFSUSB", "NTFSRED", "EXFATRO", "EXFATWR", "EXFATNX", "NTFSNX"}:
     struct.pack_into("<I", data, pe_off + 8, int(os.environ.get("SOURCE_DATE_EPOCH", "0")))
 open(sys.argv[2], "wb").write(data)
 PY
@@ -96,4 +105,11 @@ fi
 
 if [ "$MODULE" = EXFATWR ]; then
     nasm -DNTFS_REDIRECT=1 -DEXFAT_REDIRECT=1 -DEXFAT_WRITE_FIXTURE=1 -f bin -o "${OUT_DIR}/EXWRDIR.COM" crates/cbprobe/asm/xredir.asm
+fi
+
+if [ "$MODULE" = EXFATNX ]; then
+    nasm -DNTFS_REDIRECT=1 -DEXFAT_REDIRECT=1 -DEXFAT_WRITE_FIXTURE=1 -f bin -o "${OUT_DIR}/EXNWRDIR.COM" crates/cbprobe/asm/xredir.asm
+fi
+if [ "$MODULE" = NTFSNX ]; then
+    nasm -DNTFS_REDIRECT=1 -f bin -o "${OUT_DIR}/NXREDIR.COM" crates/cbprobe/asm/xredir.asm
 fi

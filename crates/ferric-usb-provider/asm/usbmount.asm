@@ -274,8 +274,13 @@ output:
     mov ah,0x4c
     int 0x21
 
+%ifdef NATIVE_EXFAT_WRITER
+ntfs_command:  db 'NXREDIR.COM',0
+exfat_command: db 'EXNWRDIR.COM',0
+%else
 ntfs_command:  db 'NREDIR.COM',0
 exfat_command: db 'EREDIR.COM',0
+%endif
 devload:       db 'DEVLOAD.COM',0
 %ifdef NATIVE_FAT_WRITER
 fat_args:      db ' /DC NECWRT.SYS',13
@@ -296,7 +301,11 @@ msg_provider: db 'USBMOUNT: guarded FAT-capable provider is not ready',13,10,'$'
 msg_volume:   db 'USBMOUNT: partition is absent, unsupported, or not ready',13,10,'$'
 msg_io:       db 'USBMOUNT: cannot start the required mount program',13,10,'$'
 msg_mount:    db 'USBMOUNT: mount did not claim the requested drive',13,10,'$'
+%ifdef NATIVE_FAT_WRITER
+msg_ok:       db 'USBMOUNT: drive mounted; write access depends on the media pin',13,10,'$'
+%else
 msg_ok:       db 'USBMOUNT: read-only drive mounted',13,10,'$'
+%endif
 align 16
 times 1024 db 0
 stack_end:

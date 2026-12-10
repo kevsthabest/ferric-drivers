@@ -78,7 +78,9 @@ extern usbstand_prepare_once
 %define USB_DDB_NAME "USBMIX  "
 %else
 %define USB_DDB 0xfd0c
-%ifdef USB_EXFAT_DOS_FIXTURE
+%ifdef USB_NATIVE_EXFAT_WRITER
+%define USB_DDB_NAME "NXW16K  "
+%elifdef USB_EXFAT_DOS_FIXTURE
 %define USB_DDB_NAME "XWR16K  "
 %elifdef USB_BLOCK_RO
 %define USB_DDB_NAME "NECBLK  "
@@ -547,7 +549,11 @@ FRES_OP release,4,4
 %endif
 %ifdef USB_QEMU_STACK
 section .bss align=16
+%ifdef USB_NATIVE_EXFAT_WRITER
+usbemu_stack: resb 32768
+%else
 usbemu_stack: resb 16384
+%endif
 usbemu_stack_end:
 section .text align=4
 %endif

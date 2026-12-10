@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-use super::{EmuBlock, FAT_UNITS, fat_buffer, fat_info, fat_live_generation};
+use super::{EmuBlock, FAT_UNITS, fat_buffer, fat_info, fat_live_generation, scoped_writes_stopped, stop_scoped_writes};
 use core::cell::UnsafeCell;
 use ferric_usb_host::{
     fat_write_scope::{PIN_BYTES, Pin, Scope}, ohci,
@@ -12,6 +12,7 @@ unsafe impl Sync for State {}
 static STATE: State = State(UnsafeCell::new(Lane::Unchecked));
 
 pub(super) fn dispatch(state: EmuBlock, verb: u32, arg: u32, src: u32) -> u32 {
+    if scoped_writes_stopped() { return 0; }
     // Same serialized V86 dispatcher as the read-only DOS map.
     let lane = unsafe { &mut *STATE.0.get() };
     if verb == 0x6b && matches!(lane, Lane::Unchecked) {
@@ -30,6 +31,7 @@ pub(super) fn dispatch(state: EmuBlock, verb: u32, arg: u32, src: u32) -> u32 {
     let generation = fat_live_generation();
     if !fat_info().is_some_and(|i| scope.same_media(i.total_sectors, generation)) {
         *lane = Lane::Retired;
+        stop_scoped_writes();
         return 0;
     }
     if verb == 0x6b { return 0x4657; }
@@ -50,6 +52,7 @@ pub(super) fn dispatch(state: EmuBlock, verb: u32, arg: u32, src: u32) -> u32 {
     };
     if !ok || !scope.same_media(fat_info().map_or(0, |i| i.total_sectors), fat_live_generation()) {
         *lane = Lane::Retired;
+        stop_scoped_writes();
         let _ = units.unit(0, None);
         return 0;
     }

@@ -9,6 +9,7 @@ crate-type = ["staticlib"]
 
 [features]
 qemu-create-fixture = []
+native-exfat-candidate = []
 dos-redirector = []
 
 [dependencies]

@@ -13,6 +13,7 @@ on:
       - 'scripts/build-usb-ntfs-fixture.py'
       - 'scripts/build-usb-exfat-fixture.py'
       - 'scripts/build-usb-mixed-fixture.py'
+      - 'scripts/build-usb-scoped-fixture-pins.py'
       - 'crates/ferric-exfat-usb/**'
       - 'crates/ferric-exfat/src/exfat_ro.rs'
       - 'crates/ferric-exfat/src/exfat_rw.rs'
@@ -235,6 +236,35 @@ jobs:
             out/NECWRT.SYS
             out/USBRWMNT.COM
             out/FAT-OFF.SHA
+          if-no-files-found: error
+      - name: Build unbound native FAT and exFAT candidate
+        run: |
+          docker run --rm -e FERRIC_USB_PREP=17 -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && FERRIC_NTFS_USB_RO=5 sh crates/ferric-ntfs/build.sh && FERRIC_NTFS_USB_RO=6 sh crates/ferric-ntfs/build.sh && cd out && sha256sum NECXWR.JLM NECXWR.COM NECWRT.SYS USBXWMNT.COM EXFATNX.JLM EXNWRDIR.COM NTFSNX.JLM NXREDIR.COM > USBX-OFF.SHA'
+      - name: Exercise scoped FAT and exFAT write paths on disposable QEMU fixtures
+        run: |
+          for style in mbr gpt; do
+            python3 scripts/build-usb-scoped-fixture-pins.py "$RUNNER_TEMP/mixed-16/$style.img" "$RUNNER_TEMP/mixed-16/$style"
+            fat_sha=$(sha256sum "$RUNNER_TEMP/mixed-16/$style.fat" | cut -d' ' -f1)
+            exfat_sha=$(sha256sum "$RUNNER_TEMP/mixed-16/$style.exfat" | cut -d' ' -f1)
+            docker run --rm -e FERRIC_USB_PREP=18 -e FERRIC_USB_EXFAT_COPY=1 -e FERRIC_USB_MIXED_DIR=/mixed -e FERRIC_USB_MIXED_STYLE="$style" -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -e FERRIC_NATIVE_FAT_PIN="/mixed/$style.fat" -e FERRIC_NATIVE_FAT_PIN_SHA256="$fat_sha" -e FERRIC_NATIVE_EXFAT_PIN="/mixed/$style.exfat" -e FERRIC_NATIVE_EXFAT_PIN_SHA256="$exfat_sha" -v "$RUNNER_TEMP/mixed-16:/mixed:ro" -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
+          done
+          docker run --rm -e FERRIC_USB_PREP=18 -e FERRIC_USB_EXFAT_COPY=1 -e FERRIC_USB_SCOPE_REFUSAL=1 -e FERRIC_USB_MIXED_DIR=/mixed -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/mixed-16:/mixed:ro" -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
+      - name: Upload unbound combined native candidate and QEMU evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-usb-write-unbound-review-${{ github.sha }}
+          path: |
+            out/NECXWR.JLM
+            out/NECXWR.COM
+            out/NECWRT.SYS
+            out/USBXWMNT.COM
+            out/EXFATNX.JLM
+            out/EXNWRDIR.COM
+            out/NTFSNX.JLM
+            out/NXREDIR.COM
+            out/USBX-OFF.SHA
+            out/usbhost-qemu/mixed-exfat-copy-scoped-*.log
+            out/usbhost-qemu/mixed-scoped-write-*.log
           if-no-files-found: error
       - name: Upload native read-only mixed-mount candidate and emulator evidence
         uses: actions/upload-artifact@v4

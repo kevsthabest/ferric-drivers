@@ -306,7 +306,11 @@ DllMain:
     jz .attach_fail
 %ifdef NTFS_USB_RO
     ; Never patch native calls to legacy FD0C observer/mixed variants.
-%ifdef EXFAT_USB_FIXTURE
+%ifdef NATIVE_EXFAT_PROVIDER
+    cmp dword [ecx+12], 'NXW1'
+    jne .attach_fail
+    cmp dword [ecx+16], '6K  '
+%elifdef EXFAT_USB_FIXTURE
     ; The v2 writer has a three-argument commit in slot 3. Do not
     ; patch to the older four-entry fixture with a two-argument call.
     cmp dword [ecx+12], 'XWR1'
@@ -319,6 +323,8 @@ DllMain:
 %endif
     jne .attach_fail
 %ifdef EXFAT_USB_FIXTURE
+    cmp dword [ecx+52], 4
+%elifdef NATIVE_EXFAT_PROVIDER
     cmp dword [ecx+52], 4
 %else
     cmp dword [ecx+52], 3
