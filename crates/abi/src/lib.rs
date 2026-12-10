@@ -38,6 +38,7 @@
 
 pub mod fs_abi;
 pub mod gpt;
+pub mod partition;
 pub mod hwscan;
 pub mod vbe_abi;
 

@@ -218,6 +218,8 @@ def main():
                 "JLOAD NTFSUSB.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                 "NTFSCHK ABSENT.TXT > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
                 "NTFSCHK PROBE.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "NTFSCHK @4:PROBE.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "NTFSCHK @2:PROBE.TXT > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
                 "M33TEST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                 "NTFSCHK PROBE.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                 "JLOAD -u USBBLK.JLM > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
@@ -225,7 +227,8 @@ def main():
                       "M33TEST: button=1 relative=13,-7 cleared=1 range=verified",
                       "M33TEST: release=verified", "JLoad: 'USBBLK.JLM' failed to unload."],
                 bios=bios, hub_hid=True, ntfs_disk=(disks / f"{style}.img").resolve(strict=True),
-                mouse_event=True, counts={"NTFSCHK: bytes=46 CRC32=7289CC31": 2})
+                mouse_event=True, counts={"NTFSCHK: bytes=46 CRC32=7289CC31": 2,
+                                          "NTFSCHK: bytes=43 CRC32=3A262D6D": 1})
         return
     if sys.argv[3:] == ["--ss2000m-takeover"]:
         run(base, output, "ss2000m-takeover-refusals", [

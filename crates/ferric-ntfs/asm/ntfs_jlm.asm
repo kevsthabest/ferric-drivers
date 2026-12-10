@@ -56,8 +56,8 @@ section .data align=4
 
     align 16
 ntfs_r0_stack:
-    ; GPT validation keeps a bounded partition list live during NTFS bootstrap.
-    times 12288 db 0
+    ; Selected-slot lookup and GPT validation keep a partition list live during bootstrap.
+    times 16384 db 0
 ntfs_r0_stack_top:
 
 ; Exported VxD_Desc_Block (DDB) at ordinal 1 for JLOAD registration.

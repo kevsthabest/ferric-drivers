@@ -1079,6 +1079,26 @@ where
     mount_at(rec_buf, 0, disk_sectors, read_sec)
 }
 
+/// Explicit on-disk partition number. A missing, non-data or non-NTFS slot
+/// refuses rather than opening the same name on a different partition.
+pub fn mount_slot(
+    rec_buf: &mut [u8],
+    disk_sectors: u32,
+    slot: u8,
+    read_sec: impl FnMut(u32, &mut [u8; 512]) -> bool,
+) -> Option<NtfsVolume> {
+    if !(1..=128).contains(&slot) { return None; }
+    let mut found = None;
+    abi::partition::visit(disk_sectors, read_sec, |p, read| {
+        if p.slot != slot { return false; }
+        if matches!(p.kind, abi::partition::Kind::Mbr(0x07) | abi::partition::Kind::GptBasic) {
+            found = mount_at(rec_buf, p.first, p.sectors, read);
+        }
+        true
+    }).ok()?;
+    found
+}
+
 fn mount_at(
     rec_buf: &mut [u8],
     part_lba: u32,
@@ -1657,6 +1677,25 @@ mod tests {
         let (vol, _, _) = mount(&img).expect("mount via MBR");
         assert_eq!(vol.part_lba, 40);
         assert_eq!(vol.cluster_count, TOTAL_CLUSTERS);
+    }
+
+    #[test]
+    fn explicit_slot_does_not_fall_back_to_first_ntfs_volume() {
+        let mut img = build_image(40);
+        let offset = img.len() / 512;
+        let len = offset - 40;
+        let second = img[40 * 512..].to_vec();
+        img.extend(second);
+        img[498] = 0x07;
+        w32(&mut img, 502, offset as u32);
+        w32(&mut img, 506, len as u32);
+        let capacity = (img.len() / 512) as u32;
+        let mut rec = [0; 4096];
+        assert_eq!(mount_slot(&mut rec, capacity, 1, reader(&img)).unwrap().part_lba, 40);
+        assert_eq!(mount_slot(&mut rec, capacity, 4, reader(&img)).unwrap().part_lba, offset as u32);
+        assert!(mount_slot(&mut rec, capacity, 2, reader(&img)).is_none());
+        w32(&mut img, 506, len as u32 + 1);
+        assert!(mount_slot(&mut rec, capacity, 1, reader(&img)).is_none());
     }
 
     #[test]

@@ -8,6 +8,8 @@ pub mod ehci;
 pub mod ehci_admission;
 pub mod ehci_bar;
 pub mod fat_ro;
+pub mod fat_slots;
+pub mod fat_units;
 pub mod inventory;
 pub mod ohci;
 pub mod ohci_admission;

@@ -38,6 +38,7 @@ trap 'exit 143' TERM
 mkdir -p "${TMP_DIR}/crates"
 cp -R "${ROOT_DIR}/crates/abi" "${TMP_DIR}/crates/abi"
 cp -R "${ROOT_DIR}/crates/ferric-ntfs" "${TMP_DIR}/crates/ferric-ntfs"
+cp -R "${ROOT_DIR}/crates/ferric-exfat" "${TMP_DIR}/crates/ferric-exfat"
 cp -R "${ROOT_DIR}/crates/ferric-vbe" "${TMP_DIR}/crates/ferric-vbe"
 cp -R "${ROOT_DIR}/crates/ferric-ehci" "${TMP_DIR}/crates/ferric-ehci"
 cp -R "${ROOT_DIR}/crates/ferric-usb-core" "${TMP_DIR}/crates/ferric-usb-core"
@@ -46,7 +47,7 @@ cp -R "${ROOT_DIR}/crates/ferric-usb-host" "${TMP_DIR}/crates/ferric-usb-host"
 cat > "${TMP_DIR}/Cargo.toml" <<'EOF'
 [workspace]
 resolver = "2"
-members = ["crates/abi", "crates/ferric-ntfs", "crates/ferric-vbe", "crates/ferric-usb-core", "crates/ferric-ehci", "crates/ferric-usb-host"]
+members = ["crates/abi", "crates/ferric-ntfs", "crates/ferric-exfat", "crates/ferric-vbe", "crates/ferric-usb-core", "crates/ferric-ehci", "crates/ferric-usb-host"]
 
 [workspace.package]
 edition = "2024"
@@ -60,6 +61,6 @@ codegen-units = 1
 panic = "abort"
 EOF
 
-echo "[host-tests] Running abi + ferric-ntfs + ferric-vbe + ferric-usb-core + ferric-ehci + ferric-usb-host host tests (toolchain: ${TOOLCHAIN_CHANNEL:-default})..."
+echo "[host-tests] Running abi + ferric-ntfs + ferric-exfat + ferric-vbe + ferric-usb-core + ferric-ehci + ferric-usb-host host tests (toolchain: ${TOOLCHAIN_CHANNEL:-default})..."
 cd "${TMP_DIR}"
-cargo test -p abi -p ferric-ntfs -p ferric-vbe -p ferric-usb-core -p ferric-ehci -p ferric-usb-host "$@"
+cargo test -p abi -p ferric-ntfs -p ferric-exfat -p ferric-vbe -p ferric-usb-core -p ferric-ehci -p ferric-usb-host "$@"
