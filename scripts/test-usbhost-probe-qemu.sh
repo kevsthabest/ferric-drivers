@@ -91,6 +91,17 @@ case "${FERRIC_USB_PREP:-0}" in
     10) mcopy -i "$tmp/base.img" out/NECBLK.JLM out/NECBLK.COM out/NECMIX.JLM out/NECNEW.COM out/NTFSUSB.JLM out/NTFSCHK.COM ::/
         mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
         python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --ss2000m-block ;;
+    13) mcopy -i "$tmp/base.img" out/USBFATU.JLM out/USBFATU.COM out/NECFAT.SYS ::/
+        mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
+        curl -fsSL https://raw.githubusercontent.com/FDOS/devload/7f1f0877972dea3ec1d8b6d9d3473e46cba44608/devload.asm -o "$tmp/devload.asm"
+        echo "79f79e4bd9a485675b28731de41163421000c281777d78c29292159a57ca5e70  $tmp/devload.asm" | sha256sum -c -
+        nasm -f bin -o "$tmp/DEVLOAD.COM" "$tmp/devload.asm"
+        nasm -f bin -o "$tmp/WRPROBE.COM" scripts/ehci-fat-write-refusal.asm
+        mcopy -i "$tmp/base.img" "$tmp/DEVLOAD.COM" "$tmp/WRPROBE.COM" ::/
+        mkdir "$tmp/fat"
+        python3 scripts/build-usb-fat-units-fixture.py "$tmp/fat/mbr.img" --style mbr
+        python3 scripts/build-usb-fat-units-fixture.py "$tmp/fat/gpt.img" --style gpt
+        FERRIC_USB_FAT_UNITS_DIR="$tmp/fat" python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --fat-units ;;
     11) mcopy -i "$tmp/base.img" out/USBBLK.JLM out/USBBLK.COM out/NTFSUSB.JLM out/NTFSCHK.COM out/M33TEST.COM ::/
         mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
         python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --emulated-ntfs ;;

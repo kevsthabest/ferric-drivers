@@ -67,7 +67,11 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
         counts: dict[str, int] | None = None,
         hub_hid: bool = False, mass_storage: bool = False, seed_sector: bool = False,
         fat_storage: bool = False, fat16_copy: bool = False, mouse_event: bool = False,
-        want_patterns: tuple[str, ...] = (), ntfs_disk: Path | None = None):
+        want_patterns: tuple[str, ...] = (), ntfs_disk: Path | None = None,
+        fat_units_disk: Path | None = None):
+    if ntfs_disk is not None and fat_units_disk is not None:
+        raise ValueError("choose one external fixture")
+    pinned_disk = ntfs_disk or fat_units_disk
     with tempfile.TemporaryDirectory(prefix="usbhost-qemu-") as work:
         work = Path(work)
         image, log = work / "qemu.img", output / f"{name}.log"
@@ -114,11 +118,11 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                 initial_digest = hashlib.sha256(stick.read_bytes()).hexdigest()
             args += ["-drive", f"file={stick},format=raw,if=none,readonly=on,id=stick",
                      "-device", "usb-storage,bus=ohci.0,port=1.3,drive=stick"]
-        if ntfs_disk is not None:
+        if pinned_disk is not None:
             if mass_storage or not devices or not hub_hid:
-                raise ValueError("NTFS fixture requires the standalone OHCI hub, without a second disk")
-            ntfs_digest = hashlib.sha256(ntfs_disk.read_bytes()).hexdigest()
-            args += ["-drive", f"file={ntfs_disk},format=raw,if=none,readonly=on,id=stick",
+                raise ValueError("File fixture requires the standalone OHCI hub, without a second disk")
+            pinned_digest = hashlib.sha256(pinned_disk.read_bytes()).hexdigest()
+            args += ["-drive", f"file={pinned_disk},format=raw,if=none,readonly=on,id=stick",
                      "-device", "usb-storage,bus=ohci.0,port=1.3,drive=stick"]
         if bios is not None:
             args += ["-bios", str(bios)]
@@ -173,11 +177,11 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
             with log.open("a") as evidence:
                 evidence.write(verified + "\n")
             print(verified, flush=True)
-        if ntfs_disk is not None:
-            if hashlib.sha256(ntfs_disk.read_bytes()).hexdigest() != ntfs_digest:
-                raise SystemExit(f"{name}: read-only NTFS backing changed")
+        if pinned_disk is not None:
+            if hashlib.sha256(pinned_disk.read_bytes()).hexdigest() != pinned_digest:
+                raise SystemExit(f"{name}: read-only backing changed")
             with log.open("a") as evidence:
-                evidence.write(f"NTFS image unchanged: SHA256 {ntfs_digest}\n")
+                evidence.write(f"{'NTFS' if ntfs_disk else 'FAT'} image unchanged: SHA256 {pinned_digest}\n")
         print(f"{name}: PASS", flush=True)
 
 def main():
@@ -229,6 +233,25 @@ def main():
                 bios=bios, hub_hid=True, ntfs_disk=(disks / f"{style}.img").resolve(strict=True),
                 mouse_event=True, counts={"NTFSCHK: bytes=46 CRC32=7289CC31": 2,
                                           "NTFSCHK: bytes=43 CRC32=3A262D6D": 1})
+        return
+    if sys.argv[3:] == ["--fat-units"]:
+        bios = Path(os.environ["FERRIC_USB_IDLE_BIOS"]).resolve(strict=True)
+        disks = Path(os.environ["FERRIC_USB_FAT_UNITS_DIR"]).resolve(strict=True)
+        for style in ("mbr", "gpt"):
+            run(base, output, f"fat-letters-{style}", [
+                "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD USBFATU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "USBFATU > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "DEVLOAD /DC NECFAT.SYS > COM1",
+                # Some DEVLOAD builds return the last unit's letter.
+                # Assert actual C:/D: file contents below, not that convention.
+                "IF ERRORLEVEL 27 GOTO BAD", "IF NOT ERRORLEVEL 1 GOTO BAD",
+                r"TYPE C:\PROBE.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"TYPE D:\PROBE.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "WRPROBE > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            ], True, ["NECBLK: status=0", "FERRIC-FAT16-FIRST-SLOT",
+                      "FERRIC-FAT32-FOURTH-SLOT", "DOS-C-WRITE-PROTECTED"],
+                bios=bios, hub_hid=True, fat_units_disk=(disks / f"{style}.img").resolve(strict=True))
         return
     if sys.argv[3:] == ["--ss2000m-takeover"]:
         run(base, output, "ss2000m-takeover-refusals", [
