@@ -82,6 +82,34 @@ jobs:
             FERRIC_EHCI_EMULATOR_READ=4 sh scripts/build-ehci-emulated-prepare.sh
             python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --shared-companions --out out/ehci-shared-qemu
           '
+      - name: Seal the native NEC review bundle
+        shell: bash
+        env:
+          SUBJECT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/nec-ohci-review"
+          mkdir "$bundle"
+          install -m 0644 out/NECMIX.JLM out/NECMIX.COM out/NECRO.SYS "$bundle/"
+          install -m 0644 out/PREPFRES.JLM "$bundle/FRES.JLM"
+          (
+            cd "$bundle"
+            for file in NECMIX.JLM NECMIX.COM NECRO.SYS FRES.JLM; do
+              test -s "$file"
+            done
+            sha256sum NECMIX.JLM NECMIX.COM NECRO.SYS FRES.JLM > SHA256SUMS
+            sha256sum --strict --check SHA256SUMS
+            printf '%s\n' 'purpose=review-only' "source_head=$SUBJECT_SHA" \
+              "source_checkout=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" \
+              "broker_source=$(git -C "$RUNNER_TEMP/usb-fres" rev-parse HEAD)" \
+              "run_id=$GITHUB_RUN_ID" "run_attempt=$GITHUB_RUN_ATTEMPT" > PROVENANCE.TXT
+          )
+      - name: Upload the exact native NEC review bundle (not a hardware pass)
+        uses: actions/upload-artifact@v4
+        with:
+          name: nec-ohci-review-${{ github.sha }}
+          path: ${{ runner.temp }}/nec-ohci-review/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
