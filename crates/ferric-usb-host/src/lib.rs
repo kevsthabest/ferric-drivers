@@ -24,3 +24,5 @@ use platform::jemm_platform;
 
 #[cfg(test)]
 mod ehci_companion_qtest;
+
+pub mod dos_mouse;

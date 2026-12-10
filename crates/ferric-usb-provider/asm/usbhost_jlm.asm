@@ -233,6 +233,10 @@ dispatch:
  je .emu_block
  cmp word [ebp+CLIENT_EAX],0x1d
  je .emu_block
+%ifdef USB_BLOCK_RO
+ cmp word [ebp+CLIENT_EAX],0x1e
+ je .emu_block
+%endif
 %elifdef USB_EHCI_SHARED
  cmp word [ebp+CLIENT_EAX],0x1b
  je .emu_block
@@ -370,6 +374,9 @@ dispatch:
 .version:
  mov dword [ebp+CLIENT_EAX],1
  mov dword [ebp+CLIENT_EBX],USB_DDB
+%ifdef USB_BLOCK_RO
+ mov dword [ebp+CLIENT_ECX],0x4d33
+%endif
 %ifdef USB_NEC_MIX
  mov dword [ebp+CLIENT_EDX],PREP_REPLY
 %elifdef USB_NEC_OBSERVE
