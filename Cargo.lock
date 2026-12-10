@@ -49,6 +49,7 @@ dependencies = [
 name = "ferric-usb-provider"
 version = "0.1.0"
 dependencies = [
+ "abi",
  "ferric-usb-host",
 ]
 

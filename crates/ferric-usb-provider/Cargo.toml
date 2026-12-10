@@ -15,6 +15,8 @@ ss2000m-prepare = ["prepare-only"]
 ss2000m-start = ["ss2000m-prepare", "emulated-ohci"]
 ss2000m-mixed = ["ss2000m-start"]
 ss2000m-takeover = ["ss2000m-mixed", "ss2000m-release"]
+ss2000m-block = ["ss2000m-takeover", "block-readonly"]
+block-readonly = ["emulated-ohci", "dep:abi"]
 ss2000m-release = ["ss2000m-prepare"]
 ss2000m-observe = ["ss2000m-prepare"]
 ss2000m-ownership-flags = ["ss2000m-observe"]
@@ -26,4 +28,5 @@ emulated-ehci-coexist = ["emulated-ehci-fat"]
 emulated-ehci-shared = ["emulated-ehci-coexist", "ferric-usb-host/emulated-ehci-shared"]
 
 [dependencies]
+abi = { path = "../abi", optional = true }
 ferric-usb-host = { path = "../ferric-usb-host" }

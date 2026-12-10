@@ -67,7 +67,7 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
         counts: dict[str, int] | None = None,
         hub_hid: bool = False, mass_storage: bool = False, seed_sector: bool = False,
         fat_storage: bool = False, fat16_copy: bool = False, mouse_event: bool = False,
-        want_patterns: tuple[str, ...] = ()):
+        want_patterns: tuple[str, ...] = (), ntfs_disk: Path | None = None):
     with tempfile.TemporaryDirectory(prefix="usbhost-qemu-") as work:
         work = Path(work)
         image, log = work / "qemu.img", output / f"{name}.log"
@@ -113,6 +113,12 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                 subprocess.run(["mcopy", "-i", str(stick), str(payload), "::/PAYLOAD.BIN"], check=True)
                 initial_digest = hashlib.sha256(stick.read_bytes()).hexdigest()
             args += ["-drive", f"file={stick},format=raw,if=none,readonly=on,id=stick",
+                     "-device", "usb-storage,bus=ohci.0,port=1.3,drive=stick"]
+        if ntfs_disk is not None:
+            if mass_storage or not devices or not hub_hid:
+                raise ValueError("NTFS fixture requires the standalone OHCI hub, without a second disk")
+            ntfs_digest = hashlib.sha256(ntfs_disk.read_bytes()).hexdigest()
+            args += ["-drive", f"file={ntfs_disk},format=raw,if=none,readonly=on,id=stick",
                      "-device", "usb-storage,bus=ohci.0,port=1.3,drive=stick"]
         if bios is not None:
             args += ["-bios", str(bios)]
@@ -167,6 +173,11 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
             with log.open("a") as evidence:
                 evidence.write(verified + "\n")
             print(verified, flush=True)
+        if ntfs_disk is not None:
+            if hashlib.sha256(ntfs_disk.read_bytes()).hexdigest() != ntfs_digest:
+                raise SystemExit(f"{name}: read-only NTFS backing changed")
+            with log.open("a") as evidence:
+                evidence.write(f"NTFS image unchanged: SHA256 {ntfs_digest}\n")
         print(f"{name}: PASS", flush=True)
 
 def main():
@@ -177,6 +188,45 @@ def main():
     target_start = sys.argv[3:] == ["--ss2000m-start"]
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    if sys.argv[3:] == ["--ss2000m-block"]:
+        run(base, output, "ss2000m-block-refusals", [
+            "NTFSCHK PROBE.TXT > COM1", "IF ERRORLEVEL 3 GOTO BAD", "IF NOT ERRORLEVEL 2 GOTO BAD",
+            "NECBLK > COM1", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
+            "JLOAD NECMIX.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD NTFSUSB.JLM > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            "JLOAD -u NECMIX.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD NECBLK.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD NTFSUSB.JLM > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            "NECNEW > COM1", "IF ERRORLEVEL 6 GOTO BAD", "IF NOT ERRORLEVEL 5 GOTO BAD",
+            "NECBLK > COM1", "IF ERRORLEVEL 5 GOTO BAD", "IF NOT ERRORLEVEL 4 GOTO BAD",
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "NECBLK > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+            "JLOAD -u NECBLK.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD -u FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["NTFSCHK: NTFSUSB.JLM is not loaded", "NECBLK: status=9", "NECNEW: status=5",
+                  "NECBLK: status=4 reason=04", "NECBLK: status=3 reason=03",
+                  "JLoad: 'NECBLK.JLM' unloaded successfully."])
+        return
+    if sys.argv[3:] == ["--emulated-ntfs"]:
+        bios = Path(os.environ["FERRIC_USB_IDLE_BIOS"]).resolve(strict=True)
+        disks = Path(os.environ["FERRIC_USB_NTFS_DIR"]).resolve(strict=True)
+        for style in ("mbr", "gpt"):
+            run(base, output, f"emulated-ntfs-{style}", [
+                "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD USBBLK.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "USBBLK > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD NTFSUSB.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "NTFSCHK ABSENT.TXT > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+                "NTFSCHK PROBE.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "M33TEST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "NTFSCHK PROBE.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD -u USBBLK.JLM > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            ], True, ["NECBLK: status=0", "NTFSCHK: no readable NTFS match for path",
+                      "M33TEST: button=1 relative=13,-7 cleared=1 range=verified",
+                      "M33TEST: release=verified", "JLoad: 'USBBLK.JLM' failed to unload."],
+                bios=bios, hub_hid=True, ntfs_disk=(disks / f"{style}.img").resolve(strict=True),
+                mouse_event=True, counts={"NTFSCHK: bytes=46 CRC32=7289CC31": 2})
+        return
     if sys.argv[3:] == ["--ss2000m-takeover"]:
         run(base, output, "ss2000m-takeover-refusals", [
             "NECNEW > COM1", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",

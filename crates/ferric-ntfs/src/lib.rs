@@ -307,6 +307,16 @@ pub unsafe extern "C" fn ntfs_jlm_open(name_lin: u32) -> u32 {
     }
 }
 
+// Expose EOF only at the advertised end. The parser can return partial
+// bytes when an underlying sector read fails; never publish such a chunk.
+fn complete_chunk(pos: u64, len: u64, mut read: impl FnMut(usize) -> usize) -> Option<usize> {
+    let expected = core::cmp::min(len.checked_sub(pos)?, 512) as usize;
+    if expected == 0 {
+        return Some(0);
+    }
+    (read(expected) == expected).then_some(expected)
+}
+
 /// V86 API `AX=0x0034` (`NTFS.COM`): read next up-to-512-byte chunk of the
 /// opened NTFS file into `dst_lin`. Returns bytes read (`0` = EOF, `0xFFFF` = error).
 #[unsafe(no_mangle)]
@@ -325,22 +335,43 @@ pub unsafe extern "C" fn ntfs_jlm_read_chunk(dst_lin: u32) -> u32 {
         (e, st.file_pos)
     };
     let mut buf = [0u8; 512];
-    let sc = scratch();
-    let n = ntfs_ro::read_entry_data(&vol, &entry, pos, &mut buf, &mut sc.rec, core_read_sector);
-    if n == 0 {
-        state().file = None;
-        return 0;
-    }
+    let result = complete_chunk(pos, entry.data_len, |expected| {
+        let sc = scratch();
+        ntfs_ro::read_entry_data(
+            &vol, &entry, pos, &mut buf[..expected], &mut sc.rec, core_read_sector,
+        )
+    });
+    let n = match result {
+        Some(0) => {
+            state().file = None;
+            return 0;
+        }
+        Some(n) => n,
+        None => {
+            state().file = None;
+            return 0xFFFF;
+        }
+    };
     unsafe {
         core::ptr::copy_nonoverlapping(buf.as_ptr(), dst_lin as *mut u8, n);
     }
-    state().file_pos = pos.saturating_add(n as u64);
+    state().file_pos = pos + n as u64;
     n as u32
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eof_is_distinct_from_failed_or_partial_storage_read() {
+        assert_eq!(complete_chunk(1025, 1025, |_| panic!("read beyond EOF")), Some(0));
+        assert_eq!(complete_chunk(1026, 1025, |_| panic!("invalid offset")), None);
+        assert_eq!(complete_chunk(0, 1025, |_| 0), None);
+        assert_eq!(complete_chunk(512, 1025, |_| 1), None);
+        assert_eq!(complete_chunk(512, 1025, |n| n), Some(512));
+        assert_eq!(complete_chunk(1024, 1025, |n| n), Some(1));
+    }
 
     #[test]
     fn ntfs_jlm_init_accepts_compatible_core_abi() {

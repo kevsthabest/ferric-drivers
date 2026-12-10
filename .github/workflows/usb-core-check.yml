@@ -10,6 +10,9 @@ on:
       - 'crates/ferric-usb-provider/**'
       - 'scripts/test-usbhost-probe-qemu.sh'
       - 'scripts/build-usb-idle-bios.sh'
+      - 'scripts/build-usb-ntfs-fixture.py'
+      - 'crates/ferric-ntfs/**'
+      - 'crates/abi/src/gpt.rs'
       - 'scripts/build-ehci-emulated-prepare.sh'
       - 'scripts/test-ehci-emulated-prepare.py'
       - 'scripts/test-ehci-emulated-read.py'
@@ -48,7 +51,7 @@ jobs:
       - name: Build the idle PCI OHCI fixture BIOS
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends acpica-tools
+          sudo apt-get install -y --no-install-recommends acpica-tools ntfs-3g
           sh scripts/build-usb-idle-bios.sh "$RUNNER_TEMP/usb-idle-bios.bin"
       - run: docker run --rm -e FERRIC_USB_PREP=1 -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
       - run: docker run --rm -e FERRIC_USB_PREP=2 -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
@@ -97,6 +100,28 @@ jobs:
       - name: Build and exercise the guarded NEC mixed candidate
         run: |
           docker run --rm -e FERRIC_USB_PREP=9 -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh && cd out && sha256sum NECNEW.JLM NECNEW.COM NECNEW.SYS PREPFRES.JLM > NECNEW.SHA'
+      - name: Build and exercise read-only standalone USB NTFS
+        run: |
+          mkdir "$RUNNER_TEMP/ntfs"
+          python3 scripts/build-usb-ntfs-fixture.py "$RUNNER_TEMP/ntfs/mbr.img"
+          python3 scripts/build-usb-ntfs-fixture.py "$RUNNER_TEMP/ntfs/gpt.img" --style gpt
+          docker run --rm -e FERRIC_USB_PREP=10 -e FERRIC_NTFS_USB_RO=1 -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh crates/ferric-ntfs/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
+          docker run --rm -e FERRIC_USB_PREP=11 -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -e FERRIC_USB_NTFS_DIR=/ntfs -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$RUNNER_TEMP/ntfs:/ntfs:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh && cd out && sha256sum NECBLK.JLM NECBLK.COM NTFSUSB.JLM NTFSCHK.COM PREPFRES.JLM > NECBLK.SHA'
+      - name: Upload the standalone NEC NTFS review candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: nec-standalone-ntfs-review-${{ github.sha }}
+          path: |
+            out/NECBLK.JLM
+            out/NECBLK.COM
+            out/NTFSUSB.JLM
+            out/NTFSCHK.COM
+            out/PREPFRES.JLM
+            out/NECBLK.SHA
+            out/usbhost-qemu/ss2000m-block-refusals.log
+            out/usbhost-qemu/emulated-ntfs-mbr.log
+            out/usbhost-qemu/emulated-ntfs-gpt.log
+          if-no-files-found: error
       - name: Upload the guarded NEC mixed candidate for review
         uses: actions/upload-artifact@v4
         with:

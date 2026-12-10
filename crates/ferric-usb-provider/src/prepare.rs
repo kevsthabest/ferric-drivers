@@ -210,10 +210,12 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
     }
     #[cfg(all(feature = "ss2000m-start", not(feature = "ss2000m-mixed")))]
     if client_mode != 0 { return start_exit(5, 0x05); }
-    #[cfg(feature = "ss2000m-mixed")]
+    #[cfg(all(feature = "ss2000m-mixed", not(feature = "ss2000m-block")))]
     if client_mode != 4 { return start_exit(5, 0x05); }
+    #[cfg(feature = "ss2000m-block")]
+    if client_mode != 5 { return start_exit(5, 0x05); }
     #[cfg(not(feature = "ss2000m-start"))]
-    if client_mode > 4 { return 5; }
+    if client_mode > 4 + u32::from(cfg!(feature = "block-readonly")) { return 5; }
     if usbstand_can_unload() == 0 { return start_exit(7, 0x07); }
     #[cfg(not(feature = "ss2000m-start"))]
     if unsafe { usbstand_fw_cfg() } != u32::from_le_bytes(*b"QEMU") { return 5; }
@@ -305,7 +307,7 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
         return start_exit(7, result.err().map_or(0x14, ohci::StartError::detail));
     }
     let result = match result {
-        Ok((count, classes)) if matches!(client_mode, 2 | 3 | 4) => {
+        Ok((count, classes)) if matches!(client_mode, 2 | 3 | 4 | 5) => {
             #[cfg(feature = "ss2000m-takeover")]
             let owner_clear = nec_release::still_released(slot, enabled, base);
             #[cfg(not(feature = "ss2000m-takeover"))]
@@ -417,23 +419,57 @@ fn live_aperture_clear(state: PciSnapshot) -> bool {
 // Fixed read-only V86 service surface for the polled FAT and mouse adapters.
 // Never links a WRITE, cache flush, or eject entry.
 #[cfg(feature = "emulated-ohci")]
-#[unsafe(no_mangle)]
-pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 {
-    use ferric_usb_host::ohci;
-    if cfg!(all(feature = "ss2000m-start", not(feature = "ss2000m-mixed"))) { return 0; }
-    let Some(state) = (unsafe { *EMU_BLOCK.0.get() }) else { return 0; };
+fn live_emu_block() -> Option<EmuBlock> {
+    if cfg!(all(feature = "ss2000m-start", not(feature = "ss2000m-mixed"))) { return None; }
+    let state = (unsafe { *EMU_BLOCK.0.get() })?;
     #[cfg(feature = "ss2000m-takeover")]
     if !nec_release::still_released(state.slot, state.enabled, state.base) {
         unsafe { *EMU_BLOCK.0.get() = None; }
-        return 0;
+        return None;
     }
     if JemmPrepare::new(true).read_pci(state.slot) != Some(state.enabled)
         || !live_aperture_clear(state.enabled)
     {
         unsafe { *EMU_BLOCK.0.get() = None; }
-        return 0;
+        return None;
     }
-    if matches!(verb, 0x1c | 0x1d) && matches!(state.mode, 3 | 4) {
+    Some(state)
+}
+
+// Trusted ring-0 filesystem modules provide their own output buffers. The
+// assembly bridge serializes access and uses the controller's private stack.
+#[cfg(feature = "block-readonly")]
+#[unsafe(no_mangle)]
+pub extern "C" fn usbstand_blk_version() -> u32 {
+    if raw_block_live() { abi::fs_abi::FERRIC_BLK_ABI_VERSION } else { 0 }
+}
+
+#[cfg(feature = "block-readonly")]
+fn raw_block_live() -> bool {
+    unsafe extern "C" { fn usbstand_core_absent() -> u32; }
+    (unsafe { usbstand_core_absent() == 1 }) && live_emu_block().is_some_and(|state| state.mode == 5)
+}
+
+#[cfg(feature = "block-readonly")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn usbstand_blk_info(out_lin: u32) -> u32 {
+    if !raw_block_live() { return 0; }
+    unsafe { ferric_usb_host::ohci::gate1_blk_info(out_lin) }
+}
+
+#[cfg(feature = "block-readonly")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn usbstand_blk_read(lba: u32, out_lin: u32) -> u32 {
+    if !raw_block_live() { return 0; }
+    unsafe { ferric_usb_host::ohci::gate1_usb_msc_read_sec(lba, out_lin) }
+}
+
+#[cfg(feature = "emulated-ohci")]
+#[unsafe(no_mangle)]
+pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 {
+    use ferric_usb_host::ohci;
+    let Some(state) = live_emu_block() else { return 0; };
+    if matches!(verb, 0x1c | 0x1d) && matches!(state.mode, 3 | 4 | 5) {
         unsafe { ohci::gate1_usb_poll(); }
         if verb == 0x1c {
             return unsafe { *EMU_MOUSE.0.get() };
