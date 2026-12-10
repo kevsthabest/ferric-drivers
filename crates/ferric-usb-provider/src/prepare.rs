@@ -252,20 +252,32 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
     if !master_attempted {
         return start_exit(7, result.err().map_or(0x14, ohci::StartError::detail));
     }
-    if matches!(client_mode, 2 | 3 | 4) {
-        if let Ok((count, classes)) = result {
-            if io.read_pci(slot) == Some(enabled)
-                && live_aperture_clear(enabled)
-            {
+    let result = match result {
+        Ok((count, classes)) if matches!(client_mode, 2 | 3 | 4) => {
+            if io.read_pci(slot) == Some(enabled) && live_aperture_clear(enabled) {
                 unsafe { *EMU_BLOCK.0.get() = Some(EmuBlock { slot, enabled, arena_linear, mode: client_mode }); }
                 return (u32::from(classes) << 16) | (u32::from(count) << 8);
             }
+            // A successful stop can never turn failed service admission into
+            // DOS success: the resident clients would install inactive hooks.
+            Err(ohci::StartError::PciDrift)
         }
-    }
+        result => result,
+    };
     let Some(current) = io.read_pci(slot) else { return start_exit(7, 0x17); };
     if current.id != initial.id || current.bar0 != initial.bar0
         || current.class_rev != initial.class_rev || current.command == u16::MAX
     { return start_exit(7, 0x17); }
+    // A sibling may now alias the mapped BAR, or memory decoding may
+    // have gone away. Do not touch MMIO in either case. Best-effort clear
+    // bus mastering on the exact function just reidentified, then retain
+    // all resources without claiming stop or restoration.
+    if current.command & 2 == 0 || !live_aperture_clear(current) {
+        if current.command & 4 != 0 {
+            unsafe { usbstand_set_command(cfg, u32::from(current.command & !4)); }
+        }
+        return start_exit(7, 0x17);
+    }
     let stopped = unsafe { ohci::emulated_stop(base) };
     unsafe { usbstand_set_command(cfg, u32::from(initial.command)); }
     if !stopped { return start_exit(7, 0x18); }
