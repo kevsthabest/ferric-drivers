@@ -50,9 +50,22 @@ jobs:
           sh scripts/build-usb-idle-bios.sh "$RUNNER_TEMP/usb-idle-bios.bin"
       - run: docker run --rm -e FERRIC_USB_PREP=1 -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
       - run: docker run --rm -e FERRIC_USB_PREP=2 -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
+      - name: Build the exact OHCI mouse fixture for mixed USB tests
+        run: |
+          git fetch --depth=1 origin 4b047f29a9923f2aac3b7cdf72fb92b110ccc708
+          git worktree add --detach "$RUNNER_TEMP/usb-mouse-pin" 4b047f29a9923f2aac3b7cdf72fb92b110ccc708
+          docker run --rm -e FERRIC_USB_PREP=2 -v "$RUNNER_TEMP/usb-mouse-pin:/work" -w /work ferric-drivers-build sh crates/ferric-usb-provider/build.sh
+          (
+            cd "$RUNNER_TEMP/usb-mouse-pin/out"
+            sha256sum -c <<'SHA'
+          453c98bba60a0844e9bf2858e4f8e1c8a3d668ef2fbe9e561f8b876fb71b7c95  USBEMU.JLM
+          6cafac3d02f60f902a4981020cc2f861599f3e38c2008c007fbf6454f7098099  USBM33.COM
+          60729f0978e6ebf20aedd968ee7997d4d86855367487085bf796810860485132  M33TEST.COM
+          SHA
+          )
       - name: Verify standalone EHCI ownership and storage in FreeDOS
         run: |
-          docker run --rm -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '
+          docker run --rm -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$RUNNER_TEMP/usb-mouse-pin/out:/mouse:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '
             FERRIC_USB_BASE_IMAGE_OUT=out/ehci-freedos-base.img sh scripts/test-usbhost-probe-qemu.sh
             FERRIC_EHCI_TEST_RETENTION=1 sh scripts/build-ehci-emulated-prepare.sh
             python3 scripts/test-ehci-emulated-prepare.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --integrated out/FERRIC.JLM --retain --out out/ehci-prepare-qemu
@@ -60,6 +73,8 @@ jobs:
             python3 scripts/test-ehci-emulated-read.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --out out/ehci-read-qemu
             FERRIC_EHCI_EMULATOR_READ=2 sh scripts/build-ehci-emulated-prepare.sh
             python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --out out/ehci-fat-qemu
+            FERRIC_EHCI_EMULATOR_READ=3 sh scripts/build-ehci-emulated-prepare.sh
+            python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --ohci-mouse-dir /mouse --out out/ehci-mixed-qemu
           '
       - uses: actions/upload-artifact@v4
         if: always()
@@ -73,4 +88,5 @@ jobs:
             out/ehci-prepare-qemu/*.log
             out/ehci-read-qemu/*.log
             out/ehci-fat-qemu/*.log
+            out/ehci-mixed-qemu/*.log
           if-no-files-found: warn
