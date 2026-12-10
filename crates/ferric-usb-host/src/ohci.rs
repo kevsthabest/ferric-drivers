@@ -1403,6 +1403,78 @@ unsafe fn enumerate_hub_ports(base: u32, dma_lin: u32, dma_phys: u32, hub_idx: u
     }
 }
 
+/// Discover root and external hub devices on an already running OHCI bus.
+///
+/// This does not find or claim PCI, map MMIO, acquire/release DMA, or install
+/// DOS hooks.
+///
+/// # Safety
+/// The caller must have exclusive access to the running controller, initialized HCCA,
+/// and host state. `dma_lin` and `dma_phys` must name the same pinned descriptor and
+/// buffer span for the duration of all transfers.
+#[inline(always)]
+unsafe fn enumerate_running_bus(base: u32, dma_lin: u32, dma_phys: u32) {
+    // Power on Root Hub ports and wait POTPGT * 2 ms + settle.
+    let rh_a = unsafe { mmio_r32(base, HC_RH_DESCRIPTOR_A) };
+    let num_ports = ((rh_a & 0xFF) as u8).min(15);
+    let potpgt = (rh_a >> 24) & 0xFF;
+    ohci_state().summary.rh_desc_a = rh_a;
+    ohci_state().summary.num_ports = num_ports;
+
+    unsafe {
+        if (rh_a & RH_PSM) != 0 {
+            for p in 0..(num_ports as usize) {
+                mmio_w32(base, HC_RH_PORT1_STATUS + p * 4, PORT_PPS);
+            }
+        } else {
+            mmio_w32(base, HC_RH_STATUS, RH_LPSC);
+        }
+    }
+    usb_delay_ms((potpgt * 2).max(20) + 50);
+    ohci_state().summary.stage = 4;
+
+    // Enumerate all attached Root Hub devices.
+    for p in 0..(num_ports as usize) {
+        let port_reg = HC_RH_PORT1_STATUS + p * 4;
+        let ps = unsafe { mmio_r32(base, port_reg) };
+        if (ps & PORT_CCS) == 0 {
+            continue;
+        }
+        unsafe {
+            mmio_w32(base, port_reg, PORT_CSC);
+            mmio_w32(base, port_reg, PORT_PRS);
+        }
+        usb_delay_ms(50);
+        for _ in 0..40 {
+            let ps_cur = unsafe { mmio_r32(base, port_reg) };
+            if (ps_cur & PORT_PRS) == 0 {
+                break;
+            }
+            usb_delay_ms(5);
+        }
+        unsafe { mmio_w32(base, port_reg, PORT_PRSC) };
+        usb_delay_ms(15);
+        let ps_after = unsafe { mmio_r32(base, port_reg) };
+        if (ps_after & PORT_PES) == 0 {
+            continue;
+        }
+        let low_speed = (ps_after & PORT_LSDA) != 0;
+        let _ = unsafe { enumerate_device(base, dma_lin, dma_phys, 0, (p + 1) as u8, low_speed) };
+    }
+
+    // Enumerate downstream ports of any discovered external USB Hubs (supports nested hubs).
+    let mut scan_idx = 0usize;
+    while scan_idx < (ohci_state().summary.dev_count as usize) {
+        let is_hub = ohci_state().summary.devices[scan_idx].dev_class == USB_CLASS_HUB;
+        if is_hub {
+            unsafe { enumerate_hub_ports(base, dma_lin, dma_phys, scan_idx) };
+        }
+        scan_idx += 1;
+    }
+
+    ohci_state().summary.stage = 5;
+}
+
 /// FFI entry for JLM V86 API `AX=0x0010` (`USBPROBE.COM`): discover the primary
 /// OHCI USB host controller, take ownership from BIOS/SMM, reset and initialize
 /// HCCA + Root Hub, enumerate all attached root-hub and external-hub devices, and
@@ -1552,65 +1624,9 @@ pub unsafe extern "C" fn gate1_usb_init(dma_seg: u32, dst_lin: u32) -> u32 {
     }
     st.summary.stage = 3;
 
-    // 6. Power on Root Hub ports and wait POTPGT * 2 ms + settle.
-    let rh_a = unsafe { mmio_r32(base, HC_RH_DESCRIPTOR_A) };
-    let num_ports = ((rh_a & 0xFF) as u8).min(15);
-    let potpgt = (rh_a >> 24) & 0xFF;
-    st.summary.rh_desc_a = rh_a;
-    st.summary.num_ports = num_ports;
-
-    unsafe {
-        if (rh_a & RH_PSM) != 0 {
-            for p in 0..(num_ports as usize) {
-                mmio_w32(base, HC_RH_PORT1_STATUS + p * 4, PORT_PPS);
-            }
-        } else {
-            mmio_w32(base, HC_RH_STATUS, RH_LPSC);
-        }
-    }
-    usb_delay_ms((potpgt * 2).max(20) + 50);
-    st.summary.stage = 4;
-
-    // 7. Enumerate all attached Root Hub devices.
-    for p in 0..(num_ports as usize) {
-        let port_reg = HC_RH_PORT1_STATUS + p * 4;
-        let ps = unsafe { mmio_r32(base, port_reg) };
-        if (ps & PORT_CCS) == 0 {
-            continue;
-        }
-        unsafe {
-            mmio_w32(base, port_reg, PORT_CSC);
-            mmio_w32(base, port_reg, PORT_PRS);
-        }
-        usb_delay_ms(50);
-        for _ in 0..40 {
-            let ps_cur = unsafe { mmio_r32(base, port_reg) };
-            if (ps_cur & PORT_PRS) == 0 {
-                break;
-            }
-            usb_delay_ms(5);
-        }
-        unsafe { mmio_w32(base, port_reg, PORT_PRSC) };
-        usb_delay_ms(15);
-        let ps_after = unsafe { mmio_r32(base, port_reg) };
-        if (ps_after & PORT_PES) == 0 {
-            continue;
-        }
-        let low_speed = (ps_after & PORT_LSDA) != 0;
-        let _ = unsafe { enumerate_device(base, dma_lin, dma_phys, 0, (p + 1) as u8, low_speed) };
-    }
-
-    // 8. Enumerate downstream ports of any discovered external USB Hubs (supports nested hubs).
-    let mut scan_idx = 0usize;
-    while scan_idx < (ohci_state().summary.dev_count as usize) {
-        let is_hub = ohci_state().summary.devices[scan_idx].dev_class == USB_CLASS_HUB;
-        if is_hub {
-            unsafe { enumerate_hub_ports(base, dma_lin, dma_phys, scan_idx) };
-        }
-        scan_idx += 1;
-    }
-
-    st.summary.stage = 5;
+    // 6–8. Use the shared root-port and external-hub discovery path.
+    unsafe { enumerate_running_bus(base, dma_lin, dma_phys); }
+    let st = ohci_state();
 
     // 9. If any HID Boot Mouse or Boot Keyboard was found, switch it to Boot Protocol,
     //    arm OHCI Periodic Interrupt IN EDs/TDs on HCCA.InterruptTable[0..32], and keep

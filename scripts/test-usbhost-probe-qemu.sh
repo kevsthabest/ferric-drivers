@@ -51,6 +51,10 @@ mcopy -i "$tmp/base.img" "$tmp/CONFIG.SYS" ::/
 case "${FERRIC_USB_PREP:-0}" in
     1) mcopy -i "$tmp/base.img" out/USBPREP.COM ::/
        mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
+       if [ -n "${FERRIC_USB_IDLE_BIOS:-}" ]; then
+           nasm -f bin crates/cbprobe/asm/usbprobe.asm -o "$tmp/USBPROBE.COM"
+           mcopy -i "$tmp/base.img" "$tmp/USBPROBE.COM" ::/
+       fi
        python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --prepare ;;
     *) python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu ;;
 esac

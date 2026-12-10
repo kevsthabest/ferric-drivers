@@ -49,3 +49,9 @@ changing the PCI command register. The stock-firmware inventory and refusal
 cases still run independently. This verifies the real broker/VDMAD acquisition
 and release path. It does not activate OHCI, exercise USB transfers, establish
 DMA drain, or qualify a physical controller.
+
+The OHCI host library shares port power/reset and root/external hub discovery
+behind one internal routine. The integrated regression boot checks that
+the unchanged USBPROBE client still finds the hub and both HID devices on
+their expected downstream ports. That check exercises the existing
+FERRIC.JLM entry, not standalone activation or delivery to DOS mouse apps.
