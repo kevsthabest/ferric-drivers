@@ -15,13 +15,18 @@ OK = "USBHOST-CHECKS-OK"
 def run(base: Path, output: Path, name: str, commands: list[str], devices: bool, want: list[str], *, bios: Path | None = None,
         counts: dict[str, int] | None = None,
         hub_hid: bool = False, mass_storage: bool = False, seed_sector: bool = False,
-        want_patterns: tuple[str, ...] = ()):
+        fat_storage: bool = False, want_patterns: tuple[str, ...] = ()):
     with tempfile.TemporaryDirectory(prefix="usbhost-qemu-") as work:
         work = Path(work)
         image, log = work / "qemu.img", output / f"{name}.log"
         if log.exists():
             log.unlink()
         shutil.copyfile(base, image)
+        if fat_storage:
+            config = work / "CONFIG.SYS"
+            subprocess.run(["mcopy", "-i", str(image), "::/CONFIG.SYS", str(config)], check=True)
+            config.write_bytes(config.read_bytes() + b"DEVICE=USBRO.SYS\r\n")
+            subprocess.run(["mcopy", "-o", "-i", str(image), str(config), "::/CONFIG.SYS"], check=True)
         script = ["@ECHO OFF", *commands, f"ECHO {OK} > COM1", "GOTO END",
                   ":BAD", "ECHO USBHOST-CHECKS-BAD > COM1", ":END", f"ECHO {DONE} > COM1", ""]
         bat = work / "AUTOEXEC.BAT"
@@ -44,6 +49,11 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                 if seed_sector:
                     drive.seek(7 * 512)
                     drive.write(bytes(((i * 17 + 3) ^ (i >> 3)) & 255 for i in range(512)))
+            if fat_storage:
+                subprocess.run(["mkfs.fat", "-F", "12", "-n", "USBREADONLY", str(stick)], check=True)
+                payload = work / "HELLO.TXT"
+                payload.write_bytes(b"FERRIC-STANDALONE-USB-FAT-READ\r\n")
+                subprocess.run(["mcopy", "-i", str(stick), str(payload), "::/HELLO.TXT"], check=True)
             args += ["-drive", f"file={stick},format=raw,if=none,readonly=on,id=stick",
                      "-device", "usb-storage,bus=ohci.0,port=1.3,drive=stick"]
         if bios is not None:
@@ -113,6 +123,15 @@ def main():
                       "JLoad: 'USBEMU.JLM' failed to unload."],
                 bios=bios, hub_hid=True, mass_storage=True, seed_sector=seeded,
                 counts={"verified": int(seeded)})
+        run(base, output, "emulated-ohci-dos-fat", [
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "USBFAT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "DIR C:\\ > COM1", "TYPE C:\\HELLO.TXT > COM1",
+            "JLOAD -u USBEMU.JLM > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+        ], True, ["USBFAT: status=0 devices=04 classes=07", "USBREADONLY",
+                  "FERRIC-STANDALONE-USB-FAT-READ", "JLoad: 'USBEMU.JLM' failed to unload."],
+            bios=bios, hub_hid=True, mass_storage=True, fat_storage=True)
         run(base, output, "emulated-ohci-no-broker", [
             "JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "USBRUN > COM1", "IF ERRORLEVEL 5 GOTO BAD", "IF NOT ERRORLEVEL 4 GOTO BAD",

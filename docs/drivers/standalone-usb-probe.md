@@ -79,3 +79,13 @@ bulk transfer for one fixed 512-byte sector using the detected mass-storage
 device, then verifies every returned byte after the controller has stopped.
 CI exercises both the expected sector and a blank disk that must fail byte
 verification. This is a real storage transfer, not a DOS drive-letter mount.
+
+The disposable DOS drive mount uses the separate `USBRO.SYS` (load in
+CONFIG.SYS) and `USBFAT.COM` (run after FRES and USBEMU are loaded).
+Unlike the enumeration and one-sector checks, this boot keeps the OHCI
+controller running and the arena pinned so DOS can issue repeated reads.
+The frontend refuses DOS writes and the provider exports only the
+BPB, read-sector and media-check operations, using the existing driver
+code with no FERRIC.JLM resident. The QEMU test lists and reads a file
+through C: on a read-only FAT12 image. This fixture does not support
+hotplug, writes, unload, or physical hardware.

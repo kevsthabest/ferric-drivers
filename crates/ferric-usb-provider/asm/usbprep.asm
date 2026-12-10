@@ -6,7 +6,11 @@ org 0x100
 %ifdef USB_EMU_READ
 %define VERB 4
 %else
+%ifdef USB_EMU_MOUNT
+%define VERB 5
+%else
 %define VERB 3
+%endif
 %endif
 %define MARKER 0x5545
 %else
@@ -179,7 +183,11 @@ expected_sector:
 %assign idx idx+1
 %endrep
 %else
+%ifdef USB_EMU_MOUNT
+msg: db 'USBFAT: status=','$'
+%else
 msg: db 'USBRUN: status=','$'
+%endif
 %endif
 %else
 msg: db 'USBPREP: status=','$'

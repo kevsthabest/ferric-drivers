@@ -83,14 +83,28 @@ interrupt:
         je .cmd_build_bpb
         cmp al, 4
         je .cmd_read
+%ifdef USB_RO_FIXTURE
+        cmp al, 8
+        je .write_protected
+        cmp al, 9
+        je .write_protected
+%else
         cmp al, 8
         je .cmd_write
         cmp al, 9
         je .cmd_write_verify
+%endif
 
         ; Unknown / unsupported command
         mov word [es:bx + 3], 0x8103    ; Error: Unknown command
         jmp .ret_done
+
+%ifdef USB_RO_FIXTURE
+.write_protected:
+        mov word [es:bx + 18], 0
+        mov word [es:bx + 3], 0x8100 ; DOS write-protect error
+        jmp .ret_done
+%endif
 
 .cmd_init:
         mov byte [es:bx + 13], 1        ; 1 unit
@@ -220,6 +234,7 @@ interrupt:
         mov word [es:bx + 3], 0x810B    ; Error: Read fault
         jmp .ret_done
 
+%ifndef USB_RO_FIXTURE
 .cmd_write_verify:
         mov byte [do_verify], 1
         jmp .cmd_write_common
@@ -346,6 +361,8 @@ interrupt:
         mov word [es:bx + 3], 0x810A    ; Error: Write fault
         jmp .ret_done
 
+%endif
+
 .err_not_ready:
         mov word [es:bx + 3], 0x8102    ; Error: Drive not ready
 
@@ -366,7 +383,11 @@ find_jlm:
         xor di, di
         mov es, di
         mov ax, 0x1684
+%ifdef USB_RO_FIXTURE
+        mov bx, 0xFD0C
+%else
         mov bx, 0xFD01
+%endif
         int 0x2F
         mov [jlm_off], di
         mov ax, es
