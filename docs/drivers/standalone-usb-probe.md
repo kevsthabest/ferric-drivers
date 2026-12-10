@@ -141,3 +141,21 @@ activation, and exercises the common start path under the separate QEMU
 adapter. It does not claim the actual NEC will admit, that its hardware
 ports work, or that DOS HID/disk services are ready on the laptop.
 No hardware run is requested and CI does not distribute this binary.
+
+For this NEC candidate, a refusal includes a hexadecimal `reason=` on
+the same line. It never changes whether the resources stay pinned.
+`03` means the documented USB/platform topology was not observed;
+`09` the primary aperture or sibling aliases refused; `0B` memory
+decoding/mastering was not in the expected state; `0A` failed mapping.
+`11` means PCI state drifted before a start step; `12` reset did not
+complete; `13` descriptor or interrupt mask readback disagreed; `14`
+master enable was refused or not confirmed; `15` schedule readback
+disagreed; `16` the requested class operation could not start; `17`
+identity/state was no longer reliable after the attempted start; `18`
+stop could not be verified; `19` PCI command restore could not be verified.
+Read-only idle refusals use `21` unavailable registers, `22` revision,
+`23` firmware or legacy emulation owner, `24` controller/list still
+active, `25` command pending, `26` stale descriptor pointers, `27`
+controller fault, or `28` state changed between reads. The DOS exit
+status and retention rules are unchanged; reason codes never authorize
+retry, forced unload or a physical test.

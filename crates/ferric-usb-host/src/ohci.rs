@@ -1535,8 +1535,31 @@ unsafe fn enumerate_running_bus(base: u32, dma_lin: u32, dma_phys: u32) {
     ohci_state().summary.stage = 5;
 }
 
+#[cfg(feature = "emulated-ohci")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StartError {
+    PciDrift,
+    Idle(crate::ohci_idle::IdleError),
+    Reset,
+    DescriptorReadback,
+    Master,
+    Schedule,
+    Client,
+}
+
+#[cfg(feature = "emulated-ohci")]
+impl StartError {
+    pub fn detail(self) -> u8 {
+        match self {
+            Self::PciDrift => 0x11, Self::Reset => 0x12, Self::DescriptorReadback => 0x13,
+            Self::Master => 0x14, Self::Schedule => 0x15, Self::Client => 0x16,
+            Self::Idle(reason) => reason as u8,
+        }
+    }
+}
+
 /// Reusable initial OHCI activation from a prepared ownership token.
-/// Currently used only by the disposable QEMU adapter.
+/// Used by the disposable QEMU adapter and the source-review-only NEC candidate.
 ///
 /// # Safety
 /// The caller must own this exact uncached BAR mapping, provide nonaliasing
@@ -1552,14 +1575,12 @@ pub unsafe fn start_prepared_ohci(
     client_mode: u32,
     mut pci_still_unstarted: impl FnMut() -> bool,
     enable_master: impl FnOnce() -> bool,
-) -> Option<(u8, u8)> {
-    if !pci_still_unstarted()
-        || crate::ohci_idle::check(&mut |offset| unsafe { mmio_r32(base, offset as usize) }).is_err()
-        || !pci_still_unstarted()
-        || !unsafe { emulated_stop(base) }
-    {
-        return None;
-    }
+) -> Result<(u8, u8), StartError> {
+    if !pci_still_unstarted() { return Err(StartError::PciDrift); }
+    crate::ohci_idle::check(&mut |offset| unsafe { mmio_r32(base, offset as usize) })
+        .map_err(StartError::Idle)?;
+    if !pci_still_unstarted() { return Err(StartError::PciDrift); }
+    if !unsafe { emulated_stop(base) } { return Err(StartError::Reset); }
     let g = prepared.geometry();
     let irq_mask = 0xc000_007f;
     let hcca = g.descriptor_physical;
@@ -1578,16 +1599,16 @@ pub unsafe fn start_prepared_ohci(
             || mmio_r32(base, HC_CONTROL_HEAD_ED) != 0
             || mmio_r32(base, HC_BULK_HEAD_ED) != 0
             || mmio_r32(base, HC_INTERRUPT_ENABLE) != 0
-            || !enable_master()
         {
-            return None;
+            return Err(StartError::DescriptorReadback);
         }
+        if !enable_master() { return Err(StartError::Master); }
         // Only the control schedule is needed for passive discovery.
         mmio_w32(base, HC_CONTROL, HC_CTRL_HCFS_OPERATIONAL | HC_CTRL_CLE);
         if mmio_r32(base, HC_CONTROL) & (HC_CTRL_IR | HC_CTRL_HCFS_MASK | 0x3c)
             != HC_CTRL_HCFS_OPERATIONAL | HC_CTRL_CLE
         {
-            return None;
+            return Err(StartError::Schedule);
         }
         ohci_reset();
         ohci_state().next_addr = 1;
@@ -1595,7 +1616,7 @@ pub unsafe fn start_prepared_ohci(
     }
     if matches!(client_mode, 1 | 2 | 4) {
         if !ohci_state().msc.active {
-            return None;
+            return Err(StartError::Client);
         }
         {
             let st = ohci_state();
@@ -1610,12 +1631,12 @@ pub unsafe fn start_prepared_ohci(
         if client_mode == 1 {
             let mut sector = [0u8; 512];
             if !unsafe { msc_read_sector(7, &mut sector) } {
-                return None;
+                return Err(StartError::Client);
             }
             let dest = g.arena_linear + crate::ohci_admission::ARENA_BYTES - 512;
             unsafe { core::ptr::copy_nonoverlapping(sector.as_ptr(), dest as *mut u8, sector.len()) };
         } else if !ohci_state().msc.ready || ohci_state().msc.vol.is_none() {
-            return None;
+            return Err(StartError::Client);
         }
     }
     let st = ohci_state();
@@ -1623,7 +1644,7 @@ pub unsafe fn start_prepared_ohci(
     let classes = u8::from(st.mouse.active) | (u8::from(st.kbd.active) << 1)
         | (u8::from(st.msc.active) << 2) | (u8::from(st.joy.active) << 3);
     if matches!(client_mode, 3 | 4) {
-        if !st.mouse.active { return None; }
+        if !st.mouse.active { return Err(StartError::Client); }
         st.mapped_lin = base;
         st.dma_lin = g.arena_linear;
         st.dma_phys = g.arena_physical;
@@ -1632,7 +1653,7 @@ pub unsafe fn start_prepared_ohci(
         st.kbd.active = false;
         st.joy.active = false;
         let head = unsafe { arm_mouse_periodic(base, dma, hcca, 0, st) };
-        if head == 0 { return None; }
+        if head == 0 { return Err(StartError::Client); }
         unsafe {
             for i in 0..32 {
                 dma_w32(dma, i * 4, head);
@@ -1642,11 +1663,11 @@ pub unsafe fn start_prepared_ohci(
             mmio_w32(base, HC_CONTROL, HC_CTRL_HCFS_OPERATIONAL | HC_CTRL_PLE);
             if (mmio_r32(base, HC_CONTROL) & (HC_CTRL_IR | HC_CTRL_HCFS_MASK | 0x3c))
                 != HC_CTRL_HCFS_OPERATIONAL | HC_CTRL_PLE
-            { return None; }
+            { return Err(StartError::Schedule); }
         }
         st.hid_active = true;
     }
-    Some((st.summary.dev_count, classes))
+    Ok((st.summary.dev_count, classes))
 }
 
 /// Controller-side evidence only. This is never a memory-release witness.

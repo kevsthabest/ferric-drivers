@@ -10,16 +10,17 @@ const HCFS: u32 = 3 << 6;
 const IR: u32 = 1 << 8;
 const UE: u32 = 1 << 4;
 
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IdleError {
-    Unavailable,
-    UnsupportedRevision,
-    FirmwareOwned,
-    ControllerActive,
-    CommandPending,
-    PublishedQueue,
-    ControllerFault,
-    StateChanged,
+    Unavailable = 0x21,
+    UnsupportedRevision = 0x22,
+    FirmwareOwned = 0x23,
+    ControllerActive = 0x24,
+    CommandPending = 0x25,
+    PublishedQueue = 0x26,
+    ControllerFault = 0x27,
+    StateChanged = 0x28,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
