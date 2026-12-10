@@ -43,11 +43,13 @@ interrupt:
     pop ds
     les bx,[req]
     cld
-    cmp byte [es:bx],5
-    jb .done
+    cmp bx,0xffe2          ; no request-header offset wrap
+    ja .done
     mov al,[es:bx+2]
     test al,al
     jz .init
+    cmp byte [es:bx],5
+    jb .done
     cmp al,8
     je .protect
     cmp al,9
@@ -82,8 +84,13 @@ interrupt:
     jmp .status
 
 .init:
+    ; DEVLOAD's INIT packet has 32 allocated bytes, but its length
+    ; byte stays zero. Accept that compatibility case only for INIT.
+    cmp byte [es:bx],0
+    je .init_length_ok
     cmp byte [es:bx],23
     jb .unknown
+.init_length_ok:
     cmp byte [units],0
     jne .not_ready
     ; Refusal retains zero bytes and publishes zero units.

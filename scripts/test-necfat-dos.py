@@ -111,7 +111,7 @@ class Device(unittest.TestCase):
         return struct.unpack_from("<H", result, 3)[0], result
 
     def test_init_two_units_and_use_distinct_legacy_and_lba_reads(self):
-        status, req = self.request(0)
+        status, req = self.request(0, length=0) # DEVLOAD-compatible fixed INIT packet
         self.assertEqual(status, 0x0100)
         self.assertEqual(req[13], 2)
         self.assertEqual(self.request(4, unit=0, sector=399, legacy=True)[0], 0x0100)
