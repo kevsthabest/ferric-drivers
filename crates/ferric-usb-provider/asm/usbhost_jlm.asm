@@ -106,11 +106,15 @@ dispatch:
  je .prepare
  cmp word [ebp+CLIENT_EAX],5
  je .prepare
+ cmp word [ebp+CLIENT_EAX],6
+ je .prepare
  cmp word [ebp+CLIENT_EAX],0x15
  je .emu_block
  cmp word [ebp+CLIENT_EAX],0x16
  je .emu_block
  cmp word [ebp+CLIENT_EAX],0x1a
+ je .emu_block
+ cmp word [ebp+CLIENT_EAX],0x1c
  je .emu_block
 %endif
 %endif
@@ -186,7 +190,7 @@ dispatch:
  call usbstand_emulated_block
  mov esp,edi
  pop edi
- mov [ebp+CLIENT_EAX],ax
+ mov [ebp+CLIENT_EAX],eax
  shr eax,16
  mov [ebp+CLIENT_EDX],ax
  jmp .done
