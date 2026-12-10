@@ -9,23 +9,29 @@ case "$mode" in
     0) feature=emulated-ehci-prepare; symbol=usbstand_ehci_prepare_once; image=EHCPREP ;;
     1) feature=emulated-ehci-run; symbol=usbstand_ehci_run_once; image=EHCSECT
        test "${FERRIC_EHCI_TEST_RETENTION:-0}" = 0 ;;
+    2) feature=emulated-ehci-fat; symbol=usbstand_ehci_mount_once; image=EHCFAT
+       test "${FERRIC_EHCI_TEST_RETENTION:-0}" = 0 ;;
     *) echo 'invalid EHCI emulator mode' >&2; exit 1 ;;
 esac
+block_symbols=''
+if [ "$mode" = 2 ]; then block_symbols=usbstand_ehci_block; fi
 cargo build --release -p ferric-usb-provider --target targets/i386-unknown-none.json     --features "$feature"
-ld -m elf_i386 -r --gc-sections -T crates/gate1-svc/jlm_merge.ld -u usbstand_inventory     -u "$symbol" -u usbstand_can_unload     target/i386-unknown-none/release/libferric_usb_provider.a -o out/ehcprep_core.o
-objcopy --strip-unneeded --keep-symbol=usbstand_inventory --keep-symbol="$symbol"     --keep-symbol=usbstand_can_unload out/ehcprep_core.o
+ld -m elf_i386 -r --gc-sections -T crates/gate1-svc/jlm_merge.ld -u usbstand_inventory     -u "$symbol" ${block_symbols:+-u "$block_symbols"} -u usbstand_can_unload     target/i386-unknown-none/release/libferric_usb_provider.a -o out/ehcprep_core.o
+objcopy --strip-unneeded --keep-symbol=usbstand_inventory --keep-symbol="$symbol" ${block_symbols:+--keep-symbol="$block_symbols"}     --keep-symbol=usbstand_can_unload out/ehcprep_core.o
 python3 scripts/check_386_purity.py --require-code out/ehcprep_core.o
 for symbol in $(nm --undefined-only out/ehcprep_core.o | awk '{print $2}'); do
     case "$symbol" in
         usbstand_pci_read|usbstand_fres_ready|usbstand_fres_register|usbstand_fres_unregister|usbstand_fres_claim|usbstand_fres_release|usbstand_fw_cfg|usbstand_ehci_reserve|usbstand_ehci_commit|usbstand_ehci_unmap) ;;
-        usbstand_set_command|usb_host_port_read8|usb_host_port_write8|usb_host_delay_ms) test "$mode" = 1 ;;
+        usbstand_set_command|usb_host_port_read8|usb_host_port_write8|usb_host_delay_ms) test "$mode" != 0 ;;
         *) echo "Unexpected EHCI prepare dependency: $symbol" >&2; exit 1 ;;
     esac
 done
-if nm --defined-only out/ehcprep_core.o | grep -E 'gate1_(ehci|usb)_|usbstand_emulated_'; then
-    echo 'EHCI prepare unexpectedly carries a controller runtime entry' >&2
-    exit 1
-fi
+for entry in $(nm --defined-only out/ehcprep_core.o | awk '{print $3}' | grep -E '^(gate1_(ehci|usb)_|usbstand_emulated_)'); do
+    case "$mode:$entry" in
+        2:gate1_usb_msc_bpb|2:gate1_usb_msc_read_sec|2:gate1_usb_msc_media_check) ;;
+        *) echo "Unexpected EHCI fixture runtime entry: $entry" >&2; exit 1 ;;
+    esac
+done
 python3 crates/gate1-svc/elf32_to_coff.py out/ehcprep_core.o out/ehcprep_core.obj
 python3 scripts/check_asm_purity.py "$crate/asm/usbhost_jlm.asm" "$crate/asm/usbprep.asm"
 build_fixture() {
@@ -51,7 +57,11 @@ PYFIX
     python3 scripts/check_readonly.py --disasm "out/$fixture.DLL"
     sha256sum "out/$fixture.JLM"
 }
-if [ "$mode" = 1 ]; then
+if [ "$mode" = 2 ]; then
+    nasm -DUSB_EHCI_RUN=1 -DUSB_EHCI_MOUNT=1 -f bin -o out/EHCFAT.COM "$crate/asm/usbprep.asm"
+    nasm -DUSB_RO_FIXTURE=1 -f bin -o out/USBRO.SYS crates/cbprobe/asm/usbdrv.asm
+    build_fixture EHCFAT -DUSB_EHCI_RUN=1 -DUSB_EHCI_MOUNT=1
+elif [ "$mode" = 1 ]; then
     nasm -DUSB_EHCI_RUN=1 -f bin -o out/EHCSECT.COM "$crate/asm/usbprep.asm"
     build_fixture EHCSECT -DUSB_EHCI_RUN=1
 else

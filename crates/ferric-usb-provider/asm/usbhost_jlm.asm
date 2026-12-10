@@ -6,12 +6,20 @@ extern usbstand_inventory
 extern usbstand_can_unload
 %ifdef USB_EMU
 extern usbstand_emulated_once,usbstand_emulated_block
+%define usb_block_dispatch usbstand_emulated_block
 %define PREP_VERB 3
 %define PREP_REPLY 0x5545
 %elifdef USB_EHCI_RUN
+%ifdef USB_EHCI_MOUNT
+extern usbstand_ehci_mount_once,usbstand_ehci_block
+%define usb_block_dispatch usbstand_ehci_block
+%define PREP_VERB 9
+%define PREP_REPLY 0x454A
+%else
 extern usbstand_ehci_run_once
 %define PREP_VERB 8
 %define PREP_REPLY 0x4549
+%endif
 %elifdef USB_EHCI
 extern usbstand_ehci_prepare_once
 %define PREP_VERB 7
@@ -114,6 +122,8 @@ dispatch:
  je .prepare
  cmp word [ebp+CLIENT_EAX],5
  je .prepare
+%endif
+%ifdef usb_block_dispatch
  cmp word [ebp+CLIENT_EAX],0x15
  je .emu_block
  cmp word [ebp+CLIENT_EAX],0x16
@@ -161,7 +171,11 @@ dispatch:
  mov esp,usbemu_stack_end
  sub esp,12
  push eax
+%ifdef USB_EHCI_MOUNT
+ call usbstand_ehci_mount_once
+%else
  call usbstand_ehci_run_once
+%endif
  mov esp,edi
  pop edi
 %elifdef USB_EHCI
@@ -183,7 +197,7 @@ dispatch:
  mov dword [ebp+CLIENT_EAX],5
  jmp .done
 %endif
-%ifdef USB_EMU
+%ifdef usb_block_dispatch
 .emu_block:
  call core_present
  test eax,eax
@@ -204,7 +218,7 @@ dispatch:
  push ecx
  push edx
  push eax
- call usbstand_emulated_block
+ call usb_block_dispatch
  mov esp,edi
  pop edi
  mov [ebp+CLIENT_EAX],ax
