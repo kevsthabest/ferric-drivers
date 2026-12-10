@@ -78,7 +78,9 @@ extern usbstand_prepare_once
 %define USB_DDB_NAME "USBMIX  "
 %else
 %define USB_DDB 0xfd0c
-%ifdef USB_BLOCK_RO
+%ifdef USB_EXFAT_DOS_FIXTURE
+%define USB_DDB_NAME "XWR16K  "
+%elifdef USB_BLOCK_RO
 %define USB_DDB_NAME "NECBLK  "
 %else
 %define USB_DDB_NAME "USBHOST "
@@ -153,7 +155,8 @@ block_read:
 %ifdef USB_EXFAT_DOS_FIXTURE
 exfat_commit:
  blk_header
- sub esp,8
+ sub esp,4
+ push dword [edi+20]
  push dword [edi+16]
  push dword [edi+12]
  call usbstand_exfat_commit

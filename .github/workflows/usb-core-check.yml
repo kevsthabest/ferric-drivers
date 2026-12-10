@@ -24,6 +24,7 @@ on:
       - 'scripts/test-necfat-dos.py'
       - 'crates/ferric-ntfs/**'
       - 'crates/abi/src/gpt.rs'
+      - 'crates/abi/src/dos_create_name.rs'
       - 'scripts/build-ehci-emulated-prepare.sh'
       - 'scripts/test-ehci-emulated-prepare.py'
       - 'scripts/test-ehci-emulated-read.py'
