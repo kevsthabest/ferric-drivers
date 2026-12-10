@@ -56,12 +56,29 @@ case "${FERRIC_USB_PREP:-0}" in
        keep="--keep-symbol=usbstand_emulated_once --keep-symbol=usbstand_emulated_block --keep-symbol=usbstand_can_unload"
        nasm $define -DUSB_EMU_MOUSE=1 -DUSB_EMU_INT33=1 -DUSB_EMU_MIX=1 -f bin -o out/NECNEW.COM crates/ferric-usb-provider/asm/usbprep.asm
        nasm -DUSB_RO_FIXTURE=1 -f bin -o out/NECNEW.SYS crates/cbprobe/asm/usbdrv.asm ;;
-    10|11) image=NECBLK; feature=ss2000m-block
+    10|11|12|13|14) image=NECBLK; feature=ss2000m-block
        define="-DUSB_PREP=1 -DUSB_EMU=1 -DUSB_NEC_MIX=1 -DUSB_BLOCK_RO=1"
-       if [ "$FERRIC_USB_PREP" = 10 ]; then
+       if [ "$FERRIC_USB_PREP" = 10 ] || [ "$FERRIC_USB_PREP" = 12 ]; then
            define="$define -DUSB_NEC_START=1 -DUSB_NEC_TAKEOVER=1"
        else
            image=USBBLK; feature=block-readonly
+       fi
+       if [ "$FERRIC_USB_PREP" = 12 ] || [ "$FERRIC_USB_PREP" = 13 ] || [ "$FERRIC_USB_PREP" = 14 ]; then
+           if [ "$FERRIC_USB_PREP" = 12 ]; then
+               image=NECFAT; feature=ss2000m-fat-units
+           else
+               image=USBFATU; feature=fat-units
+           fi
+           define="$define -DUSB_FAT_UNITS=1"
+           if [ "$FERRIC_USB_PREP" = 14 ]; then
+               image=USBFRW; feature=fat-write-fixture
+               define="$define -DUSB_WRITE_FIXTURE=1"
+               nasm -DUSB_FAT_WRITE=1 -f bin -o out/FATRW.SYS crates/ferric-usb-provider/asm/necfat.asm
+           fi
+           nasm -f bin -o out/NECFAT.SYS crates/ferric-usb-provider/asm/necfat.asm
+           nasm -f bin -o out/USBMOUNT.COM crates/ferric-usb-provider/asm/usbmount.asm
+           python3 scripts/check_asm_purity.py crates/ferric-usb-provider/asm/usbmount.asm
+           python3 scripts/check_asm_purity.py crates/ferric-usb-provider/asm/necfat.asm
        fi
        additional="-u usbstand_emulated_once -u usbstand_emulated_block -u usbstand_can_unload -u usbstand_blk_version -u usbstand_blk_info -u usbstand_blk_read"
        keep="--keep-symbol=usbstand_emulated_once --keep-symbol=usbstand_emulated_block --keep-symbol=usbstand_can_unload --keep-symbol=usbstand_blk_version --keep-symbol=usbstand_blk_info --keep-symbol=usbstand_blk_read"
@@ -85,7 +102,7 @@ elif [ "$image" = NECREL ]; then
         usbstand_fres_release usbstand_fres_unregister usbstand_nec_no_competitor \
         usbstand_pci_read)
     test "$(nm --undefined-only out/usbhost_core.o | awk '{print $2}' | LC_ALL=C sort)" = "$expected"
-elif [ "$image" = NECNEW ] || [ "$image" = NECBLK ]; then
+elif [ "$image" = NECNEW ] || [ "$image" = NECBLK ] || [ "$image" = NECFAT ]; then
     for symbol in $(nm --undefined-only out/usbhost_core.o | awk '{print $2}'); do
         case "$symbol" in
           usbstand_ehci_commit|usbstand_ehci_reserve|usbstand_ehci_unmap|usbstand_fres_claim|usbstand_fres_ready|usbstand_fres_register|usbstand_fres_release|usbstand_fres_unregister|usbstand_nec_no_competitor|usbstand_pci_read|usbstand_set_command|usbstand_core_absent|usb_host_port_read8|usb_host_port_write8|usb_host_delay_ms|usb_host_mouse_feed|usb_host_mouse_present) ;;
@@ -99,8 +116,8 @@ else
         case "$symbol" in
             usbstand_pci_read|usbstand_fres_ready|usbstand_fres_register|usbstand_fres_unregister|usbstand_fres_claim|usbstand_fres_release) ;;
             usbstand_fw_cfg|usbstand_map|usbstand_set_command|usb_host_port_read8|usb_host_port_write8|usb_host_delay_ms|usb_host_mouse_feed|usb_host_mouse_present)
-                test "$image" = USBEMU || test "$image" = NECENUM || test "$image" = NECMIX || test "$image" = USBBLK ;;
-            usbstand_core_absent) test "$image" = USBBLK ;;
+                test "$image" = USBEMU || test "$image" = NECENUM || test "$image" = NECMIX || test "$image" = USBBLK || test "$image" = USBFATU || test "$image" = USBFRW ;;
+            usbstand_core_absent) test "$image" = USBBLK || test "$image" = USBFATU || test "$image" = USBFRW ;;
             *) echo "Unexpected prepare dependency: $symbol" >&2; exit 1 ;;
         esac
     done
@@ -112,7 +129,11 @@ for entry in $entries; do
         NECMIX:gate1_usb_msc_bpb|NECMIX:gate1_usb_msc_read_sec|NECMIX:gate1_usb_msc_media_check|NECMIX:gate1_usb_poll|\
         NECNEW:gate1_usb_msc_bpb|NECNEW:gate1_usb_msc_read_sec|NECNEW:gate1_usb_msc_media_check|NECNEW:gate1_usb_poll|\
         NECBLK:gate1_usb_msc_bpb|NECBLK:gate1_usb_msc_read_sec|NECBLK:gate1_usb_msc_media_check|NECBLK:gate1_usb_poll|\
-        USBBLK:gate1_usb_msc_bpb|USBBLK:gate1_usb_msc_read_sec|USBBLK:gate1_usb_msc_media_check|USBBLK:gate1_usb_poll) ;;
+        USBBLK:gate1_usb_msc_bpb|USBBLK:gate1_usb_msc_read_sec|USBBLK:gate1_usb_msc_media_check|USBBLK:gate1_usb_poll|\
+        NECFAT:gate1_usb_msc_bpb|NECFAT:gate1_usb_msc_read_sec|NECFAT:gate1_usb_msc_media_check|NECFAT:gate1_usb_poll|\
+        USBFATU:gate1_usb_msc_bpb|USBFATU:gate1_usb_msc_read_sec|USBFATU:gate1_usb_msc_media_check|USBFATU:gate1_usb_poll|\
+        USBFRW:gate1_usb_msc_bpb|USBFRW:gate1_usb_msc_read_sec|USBFRW:gate1_usb_msc_media_check|USBFRW:gate1_usb_poll|\
+        USBFRW:gate1_usb_msc_write_sec|USBFRW:gate1_usb_msc_flush) ;;
         *) echo "Unexpected controller/runtime entry: $entry" >&2; exit 1 ;;
     esac
 done
@@ -136,6 +157,11 @@ import os
 struct.pack_into("<I", b, o + 8, int(os.environ.get("SOURCE_DATE_EPOCH", "0")))
 image.with_suffix(".JLM").write_bytes(b)
 PY
-python3 scripts/check_readonly.py crates/ferric-usb-provider
-python3 scripts/check_readonly.py --disasm "out/$image.DLL"
+# Exclude only the unavailable-on-hardware writer fixture from the source
+# scan. Every non-writer output is separately verified after linking.
+find crates/ferric-usb-provider -type f \( -name '*.rs' -o -name '*.asm' \) \
+    ! -name fat_write_fixture.rs -exec python3 scripts/check_readonly.py {} +
+if [ "$image" != USBFRW ]; then
+    python3 scripts/check_readonly.py --disasm "out/$image.DLL"
+fi
 sha256sum "out/$image.JLM" out/USBINFO.COM

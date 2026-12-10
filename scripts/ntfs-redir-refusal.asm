@@ -3,6 +3,9 @@
 cpu 386
 bits 16
 org 0x100
+%ifndef DRIVE_LETTER
+%define DRIVE_LETTER 67
+%endif
  push cs
  pop ds
  mov dx, existing
@@ -34,9 +37,9 @@ org 0x100
 bad:
  mov ax,0x4c01
  int 0x21
-existing: db 'C:\PROBE.TXT',0
-absent:   db 'C:\NEWTST.TXT',0
-reserved: db 'C:\$MFT',0
+existing: db DRIVE_LETTER, ':\PROBE.TXT',0
+absent:   db DRIVE_LETTER, ':\NEWTST.TXT',0
+reserved: db DRIVE_LETTER, ':\$MFT',0
 %ifdef EXFAT_FIXTURE
 ok:       db 'EXFAT-REDIRECTOR-ACCESS-DENIED',13,10,'$'
 %else

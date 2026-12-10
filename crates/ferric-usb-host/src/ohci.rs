@@ -1643,8 +1643,14 @@ pub unsafe fn start_prepared_ohci(
             let dest = g.arena_linear + crate::ohci_admission::ARENA_BYTES - 512;
             unsafe { core::ptr::copy_nonoverlapping(sector.as_ptr(), dest as *mut u8, sector.len()) };
         } else if client_mode == 5 {
-            if !ohci_state().msc.ready || ohci_state().msc.total_sectors == 0 {
+            let m = &mut ohci_state().msc;
+            if !m.ready || m.total_sectors == 0 {
                 return Err(StartError::StorageUnready);
+            }
+            // Exact read-only transports are ready even when the legacy
+            // MBR-only filesystem probes don't recognize a GPT layout.
+            if m.media_gen == 0 {
+                let _ = m.bump_media_gen();
             }
         } else if !ohci_state().msc.ready || ohci_state().msc.vol.is_none() {
             return Err(StartError::Client);

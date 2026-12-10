@@ -68,7 +68,8 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
         hub_hid: bool = False, mass_storage: bool = False, seed_sector: bool = False,
         fat_storage: bool = False, fat16_copy: bool = False, mouse_event: bool = False,
         want_patterns: tuple[str, ...] = (), ntfs_disk: Path | None = None,
-        copied_files: dict[str, bytes] | None = None, disk_label: str = "NTFS"):
+        copied_files: dict[str, bytes] | None = None, disk_label: str = "NTFS",
+        writable_fat: tuple[int, int, bytes] | None = None):
     with tempfile.TemporaryDirectory(prefix="usbhost-qemu-") as work:
         work = Path(work)
         image, log = work / "qemu.img", output / f"{name}.log"
@@ -119,7 +120,12 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
             if mass_storage or not devices or not hub_hid:
                 raise ValueError(f"{disk_label} fixture requires the standalone OHCI hub, without a second disk")
             ntfs_digest = hashlib.sha256(ntfs_disk.read_bytes()).hexdigest()
-            args += ["-drive", f"file={ntfs_disk},format=raw,if=none,readonly=on,id=stick",
+            stick_image, access = ntfs_disk, "on"
+            if writable_fat is not None:
+                # QEMU can modify only this private copy of the generated fixture.
+                stick_image, access = work / "disposable-rw.img", "off"
+                shutil.copyfile(ntfs_disk, stick_image)
+            args += ["-drive", f"file={stick_image},format=raw,if=none,readonly={access},id=stick",
                      "-device", "usb-storage,bus=ohci.0,port=1.3,drive=stick"]
         if bios is not None:
             args += ["-bios", str(bios)]
@@ -187,6 +193,20 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
                 raise SystemExit(f"{name}: read-only {disk_label} backing changed")
             with log.open("a") as evidence:
                 evidence.write(f"{disk_label} image unchanged: SHA256 {ntfs_digest}\n")
+            if writable_fat is not None:
+                start, size, payload = writable_fat
+                original = ntfs_disk.read_bytes()
+                after = stick_image.read_bytes()
+                if len(original) != len(after) or original[:start] != after[:start] or original[start+size:] != after[start+size:]:
+                    raise SystemExit(f"{name}: a write escaped the FAT partition")
+                if original[start:start+size] == after[start:start+size]:
+                    raise SystemExit(f"{name}: the FAT partition did not change")
+                written = work / "written.txt"
+                subprocess.run(["mcopy", "-i", f"{stick_image}@@{start}", "::/NEW.TXT", str(written)], check=True)
+                if written.read_bytes() != payload:
+                    raise SystemExit(f"{name}: persisted FAT output differs from requested bytes")
+                with log.open("a") as evidence:
+                    evidence.write("FAT write persisted; all sectors outside its partition unchanged\n")
         print(f"{name}: PASS", flush=True)
 
 def main():
@@ -215,6 +235,53 @@ def main():
         ], True, ["NTFSCHK: NTFSUSB.JLM is not loaded", "NECBLK: status=9", "NECNEW: status=5",
                   "NECBLK: status=4 reason=04", "NECBLK: status=3 reason=03",
                   "JLoad: 'NECBLK.JLM' unloaded successfully."])
+        return
+    if sys.argv[3:] == ["--mixed-mount"]:
+        bios = Path(os.environ["FERRIC_USB_IDLE_BIOS"]).resolve(strict=True)
+        disks = Path(os.environ["FERRIC_USB_MIXED_DIR"]).resolve(strict=True)
+        rw = os.environ.get("FERRIC_USB_PREP") == "14"
+        bits = int(os.environ.get("FERRIC_USB_FAT_BITS", "16"))
+        fat_sectors = {12: 4096, 16: 32768, 32: 98304}[bits]
+        image = "USBFRW" if rw else "USBFATU"
+        for style in ("mbr", "gpt"):
+            run(base, output, f"mixed-{f'fat{bits}-write' if rw else 'mount'}-{style}", [
+                "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                f"JLOAD {image}.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                f"{image} > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD NTFSRED.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD EXFATRO.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "USBMOUNT E: 3 > COM1", "IF ERRORLEVEL 6 GOTO BAD", "IF NOT ERRORLEVEL 5 GOTO BAD",
+                *(
+                    ["DEVLOAD /DC FATRW.SYS > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD"]
+                    if rw else ["USBMOUNT C: 1 > COM1", "IF ERRORLEVEL 1 GOTO BAD"]
+                ),
+                "USBMOUNT C: 2 > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+                "USBMOUNT D: 2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "USBMOUNT E: 4 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"TYPE C:\PROBE.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"TYPE D:\PROBE.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"TYPE E:\PROBE.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"COPY C:\PROBE.TXT A:\FAT.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"COPY D:\PROBE.TXT A:\EXFAT.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"COPY E:\PROBE.TXT A:\NTFS.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "DROCHK > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "EROCHK > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                *(
+                    [r"ECHO DISPOSABLE FAT WRITE>C:\NEW.TXT",
+                     r"TYPE C:\NEW.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD"]
+                    if rw else ["WRPROBE > COM1", "IF ERRORLEVEL 1 GOTO BAD"]
+                ),
+            ], True, ["EREDIR: read-only exFAT mounted as D:", "NREDIR: read-only NTFS mounted as E:",
+                      "USBMOUNT: partition is absent, unsupported, or not ready",
+                      "USBMOUNT: requested drive is unavailable",
+                      "EXFAT-REDIRECTOR-ACCESS-DENIED", "NTFS-REDIRECTOR-ACCESS-DENIED",
+                      "DISPOSABLE FAT WRITE" if rw else "DOS-C-WRITE-PROTECTED"],
+                bios=bios, hub_hid=True, ntfs_disk=(disks / f"{style}.img").resolve(strict=True),
+                disk_label="Mixed USB", counts={"USBMOUNT: read-only drive mounted": 2 if rw else 3},
+                writable_fat=(102400 * 512, fat_sectors * 512, b"DISPOSABLE FAT WRITE\r\n") if rw else None,
+                copied_files={"FAT.TXT": f"FERRIC FAT{bits} mixed partition one\r\n".encode("ascii"),
+                              "EXFAT.TXT": b"Ferric standalone read-only exFAT\r\n",
+                              "NTFS.TXT": b"NTFS partition four has a different file.\r\n"})
         return
     if sys.argv[3:] == ["--exfat-redir"]:
         bios = Path(os.environ["FERRIC_USB_IDLE_BIOS"]).resolve(strict=True)
@@ -296,6 +363,25 @@ def main():
                 bios=bios, hub_hid=True, ntfs_disk=(disks / f"{style}.img").resolve(strict=True),
                 mouse_event=True, counts={"NTFSCHK: bytes=46 CRC32=7289CC31": 2,
                                           "NTFSCHK: bytes=43 CRC32=3A262D6D": 1})
+        return
+    if sys.argv[3:] == ["--fat-units"]:
+        bios = Path(os.environ["FERRIC_USB_IDLE_BIOS"]).resolve(strict=True)
+        disks = Path(os.environ["FERRIC_USB_FAT_UNITS_DIR"]).resolve(strict=True)
+        for style in ("mbr", "gpt"):
+            run(base, output, f"fat-letters-{style}", [
+                "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD USBFATU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "USBFATU > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "DEVLOAD /DC NECFAT.SYS > COM1",
+                # Some DEVLOAD builds return the last unit's letter.
+                # Assert actual C:/D: file contents below, not that convention.
+                "IF ERRORLEVEL 27 GOTO BAD", "IF NOT ERRORLEVEL 1 GOTO BAD",
+                r"TYPE C:\PROBE.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"TYPE D:\PROBE.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "WRPROBE > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            ], True, ["NECBLK: status=0", "FERRIC-FAT16-FIRST-SLOT",
+                      "FERRIC-FAT32-FOURTH-SLOT", "DOS-C-WRITE-PROTECTED"],
+                bios=bios, hub_hid=True, ntfs_disk=(disks / f"{style}.img").resolve(strict=True), disk_label="FAT")
         return
     if sys.argv[3:] == ["--ss2000m-takeover"]:
         run(base, output, "ss2000m-takeover-refusals", [
