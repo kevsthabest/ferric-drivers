@@ -177,6 +177,15 @@ def main():
     target_start = sys.argv[3:] == ["--ss2000m-start"]
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    if sys.argv[3:] == ["--ss2000m-observe"]:
+        run(base, output, "ss2000m-observe-refusals", [
+            "NECOBS > COM1", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
+            "JLOAD NECOBS.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "NECOBS > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+            "JLOAD -u NECOBS.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["NECOBS: status=0009 cmd=FFFF", "NECOBS: status=0003 cmd=FFFF",
+                  "JLoad: 'NECOBS.JLM' unloaded successfully."])
+        return
     if sys.argv[3:] == ["--ss2000m-mixed"]:
         load = ["JLOAD NECMIX.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD"]
         unload = ["JLOAD -u NECMIX.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD"]

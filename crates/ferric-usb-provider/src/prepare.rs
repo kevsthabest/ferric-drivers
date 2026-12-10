@@ -159,7 +159,7 @@ pub extern "C" fn usbstand_prepare_once(arena_linear: u32) -> u32 {
 
 // Active adapters are separate opt-in builds. The two normal USBHOST
 // builds and the SS 2000M prepare-only build have no activation entry.
-#[cfg(feature = "ss2000m-start")]
+#[cfg(any(feature = "ss2000m-start", feature = "ss2000m-observe"))]
 fn ss2000m_aperture_clear(primary: u32) -> bool {
     ferric_usb_host::inventory::ss2000m_start_aperture(
         primary, super::pci_bus0(0x0c, 1, 0x10), super::pci_bus0(0x0c, 2, 0x10),
@@ -420,4 +420,49 @@ pub extern "C" fn usb_host_mouse_feed(dx: i32, dy: i32, buttons: u8) {
     if x != 0 || y != 0 || buttons != 0 {
         unsafe { *EMU_MOUSE.0.get() = sample; }
     }
+}
+
+// Observation only. No broker claims, DMA arena, PCI command writes or
+// controller writes. The result says nothing about exclusive ownership.
+#[cfg(feature = "ss2000m-observe")]
+#[unsafe(no_mangle)]
+pub extern "C" fn usbstand_nec_observe() -> u32 {
+    unsafe extern "C" {
+        fn usbstand_ehci_reserve() -> u32;
+        fn usbstand_ehci_commit(linear: u32, phys: u32) -> u32;
+        fn usbstand_ehci_unmap(linear: u32) -> u32;
+    }
+    const UNKNOWN: u32 = 0xffff_0000;
+    if usbstand_can_unload() == 0 { return UNKNOWN | 7; }
+    let Some(slot) = ferric_usb_host::inventory::ss2000m_primary_ohci(super::pci_bus0)
+        else { return UNKNOWN | 3; };
+    let Some(before) = snapshot(slot) else { return UNKNOWN | 3; };
+    let cmd = u32::from(before.command) << 16;
+    let stable = || snapshot(slot) == Some(before) && ss2000m_aperture_clear(before.bar0);
+    if before.id != 0x0035_1033 || before.class_rev != 0x0c03_1041
+        || before.command == u16::MAX || before.command & 2 == 0 || !stable()
+    {
+        return cmd | 2;
+    }
+    let base = unsafe { usbstand_ehci_reserve() };
+    if base == 0 || base == u32::MAX { return cmd | 4; }
+    let status = if !stable() {
+        5
+    } else if base & 4095 != 0 || base.checked_add(4095).is_none()
+        || unsafe { usbstand_ehci_commit(base, before.bar0) } == 0
+    {
+        4
+    } else if !stable() {
+        5
+    } else {
+        let evidence = ferric_usb_host::ohci_idle::observe(&mut |offset| unsafe {
+            core::ptr::read_volatile((base as usize + offset as usize) as *const u32)
+        });
+        if !stable() { 5 } else { evidence.err().map_or(0, |reason| reason as u32) }
+    };
+    if unsafe { usbstand_ehci_unmap(base) } != 1 {
+        unsafe { *RETAIN.0.get() = true; }
+        return cmd | 7;
+    }
+    cmd | status
 }

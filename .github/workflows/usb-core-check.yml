@@ -1,5 +1,7 @@
 name: USB class helper checks
 on:
+  push:
+    branches: [agent/brocolli/nec-ohci-passive-observer-ci]
   pull_request:
     paths:
       - '.github/workflows/usb-core-check.yml'
@@ -53,6 +55,19 @@ jobs:
       - run: docker run --rm -e FERRIC_USB_PREP=3 -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
       - run: docker run --rm -e FERRIC_USB_PREP=4 -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
       - run: docker run --rm -e FERRIC_USB_PREP=5 -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
+      - name: Build and exercise the passive NEC observer
+        run: |
+          docker run --rm -e FERRIC_USB_PREP=6 -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh && cd out && sha256sum NECOBS.JLM NECOBS.COM > NECOBS.SHA'
+      - name: Upload passive NEC observer for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: nec-ownership-observer-${{ github.sha }}
+          path: |
+            out/NECOBS.JLM
+            out/NECOBS.COM
+            out/NECOBS.SHA
+            out/usbhost-qemu/ss2000m-observe-refusals.log
+          if-no-files-found: error
       - name: Verify standalone EHCI ownership and storage in FreeDOS
         run: |
           docker run --rm -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '
