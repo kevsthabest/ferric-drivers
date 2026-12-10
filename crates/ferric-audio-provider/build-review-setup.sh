@@ -6,10 +6,10 @@ src=crates/ferric-audio-provider
 mkdir -p out
 cargo build --locked --release -p ferric-audio-provider --features reviewed-setup --target targets/i386-unknown-none.json
 ld -m elf_i386 -r --gc-sections -T crates/gate1-svc/jlm_merge.ld \
-    -u aud_preview_probe -u aud_setup_once -u aud_setup_grade -u aud_setup_can_unload -u aud_setup_route \
+    -u aud_preview_probe -u aud_setup_once -u aud_setup_grade -u aud_setup_can_unload -u aud_setup_route -u aud_setup_cold_check \
     target/i386-unknown-none/release/libferric_audio_provider.a -o out/aliaset_core.o
 objcopy --strip-unneeded --keep-symbol=aud_preview_probe --keep-symbol=aud_setup_once \
-    --keep-symbol=aud_setup_grade --keep-symbol=aud_setup_can_unload --keep-symbol=aud_setup_route out/aliaset_core.o
+    --keep-symbol=aud_setup_grade --keep-symbol=aud_setup_can_unload --keep-symbol=aud_setup_route --keep-symbol=aud_setup_cold_check out/aliaset_core.o
 for symbol in $(nm --undefined-only out/aliaset_core.o | awk '{print $2}'); do
     case "$symbol" in
         aud_preview_cfg_read|aud_setup_cfg_write|aud_setup_fres_ready|aud_setup_fres_register|aud_setup_fres_unregister|aud_setup_fres_claim|aud_setup_fres_release) ;;

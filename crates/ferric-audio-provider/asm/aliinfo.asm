@@ -29,6 +29,11 @@ org 100h
  cmp al,'S'
  je .status_arg
 %ifdef AUDIO_SETUP
+ cmp al,'C'
+ jne .test_setup
+ mov bp,6
+ jmp .trailing
+.test_setup:
  cmp al,'N'
  jne .test_grade
  mov bp,3
@@ -84,6 +89,11 @@ org 100h
  jne .bad
  mov ax,[verb]
 %ifdef AUDIO_SETUP
+ cmp ax,6
+ jne .setup_arg
+ mov cx,0x434c
+ jmp .call
+.setup_arg:
  cmp ax,3
  jne .call
  mov cx,0x5345
@@ -100,6 +110,8 @@ org 100h
 %ifdef AUDIO_SETUP
  cmp word [verb],3
  je .setup
+ cmp word [verb],6
+ je .cold
 %endif
  cmp word [verb],1
  jne .bad
@@ -111,6 +123,22 @@ org 100h
  ja .bad
  jmp .exit
 %ifdef AUDIO_SETUP
+.cold:
+ cmp dx,414ch
+ jne .bad
+ cmp bx,0fd0dh
+ jne .bad
+ test cx,cx
+ jnz .bad
+ cmp ax,6
+ je .exit
+ cmp ax,7
+ je .exit
+ cmp ax,1
+ jb .bad
+ cmp ax,3
+ ja .bad
+ jmp .exit
 .setup:
  cmp dx,414ch
  jne .bad
@@ -127,6 +155,8 @@ org 100h
 .unsupported:
 %ifdef AUDIO_SETUP
  cmp word [verb],3
+ je .bad
+ cmp word [verb],6
  je .bad
 %endif
  cmp word [verb],2

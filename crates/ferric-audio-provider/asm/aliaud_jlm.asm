@@ -4,7 +4,7 @@ cpu 386
 bits 32
 extern aud_preview_probe
 %ifdef AUDIO_SETUP
-extern aud_setup_once, aud_setup_grade, aud_setup_can_unload, aud_setup_route
+extern aud_setup_once, aud_setup_grade, aud_setup_can_unload, aud_setup_route, aud_setup_cold_check
 %endif
 %define CLIENT_EAX 28
 %define CLIENT_EBX 16
@@ -101,6 +101,8 @@ dispatch:
  je .playback
  cmp word [ebp+CLIENT_EAX],5
  je .route
+ cmp word [ebp+CLIENT_EAX],6
+ je .cold_check
 %endif
  cmp word [ebp+CLIENT_EAX],1
  jne .unsupported
@@ -160,6 +162,20 @@ dispatch:
  jmp .unsupported
 .route_unavailable:
  mov eax,2
+ jmp .reply
+.cold_check:
+ cmp word [ebp+CLIENT_ECX],0x434c
+ jne .unsupported
+ mov dword [ebp+CLIENT_ECX],0
+ call core_present
+ test eax,eax
+ jnz .occupied
+ push edi
+ mov edi,esp
+ mov esp,aliaset_stack_end
+ call aud_setup_cold_check
+ mov esp,edi
+ pop edi
  jmp .reply
 .playback:
  ; Quarantine old callers too: no hardware access, owner claim or grant.

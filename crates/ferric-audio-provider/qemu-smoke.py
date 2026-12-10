@@ -116,11 +116,13 @@ def main():
         commands = [
             "JLOAD ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "ALISCHK /G > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISCHK /C > COM1", "IF ERRORLEVEL 2 GOTO BAD", "IF NOT ERRORLEVEL 1 GOTO BAD",
             "ALISCHK /N > COM1", "IF ERRORLEVEL 5 GOTO BAD", "IF NOT ERRORLEVEL 4 GOTO BAD",
             "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "ALISCHK /N > COM1", "IF ERRORLEVEL 2 GOTO BAD", "IF NOT ERRORLEVEL 1 GOTO BAD",
             "JLOAD FERRIC.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "ALISCHK /N > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+            "ALISCHK /C > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
             "JLOAD -u ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "JLOAD -u FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             *COMMANDS[-6:],
@@ -130,7 +132,7 @@ def main():
             (fres, "FRES.JLM"), (args.integrated, "FERRIC.JLM"),
         ], commands)
         statuses = [line.strip() for line in serial.splitlines() if line.startswith("ALISCHK: status=")]
-        if statuses != ["ALISCHK: status=" + str(code) for code in (4, 1, 3)]:
+        if statuses != ["ALISCHK: status=" + str(code) for code in (1, 4, 1, 3, 3)]:
             raise SystemExit("ALIASET refusal ABI mismatch")
 
     if args.rehearse:

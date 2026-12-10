@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! Model-only resource setup for the unassigned Toshiba M5451. No native
-//! transport or playback ABI is provided by this module.
+//! Ordered resource setup for the unassigned Toshiba M5451. The transport
+//! must prove exclusive live resources; this module grants no playback.
 use crate::{Irq11Plan, PirLocation, setup_gate::{Claim, State}, irq11_plan};
 
 const AUDIO: PirLocation = PirLocation { bus: 0, device: 6, function: 0 };
@@ -24,7 +24,7 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    fn admits(self, plan: Irq11Plan) -> bool {
+    pub fn admits(self, plan: Irq11Plan) -> bool {
         let select = self.route_register >> plan.shift & 15;
         self.audio == AUDIO && self.bridge.bus == 0 && self.bridge != AUDIO
             && self.audio_id == 0x5451_10b9 && self.bridge_id == 0x1533_10b9
@@ -44,6 +44,55 @@ pub enum Write {
     InterruptLine(u8),
     ElcrHigh(u8),
     Command(u16),
+}
+
+/// Exact bus operations permitted by the standalone native transport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BusWrite {
+    Pci32(PirLocation, u8, u32),
+    Pci16(PirLocation, u8, u16),
+    Pci8(PirLocation, u8, u8),
+    Port8(u16, u8),
+}
+
+impl Write {
+    pub fn resolve(self, before: Snapshot, resources: ExclusiveResources) -> Option<BusWrite> {
+        let plan = resources.link;
+        let base = resources.base;
+        if before.audio != AUDIO || before.bridge.bus != 0 || before.bridge == AUDIO
+            || before.bridge.device >= 32 || before.bridge.function >= 8
+            || before.audio_id != 0x5451_10b9 || before.bridge_id != 0x1533_10b9
+            || before.audio_class_rev != 0x0401_0001 || before.audio_subsystem != 0x0004_1179
+            || before.command != 0 || before.slave_mask & IRQ11_BIT == 0
+            || !before.d0 || !(0x1000..=0xfe00).contains(&base) || base & 0xff != 0
+            || !matches!(plan.router_register, 0x48 | 0x4c)
+            || plan.shift > 28 || plan.shift % 4 != 0
+        { return None; }
+        match self {
+            Write::Bar(value) if before.bar == 1 && before.irq_pin_line == 0x01ff
+                && value == (u32::from(base) | 1) =>
+                Some(BusWrite::Pci32(before.audio, 0x10, value)),
+            Write::IrqRoute { offset, value } if offset == plan.router_register
+                && before.bar == (u32::from(base) | 1) && before.irq_pin_line == 0x01ff
+                && value == plan.replace_route(before.route_register) =>
+                Some(BusWrite::Pci32(before.bridge, offset, value)),
+            Write::InterruptLine(11) if before.irq_pin_line == 0x01ff
+                && before.bar == (u32::from(base) | 1)
+                && plan.replace_route(before.route_register) == before.route_register =>
+                Some(BusWrite::Pci8(before.audio, 0x3c, 11)),
+            Write::ElcrHigh(value) if before.bar == (u32::from(base) | 1)
+                && before.irq_pin_line == 0x010b
+                && plan.replace_route(before.route_register) == before.route_register
+                && value == (before.elcr_high | IRQ11_BIT) =>
+                Some(BusWrite::Port8(0x4d1, value)),
+            Write::Command(1) if before.bar == (u32::from(base) | 1)
+                && before.irq_pin_line == 0x010b
+                && plan.replace_route(before.route_register) == before.route_register
+                && before.elcr_high & IRQ11_BIT != 0 =>
+                Some(BusWrite::Pci16(before.audio, 4, 1)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,6 +288,29 @@ mod tests {
         table[31] = 0u8.wrapping_sub(table.iter().copied().fold(0, u8::wrapping_add));
         table
     }
+    #[test]
+    fn transport_uses_byte_irq_word_command_and_refuses_out_of_order_decode() {
+        let resources = ExclusiveResources {
+            base: BASE, link: Irq11Plan { router_register: 0x48, shift: 8 },
+        };
+        let mut state = COLD;
+        let expected = [
+            BusWrite::Pci32(AUDIO, 0x10, 0xd201),
+            BusWrite::Pci32(BRIDGE, 0x48, 0x1234_5978),
+            BusWrite::Pci8(AUDIO, 0x3c, 11),
+            BusWrite::Port8(0x4d1, 0x0c),
+            BusWrite::Pci16(AUDIO, 4, 1),
+        ];
+        assert_eq!(Write::Command(1).resolve(state, resources), None);
+        assert_eq!(Write::Command(5).resolve(state, resources), None);
+        assert_eq!(Write::IrqRoute { offset: 0x4c, value: 0x1234_5978 }
+            .resolve(state, resources), None);
+        for (op, bus) in WRITES.into_iter().zip(expected) {
+            assert_eq!(op.resolve(state, resources), Some(bus));
+            apply(&mut state, op);
+        }
+    }
+
     #[test]
     fn modeled_cold_boot_only_produces_codec_input() {
         let mut m = Model::new();

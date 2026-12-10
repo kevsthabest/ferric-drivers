@@ -78,3 +78,19 @@ There is no native resource-witness/transport in this change. In
 particular, a shared or pending IRQ11 or a device not already in D0
 cannot be used by the model. The result stops before codec reset and
 does not replace VSBHDA's DMA and IRQ ownership requirements.
+
+### Cold resource transport
+
+The review provider implements typed native PCI/ELCR writes for the ordered
+resource transaction. It keeps the byte-wide interrupt line separate from
+the pin, the word-wide PCI command separate from write-one-to-clear status,
+and checks the live state and exclusive resource witness before writing.
+After taking the four claims it enters the codec setup under those claims,
+without recursively registering a second owner. It never takes bus master.
+
+Only the observation half has a DOS entry point (`ALISCHK /C`). Status 6
+reports the exact unassigned cold shape, not exclusive I/O/IRQ ownership and
+not permission to initialize. Status 1 is wrong/absent hardware and 3 is an
+existing Ferric core. The write half is not callable from DOS: it needs a
+reviewed live witness for the entire I/O range, the PIRQ, and IRQ11. No
+address is guessed and no playback package is made.
