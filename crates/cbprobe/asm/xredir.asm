@@ -40,8 +40,12 @@ REQ_SDA_OFF     equ 0x14
 REQ_CDS_SEG     equ 0x16
 REQ_CDS_OFF     equ 0x18
 REQ_DRIVE       equ 0x1A
-%ifdef NTFS_REDIRECT
+%ifdef EXFAT_REDIRECT
+JLM_ID          equ 0xFD02
+REDIR_MARKER    equ 0x4552
+%elifdef NTFS_REDIRECT
 JLM_ID          equ 0xFD03
+REDIR_MARKER    equ 0x4e52
 %else
 JLM_ID          equ 0xFD02
 %endif
@@ -142,7 +146,9 @@ int2f_handler:
 ; plus the data a debugger wants first: the magic lets a second XREDIR
 ; install recognise that one is already resident.
 ifs_header:
-%ifdef NTFS_REDIRECT
+%ifdef EXFAT_REDIRECT
+        dd 'ERDR'
+%elifdef NTFS_REDIRECT
         dd 'NRDR'
 %else
         dd 0x52445258                   ; 'XRDR'
@@ -226,7 +232,7 @@ install:
         xor ax, ax
         xor dx, dx
         call far [jlm_entry]
-        cmp dx, 0x4e52
+        cmp dx, REDIR_MARKER
         jne .usage
         ; NREDIR X: <partition>. Be explicit: never pick another slot.
         movzx cx, byte [0x0080]
@@ -549,6 +555,7 @@ install:
         ja .bind_bad
         mov bh, [ntfs_slot]
         mov bl, [drive]
+        mov dx, REDIR_MARKER
         mov ax, 0x0031
         call far [jlm_entry]
         cmp ax, 1
@@ -662,7 +669,16 @@ cds_seg:      dw 0
 last_drive:   db 0
 cur_drive:    db 0
 
-%ifdef NTFS_REDIRECT
+%ifdef EXFAT_REDIRECT
+ntfs_slot: db 0
+msg_no_jlm:   db 'EREDIR: EXFATRO.JLM is not loaded', 13, 10, '$'
+msg_no_vol:   db 'EREDIR: exFAT slot unavailable or already bound', 13, 10, '$'
+msg_usage:    db 'EREDIR: Usage: EREDIR X: <partition> on FreeDOS kernel 2046 FAT32', 13, 10, '$'
+msg_no_free:  db 'EREDIR: No free DOS drive letter', 13, 10, '$'
+msg_bad_drive: db 'EREDIR: Drive letter or DOS layout out of range', 13, 10, '$'
+msg_busy:     db 'EREDIR: Drive letter already in use', 13, 10, '$'
+msg_ok_a:     db 'EREDIR: read-only exFAT mounted as $'
+%elifdef NTFS_REDIRECT
 ntfs_slot: db 0
 msg_no_jlm:   db 'NREDIR: NTFSRED.JLM is not loaded', 13, 10, '$'
 msg_no_vol:   db 'NREDIR: NTFS slot unavailable or already bound', 13, 10, '$'

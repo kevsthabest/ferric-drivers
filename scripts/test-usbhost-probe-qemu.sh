@@ -54,6 +54,19 @@ if [ -n "${FERRIC_USB_BASE_IMAGE_OUT:-}" ]; then
     cp "$tmp/base.img" "$FERRIC_USB_BASE_IMAGE_OUT"
     exit 0
 fi
+if [ "${FERRIC_USB_EXFAT_REDIR:-0}" = 1 ]; then
+    test "${FERRIC_USB_PREP:-0}" = 11
+    mcopy -i "$tmp/base.img" out/USBBLK.JLM out/USBBLK.COM out/EXFATRO.JLM out/EREDIR.COM ::/
+    mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
+    nasm -DEXFAT_FIXTURE=1 -f bin -o "$tmp/EROCHK.COM" scripts/ntfs-redir-refusal.asm
+    nasm -f bin -o "$tmp/XREDIR.COM" crates/cbprobe/asm/xredir.asm
+    mcopy -i "$tmp/base.img" "$tmp/EROCHK.COM" "$tmp/XREDIR.COM" ::/
+    mkdir "$tmp/exfat"
+    python3 scripts/build-usb-exfat-fixture.py "$tmp/exfat/mbr.img" --style mbr
+    python3 scripts/build-usb-exfat-fixture.py "$tmp/exfat/gpt.img" --style gpt
+    FERRIC_USB_EXFAT_DIR="$tmp/exfat" python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --exfat-redir
+    exit 0
+fi
 if [ "${FERRIC_USB_NTFS_REDIR:-0}" = 1 ]; then
     test "${FERRIC_USB_PREP:-0}" = 11
     mcopy -i "$tmp/base.img" out/USBBLK.JLM out/USBBLK.COM out/NTFSRED.JLM out/NREDIR.COM ::/
