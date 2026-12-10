@@ -65,6 +65,10 @@ if [ "$mode" = 4 ]; then
     nasm -DUSB_EHCI_RUN=1 -DUSB_EHCI_MOUNT=1 -DUSB_EHCI_COEXIST=1 -DUSB_EHCI_SHARED=1 -f bin -o out/SHRFAT.COM "$crate/asm/usbprep.asm"
     nasm -DUSB_RO_FIXTURE=1 -DUSB_RO_FIXTURE_DDB=0xFD0E -f bin -o out/USBSHR.SYS crates/cbprobe/asm/usbdrv.asm
     nasm -f bin -o out/SHRMSE.COM "$crate/asm/usbshared_mouse.asm"
+    nasm -f bin -o out/SHRM33.COM "$crate/asm/usbshared_int33.asm"
+    nasm -f bin -o out/M33TEST.COM "$crate/asm/usbshared_m33test.asm"
+    nasm -DOLD_OWNER=1 -f bin -o out/M33OLD.COM "$crate/asm/usbshared_m33test.asm"
+    python3 scripts/check_asm_purity.py "$crate/asm/usbshared_int33.asm" "$crate/asm/usbshared_m33test.asm"
     build_fixture SHRFAT -DUSB_EHCI_RUN=1 -DUSB_EHCI_MOUNT=1 -DUSB_EHCI_COEXIST=1 -DUSB_EHCI_SHARED=1
 elif [ "$mode" = 3 ]; then
     nasm -DUSB_EHCI_RUN=1 -DUSB_EHCI_MOUNT=1 -DUSB_EHCI_COEXIST=1 -f bin -o out/MIXFAT.COM "$crate/asm/usbprep.asm"

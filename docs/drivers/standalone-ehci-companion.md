@@ -63,8 +63,18 @@ claimed resources to emulator power-off.
 Build with `FERRIC_EHCI_EMULATOR_READ=4 sh scripts/build-ehci-emulated-prepare.sh`.
 Run `python3 scripts/test-ehci-emulated-fat.py BASE.img IDLE-BIOS.bin FRES.JLM --shared-companions`.
 It positively verifies two file reads from C: around a QMP-injected
-mouse report and a DOS write-protected response. Without the second
-OHCI function the start refuses before claiming anything and both
-JLMs unload. The SHRMSE report client is not INT 33h; that API is
-tested in the independent-bus fixture. These are emulator-only
-proofs, not a DynaBook boot image or claim about native USB readiness.
+DOS INT 33h mouse test and a DOS write-protected response. SHRM33
+installs a limited mouse TSR only if the vector is unowned (or a
+stub IRET) and the shared provider reports its mounted mouse ready.
+The test exercises signed relative movement, clamped position,
+read-and-clear, and a button release without spurious motion. A
+separate control installs a sentinel INT 33h owner first; SHRM33
+must refuse it and the sentinel still answers while the FAT drive
+remains usable. Without the second OHCI function the start refuses
+before claiming anything and both JLMs unload.
+
+SHRMSE remains available as a lower-level peek at the routed mouse
+report. SHRM33 is a small, polled DOS fixture: no cursor painting,
+event callbacks, native hotplug or general mouse-driver replacement.
+These are emulator-only proofs, not a DynaBook boot image or claim
+about native USB readiness.

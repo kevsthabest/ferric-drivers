@@ -14,7 +14,7 @@ import tempfile
 import time
 
 
-def qmp_mouse(proc: subprocess.Popen):
+def qmp_mouse(proc: subprocess.Popen, release=False):
     pending = bytearray()
     def message():
         deadline = time.monotonic() + 4
@@ -43,6 +43,11 @@ def qmp_mouse(proc: subprocess.Popen):
                 return reply["return"]
             if "error" in reply:
                 raise RuntimeError(reply)
+    if release:
+        command("input-send-event", {"events": [
+            {"type": "btn", "data": {"button": "left", "down": False}},
+        ]})
+        return
     if "QMP" not in message():
         raise RuntimeError("expected QMP greeting")
     command("qmp_capabilities")
@@ -76,7 +81,8 @@ def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False, shar
         config.write_bytes(config.read_bytes() + f"\r\nDEVICE={driver}\r\n".encode("ascii"))
         copy_in(config, "CONFIG.SYS")
         absent_companion = shared and medium == "no-companion"
-        status = 2 if absent_companion else 0 if medium == "fat12" else 7
+        old_owner = shared and medium == "old-owner"
+        status = 2 if absent_companion else 0 if medium == "fat12" or old_owner else 7
         marker = "FERRIC-DOS-EHCI-FAT12-FILE-READ"
         if status == 0:
             proof = tmp / "ROCHECK.COM"
@@ -89,8 +95,15 @@ def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False, shar
         start_mouse = ["JLOAD USBEMU.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                        "USBM33 > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if mouse_dir else []
         if shared and status == 0:
-            copy_in(root / "out/SHRMSE.COM", "SHRMSE.COM")
-            mouse_motion = ["SHRMSE > COM1", "IF ERRORLEVEL 1 GOTO BAD"]
+            for test_name in ("SHRM33.COM", "M33TEST.COM", "M33OLD.COM"):
+                copy_in(root / "out" / test_name, test_name)
+            if old_owner:
+                mouse_motion = ["M33OLD > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                                "SHRM33 > COM1", "IF ERRORLEVEL 6 GOTO BAD", "IF NOT ERRORLEVEL 5 GOTO BAD",
+                                "M33OLD CHECK > COM1", "IF ERRORLEVEL 1 GOTO BAD"]
+            else:
+                mouse_motion = ["SHRM33 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                                "M33TEST > COM1", "IF ERRORLEVEL 1 GOTO BAD"]
         else:
             mouse_motion = ["M33TEST > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if mouse_dir else []
         batch = tmp / "AUTOEXEC.BAT"
@@ -149,7 +162,7 @@ def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False, shar
             disk = tmp / "stick.img"
             with disk.open("wb") as f:
                 f.truncate(4 * 1024 * 1024)
-            if medium == "fat12":
+            if medium == "fat12" or old_owner:
                 subprocess.run(["mkfs.fat", "-F", "12", "-n", "USBEHCIFAT", str(disk)], check=True)
                 payload = tmp / "HELLO.TXT"
                 payload.write_bytes((marker + "\r\n").encode("ascii"))
@@ -162,6 +175,7 @@ def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False, shar
         log.unlink(missing_ok=True)
         serial = ""
         sent = False
+        released = False
         with (out / f"ehci-fat-{name}-stderr.txt").open("wb") as stderr:
             io = subprocess.PIPE if (mouse_dir or shared) else subprocess.DEVNULL
             proc = subprocess.Popen(args, stdin=io, stdout=io, stderr=stderr)
@@ -170,9 +184,12 @@ def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False, shar
                 while time.monotonic() < deadline:
                     if log.exists():
                         serial = log.read_text(errors="replace")
-                    if (mouse_dir or shared) and not sent and ("M33TEST: awaiting" in serial or "SHRMSE: awaiting" in serial):
+                    if (mouse_dir or shared) and not sent and "M33TEST: awaiting" in serial:
                         qmp_mouse(proc)
                         sent = True
+                    if shared and sent and not released and "M33TEST: release awaiting" in serial:
+                        qmp_mouse(proc, release=True)
+                        released = True
                     if "EHCI-FAT-DONE" in serial or proc.poll() is not None:
                         break
                     time.sleep(.2)
@@ -202,9 +219,13 @@ def run(base, bios, broker, out, medium, mouse_dir=None, mouse_first=False, shar
                     or not serial.index(marker) < serial.index(event) < serial.rindex(marker)):
                 raise SystemExit("OHCI mouse report missing between EHCI reads")
         if shared and not absent_companion:
-            event = "SHRMSE: button=1 relative=13,-7 verified"
-            if event not in serial or not serial.index(marker) < serial.index(event) < serial.rindex(marker):
-                raise SystemExit("Shared OHCI mouse report missing between EHCI reads")
+            event = ("M33OLD: owner unchanged" if old_owner else
+                     "M33TEST: button=1 relative=13,-7 cleared=1 range=verified")
+            must_have = (("SHRM33: status=5",) if old_owner else
+                         ("SHRM33: status=0", "M33TEST: release=verified"))
+            if (event not in serial or any(proof not in serial for proof in must_have)
+                    or not serial.index(marker) < serial.index(event) < serial.rindex(marker)):
+                raise SystemExit("Shared OHCI INT 33h verdict missing between EHCI reads")
         print(f"EHCI {name}: PASS", flush=True)
 
 
@@ -223,7 +244,7 @@ if __name__ == "__main__":
     if opts.shared_companions:
         if opts.ohci_mouse_dir:
             parser.error("shared fixture owns both companion functions")
-        for media in ("fat12", "no-companion"):
+        for media in ("fat12", "old-owner", "no-companion"):
             run(base, bios, broker, out, media, shared=True)
     elif opts.ohci_mouse_dir:
         for mouse_first in (False, True):
