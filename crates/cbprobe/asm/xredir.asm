@@ -40,6 +40,11 @@ REQ_SDA_OFF     equ 0x14
 REQ_CDS_SEG     equ 0x16
 REQ_CDS_OFF     equ 0x18
 REQ_DRIVE       equ 0x1A
+%ifdef NTFS_REDIRECT
+JLM_ID          equ 0xFD03
+%else
+JLM_ID          equ 0xFD02
+%endif
 
 OUT_CONSUMED    equ 0x0002
 OUT_CARRY       equ 0x0001
@@ -137,7 +142,11 @@ int2f_handler:
 ; plus the data a debugger wants first: the magic lets a second XREDIR
 ; install recognise that one is already resident.
 ifs_header:
+%ifdef NTFS_REDIRECT
+        dd 'NRDR'
+%else
         dd 0x52445258                   ; 'XRDR'
+%endif
         dd 0                            ; no next header
 jlm_entry:
         dw 0, 0                         ; JLM V86 API entry (INT 2F 1684h)
@@ -162,6 +171,10 @@ install:
         push cs
         pop es
 
+%ifdef NTFS_REDIRECT
+        cld
+        jmp .do_install
+%else
         ; Check for /U or -U (unmount/detach resident XREDIR) before requiring EXFAT.JLM.
         movzx cx, byte [0x0080]
         mov si, 0x0081
@@ -188,12 +201,13 @@ install:
         cmp al, 'u'
         je .do_detach
 
+%endif
 .do_install:
         ; Discover EXFAT.JLM via INT 2Fh AX=1684h BX=0xFD02.
         xor di, di
         mov es, di
         mov ax, 0x1684
-        mov bx, 0xFD02
+        mov bx, JLM_ID
         int 0x2F
         mov [jlm_entry], di
         mov ax, es
@@ -208,6 +222,76 @@ install:
         push cs
         pop es
 
+%ifdef NTFS_REDIRECT
+        xor ax, ax
+        xor dx, dx
+        call far [jlm_entry]
+        cmp dx, 0x4e52
+        jne .usage
+        ; NREDIR X: <partition>. Be explicit: never pick another slot.
+        movzx cx, byte [0x0080]
+        cmp cx, 127
+        ja .usage
+        mov si, 0x0081
+.n_space:
+        jcxz .usage
+        lodsb
+        dec cx
+        cmp al, ' '
+        je .n_space
+        and al, 0xdf
+        sub al, 'A'
+        cmp al, 2
+        jb .usage
+        cmp al, 25
+        ja .usage
+        mov [want_drive], al
+        jcxz .usage
+        cmp byte [si], ':'
+        jne .n_delim
+        inc si
+        dec cx
+.n_delim:
+        jcxz .usage
+        cmp byte [si], ' '
+        jne .usage
+.n_skip:
+        jcxz .usage
+        cmp byte [si], ' '
+        jne .n_number
+        inc si
+        dec cx
+        jmp .n_skip
+.n_number:
+        xor bx, bx
+.n_digit:
+        jcxz .n_finish
+        lodsb
+        dec cx
+        cmp al, ' '
+        je .n_tail
+        sub al, '0'
+        cmp al, 9
+        ja .usage
+        movzx ax, al
+        imul bx, 10
+        add bx, ax
+        cmp bx, 128
+        ja .usage
+        jmp .n_digit
+.n_tail:
+        jcxz .n_finish
+        lodsb
+        dec cx
+        cmp al, ' '
+        jne .usage
+        jmp .n_tail
+.n_finish:
+        test bx, bx
+        jz .usage
+        mov [ntfs_slot], bl
+        jmp .parsed
+%else
         ; The volume must already be mounted: a letter claimed for a
         ; stick that is not there would fail every call against it.
         mov di, info_block
@@ -246,12 +330,25 @@ install:
         sub al, 'a'
         mov [want_drive], al
         jmp .parsed
+%endif
 .usage:
         mov si, msg_usage
         call print_str
         mov ax, 0x4C03
         int 0x21
 .parsed:
+%ifdef NTFS_REDIRECT
+        ; OEM FDh, revision 46 => FreeDOS kernel build 2046. The true
+        ; 7.10 version identifies WITHFAT32; ignore the SETVER value.
+        mov ax, 0x3000
+        int 0x21
+        cmp bx, 0xfd2e
+        jne .usage
+        mov ax, 0x3306
+        int 0x21
+        cmp bx, 0x0a07
+        jne .usage
+%endif
 
         ; List of Lists: ES:BX, CDS array far pointer at +0x16, the
         ; LASTDRIVE count at +0x21 (hdr/lol.h).
@@ -266,6 +363,16 @@ install:
         push cs
         pop es
 
+%ifdef NTFS_REDIRECT
+        cmp byte [last_drive], 3
+        jb .bad_drive
+        cmp byte [last_drive], 26
+        ja .bad_drive
+        mov ax, [cds_off]
+        add ax, CDS_SIZE * 26 - 1
+        jc .bad_drive
+        jmp .scanned
+%else
         ; Refuse a second install: walk the CDS array for an IFS entry
         ; whose header carries our signature.
         movzx cx, byte [last_drive]
@@ -291,6 +398,7 @@ install:
         call print_str
         mov ax, 0x4C04
         int 0x21
+%endif
 .scanned:
 
         ; Choose the entry: the requested letter, or the first free
@@ -344,6 +452,7 @@ install:
         mov ax, 0x4C07
         int 0x21
 
+%ifndef NTFS_REDIRECT
 .do_detach:
         ; Walk CDS array for resident XREDIR ('XRDR'), refuse if it is the
         ; current drive, otherwise zero its jlm_entry and release its CDS slot.
@@ -416,7 +525,46 @@ install:
         mov ax, 0x4C00
         int 0x21
 
+%endif
 .claim:
+%ifdef NTFS_REDIRECT
+        ; Bind the chosen partition and check the SDA before changing DOS.
+        push es
+        push di
+        mov ax, 0x5d06
+        int 0x21
+        mov bx, ds
+        mov cx, si
+        push cs
+        pop ds
+        mov [req_block + REQ_SDA_OFF], cx
+        mov [req_block + REQ_SDA_SEG], bx
+        movzx eax, bx
+        shl eax, 4
+        movzx ecx, cx
+        add eax, ecx
+        cmp eax, 0x500
+        jb .bind_bad
+        cmp eax, 0x9fd1d
+        ja .bind_bad
+        mov bh, [ntfs_slot]
+        mov bl, [drive]
+        mov ax, 0x0031
+        call far [jlm_entry]
+        cmp ax, 1
+        jne .bind_bad
+        pop di
+        pop es
+        jmp .bound
+.bind_bad:
+        pop di
+        pop es
+        mov si, msg_no_vol
+        call print_str
+        mov ax, 0x4c02
+        int 0x21
+.bound:
+%endif
         ; Fill the CDS entry. The current path is the root; the kernel
         ; rewrites it itself on every successful chdir.
         mov al, [drive]
@@ -442,6 +590,7 @@ install:
         push cs
         pop es
 
+%ifndef NTFS_REDIRECT
         ; SDA pointer via INT 21h AX=5D06h -> DS:SI. The call returns
         ; with DS pointing at the kernel, so the pointer is captured
         ; into registers before DS is ours again; the request block
@@ -454,6 +603,7 @@ install:
         pop ds
         mov [req_block + REQ_SDA_OFF], cx
         mov [req_block + REQ_SDA_SEG], bx
+%endif
 
         mov al, [drive]
         mov [req_block + REQ_DRIVE], al
@@ -512,6 +662,16 @@ cds_seg:      dw 0
 last_drive:   db 0
 cur_drive:    db 0
 
+%ifdef NTFS_REDIRECT
+ntfs_slot: db 0
+msg_no_jlm:   db 'NREDIR: NTFSRED.JLM is not loaded', 13, 10, '$'
+msg_no_vol:   db 'NREDIR: NTFS slot unavailable or already bound', 13, 10, '$'
+msg_usage:    db 'NREDIR: Usage: NREDIR X: <partition> on FreeDOS kernel 2046 FAT32', 13, 10, '$'
+msg_no_free:  db 'NREDIR: No free DOS drive letter', 13, 10, '$'
+msg_bad_drive: db 'NREDIR: Drive letter or DOS layout out of range', 13, 10, '$'
+msg_busy:     db 'NREDIR: Drive letter already in use', 13, 10, '$'
+msg_ok_a:     db 'NREDIR: read-only NTFS mounted as $'
+%else
 msg_no_jlm:   db 'XREDIR: No exFAT volume mounted (EXFAT.JLM 0xFD02 not loaded - run FSLOAD)', 13, 10, '$'
 msg_no_vol:   db 'XREDIR: No exFAT volume mounted (run USBPROBE first)', 13, 10, '$'
 msg_usage:    db 'XREDIR: Usage: XREDIR [X: | /U]', 13, 10, '$'
@@ -523,4 +683,5 @@ msg_in_use:   db 'XREDIR: Cannot unmount current drive (switch to C: first)', 13
 msg_not_inst: db 'XREDIR: Not installed', 13, 10, '$'
 msg_detached_a: db 'XREDIR: unmounted drive $'
 msg_ok_a:     db 'XREDIR: exFAT volume mounted as $'
+%endif
 msg_ok_b:     db ':', 13, 10, '$'

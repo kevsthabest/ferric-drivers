@@ -25,6 +25,7 @@ DDB_STRUCT_SIZE         equ 80
 ; Client_Reg_Struc offsets (vendor/ref/jemm/Include/JLM.INC)
 CLIENT_EDI              equ 0
 CLIENT_EBX              equ 16
+CLIENT_EDX              equ 20
 CLIENT_ECX              equ 24
 CLIENT_EAX              equ 28
 CLIENT_EFLAGS           equ 48
@@ -47,6 +48,9 @@ BLK_SVC_READ_SEC        equ 2
     dw FERRIC_CORE_DEVICE_ID
 %endmacro
 
+%ifdef NTFS_REDIRECT
+extern ntfs_redir_call, ntfs_redir_attach, ntfs_redir_attached
+%endif
 extern ntfs_jlm_init
 extern ntfs_jlm_dir
 extern ntfs_jlm_open
@@ -129,6 +133,12 @@ _v86_dispatch:
     movzx eax, word [ebp + CLIENT_EAX]
     test eax, eax
     jz .ping
+%ifdef NTFS_REDIRECT
+    cmp eax, 0x30
+    je .redir_call
+    cmp eax, 0x31
+    je .redir_attach
+%endif
     cmp eax, 0x32
     je .do_dir
     cmp eax, 0x33
@@ -144,10 +154,37 @@ _v86_dispatch:
 .ping:
     mov word [ebp + CLIENT_EAX], 0x0001
     mov word [ebp + CLIENT_EBX], NTFS_DEVICE_ID
+%ifdef NTFS_REDIRECT
+    mov word [ebp + CLIENT_EDX], 0x4e52
+%endif
 %ifdef NTFS_USB_RO
     popfd
 %endif
     ret
+
+%ifdef NTFS_REDIRECT
+.redir_call:
+    movzx eax, word [ebp + CLIENT_ES]
+    shl eax, 4
+    movzx edx, word [ebp + CLIENT_EDI]
+    add eax, edx
+    mov ecx, ntfs_redir_call
+    jmp .redir_dispatch
+.redir_attach:
+    movzx eax, word [ebp + CLIENT_EBX]
+    mov ecx, ntfs_redir_attach
+.redir_dispatch:
+    mov edx, esp
+    mov esp, ntfs_r0_stack_top
+    push edx
+    push eax
+    call ecx
+    add esp, 4
+    pop esp
+    mov word [ebp + CLIENT_EAX], ax
+    popfd
+    ret
+%endif
 
 .do_dir:
     movzx eax, word [ebp + CLIENT_ES]
@@ -256,5 +293,13 @@ DllMain:
     ret 12
 
 .detach:
+%ifdef NTFS_REDIRECT
+    pushfd
+    cli
+    call ntfs_redir_attached
+    popfd
+    xor eax,1
+%else
     mov eax, 1
+%endif
     ret 12

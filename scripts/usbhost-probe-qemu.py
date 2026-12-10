@@ -67,7 +67,8 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
         counts: dict[str, int] | None = None,
         hub_hid: bool = False, mass_storage: bool = False, seed_sector: bool = False,
         fat_storage: bool = False, fat16_copy: bool = False, mouse_event: bool = False,
-        want_patterns: tuple[str, ...] = (), ntfs_disk: Path | None = None):
+        want_patterns: tuple[str, ...] = (), ntfs_disk: Path | None = None,
+        copied_files: dict[str, bytes] | None = None):
     with tempfile.TemporaryDirectory(prefix="usbhost-qemu-") as work:
         work = Path(work)
         image, log = work / "qemu.img", output / f"{name}.log"
@@ -173,6 +174,14 @@ def run(base: Path, output: Path, name: str, commands: list[str], devices: bool,
             with log.open("a") as evidence:
                 evidence.write(verified + "\n")
             print(verified, flush=True)
+        for name_on_floppy, expected in (copied_files or {}).items():
+            copied = work / name_on_floppy
+            subprocess.run(["mcopy", "-i", str(image), "::/" + name_on_floppy, str(copied)], check=True)
+            actual = copied.read_bytes()
+            if actual != expected:
+                raise SystemExit(f"{name}: {name_on_floppy} copy disagrees with fixture")
+            with log.open("a") as evidence:
+                evidence.write(f"{name_on_floppy} copy: {len(actual)} bytes SHA256 {hashlib.sha256(actual).hexdigest()}\n")
         if ntfs_disk is not None:
             if hashlib.sha256(ntfs_disk.read_bytes()).hexdigest() != ntfs_digest:
                 raise SystemExit(f"{name}: read-only NTFS backing changed")
@@ -206,6 +215,35 @@ def main():
         ], True, ["NTFSCHK: NTFSUSB.JLM is not loaded", "NECBLK: status=9", "NECNEW: status=5",
                   "NECBLK: status=4 reason=04", "NECBLK: status=3 reason=03",
                   "JLoad: 'NECBLK.JLM' unloaded successfully."])
+        return
+    if sys.argv[3:] == ["--ntfs-redir"]:
+        bios = Path(os.environ["FERRIC_USB_IDLE_BIOS"]).resolve(strict=True)
+        disks = Path(os.environ["FERRIC_USB_NTFS_DIR"]).resolve(strict=True)
+        for style in ("mbr", "gpt"):
+            run(base, output, f"ntfs-drive-letter-{style}", [
+                "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD USBBLK.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "USBBLK > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD NTFSRED.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "NREDIR A: 1 > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+                "NREDIR C: 2 > COM1", "IF ERRORLEVEL 3 GOTO BAD", "IF NOT ERRORLEVEL 2 GOTO BAD",
+                "NREDIR C: 4 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "NREDIR C: 1 > COM1", "IF ERRORLEVEL 8 GOTO BAD", "IF NOT ERRORLEVEL 7 GOTO BAD",
+                r"DIR C:\ > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"TYPE C:\PROBE.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"COPY C:\PROBE.TXT A:\GOT.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"TYPE A:\GOT.TXT > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                r"COPY C:\BIG.BIN A:\BIGOUT.BIN > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "NROTEST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "JLOAD -u NTFSRED.JLM > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            ], True, ["NREDIR: read-only NTFS mounted as C:", "Directory of C:",
+                      "NTFS-REDIRECTOR-ACCESS-DENIED", "NREDIR: Drive letter already in use",
+                      "JLoad: 'NTFSRED.JLM' failed to unload."],
+                bios=bios, hub_hid=True, ntfs_disk=(disks / f"{style}.img").resolve(strict=True),
+                want_patterns=(r"PROBE\s+TXT",),
+                counts={"NTFS partition four has a different file.": 2, "$MFT": 0},
+                copied_files={"GOT.TXT": b"NTFS partition four has a different file.\r\n",
+                              "BIGOUT.BIN": bytes(((i * 13) ^ (i >> 3)) & 255 for i in range(5137))})
         return
     if sys.argv[3:] == ["--emulated-ntfs"]:
         bios = Path(os.environ["FERRIC_USB_IDLE_BIOS"]).resolve(strict=True)

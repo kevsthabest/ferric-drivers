@@ -14,6 +14,7 @@ START = 2048
 VOLUME_BYTES = 24 * 1024 * 1024
 PAYLOAD = b"Ferric standalone USB read-only NTFS fixture\r\n"
 SECOND = b"NTFS partition four has a different file.\r\n"
+BIG = bytes(((i * 13) ^ (i >> 3)) & 255 for i in range(5137))
 
 
 def crc(data):
@@ -78,6 +79,9 @@ def make_image(output, style):
                                 "-p", str(offset), "-L", "USBNTFS", str(volume)],
                                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                 subprocess.run(["ntfscp", str(volume), str(source), "/PROBE.TXT"], check=True)
+                if offset == second_start:
+                    source.write_bytes(BIG)
+                    subprocess.run(["ntfscp", str(volume), str(source), "/BIG.BIN"], check=True)
                 f.seek(offset * SECTOR)
                 with volume.open("rb") as contents:
                     shutil.copyfileobj(contents, f)

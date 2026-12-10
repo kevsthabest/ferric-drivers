@@ -11,6 +11,8 @@ on:
       - 'scripts/test-usbhost-probe-qemu.sh'
       - 'scripts/build-usb-idle-bios.sh'
       - 'scripts/build-usb-ntfs-fixture.py'
+      - 'scripts/ntfs-redir-refusal.asm'
+      - 'crates/cbprobe/asm/xredir.asm'
       - 'crates/ferric-ntfs/**'
       - 'crates/abi/src/gpt.rs'
       - 'scripts/build-ehci-emulated-prepare.sh'
@@ -121,6 +123,22 @@ jobs:
             out/usbhost-qemu/ss2000m-block-refusals.log
             out/usbhost-qemu/emulated-ntfs-mbr.log
             out/usbhost-qemu/emulated-ntfs-gpt.log
+          if-no-files-found: error
+      - name: Verify read-only NTFS DOS drive lettering in FreeDOS
+        run: |
+          docker run --rm -e FERRIC_USB_PREP=11 -e FERRIC_NTFS_USB_RO=2 -e FERRIC_USB_NTFS_REDIR=1 -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -e FERRIC_USB_NTFS_DIR=/ntfs -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$RUNNER_TEMP/ntfs:/ntfs:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-ntfs/build.sh && sh scripts/test-usbhost-probe-qemu.sh && cd out && sha256sum NECBLK.JLM NECBLK.COM NTFSRED.JLM NREDIR.COM PREPFRES.JLM > NTFSRED.SHA'
+      - name: Upload the reviewed-shape NTFS drive-letter candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: ntfs-drive-letter-review-${{ github.sha }}
+          path: |
+            out/NECBLK.JLM
+            out/NECBLK.COM
+            out/NTFSRED.JLM
+            out/NREDIR.COM
+            out/PREPFRES.JLM
+            out/NTFSRED.SHA
+            out/usbhost-qemu/ntfs-drive-letter-*.log
           if-no-files-found: error
       - name: Upload the guarded NEC mixed candidate for review
         uses: actions/upload-artifact@v4
