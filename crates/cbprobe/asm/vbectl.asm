@@ -842,6 +842,8 @@ start:
 
 ; --- Pure real-mode banked VBE diagnostic (/B), standard VGA window A ---
 .do_banked_test:
+        test word [mode_info + 0], 0x0040     ; ModeAttributes bit 6: windowed unavailable
+        jnz .bank_unsupported
         mov al, [mode_info + 2]               ; WinAAttributes
         and al, 7
         cmp al, 7                             ; window exists, readable, writable
