@@ -305,6 +305,7 @@ usbemu_stack: resb 16384
 usbemu_stack_end:
 section .text align=4
 
+%ifndef USB_NEC_START
 ; QEMU fw_cfg signature at selector zero. No writes to the data port.
 global usbstand_fw_cfg
 usbstand_fw_cfg:
@@ -324,6 +325,7 @@ usbstand_fw_cfg:
  shl eax,16
  or eax,ecx
  ret
+%endif
 
 ; Single-page uncached system mapping, as in integrated jlm_map_mmio.
 global usbstand_map

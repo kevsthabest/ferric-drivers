@@ -121,3 +121,22 @@ captures differ, and the later snapshot has mastering enabled; this is
 not proof of fresh-boot state. An active primary still refuses admission.
 The separate `USBNEC.JLM` build cannot activate the controller, does not
 configure the companion/EHCI functions, and isn't a hardware test request.
+
+Build mode `FERRIC_USB_PREP=4` is a source-review-only NEC enumeration
+candidate, separate from both USBNEC.JLM and USBEMU.JLM. Its adapter
+refuses any client mode except one-shot descriptor enumeration. It
+requires the observed primary aperture to be re-read and exact, neither
+sibling to alias it, memory decoding on, and bus mastering off. It
+starts from the typed prepare token used by the emulator. Before its
+first controller write, the same register check requires idle Reset
+or Suspend with no firmware/legacy emulation owner, pending command,
+fault, list enable, or published pointer. PCI identity, BAR and command
+are checked on both sides of the read-only gate and again before master
+enable. After publication, neither a clean controller stop nor a refusal
+releases the claim or arena; only power-off ends the candidate session.
+
+CI proves this binary refuses generic QEMU USB hardware without
+activation, and exercises the common start path under the separate QEMU
+adapter. It does not claim the actual NEC will admit, that its hardware
+ports work, or that DOS HID/disk services are ready on the laptop.
+No hardware run is requested and CI does not distribute this binary.

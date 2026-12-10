@@ -32,7 +32,18 @@ fn pci(slot: Slot, off: u8) -> u32 {
     super::pci_bus0(slot.device(), slot.function(), off)
 }
 
-#[cfg(any(not(feature = "ss2000m-prepare"), feature = "emulated-ohci"))]
+fn snapshot(slot: Slot) -> Option<PciSnapshot> {
+    let snapshot = PciSnapshot {
+        id: pci(slot, 0), class_rev: pci(slot, 8), bar0: pci(slot, 0x10),
+        command: pci(slot, 4) as u16,
+    };
+    (snapshot.id != u32::MAX).then_some(snapshot)
+}
+
+#[cfg(any(
+    not(feature = "ss2000m-prepare"),
+    all(feature = "emulated-ohci", not(feature = "ss2000m-start"))
+))]
 fn unique_ohci() -> Option<Slot> {
     let mut selected = None;
     for device in 0..32 {
@@ -66,11 +77,7 @@ impl PrepareIo for JemmPrepare {
     }
 
     fn read_pci(&mut self, slot: Slot) -> Option<PciSnapshot> {
-        let snapshot = PciSnapshot {
-            id: pci(slot, 0), class_rev: pci(slot, 8), bar0: pci(slot, 0x10),
-            command: pci(slot, 4) as u16,
-        };
-        (snapshot.id != u32::MAX).then_some(snapshot)
+        snapshot(slot)
     }
 
     fn pin_contiguous(&mut self, lin: u32, len: u32) -> Option<(Self::Pin, u32)> {
@@ -142,27 +149,55 @@ pub extern "C" fn usbstand_prepare_once(arena_linear: u32) -> u32 {
     }
 }
 
-// The emulator fixture is a separate binary. There is no activation entry
-// in either USBHOST build. Support only QEMU's fixed PCI OHCI identity.
+// Active adapters are separate opt-in builds. The two normal USBHOST
+// builds and the SS 2000M prepare-only build have no activation entry.
+#[cfg(feature = "ss2000m-start")]
+fn ss2000m_aperture_clear(primary: u32) -> bool {
+    ferric_usb_host::inventory::ss2000m_start_aperture(
+        primary, super::pci_bus0(0x0c, 1, 0x10), super::pci_bus0(0x0c, 2, 0x10),
+    )
+}
+
+#[cfg(feature = "emulated-ohci")]
+fn start_policy_still_clear(slot: Slot, initial: PciSnapshot) -> bool {
+    if snapshot(slot) != Some(initial) { return false; }
+    #[cfg(feature = "ss2000m-start")]
+    if !ss2000m_aperture_clear(initial.bar0) { return false; }
+    true
+}
+
 #[cfg(feature = "emulated-ohci")]
 #[unsafe(no_mangle)]
 pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) -> u32 {
     use ferric_usb_host::ohci;
     unsafe extern "C" {
+        #[cfg(not(feature = "ss2000m-start"))]
         fn usbstand_fw_cfg() -> u32;
         fn usbstand_map(phys: u32) -> u32;
         fn usbstand_set_command(cfg: u32, command: u32);
     }
+    #[cfg(feature = "ss2000m-start")]
+    if client_mode != 0 { return 5; }
+    #[cfg(not(feature = "ss2000m-start"))]
     if client_mode > 4 { return 5; }
     if usbstand_can_unload() == 0 { return 7; }
+    #[cfg(not(feature = "ss2000m-start"))]
     if unsafe { usbstand_fw_cfg() } != u32::from_le_bytes(*b"QEMU") { return 5; }
     if unsafe { usbstand_fres_ready() } != FRES_READY { return 4; }
-    let Some(slot) = unique_ohci() else { return 3; };
+    #[cfg(feature = "ss2000m-start")]
+    let selected = ferric_usb_host::inventory::ss2000m_primary_ohci(super::pci_bus0);
+    #[cfg(not(feature = "ss2000m-start"))]
+    let selected = unique_ohci();
+    let Some(slot) = selected else { return 3; };
     let mut io = JemmPrepare { retained: false };
     let Some(initial) = io.read_pci(slot) else { return 2; };
-    // The emulator BIOS assigns and decodes the BAR but does not start USB.
-    // Require memory decode on and bus mastering off. Do not rewrite the BAR.
-    if initial.id != 0x003f_106b || initial.command & 6 != 2 { return 2; }
+    // Require memory decode on and bus mastering off. Never rewrite a BAR.
+    #[cfg(not(feature = "ss2000m-start"))]
+    if initial.id != 0x003f_106b { return 2; }
+    #[cfg(feature = "ss2000m-start")]
+    if initial.id != 0x0035_1033 || !ss2000m_aperture_clear(initial.bar0)
+    { return 2; }
+    if initial.command & 6 != 2 { return 2; }
     if unsafe { usbstand_fres_register(OWNER) } != 0 { return 4; }
     let prepared = match ohci_admission::prepare(&mut io, slot, arena_linear) {
         Ok(p) => p,
@@ -188,12 +223,14 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
     let mut master_attempted = false;
     let enabled = PciSnapshot { command: initial.command | 4, ..initial };
     let result = unsafe {
-        ohci::emulated_enumeration(base, prepared.geometry(), client_mode, || {
-            if io.read_pci(slot) != Some(initial) { return false; }
-            master_attempted = true;
-            usbstand_set_command(cfg, u32::from(enabled.command));
-            io.read_pci(slot) == Some(enabled)
-        })
+        ohci::start_prepared_ohci(base, &prepared, client_mode,
+            || start_policy_still_clear(slot, initial),
+            || {
+                if !start_policy_still_clear(slot, initial) { return false; }
+                master_attempted = true;
+                usbstand_set_command(cfg, u32::from(enabled.command));
+                snapshot(slot) == Some(enabled)
+            })
     };
     // Best-effort stop after a possible master enable. Only write PCI when
     // the exact function still reports the expected identity and BAR.
@@ -278,6 +315,7 @@ static EMU_BLOCK: BlockState = BlockState(UnsafeCell::new(None));
 #[unsafe(no_mangle)]
 pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 {
     use ferric_usb_host::ohci;
+    if cfg!(feature = "ss2000m-start") { return 0; }
     let Some(state) = (unsafe { *EMU_BLOCK.0.get() }) else { return 0; };
     if (JemmPrepare { retained: true }).read_pci(state.slot) != Some(state.enabled) {
         unsafe { *EMU_BLOCK.0.get() = None; }

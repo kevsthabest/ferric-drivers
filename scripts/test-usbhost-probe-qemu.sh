@@ -66,5 +66,8 @@ case "${FERRIC_USB_PREP:-0}" in
     3) mcopy -i "$tmp/base.img" out/USBNEC.JLM out/USBPREP.COM ::/
        mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
        python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --ss2000m ;;
+    4) mcopy -i "$tmp/base.img" out/NECENUM.JLM out/NECRUN.COM ::/
+       mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
+       python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --ss2000m-start ;;
     *) python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu ;;
 esac

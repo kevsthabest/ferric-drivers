@@ -337,7 +337,11 @@ await_msg: db 'USBMSE: awaiting',13,10,'$'
 proof_msg: db ' relative=13,-7 button=1 verified','$'
 start_tick: dw 0
 %else
+%ifdef USB_NEC_START
+msg: db 'NECRUN: status=','$'
+%else
 msg: db 'USBRUN: status=','$'
+%endif
 %endif
 %endif
 %endif
