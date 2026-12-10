@@ -221,7 +221,11 @@ start:
 .done_absent:
         mov si, msg_absent
         call print_str
-        mov ax, 0x4C00
+%ifdef FERRIC_GAME_BOOT
+        mov ax, 0x4C01 ; game boot must not report audio ready on absent silicon
+%else
+        mov ax, 0x4C00 ; preserve existing inventory and client behavior
+%endif
         int 0x21
 
 .done_fail:
