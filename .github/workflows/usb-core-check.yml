@@ -34,7 +34,7 @@ jobs:
           git fetch --depth=1 origin b2119f7e5cb1fb4e01c391621486ee5ab92265d2
           git worktree add --detach "$RUNNER_TEMP/usb-fres" b2119f7e5cb1fb4e01c391621486ee5ab92265d2
           docker run --rm -v "$RUNNER_TEMP/usb-fres:/work" -w /work ferric-drivers-build sh crates/ferric-res/build.sh
-          cp "$RUNNER_TEMP/usb-fres/out/FRES.JLM" out/PREPFRES.JLM
+          docker run --rm -v "$RUNNER_TEMP/usb-fres/out:/fres:ro" -v "$PWD:/work" -w /work ferric-drivers-build cp /fres/FRES.JLM out/PREPFRES.JLM
       - run: docker run --rm -e FERRIC_USB_PREP=1 -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
       - uses: actions/upload-artifact@v4
         if: always()
