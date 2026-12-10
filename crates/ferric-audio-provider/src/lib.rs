@@ -53,3 +53,6 @@ pub extern "C" fn aud_preview_probe() -> u32 {
 
 #[cfg(feature = "reviewed-setup")]
 mod reviewed_setup;
+
+#[cfg(feature = "cold-rehearsal")]
+mod cold_rehearsal;

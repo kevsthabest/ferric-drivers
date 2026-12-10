@@ -5,8 +5,7 @@ on:
       - '.github/workflows/audio-review.yml'
       - 'crates/ferric-audio-core/**'
       - 'crates/ferric-audio-provider/**'
-      - 'drivers/vsbhda/alilease.h'
-      - 'drivers/vsbhda/test_alilease.c'
+      - 'drivers/vsbhda/**'
       - 'crates/gate1-svc/**'
       - 'crates/abi/**'
       - 'scripts/build-freedos-qemu-floppy.sh'
@@ -50,15 +49,34 @@ jobs:
           docker run --rm -v "$RUNNER_TEMP/audio-fres:/work" -w /work ferric-audio-check \
             sh -ec 'sh crates/ferric-res/build.sh
               sha256sum out/FRES.JLM | cut -d " " -f1 > out/FRES.sha256'
+      - name: Build pinned VSBHDA model consumer
+        run: |
+          for entry in \
+            "VSBHDA d14149613d26caa5680d65748c6b8ed0283a6d12 vsbhda" \
+            "JWasm b6c61b357e01d9068606db6b0f38d84132b7bce8 jwasm"
+          do
+            set -- $entry
+            dir="$RUNNER_TEMP/audio-$3"
+            git init -q "$dir"
+            git -C "$dir" fetch -q --depth=1 "https://github.com/Baron-von-Riedesel/$1" "$2"
+            git -C "$dir" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$dir" rev-parse HEAD)" = "$2"
+          done
+          mkdir -p out/vsbhda
+          docker run --rm -e FERRIC_VSBHDA_MODEL=1 -v "$PWD:/src:ro" \
+            -v "$PWD/out/vsbhda:/drop" -v "$RUNNER_TEMP/audio-vsbhda:/vsbhda:ro" \
+            -v "$RUNNER_TEMP/audio-jwasm:/jwasm:ro" ferric-audio-check sh /src/drivers/vsbhda/build.sh /drop
       - name: Verify real DOS ABI and refusals in QEMU
         run: |
           docker run --rm -v "$PWD:/work" -v "$RUNNER_TEMP/audio-fres/out:/fres:ro" -w /work ferric-audio-check sh -ec '
             sh crates/gate1-svc/build.sh
             sh crates/ferric-audio-provider/build.sh
             sh crates/ferric-audio-provider/build-review-setup.sh
+            sh crates/ferric-audio-provider/build-rehearsal.sh
             sh scripts/build-freedos-qemu-floppy.sh out/audio-freedos.img
             printf "DEVICE=JEMMEX.EXE NOEMS D=64\r\nFILES=20\r\nBUFFERS=10\r\nLASTDRIVE=E\r\nSHELL=COMMAND.COM /P\r\n" >/tmp/CONFIG.SYS
             mcopy -i out/audio-freedos.img /tmp/CONFIG.SYS ::/
             python3 crates/ferric-audio-provider/qemu-smoke.py out/audio-freedos.img out/FERRIC.JLM \
-              --review-fres /fres/FRES.JLM --review-fres-sha256 "$(cat /fres/FRES.sha256)"
+              --review-fres /fres/FRES.JLM --review-fres-sha256 "$(cat /fres/FRES.sha256)" \
+              --rehearse --model-vsbhda-dir out/vsbhda --hdpmi /opt/freedos/hdpmi/hdpmi32i.exe
           '

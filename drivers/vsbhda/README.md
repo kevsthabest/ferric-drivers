@@ -99,3 +99,18 @@ Run the synthetic checks with:
 
     cc -std=c99 -Wall -Wextra -Werror -pedantic drivers/vsbhda/test_alilease.c -o /tmp/test-alilease
     /tmp/test-alilease
+
+### DOS rehearsal of the standalone handoff (no sound)
+
+`FERRIC_VSBHDA_MODEL=1` builds the optional `ALIMODEL.DRV`. The normal
+driver and preview remain unchanged. In a disposable FreeDOS/QEMU boot,
+`ALIMODEL.DRV` uses VSBHDA's ordinary external driver loader and HDPMI's
+V86 path to query `ALISIM.JLM`, built with
+`sh crates/ferric-audio-provider/build-rehearsal.sh`. The entry accepts
+only the model verbs `4D00h` and `4D01h` and publishes a distinct model
+marker. The provider runs the cold resource transaction in memory; the
+consumer runs the lease checks on synthetic data and always returns
+“no card.” Missing, inventory-only and codec-only providers do not
+satisfy the rehearsal ABI. No actual FD07 claim, PCI/PIC write, codec
+access, interrupt handler or DMA ring is involved. Do not install these
+fixtures in a working boot profile.
