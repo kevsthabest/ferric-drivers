@@ -226,7 +226,7 @@ dispatch:
  cmp word [ebp+CLIENT_EAX],0x60
  jb .not_fat_unit
 %ifdef USB_WRITE_FIXTURE
- cmp word [ebp+CLIENT_EAX],0x73
+ cmp word [ebp+CLIENT_EAX],0x71
 %else
  cmp word [ebp+CLIENT_EAX],0x6a
 %endif

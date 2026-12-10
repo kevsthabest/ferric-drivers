@@ -54,6 +54,15 @@ if [ -n "${FERRIC_USB_BASE_IMAGE_OUT:-}" ]; then
     cp "$tmp/base.img" "$FERRIC_USB_BASE_IMAGE_OUT"
     exit 0
 fi
+if [ "${FERRIC_USB_EXFAT_WRITE:-0}" = 1 ]; then
+    test "${FERRIC_USB_PREP:-0}" = 14
+    nasm -f bin -o "$tmp/EXFATWRT.COM" scripts/exfat-write-fixture.asm
+    nasm -DDRIVE_LETTER=68 -DEXFAT_FIXTURE=1 -f bin -o "$tmp/DROCHK.COM" scripts/ntfs-redir-refusal.asm
+    mcopy -i "$tmp/base.img" "$tmp/EXFATWRT.COM" "$tmp/DROCHK.COM" out/USBFRW.JLM out/USBFRW.COM out/EXFATRO.JLM out/EREDIR.COM ::/
+    mcopy -i "$tmp/base.img" out/PREPFRES.JLM ::/FRES.JLM
+    python3 scripts/usbhost-probe-qemu.py "$tmp/base.img" out/usbhost-qemu --mixed-exfat-write
+    exit 0
+fi
 if [ "${FERRIC_USB_MIXED_MOUNT:-0}" = 1 ]; then
     case "${FERRIC_USB_PREP:-0}" in
         13) mcopy -i "$tmp/base.img" out/USBFATU.JLM out/USBFATU.COM out/NECFAT.SYS out/USBMOUNT.COM ::/ ;;
