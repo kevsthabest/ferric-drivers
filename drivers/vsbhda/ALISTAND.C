@@ -3,6 +3,7 @@
  * Do not issue the reserved command to older providers that could arm DMA.
  */
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include "AUISTRUC.H"
 #include "LINEAR.H"
