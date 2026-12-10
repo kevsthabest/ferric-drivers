@@ -94,6 +94,21 @@ jobs:
             out/NECREL.SHA
             out/usbhost-qemu/ss2000m-release-refusals.log
           if-no-files-found: error
+      - name: Build and exercise the guarded NEC mixed candidate
+        run: |
+          docker run --rm -e FERRIC_USB_PREP=9 -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh && cd out && sha256sum NECNEW.JLM NECNEW.COM NECNEW.SYS PREPFRES.JLM > NECNEW.SHA'
+      - name: Upload the guarded NEC mixed candidate for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: nec-mixed-takeover-${{ github.sha }}
+          path: |
+            out/NECNEW.JLM
+            out/NECNEW.COM
+            out/NECNEW.SYS
+            out/PREPFRES.JLM
+            out/NECNEW.SHA
+            out/usbhost-qemu/ss2000m-takeover-refusals.log
+          if-no-files-found: error
       - name: Verify standalone EHCI ownership and storage in FreeDOS
         run: |
           docker run --rm -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '

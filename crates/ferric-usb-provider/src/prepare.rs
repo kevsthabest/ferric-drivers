@@ -73,6 +73,14 @@ fn unique_ohci() -> Option<Slot> {
 
 struct JemmPrepare {
     retained: bool,
+    #[cfg(feature = "ss2000m-takeover")]
+    adopted: Option<u32>,
+}
+
+impl JemmPrepare {
+    fn new(retained: bool) -> Self {
+        Self { retained, #[cfg(feature = "ss2000m-takeover")] adopted: None }
+    }
 }
 
 impl PrepareIo for JemmPrepare {
@@ -81,6 +89,10 @@ impl PrepareIo for JemmPrepare {
 
     fn claim_controller(&mut self, slot: Slot) -> Option<Self::Claim> {
         let bdf = (u32::from(slot.device()) << 3) | u32::from(slot.function());
+        #[cfg(feature = "ss2000m-takeover")]
+        if let Some(claim) = self.adopted.take() {
+            return (claim == bdf).then_some(claim);
+        }
         (unsafe { usbstand_fres_claim(OWNER, PCI_RESOURCE, bdf, 0) } == 0).then_some(bdf)
     }
 
@@ -135,7 +147,7 @@ pub extern "C" fn usbstand_prepare_once(arena_linear: u32) -> u32 {
     let selected = unique_ohci();
     let Some(slot) = selected else { return 3; };
     if unsafe { usbstand_fres_register(OWNER) } != 0 { return 4; }
-    let mut io = JemmPrepare { retained: false };
+    let mut io = JemmPrepare::new(false);
     let status = match ohci_admission::prepare(&mut io, slot, arena_linear) {
         Ok(prepared) => {
             // This path cannot publish descriptors or enable mastering.
@@ -172,6 +184,8 @@ fn ss2000m_aperture_clear(primary: u32) -> bool {
 
 #[cfg(feature = "emulated-ohci")]
 fn start_policy_still_clear(slot: Slot, initial: PciSnapshot) -> bool {
+    #[cfg(feature = "ss2000m-takeover")]
+    if !nec_release::still_bound(slot, initial) { return false; }
     if snapshot(slot) != Some(initial) { return false; }
     #[cfg(feature = "ss2000m-start")]
     if !ss2000m_aperture_clear(initial.bar0) { return false; }
@@ -190,6 +204,7 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
     unsafe extern "C" {
         #[cfg(not(feature = "ss2000m-start"))]
         fn usbstand_fw_cfg() -> u32;
+        #[cfg(not(feature = "ss2000m-takeover"))]
         fn usbstand_map(phys: u32) -> u32;
         fn usbstand_set_command(cfg: u32, command: u32);
     }
@@ -208,7 +223,7 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
     #[cfg(not(feature = "ss2000m-start"))]
     let selected = unique_ohci();
     let Some(slot) = selected else { return start_exit(3, 0x03); };
-    let mut io = JemmPrepare { retained: false };
+    let mut io = JemmPrepare::new(false);
     let Some(initial) = io.read_pci(slot) else { return start_exit(2, 0x02); };
     // Require memory decode on and bus mastering off. Never rewrite a BAR.
     #[cfg(not(feature = "ss2000m-start"))]
@@ -216,8 +231,28 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
     #[cfg(feature = "ss2000m-start")]
     if initial.id != 0x0035_1033 || !ss2000m_aperture_clear(initial.bar0)
     { return start_exit(2, 0x09); }
-    if initial.command & 6 != 2 { return start_exit(2, 0x0b); }
-    if unsafe { usbstand_fres_register(OWNER) } != 0 { return start_exit(4, 0x0c); }
+    #[cfg(feature = "ss2000m-takeover")]
+    let (initial, takeover_base) = {
+        if initial.command != 6 { return start_exit(2, 0x0b); }
+        // Validate the caller arena before requesting even the firmware handoff.
+        let bytes = ferric_usb_host::ohci_admission::ARENA_BYTES;
+        if arena_linear < 0x500 || arena_linear & 15 != 0
+            || arena_linear.checked_add(bytes).is_none_or(|end| end > 0xa0000)
+        { return start_exit(5, 0x05); }
+        match nec_release::reach_off(slot, initial) {
+            Ok(pair) => {
+                io.adopted = Some((u32::from(slot.device()) << 3) | u32::from(slot.function()));
+                io.retained = true;
+                pair
+            }
+            Err(verdict) => return verdict,
+        }
+    };
+    #[cfg(not(feature = "ss2000m-takeover"))]
+    {
+        if initial.command & 6 != 2 { return start_exit(2, 0x0b); }
+        if unsafe { usbstand_fres_register(OWNER) } != 0 { return start_exit(4, 0x0c); }
+    }
     let prepared = match ohci_admission::prepare(&mut io, slot, arena_linear) {
         Ok(p) => p,
         Err(_) => {
@@ -237,17 +272,30 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
     // rest of this guest boot. Controller stop is not permission to free.
     unsafe { *RETAIN.0.get() = true; }
     if io.read_pci(slot) != Some(initial) { return start_exit(7, 0x11); }
+    #[cfg(feature = "ss2000m-takeover")]
+    let base = {
+        if prepared.bar() != initial.bar0 { return start_exit(7, 0x11); }
+        takeover_base
+    };
+    #[cfg(not(feature = "ss2000m-takeover"))]
     let base = unsafe { usbstand_map(prepared.bar()) };
     if base == 0 { return start_exit(7, 0x0a); }
     let mut master_attempted = false;
     let enabled = PciSnapshot { command: initial.command | 4, ..initial };
+    let initial_still_clear = || {
+        #[cfg(feature = "ss2000m-takeover")]
+        if !nec_release::still_released(slot, initial, base) { return false; }
+        start_policy_still_clear(slot, initial)
+    };
     let result = unsafe {
         ohci::start_prepared_ohci(base, &prepared, client_mode,
-            || start_policy_still_clear(slot, initial),
+            initial_still_clear,
             || {
-                if !start_policy_still_clear(slot, initial) { return false; }
+                if !initial_still_clear() { return false; }
                 master_attempted = true;
                 usbstand_set_command(cfg, u32::from(enabled.command));
+                #[cfg(feature = "ss2000m-takeover")]
+                if !nec_release::still_released(slot, enabled, base) { return false; }
                 snapshot(slot) == Some(enabled)
             })
     };
@@ -258,8 +306,13 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
     }
     let result = match result {
         Ok((count, classes)) if matches!(client_mode, 2 | 3 | 4) => {
-            if io.read_pci(slot) == Some(enabled) && live_aperture_clear(enabled) {
-                unsafe { *EMU_BLOCK.0.get() = Some(EmuBlock { slot, enabled, arena_linear, mode: client_mode }); }
+            #[cfg(feature = "ss2000m-takeover")]
+            let owner_clear = nec_release::still_released(slot, enabled, base);
+            #[cfg(not(feature = "ss2000m-takeover"))]
+            let owner_clear = true;
+            if owner_clear && io.read_pci(slot) == Some(enabled) && live_aperture_clear(enabled) {
+                unsafe { *EMU_BLOCK.0.get() = Some(EmuBlock { slot, enabled, arena_linear, mode: client_mode,
+                    #[cfg(feature = "ss2000m-takeover")] base }); }
                 return (u32::from(classes) << 16) | (u32::from(count) << 8);
             }
             // A successful stop can never turn failed service admission into
@@ -276,6 +329,10 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
     // have gone away. Do not touch MMIO in either case. Best-effort clear
     // bus mastering on the exact function just reidentified, then retain
     // all resources without claiming stop or restoration.
+    #[cfg(feature = "ss2000m-takeover")]
+    if current != enabled || !nec_release::still_released(slot, current, base) {
+        return start_exit(7, 0x17);
+    }
     if current.command & 2 == 0 || !live_aperture_clear(current) {
         if current.command & 4 != 0 {
             unsafe { usbstand_set_command(cfg, u32::from(current.command & !4)); }
@@ -283,6 +340,8 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
         return start_exit(7, 0x17);
     }
     let stopped = unsafe { ohci::emulated_stop(base) };
+    #[cfg(feature = "ss2000m-takeover")]
+    if !nec_release::still_released(slot, current, base) { return start_exit(7, 0x17); }
     unsafe { usbstand_set_command(cfg, u32::from(initial.command)); }
     if !stopped { return start_exit(7, 0x18); }
     if io.read_pci(slot) != Some(initial) { return start_exit(7, 0x19); }
@@ -337,6 +396,8 @@ struct EmuBlock {
     enabled: PciSnapshot,
     arena_linear: u32,
     mode: u32,
+    #[cfg(feature = "ss2000m-takeover")]
+    base: u32,
 }
 #[cfg(feature = "emulated-ohci")]
 struct BlockState(UnsafeCell<Option<EmuBlock>>);
@@ -361,7 +422,12 @@ pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 
     use ferric_usb_host::ohci;
     if cfg!(all(feature = "ss2000m-start", not(feature = "ss2000m-mixed"))) { return 0; }
     let Some(state) = (unsafe { *EMU_BLOCK.0.get() }) else { return 0; };
-    if (JemmPrepare { retained: true }).read_pci(state.slot) != Some(state.enabled)
+    #[cfg(feature = "ss2000m-takeover")]
+    if !nec_release::still_released(state.slot, state.enabled, state.base) {
+        unsafe { *EMU_BLOCK.0.get() = None; }
+        return 0;
+    }
+    if JemmPrepare::new(true).read_pci(state.slot) != Some(state.enabled)
         || !live_aperture_clear(state.enabled)
     {
         unsafe { *EMU_BLOCK.0.get() = None; }

@@ -27,7 +27,9 @@ org 0x100
 %endif
 %endif
 %endif
-%ifdef USB_NEC_MIX
+%ifdef USB_NEC_TAKEOVER
+%define MARKER 0x4e54
+%elifdef USB_NEC_MIX
 %define MARKER 0x4e4d
 %else
 %define MARKER 0x5545
@@ -516,7 +518,11 @@ msg: db 'USBFAT: status=','$'
 %ifdef USB_EMU_INT33
 %ifdef USB_EMU_MIX
 %ifdef USB_NEC_MIX
+%ifdef USB_NEC_TAKEOVER
+msg: db 'NECNEW: status=','$'
+%else
 msg: db 'NECMIX: status=','$'
+%endif
 reason_msg: db ' reason=','$'
 %else
 msg: db 'USBMIX: status=','$'

@@ -177,6 +177,19 @@ def main():
     target_start = sys.argv[3:] == ["--ss2000m-start"]
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    if sys.argv[3:] == ["--ss2000m-takeover"]:
+        run(base, output, "ss2000m-takeover-refusals", [
+            "NECNEW > COM1", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
+            "JLOAD NECNEW.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "NECMIX > COM1", "IF ERRORLEVEL 6 GOTO BAD", "IF NOT ERRORLEVEL 5 GOTO BAD",
+            "NECNEW > COM1", "IF ERRORLEVEL 5 GOTO BAD", "IF NOT ERRORLEVEL 4 GOTO BAD",
+            "JLOAD FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "NECNEW > COM1", "IF ERRORLEVEL 4 GOTO BAD", "IF NOT ERRORLEVEL 3 GOTO BAD",
+            "JLOAD -u NECNEW.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD -u FRES.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        ], True, ["NECNEW: status=9", "NECMIX: status=5", "NECNEW: status=4",
+                  "NECNEW: status=3", "JLoad: 'NECNEW.JLM' unloaded successfully."])
+        return
     if sys.argv[3:] == ["--ss2000m-release"]:
         run(base, output, "ss2000m-release-refusals", [
             "NECREL > COM1", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",

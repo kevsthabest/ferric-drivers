@@ -16,14 +16,23 @@ struct Session(UnsafeCell<Attempt>);
 unsafe impl Sync for Session {}
 static SESSION: Session = Session(UnsafeCell::new(Attempt::new()));
 
-fn bound(slot: Slot) -> Option<PciSnapshot> {
+fn bound_command(slot: Slot, command: u16) -> Option<PciSnapshot> {
     if unsafe { usbstand_nec_no_competitor() } != 1
         || ferric_usb_host::inventory::ss2000m_primary_ohci(super::super::pci_bus0) != Some(slot)
     {
         return None;
     }
-    snapshot(slot).filter(|s| s.command == 6 && ss2000m_aperture_clear(s.bar0))
+    snapshot(slot).filter(|s| s.command == command && ss2000m_aperture_clear(s.bar0))
 }
+
+fn bound(slot: Slot) -> Option<PciSnapshot> { bound_command(slot, 6) }
+
+#[cfg(feature = "ss2000m-takeover")]
+struct Map(UnsafeCell<Option<u32>>);
+#[cfg(feature = "ss2000m-takeover")]
+unsafe impl Sync for Map {}
+#[cfg(feature = "ss2000m-takeover")]
+static ACK_MAP: Map = Map(UnsafeCell::new(None));
 
 // Match the original DOS PIT clock source without changing a reload or mode.
 // The isolated profile must leave channel 0 at BIOS reload 65536 (modes 2/3).
@@ -155,6 +164,10 @@ pub extern "C" fn usbstand_nec_release() -> u32 {
                 };
                 // After an ambiguous command, keep the interlock even when
                 // the backend rejected a last-moment identity recheck.
+                #[cfg(feature = "ss2000m-takeover")]
+                if status == 0x40 {
+                    unsafe { *ACK_MAP.0.get() = Some(page); }
+                }
                 if status == 0x40 || status & 0xf0 == 0x60 {
                     unsafe { *RETAIN.0.get() = true; }
                     return cmd | status;
@@ -174,3 +187,56 @@ pub extern "C" fn usbstand_nec_release() -> u32 {
     cmd | status
 }
 
+
+#[cfg(feature = "ss2000m-takeover")]
+pub(super) fn still_bound(slot: Slot, pci: PciSnapshot) -> bool {
+    bound_command(slot, pci.command) == Some(pci)
+}
+
+#[cfg(feature = "ss2000m-takeover")]
+pub(super) fn reach_off(slot: Slot, initial: PciSnapshot) -> Result<(PciSnapshot, u32), u32> {
+    use ferric_usb_host::{ohci_idle::{self, IdleError}, ohci_nec_transition::{self, Error, TransitionIo}};
+    let code = usbstand_nec_release() & 0xff;
+    if code != 0x40 {
+        return Err(if usbstand_can_unload() == 0 { start_exit(7, code as u8) }
+                   else { start_exit(4, code as u8) });
+    }
+    let Some(page) = (unsafe { (&mut *ACK_MAP.0.get()).take() }) else {
+        return Err(start_exit(7, 0x41));
+    };
+    struct Edge { slot: Slot, original: PciSnapshot, page: u32 }
+    impl TransitionIo for Edge {
+        fn idle_under(&mut self, command: u16) -> Result<(), IdleError> {
+            let pci = PciSnapshot { command, ..self.original };
+            if !still_bound(self.slot, pci) { return Err(IdleError::StateChanged); }
+            let result = ohci_idle::observe(&mut |off| unsafe {
+                core::ptr::read_volatile((self.page + off) as *const u32)
+            });
+            if !still_bound(self.slot, pci) { return Err(IdleError::StateChanged); }
+            result
+        }
+        fn clear_master_once(&mut self) -> bool {
+            unsafe extern "C" { fn usbstand_set_command(cfg: u32, command: u32); }
+            if self.idle_under(6).is_err() { return false; }
+            // A 16-bit write to COMMAND only; no STATUS W1C or sibling access.
+            unsafe { usbstand_set_command(0x8000_6004, 2); }
+            still_bound(self.slot, PciSnapshot { command: 2, ..self.original })
+        }
+    }
+    let mut edge = Edge { slot, original: initial, page };
+    ohci_nec_transition::reach_master_off(&mut edge).map_err(|e| start_exit(7, match e {
+        Error::Before(reason) => reason as u8,
+        Error::CommandUnverified => 0x42,
+        Error::After(reason) => 0x80 | reason as u8,
+    }))?;
+    Ok((PciSnapshot { command: 2, ..initial }, page))
+}
+
+#[cfg(feature = "ss2000m-takeover")]
+pub(super) fn still_released(slot: Slot, pci: PciSnapshot, page: u32) -> bool {
+    still_bound(slot, pci)
+        && ferric_usb_host::ohci_idle::ownership_flags(&mut |off| unsafe {
+            core::ptr::read_volatile((page + off) as *const u32)
+        }).is_ok_and(|f| !f.routed_to_firmware && !f.emulation_enabled)
+        && still_bound(slot, pci)
+}

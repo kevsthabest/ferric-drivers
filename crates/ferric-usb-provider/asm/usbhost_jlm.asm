@@ -27,7 +27,9 @@ extern usbstand_can_unload
 extern usbstand_emulated_once,usbstand_emulated_block
 %define usb_block_dispatch usbstand_emulated_block
 %define PREP_VERB 3
-%ifdef USB_NEC_MIX
+%ifdef USB_NEC_TAKEOVER
+%define PREP_REPLY 0x4e54
+%elifdef USB_NEC_MIX
 %define PREP_REPLY 0x4e4d
 %else
 %define PREP_REPLY 0x5545
@@ -353,8 +355,18 @@ usbstand_pci_read:
 %ifdef USB_PREP
 %define USB_FRES_OPS 1
 %endif
+%ifdef USB_NEC_TAKEOVER
+%define USB_READONLY_MAP 1
+%endif
 %ifdef USB_NEC_RELEASE
+%define USB_NEC_BACKEND 1
+%elifdef USB_NEC_TAKEOVER
+%define USB_NEC_BACKEND 1
+%endif
+%ifdef USB_NEC_BACKEND
+%ifndef USB_FRES_OPS
 %define USB_FRES_OPS 1
+%endif
 global usbstand_nec_no_competitor
 usbstand_nec_no_competitor:
  call core_present
@@ -557,7 +569,7 @@ usbstand_ehci_commit:
  shr eax,12
  mov ecx,[esp+8]
  shr ecx,12
-%ifdef USB_NEC_RELEASE
+%ifdef USB_NEC_BACKEND
  push dword 0x00120000           ; only the fixed, admitted NEC aperture
 %elifdef USB_EHCI_RUN
  push dword 0x00120000           ; PC_CACHEDIS | PC_WRITEABLE, emulator run only

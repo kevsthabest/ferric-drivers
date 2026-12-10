@@ -105,3 +105,35 @@ retain the claim and module until cold recovery; do not retry or force
 unload. Neither a successful result nor a refusal advances the NECMIX
 startup state. The separate idle/bus-master admission is still required.
 Review the exact CI bundle and isolated order before any physical run.
+
+## Guarded mixed driver candidate
+
+The isolated NECREL test returned `0040/0006` on the SS 2000M
+([receipt](https://github.com/kevsthabest/ferric-drivers/pull/123#issuecomment-7598985639)).
+The BIOS acknowledged the request on the real machine. That run did not
+sample idle and did not start USB.
+
+Mode 9 produces `NECNEW.JLM`, `NECNEW.COM`, and read-only `NECNEW.SYS`.
+This is a separate build, not an update to Option 7. It needs a fresh
+isolated boot and the pinned FD0B FRES; do not run or load NECREL,
+NECFLAG, NECOBS, NECMIX, or a separate mouse driver on that boot.
+The COM checks for an existing INT 33h owner and checks its distinct
+provider marker before calling startup.
+
+On the primary NEC controller only, the new provider claims the
+controller, runs the proven firmware request, and keeps that claim into
+startup. Acknowledgment alone is insufficient. It observes coherent
+idle state (reset/suspended, no schedules, no published lists or pending
+command and no fault) while still at command 0006. Only then can it
+clear PCI bus mastering once with a command-only write. It must read
+back 0002 with unchanged identity and BAR and repeat the idle check.
+Only then is the new DOS DMA arena pinned and the existing OHCI startup
+entered. No force-reset of an unknown active firmware queue, no release
+of old memory, and no claim of a bridge DMA-drain proof. On missing or
+ambiguous evidence the attempt stops, retaining ownership after OCR;
+it never returns success to the DOS mouse client. The initial test is
+one boot with mouse motion/buttons plus a known read-only FAT file; if
+admission refuses, capture the whole status and reason without retrying
+or forcing an unload.
+
+The stock NECMIX build and current boot profiles stay unchanged.
