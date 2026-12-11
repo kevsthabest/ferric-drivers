@@ -49,7 +49,8 @@ jobs:
             -e SOURCE_HEAD -e GITHUB_SHA -e GITHUB_RUN_ID -e GITHUB_RUN_ATTEMPT -e RECOVERY_REVIEW_MODE \
             ferric-drivers-build sh -ec '
             sh crates/ferric-res/build.sh
-            sh crates/ferric-cb-provider/build.sh
+            # Match the retained-only CardBus build used by the standalone preview.
+            FERRIC_RETAINED_BENCH=1 sh crates/ferric-cb-provider/build.sh
             nasm -f bin -o out/FD01CHK.COM crates/cbprobe/asm/fd01chk.asm
             python3 scripts/check_asm_purity.py crates/cbprobe/asm/fd01chk.asm
             python3 scripts/normalize_pe_timestamp.py out/FRES.JLM out/CARDBUS.JLM out/ATH5K.JLM

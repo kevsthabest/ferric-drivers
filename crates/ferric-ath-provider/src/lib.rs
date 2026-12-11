@@ -158,7 +158,7 @@ pub extern "C" fn ath_prepare_only()->u32{
     }
 }
 
-fn ath_dma_start_image(radio_plan:dma_platform::RadioPlan)->u32{
+fn ath_dma_start_image(radio_plan:dma_platform::RadioPlan, detail:&mut u32)->u32{
     if !RETAINED_BENCH{return 6;}
     let s=state();
     let Some(slot)=s.slot else{return 5;};
@@ -166,7 +166,9 @@ fn ath_dma_start_image(radio_plan:dma_platform::RadioPlan)->u32{
     if !verified_bench_endpoint(s){return 5;}
     let Some(region)=arena::owned_region()else{return 5;};
     let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0,radio_plan};
-    match s.dma.start_image(&mut io,region){Ok(_)=>0,Err(_)=>if s.dma.can_unload(){9}else{7}}
+    let result=s.dma.start_image(&mut io,region);
+    *detail=io.fail;
+    match result{Ok(_)=>0,Err(_)=>if s.dma.can_unload(){9}else{7}}
 }
 
 /// Check before ATHSTOP or DLL detach can remove hooks or CardBus state.
@@ -191,7 +193,7 @@ pub extern "C" fn ath_scan(seg:u32)->u32{
     if result.is_ok(){0}else{8}
 }
 #[derive(Clone, Copy)]
-enum RetainReason { Unknown, Start, SessionCleanup(session::SessionFailure, ferric_ath5k::connection::AuthTrace), State,
+enum RetainReason { Unknown, Start(u32), SessionCleanup(session::SessionFailure, ferric_ath5k::connection::AuthTrace), State,
     #[cfg(feature="auto-beacon")] NoAp,
     #[cfg(feature="auto-beacon")] ScanIo,
 }
@@ -214,9 +216,10 @@ fn connect_internal(seg:u32,r:&ferric_ath5k::connection::WifiConnectReq,sn:&[u8;
     let s=state();
     let Some(sn)=s.nonce.issue(sn,&s.info.mac,&r.bssid)else{return 1;};
     let radio_plan=dma_platform::RadioPlan::for_connect(seg==IMAGE_ARENA_TAG,r.channel);
-    let status=if seg==IMAGE_ARENA_TAG{ath_dma_start_image(radio_plan)}else{ath_dma_start(seg)};
+    let mut detail=0;
+    let status=if seg==IMAGE_ARENA_TAG{ath_dma_start_image(radio_plan,&mut detail)}else{ath_dma_start(seg)};
     if status!=0{
-        if status==7{*reason=RetainReason::Start;}
+        if status==7{*reason=RetainReason::Start(detail);}
         return status;
     }
     complete_session(r,sn,reason,radio_plan)
@@ -230,9 +233,10 @@ fn connect_auto(r:&mut ferric_ath5k::connection::WifiConnectReq,seed:&[u8;32],re
     if s.info.aes_hw==0{return 5;}
     if !matches!(s.pause,session::Pause::None){return 2;}
     let plan=dma_platform::RadioPlan::Discover;
-    let status=ath_dma_start_image(plan);
+    let mut detail=0;
+    let status=ath_dma_start_image(plan,&mut detail);
     if status!=0{
-        if status==7{*reason=RetainReason::Start;}
+        if status==7{*reason=RetainReason::Start(detail);}
         return status;
     }
     let s=state();

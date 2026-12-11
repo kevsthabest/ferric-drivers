@@ -355,6 +355,26 @@ start:
 %endif
  ja .store_result
  mov [retain_stage],dl
+%ifdef START_DETAIL
+ cmp dl,1
+ jne .session_reply
+ cmp byte [request+5],0xd3
+ jne .store_result
+ cmp byte [request+8],0xd6
+ jne .store_result
+ mov dl,[request+4]
+ cmp dl,1
+ jb .store_result
+ cmp dl,9
+ ja .store_result
+ mov [start_check],dl
+ cmp dl,3
+ jne .store_result
+ mov dl,[request+6]
+ mov [start_radio],dl
+ jmp .store_result
+.session_reply:
+%endif
  cmp dl,2
  jne .store_result
  cmp byte [request+5],0xd3
@@ -694,6 +714,24 @@ report:
 .not_scan_io:
 %endif
  call puts
+%ifdef START_DETAIL
+ cmp byte [retain_stage],1
+ jne .session_report
+ cmp byte [start_check],0
+ je .newline
+ mov dx,msg_start_check
+ call puts
+ mov al,[start_check]
+ call hex_byte
+ cmp byte [start_check],3
+ jne .newline
+ mov dx,msg_start_radio
+ call puts
+ mov al,[start_radio]
+ call hex_byte
+ jmp .newline
+.session_report:
+%endif
  cmp byte [retain_stage],2
  jne .newline
  xor bx,bx
@@ -841,6 +879,12 @@ dma: dw 0
 status: dw 0
 %ifdef CONNECT_RESULT
 retain_stage: db 0
+%ifdef START_DETAIL
+start_check: db 0
+start_radio: db 0
+msg_start_check: db ' start-check=$'
+msg_start_radio: db ' radio=$'
+%endif
 session_detail: db 0
 auth_valid: db 0
 auth_tx: db 0

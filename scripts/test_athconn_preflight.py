@@ -38,6 +38,11 @@ class ConnectPreflight(unittest.TestCase):
             subprocess.run(["nasm", "-DCONNECT_RESULT=1", "-DAUTO_BEACON=1", "-f", "bin",
                             "-o", str(auto), str(ROOT / "crates/ferric-ath-provider/asm/athconn.asm")],check=True)
             cls.binaries["auto"] = auto.read_bytes()
+            auto_diag = Path(out) / "auto_diag.com"
+            subprocess.run(["nasm", "-DCONNECT_RESULT=1", "-DAUTO_BEACON=1", "-DSTART_DETAIL=1",
+                            "-f", "bin", "-o", str(auto_diag),
+                            str(ROOT / "crates/ferric-ath-provider/asm/athconn.asm")], check=True)
+            cls.binaries["auto_diag"] = auto_diag.read_bytes()
             join = Path(out) / "join.com"
             subprocess.run(["nasm", "-DREJOIN_ONLY=1", "-f", "bin", "-o", str(join),
                             str(ROOT / "crates/ferric-ath-provider/asm/athconn.asm")],check=True)
@@ -47,8 +52,8 @@ class ConnectPreflight(unittest.TestCase):
                    resident=True, program="athconn", reconnect_status=None, reconnect_carry=False, probe_status=0, query_ok=True,
                    diagnostic=False, response=b"", mac=b"\x00\x13\x46\xd7\x84\x8a", mac_ok=1,
                    input_keys=b"TestAP\r6\r02060708090A\rtestpassphrase\r", pre_connect=None,
-                   auto=False, tail=b"", requests=None, credentials=None, file_error=None):
-        binary = self.binaries["auto" if auto else "diagnostic" if diagnostic else program]
+                   auto=False, tail=b"", requests=None, credentials=None, file_error=None, start_detail=False):
+        binary = self.binaries["auto_diag" if start_detail else "auto" if auto else "diagnostic" if diagnostic else program]
         program_segment, resident_segment = 0x2000, 0x3000
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
         vm.mem_map(0, 0x100000)
@@ -172,6 +177,34 @@ class ConnectPreflight(unittest.TestCase):
         vm.emu_start(start, start + len(binary), count=10000)
         self.assertEqual(len(exit_codes), 1)
         return exit_codes[0], calls, b"".join(output)
+
+    def test_start_detail_is_bounded_and_preserves_retained_status(self):
+        for check in range(1, 10):
+            for tag, carry in ((0xd6, False), (0, False), (0xd6, True)):
+                with self.subTest(check=check, tag=tag, carry=carry):
+                    status, _, output = self.run_client(
+                        policy=8, auto=True, start_detail=True, tail=b" /F",
+                        reconnect_status=7, reconnect_carry=carry,
+                        credentials=b"TestAP\nTestSecret", input_keys=b"",
+                        response=bytes([1,0x4b,0x52,0xa7,check,0xd3,9,0,tag]),
+                    )
+                    self.assertEqual(status, 7)
+                    self.assertNotIn(b"TestSecret", output)
+                    if tag == 0xd6 and not carry:
+                        self.assertIn(f"stage=start-retained start-check={check:02X}".encode(), output)
+                        self.assertEqual(b" radio=09" in output, check == 3)
+                    else:
+                        self.assertNotIn(b"start-check=", output)
+
+    def test_out_of_range_start_detail_is_not_displayed(self):
+        status, _, output = self.run_client(
+            policy=8, auto=True, start_detail=True, reconnect_status=7,
+            input_keys=b"TestAP\rTestSecret\r",
+            response=bytes([1,0x4b,0x52,0xa7,10,0xd3,9,0,0xd6]),
+        )
+        self.assertEqual(status, 7)
+        self.assertIn(b"stage=start-retained", output)
+        self.assertNotIn(b"start-check=", output)
 
     def test_saved_credentials_use_existing_auto_request(self):
         for ssid, secret, eol, ending in (

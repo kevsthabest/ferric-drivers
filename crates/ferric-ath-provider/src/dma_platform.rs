@@ -55,10 +55,11 @@ impl DmaPlatform for Platform{
     fn enable_image_master(&mut self)->bool{
         #[cfg(feature="retained-bench")]
         {
-            if self.slot!=0||self.mmio.read(0x4020)!=0x78{return false;}
+            if self.slot!=0||self.mmio.read(0x4020)!=0x78{self.start_failure(8);return false;}
             crate::checkpoint::mark(crate::checkpoint::Stage::MasterCall);
             let enabled=unsafe{ath_cb_master(self.slot,1)}==0;
             if enabled{crate::checkpoint::mark(crate::checkpoint::Stage::MasterReturned);}
+            else{self.start_failure(9);}
             enabled
         }
         #[cfg(not(feature="retained-bench"))]
@@ -78,6 +79,7 @@ impl DmaPlatform for Platform{
 /// The common pre-master prefix of a connection. There is deliberately
 /// no method on this interface to enable bus mastering or start an engine.
 trait PrepareIo{
+    fn start_failure(&mut self, check:u8);
     fn master_off(&mut self)->bool;
     fn mask(&mut self)->bool;
     fn stop(&mut self)->bool;
@@ -87,15 +89,25 @@ trait PrepareIo{
 }
 fn prepare(io:&mut impl PrepareIo,r:Region,diagnostic:bool,plan:RadioPlan)->u32{
     if diagnostic&&!io.master_off(){return 4;}
-    if !io.mask()||!io.stop(){return 5;}
-    if !io.radio(plan.initial_mhz()){return 7;}
-    if !io.master_off()||!io.mask()||((diagnostic||!matches!(plan,RadioPlan::Legacy))&&!io.stop()){return 8;}
+    // Preserve the same short-circuit order and status values; record only
+    // the first rejected check, without another register read or write.
+    if !io.mask(){io.start_failure(1);return 5;}
+    if !io.stop(){io.start_failure(2);return 5;}
+    if !io.radio(plan.initial_mhz()){io.start_failure(3);return 7;}
+    if !io.master_off(){io.start_failure(4);return 8;}
+    if !io.mask(){io.start_failure(5);return 8;}
+    if (diagnostic||!matches!(plan,RadioPlan::Legacy))&&!io.stop(){io.start_failure(6);return 8;}
     #[cfg(feature="auto-beacon")]
-    if matches!(plan,RadioPlan::Discover)&&!io.beacon_only(){return 8;}
+    if matches!(plan,RadioPlan::Discover)&&!io.beacon_only(){io.start_failure(7);return 8;}
     io.ring(r);
     0
 }
 impl PrepareIo for Platform{
+    fn start_failure(&mut self, check:u8){
+        // Low byte is the check. Only the radio step includes its existing
+        // nonsecret subcode; never copy a register, address or request data.
+        self.fail=u32::from(check)|if check==3{(self.fail&0xff)<<8}else{0};
+    }
     fn master_off(&mut self)->bool{(unsafe{ath_cb_master(self.slot,0)})==0}
     fn mask(&mut self)->bool{engine::mask_irqs(&mut self.mmio)}
     fn stop(&mut self)->bool{engine::stop_all(&mut self.mmio).is_ok()}
@@ -114,11 +126,12 @@ pub fn prepare_only(io:&mut Platform,r:Region)->u32{
 #[cfg(test)]
 mod prepare_tests{
     use super::*;
-    struct Mock{calls:std::vec::Vec<u8>,fail_at:usize,frequency:Option<u16>}
+    struct Mock{calls:std::vec::Vec<u8>,fail_at:usize,frequency:Option<u16>,failure:u8}
     impl Mock{
         fn check(&mut self,step:u8)->bool{self.calls.push(step);self.calls.len()!=self.fail_at}
     }
     impl PrepareIo for Mock{
+        fn start_failure(&mut self, check:u8){self.failure=check;}
         fn master_off(&mut self)->bool{self.check(1)}
         fn mask(&mut self)->bool{self.check(2)}
         fn stop(&mut self)->bool{self.check(3)}
@@ -131,7 +144,7 @@ mod prepare_tests{
         let r=Region::new(0x20000,0x40000).unwrap();
         let checks=[1,2,3,4,1,2,3,5];
         for (n,status) in [(1,4),(2,5),(3,5),(4,7),(5,8),(6,8),(7,8),(0,0)]{
-            let mut mock=Mock{calls:std::vec::Vec::new(),fail_at:n,frequency:None};
+            let mut mock=Mock{calls:std::vec::Vec::new(),fail_at:n,frequency:None,failure:0};
             assert_eq!(prepare(&mut mock,r,true,RadioPlan::Legacy),status);
             assert_eq!(mock.calls,checks[..if n==0{8}else{n}]);
         }
@@ -139,7 +152,7 @@ mod prepare_tests{
     #[test]
     fn connect_preparation_keeps_original_order(){
         let r=Region::new(0x20000,0x40000).unwrap();
-        let mut mock=Mock{calls:std::vec::Vec::new(),fail_at:0,frequency:None};
+        let mut mock=Mock{calls:std::vec::Vec::new(),fail_at:0,frequency:None,failure:0};
         assert_eq!(prepare(&mut mock,r,false,RadioPlan::Legacy),0);
         assert_eq!(mock.calls,[2,3,4,1,2,5]);
         assert_eq!(mock.frequency,Some(2412));
@@ -148,7 +161,7 @@ mod prepare_tests{
     fn direct_init_uses_target_then_rechecks_isolation_and_stops_before_ring(){
         let r=Region::new(0x20000,0x40000).unwrap();
         for (fail_at,status,calls) in [(0,0,7),(3,7,3),(4,8,4),(5,8,5),(6,8,6)]{
-            let mut m=Mock{calls:std::vec::Vec::new(),fail_at,frequency:None};
+            let mut m=Mock{calls:std::vec::Vec::new(),fail_at,frequency:None,failure:0};
             assert_eq!(prepare(&mut m,r,false,RadioPlan::Direct(2437)),status);
             assert_eq!(m.frequency,Some(2437));
             assert_eq!(m.calls,[2,3,4,1,2,3,5][..calls]);
@@ -158,10 +171,13 @@ mod prepare_tests{
     #[test]
     fn discovery_verifies_rx_only_before_ring_and_reuses_lightweight_tune(){
         let r=Region::new(0x20000,0x40000).unwrap();
-        for (fail,status,seq) in [(0,0,&[2,3,4,1,2,3,6,5][..]),(7,8,&[2,3,4,1,2,3,6][..])]{
-            let mut m=Mock{calls:std::vec::Vec::new(),fail_at:fail,frequency:None};
+        let calls=[2,3,4,1,2,3,6,5];
+        for (fail,status) in [(0,0),(1,5),(2,5),(3,7),(4,8),(5,8),(6,8),(7,8)]{
+            let mut m=Mock{calls:std::vec::Vec::new(),fail_at:fail,frequency:None,failure:0};
             assert_eq!(prepare(&mut m,r,false,RadioPlan::Discover),status);
-            assert_eq!(m.frequency,Some(2412));assert_eq!(m.calls,seq);
+            assert_eq!(m.frequency,if matches!(fail,1|2){None}else{Some(2412)});
+            assert_eq!(m.calls,calls[..if fail==0{8}else{fail}]);
+            assert_eq!(m.failure,fail as u8);
         }
         assert!(RadioPlan::Discover.finish(1,|mhz|mhz==2412));
         assert!(!RadioPlan::Discover.finish(1,|_|false));
