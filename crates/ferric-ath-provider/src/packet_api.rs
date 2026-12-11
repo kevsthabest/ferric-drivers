@@ -14,6 +14,11 @@ static PACKET:Cell=Cell(UnsafeCell::new(Packet::new()));
 unsafe extern "C"{fn ath_packet_stub_segment()->u32;}
 #[cfg(test)]
 unsafe fn ath_packet_stub_segment()->u32{0}
+#[cfg(feature="foreground-recovery-review")]
+pub(crate) fn stub_linear() -> Option<u32> {
+    let segment = unsafe { ath_packet_stub_segment() };
+    (segment != 0).then_some(segment << 4)
+}
 fn packet()->&'static mut Packet{unsafe{&mut *PACKET.0.get()}}
 fn linear(seg:u32,off:u32,len:usize)->Option<u32>{
     let o=off&0xffff;let l=((seg&0xffff)<<4)+o;

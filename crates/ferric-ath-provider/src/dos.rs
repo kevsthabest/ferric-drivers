@@ -120,9 +120,11 @@ pub extern "C" fn ath_dos_rejoin(seg:u32,off:u32)->u32{
 const RECOVERY_READ_LEN: u32 = 192;
 
 #[cfg(feature="foreground-recovery-review")]
-fn recovery_buffer(seg: u32, off: u32, arena: Option<u32>) -> Option<u32> {
+fn recovery_buffer(seg: u32, off: u32, arenas: [Option<u32>;2], stub: Option<u32>) -> Option<u32> {
     let src = buffer(seg, off, RECOVERY_READ_LEN)?;
-    if arena.is_some_and(|linear| overlap(src, RECOVERY_READ_LEN, linear, WIFI_DMA_SIZE as u32)) {
+    if arenas.into_iter().flatten().any(|linear| overlap(src, RECOVERY_READ_LEN, linear, WIFI_DMA_SIZE as u32))
+        || stub.is_some_and(|linear| overlap(src, RECOVERY_READ_LEN, linear, 512))
+    {
         return None;
     }
     Some(src)
@@ -134,8 +136,8 @@ fn recovery_buffer(seg: u32, off: u32, arena: Option<u32>) -> Option<u32> {
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_dos_recover(seg: u32, off: u32) -> u32 {
     use crate::recovery::{Attempt, Status, run_on_liveness_signal};
-    let arena = crate::arena::owned_region().or_else(|| state().dma.region());
-    let Some(src) = recovery_buffer(seg, off, arena.map(|r| r.linear)) else { return 1; };
+    let arenas = [crate::arena::owned_region(), state().dma.region()].map(|r| r.map(|r| r.linear));
+    let Some(src) = recovery_buffer(seg, off, arenas, crate::packet_api::stub_linear()) else { return 1; };
     let mut req = unsafe { core::ptr::read_unaligned(src as *const WifiConnectReq) };
     let mut nonce = unsafe { core::ptr::read_unaligned((src + 160) as *const [u8;32]) };
     for i in 0..RECOVERY_READ_LEN { unsafe { core::ptr::write_volatile((src + i) as *mut u8, 0) } }
@@ -191,12 +193,15 @@ mod tests{
     #[cfg(feature="foreground-recovery-review")]
     #[test]
     fn recovery_request_bounds_and_arena_overlap() {
-        assert_eq!(recovery_buffer(0x100,0,None), Some(0x1000));
-        assert_eq!(recovery_buffer(0x20,0,None), None);
-        assert_eq!(recovery_buffer(0x100,0xff80,None), None);
-        assert_eq!(recovery_buffer(0x9ff0,0,None), None);
-        assert_eq!(recovery_buffer(0x100,0,Some(0x1080)), None);
-        assert_eq!(recovery_buffer(0x100,0,Some(0x2000)), Some(0x1000));
+        assert_eq!(recovery_buffer(0x100,0,[None;2],None), Some(0x1000));
+        assert_eq!(recovery_buffer(0x20,0,[None;2],None), None);
+        assert_eq!(recovery_buffer(0x100,0xff80,[None;2],None), None);
+        assert_eq!(recovery_buffer(0x9ff0,0,[None;2],None), None);
+        assert_eq!(recovery_buffer(0x100,0,[Some(0x1080),None],None), None);
+        assert_eq!(recovery_buffer(0x100,0,[Some(0x2000),None],None), Some(0x1000));
+        assert_eq!(recovery_buffer(0x100,0,[None,Some(0x1080)],None), None);
+        assert_eq!(recovery_buffer(0x100,0,[None;2],Some(0x1080)), None);
+        assert_eq!(recovery_buffer(0x100,0,[None;2],Some(0x2000)), Some(0x1000));
     }
     #[test]fn retained_reply_has_distinct_nonsecret_codes(){
         assert_eq!(retain_response(RetainReason::Unknown),None);
