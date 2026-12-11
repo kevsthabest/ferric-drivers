@@ -133,12 +133,14 @@ fn recovery_buffer(seg: u32, off: u32, arenas: [Option<u32>;2], stub: Option<u32
 /// Query the current association generation, not a liveness result.
 #[cfg(feature="foreground-recovery-review")]
 #[unsafe(no_mangle)]
-pub extern "C" fn ath_dos_recovery_generation() -> u64 {
+pub extern "C" fn ath_dos_recovery_generation(require_pending: u32) -> u64 {
     let s = state();
     if s.recovery_spent || !crate::verified_bench_endpoint(s) || !s.dma.image_owned()
         || !matches!(s.pause, crate::session::Pause::None) || !crate::checkpoint::eligible()
     { return 0; }
-    s.link.as_ref().map_or(0, |link| link.recovery_generation)
+    s.link.as_ref()
+        .filter(|link| require_pending == 0 || (require_pending == 1 && link.liveness.pending()))
+        .map_or(0, |link| link.recovery_generation)
 }
 
 /// Private-stack, CLI-held foreground DDB adapter. ASM rejects vector loss
