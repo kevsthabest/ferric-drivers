@@ -141,6 +141,18 @@ fn wpa2_psk_ccmp(rsn:&[u8])->bool{
     match after_akm{[]=>true,[lo,_,..]=>lo&0x40==0,_=>false}
 }
 
+/// Strict scheduling hint for an already-associated peer. Callers pass a
+/// clean RX frame excluding FCS. No probe response, missing channel or
+/// alternate BSSID is evidence of return; WPA2 still must succeed later.
+pub fn recovery_beacon_sequence(frame:&[u8], ap:&[u8;6], channel:u8, ssid:&[u8])->Option<u16>{
+    if frame.get(..2)!=Some(&[0x80,0]){return None;}
+    let (hdr,_)=wifi_core::frame::parse_header(frame)?;
+    if hdr.addr1!=[0xff;6]||hdr.addr2!=*ap||hdr.addr3!=*ap||hdr.seq&15!=0{return None;}
+    let beacon=wifi_core::frame::parse_beacon(frame)?;
+    if beacon.channel!=Some(channel)||eligible(&beacon,channel,0,ssid)?.bssid!=*ap{return None;}
+    Some(hdr.seq>>4)
+}
+
 fn prefer(old:Option<Target>,candidate:Target)->Option<Target>{
     // An explicit LE tie key avoids LLVM's lexicographic byte-array
     // comparator emitting BSWAP (not supported by the 386 build target).
@@ -205,6 +217,28 @@ fn walk_beacons(io:&mut impl ScanIo,r:Region,beacons_only:bool,
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn recovery_beacon_requires_exact_broadcast_peer_and_channel() {
+        let ap=[2,3,4,5,6,7];
+        let mut raw=[0u8;64];
+        raw[0]=0x80;
+        raw[4..10].fill(0xff);
+        raw[10..16].copy_from_slice(&ap);
+        raw[16..22].copy_from_slice(&ap);
+        raw[22..24].copy_from_slice(&0x1230u16.to_le_bytes());
+        raw[34]=0x10;
+        let ies=[0,3,b'f',b'o',b'o',3,1,6,48,18,
+            1,0,0,15,172,4,1,0,0,15,172,4,1,0,0,15,172,2];
+        raw[36..].copy_from_slice(&ies);
+        assert_eq!(recovery_beacon_sequence(&raw,&ap,6,b"foo"),Some(0x123));
+        assert_eq!(recovery_beacon_sequence(&raw,&ap,1,b"foo"),None);
+        assert_eq!(recovery_beacon_sequence(&raw,&ap,6,b"bar"),None);
+        raw[10] ^= 2;
+        assert_eq!(recovery_beacon_sequence(&raw,&ap,6,b"foo"),None);
+        raw[10] ^= 2;
+        raw[0]=0x50; // probe response isn't passive return evidence
+        assert_eq!(recovery_beacon_sequence(&raw,&ap,6,b"foo"),None);
+    }
     struct Mock{regs:[u32;4],dma:[u32;4096],starts:u32,delay_ok:bool,
         sample:Option<u8>,frame:[u8;66],retunes:u32}
     impl RegisterIo for Mock{

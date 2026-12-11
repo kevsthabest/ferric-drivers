@@ -5,6 +5,8 @@ pub struct Link{pub channel:u8,pub connected:Connected,pub sta:[u8;6],pub ap:[u8
     pub(crate) liveness:crate::liveness::Evidence,
     #[cfg(feature="foreground-recovery-review")]
     pub(crate) recovery_generation:u64,
+    #[cfg(feature="foreground-auto-review")]
+    pub(crate) return_gate:crate::return_gate::ReturnGate,
 }
 pub fn valid(r:&WifiConnectReq,n:&[u8;32])->bool{
     (1..=32).contains(&r.ssid_len)&&(8..=63).contains(&r.pass_len)&&(1..=11).contains(&r.channel)&&r.bssid!=[0;6]&&r.bssid[0]&1==0&&*n!=[0;32]
@@ -53,11 +55,17 @@ pub(crate) fn establish(io:&mut impl TransportIo,region:Region,sta:[u8;6],req:&W
     {
         return Err(SessionFailure::LinkTransport);
     }
+    #[cfg(feature="foreground-auto-review")]
+    if !radio::ar2413_set_connected_rx_filter(t.io) || !radio::ar2413_allow_recovery_beacons(t.io) {
+        return Err(SessionFailure::LinkTransport);
+    }
     Ok(Link{channel:req.channel,connected,sta,ap:req.bssid,rx_index:t.rx_index,pn:1,raw_rx:None,
         #[cfg(feature="foreground-recovery-review")]
         liveness:crate::liveness::Evidence::new(),
         #[cfg(feature="foreground-recovery-review")]
         recovery_generation:0,
+        #[cfg(feature="foreground-auto-review")]
+        return_gate:crate::return_gate::ReturnGate::new(req.ssid,req.ssid_len),
     })
 }
 impl Link{
@@ -93,6 +101,8 @@ impl Link{
             let Some(n)=result?else{return Ok(None);};
             #[cfg(feature="foreground-recovery-review")]
             self.liveness.clean_receive(); // descriptor copied, not peer proof
+            #[cfg(feature="foreground-auto-review")]
+            self.return_gate.observe(&raw[..n], self.ap, self.channel, self.liveness.pending());
             let decoded=match &mut self.raw_rx {
                 Some(rx)=>rx.receive(out,&mut raw[..n],&self.sta,&self.ap),
                 None=>ferric_ath5k::packet::receive_eth(out,&raw[..n],&self.sta,&self.ap,true),
@@ -209,11 +219,15 @@ pub(crate) fn resume(
     if !transport::enable_raw_rx(raw.transport.io,srev){return Err(D::RawRxRestore);}
     #[cfg(feature="reconnect-bench")]
     if !radio::ar2413_set_connected_rx_filter(raw.transport.io){return Err(D::ConnectedFilter);}
+    #[cfg(feature="foreground-auto-review")]
+    if !radio::ar2413_allow_recovery_beacons(raw.transport.io){return Err(D::ConnectedFilter);}
     Ok(Link{channel:req.channel,connected,sta,ap:req.bssid,rx_index:raw.transport.rx_index,pn:1,raw_rx:Some(rx),
         #[cfg(feature="foreground-recovery-review")]
         liveness:crate::liveness::Evidence::new(),
         #[cfg(feature="foreground-recovery-review")]
         recovery_generation:0,
+        #[cfg(feature="foreground-auto-review")]
+        return_gate:crate::return_gate::ReturnGate::new(req.ssid,req.ssid_len),
     })
 }
 

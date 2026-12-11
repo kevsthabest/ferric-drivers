@@ -19,6 +19,8 @@ mod session;
 pub mod recovery;
 #[cfg(feature="foreground-recovery-review")]
 mod liveness;
+#[cfg(feature="foreground-auto-review")]
+mod return_gate;
 mod nonce;
 mod packet_api;
 #[cfg(feature="packet-telemetry")]
@@ -382,7 +384,11 @@ pub extern "C" fn ath_timer_tick(){
     let s=state();
     if s.linear==0||s.link.is_none(){return;}
     #[cfg(feature="foreground-recovery-review")]
-    if let Some(link) = s.link.as_mut() { link.liveness.tick(); }
+    if let Some(link) = s.link.as_mut() {
+        link.liveness.tick();
+        #[cfg(feature="foreground-auto-review")]
+        link.return_gate.tick(link.liveness.pending());
+    }
     s.nf_ticks=s.nf_ticks.wrapping_add(1);
     if s.nf_ticks>=182 {
         s.nf_ticks=0;

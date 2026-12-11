@@ -49,6 +49,22 @@ recovery_client:
     call verify_gateway_reply
     jc .traffic_fail_live
 
+%ifdef AUTO_RECOVERY_CLIENT
+    mov bp,12
+.warm_peer:
+    mov bx,3
+    call check_cookie
+    jnc .warm_ready
+    call pace
+    jc .traffic_fail_live
+    dec bp
+    jnz .warm_peer
+    jmp .traffic_fail_live
+.warm_ready:
+    mov dx,msg_watch
+    call bios_puts
+    mov bp,90
+%else
     mov dx,msg_begin
     call bios_puts
     call console_key
@@ -60,7 +76,12 @@ recovery_client:
     mov dx,msg_interrupt
     call bios_puts
     mov bp,12
+%endif
 .collect:
+%ifdef AUTO_RECOVERY_CLIENT
+    call console_cancel
+    jc .cancel_live
+%endif
     xor bx,bx
     call check_cookie
     jc .traffic_fail_live
@@ -74,6 +95,26 @@ recovery_client:
     jnz .collect
     jmp .traffic_fail_live
 .pending:
+%ifdef AUTO_RECOVERY_CLIENT
+    mov dx,msg_wait_return
+    call bios_puts
+    mov bp,64
+.wait_return:
+    call console_cancel
+    jc .cancel_live
+    mov bx,1
+    call check_cookie
+    jc .traffic_fail_live
+    mov bx,2
+    call check_cookie
+    jnc .handoff
+    call pace
+    jc .traffic_fail_live
+    dec bp
+    jnz .wait_return
+    jmp .traffic_fail_live
+.handoff:
+%else
     mov dx,msg_restore
     call bios_puts
     ; No additional TX while pending. Operator confirms AP is back.
@@ -81,6 +122,7 @@ recovery_client:
     jc .cancel_live
     cmp al,'R'
     jne .cancel_live
+%endif
     mov bx,1
     call check_cookie
     jc .traffic_fail_live
@@ -335,6 +377,23 @@ bios_puts:
     popa
     ret
 
+%ifdef AUTO_RECOVERY_CLIENT
+console_cancel:
+    mov ah,1
+    int 0x16
+    jz .clear
+    xor ah,ah
+    int 0x16
+    cmp al,27
+    je .esc
+.clear:
+    clc
+    ret
+.esc:
+    stc
+    ret
+%endif
+
 console_key:
     push ebx
     push ecx
@@ -493,3 +552,7 @@ msg_interrupt: db 'Interrupt the same AP now. Waiting for bounded loss evidence.
 msg_restore: db 'Loss observed. After the same AP returns press R; Esc cancels.',13,10,'$'
 msg_post: db 'Fresh WPA2 rejoin succeeded. Checking the same local gateway.',13,10,'$'
 msg_callback_retained: db 'Packet release could not be verified. Wiped, inert callback kept; reboot before reuse.',13,10,'$'
+%ifdef AUTO_RECOVERY_CLIENT
+msg_watch: db 'Watching this association for a brief local AP interruption. Esc cancels.',13,10,'$'
+msg_wait_return: db 'Loss observed. Waiting for beacons from the same AP; Esc cancels.',13,10,'$'
+%endif

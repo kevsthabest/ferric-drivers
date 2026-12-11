@@ -73,6 +73,13 @@ case "${FERRIC_FOREGROUND_RECOVERY_REVIEW:-0}" in
        python3 scripts/check_asm_purity.py crates/ferric-ath-provider/asm/athrecov.inc ;;
     *) echo "Invalid foreground recovery review mode" >&2; exit 2 ;;
 esac
+case "${FERRIC_FOREGROUND_AUTO_REVIEW:-0}" in
+    0) ;;
+    1) test "${FERRIC_FOREGROUND_RECOVERY_REVIEW:-0}" = 1
+       set -- "$@" --features foreground-auto-review
+       nasm -DRECOVERY_CLIENT=1 -DAUTO_RECOVERY_CLIENT=1 -f bin -o out/ATHAUTO.COM crates/ferric-ath-provider/asm/athconn.asm ;;
+    *) echo "Invalid automatic foreground review mode" >&2; exit 2 ;;
+esac
 cargo build --release -p ferric-ath-provider --target targets/i386-unknown-none.json "$@"
 
 LIB_A="target/i386-unknown-none/release/libferric_ath_provider.a"
@@ -99,6 +106,7 @@ esac
 if [ "${FERRIC_PACKET_TELEMETRY:-0}" = 1 ]; then set -- "$@" -DPACKET_TELEMETRY=1; fi
 if [ "${FERRIC_RECONNECT_BENCH:-0}" = 1 ]; then set -- "$@" -DRECONNECT_BENCH=1; fi
 if [ "${FERRIC_FOREGROUND_RECOVERY_REVIEW:-0}" = 1 ]; then set -- "$@" -DFOREGROUND_RECOVERY_REVIEW=1; fi
+if [ "${FERRIC_FOREGROUND_AUTO_REVIEW:-0}" = 1 ]; then set -- "$@" -DFOREGROUND_AUTO_REVIEW=1; fi
 nasm "$@" -f win32 -o "${JLM_STUB_OBJ}" crates/ferric-ath-provider/asm/ath_jlm.asm
 python3 scripts/check_asm_purity.py crates/ferric-ath-provider/asm/ath_jlm.asm crates/ferric-ath-provider/asm/athstub.asm crates/ferric-ath-provider/asm/athdiag.asm crates/ferric-ath-provider/asm/athprobe.asm crates/ferric-ath-provider/asm/mmioctrl.asm crates/ferric-ath-provider/asm/maplocal.asm crates/ferric-ath-provider/asm/athinit.asm crates/ferric-ath-provider/asm/athscan.asm crates/ferric-ath-provider/asm/athconn.asm crates/ferric-ath-provider/asm/athstop.asm crates/ferric-ath-provider/asm/athdisc.asm crates/ferric-ath-provider/asm/athstate.asm crates/ferric-ath-provider/asm/athmem.asm crates/ferric-ath-provider/asm/pcievid.asm crates/ferric-ath-provider/asm/pnpevid.asm crates/ferric-ath-provider/asm/athprep.asm
 

@@ -14,6 +14,7 @@ packet-telemetry = ["connect-checkpoints"]
 auto-beacon = ["connect-checkpoints"]
 reconnect-bench = ["auto-beacon", "packet-telemetry"]
 foreground-recovery-review = ["reconnect-bench"]
+foreground-auto-review = ["foreground-recovery-review"]
 
 [dependencies]
 ferric-ath5k = { path = "../ferric-ath5k" }

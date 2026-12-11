@@ -1,0 +1,40 @@
+name: ATH5K automatic foreground review
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ath5k-auto-foreground-review.yml'
+      - 'crates/ferric-ath-provider/**'
+      - 'crates/ferric-ath5k/**'
+      - 'scripts/test_athrecov_client.py'
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Exercise the assembled attended and automatic clients
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm
+          python3 -m pip install --quiet unicorn
+          python3 scripts/test_athrecov_client.py -v
+          python3 scripts/test_athconn_preflight.py -v
+      - name: Test beacon parser, return gate and provider host code
+        run: |
+          rustc --version
+          cd "$RUNNER_TEMP"
+          cargo +nightly-2026-11-20 test --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" --locked --offline -p ferric-ath5k -p ferric-ath-provider --features foreground-auto-review
+      - run: docker build -t ferric-drivers-build .
+      - name: Build isolated automatic i386 DOS candidate and check its exports
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work \
+            -e FERRIC_RETAINED_BENCH=1 -e FERRIC_CONNECT_CHECKPOINTS=1 -e FERRIC_AUTO_BEACON=1 \
+            -e FERRIC_PACKET_BENCH=1 -e FERRIC_PACKET_TELEMETRY=1 -e FERRIC_RECONNECT_BENCH=1 \
+            -e FERRIC_FOREGROUND_RECOVERY_REVIEW=1 -e FERRIC_FOREGROUND_AUTO_REVIEW=1 \
+            ferric-drivers-build sh crates/ferric-ath-provider/build.sh
+          nm out/ferric_ath_provider_jlm.o | grep -E ' [Tt] ath_dos_recover$'
+          nm out/ferric_ath_provider_jlm.o | grep -E ' [Tt] ath_dos_recovery_generation$'
+          test -s out/ATHAUTO.COM

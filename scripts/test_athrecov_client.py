@@ -34,12 +34,17 @@ class Foreground(unittest.TestCase):
             subprocess.run(["nasm", "-DRECOVERY_CLIENT=1", "-f", "bin", "-o", str(program),
                 "crates/ferric-ath-provider/asm/athconn.asm"], cwd=ROOT, check=True)
             cls.image = program.read_bytes()
+            auto = Path(d, "ATHAUTO.COM")
+            subprocess.run(["nasm", "-DRECOVERY_CLIENT=1", "-DAUTO_RECOVERY_CLIENT=1", "-f", "bin",
+                "-o", str(auto), "crates/ferric-ath-provider/asm/athconn.asm"], cwd=ROOT, check=True)
+            cls.auto_image = auto.read_bytes()
 
     def run_client(self, *, refuse_release=False, new_generation=False, rejoin_status=0,
-                   wrong_post_gateway=False, cancel=False):
+                   wrong_post_gateway=False, cancel=False, automatic=False, no_return=False):
+        image = self.auto_image if automatic else self.image
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
         vm.mem_map(0, 0x100000)
-        vm.mem_write(BASE + 0x100, self.image)
+        vm.mem_write(BASE + 0x100, image)
         vm.mem_write(DDB << 4, b"\xcd\xfe\xcb")
         vm.mem_write(0x180, VECTOR.to_bytes(4, "little"))
         for reg in (CS, SS, DS, ES):
@@ -53,6 +58,7 @@ class Foreground(unittest.TestCase):
         request = None
         phase = 0
         misses = 0
+        return_queries = 0
         frame_counts = [0, 0, 0]
 
         def flag(mask, on):
@@ -77,10 +83,10 @@ class Foreground(unittest.TestCase):
                     dest = (cpu.reg_read(ES) << 4) + cpu.reg_read(DI)
                     self.assertGreater(dest, BASE + 0x100)
                     cpu.mem_write(dest, packet)
-            vm.mem_write(BASE + 0x100, bytes(cpu.mem_read(BASE + 0x100, len(self.image))))
+            vm.mem_write(BASE + 0x100, bytes(cpu.mem_read(BASE + 0x100, len(image))))
 
         def interrupt(_, no, _data):
-            nonlocal callback, request, phase, misses
+            nonlocal callback, request, phase, misses, return_queries
             tick = int.from_bytes(vm.mem_read(0x46c, 4), "little")
             vm.mem_write(0x46c, (tick + 8).to_bytes(4, "little"))
             ax = vm.reg_read(AX)
@@ -100,9 +106,18 @@ class Foreground(unittest.TestCase):
                     return
                 self.assertEqual(ax, 0x2f)
                 op = vm.reg_read(BX)
-                if op in (0, 1):
+                if op in (0, 1, 2, 3):
+                    if op == 3:
+                        self.assertTrue(automatic)
+                        phase = 1
+                    if op == 2:
+                        self.assertTrue(automatic)
+                        return_queries += 1
+                        if not no_return and return_queries >= 2:
+                            phase = 2
                     cookie = COOKIE + (new_generation and phase == 2)
-                    vm.reg_write(AX, 5 if op and misses < 3 else 0)
+                    denied = (op == 1 and misses < 3) or (op == 2 and (no_return or return_queries < 2))
+                    vm.reg_write(AX, 5 if denied else 0)
                     vm.reg_write(ECX, cookie & 0xffffffff)
                     vm.reg_write(EDX, cookie >> 32)
                 else:
@@ -144,7 +159,7 @@ class Foreground(unittest.TestCase):
                     self.assertEqual(data[:22], b"\xff"*6 + STATION + bytes.fromhex("08060001080006040001"))
                     self.assertEqual(data[22:42], STATION + LOCAL + b"\0"*6 + REMOTE)
                     frame_counts[phase] += 1
-                    if phase == 1 and frame_counts[1] > 1:
+                    if phase == 1 and (automatic or frame_counts[1] > 1):
                         misses += 1
                         flag(1, True)
                     else:
@@ -155,8 +170,9 @@ class Foreground(unittest.TestCase):
                     self.fail(f"unexpected packet-driver call {ax:04x}")
             elif no == 0x16:
                 if ah == 1:
-                    flag(0x40, False)
+                    flag(0x40, automatic) # No operator key is ever available in automatic tests.
                 else:
+                    self.assertFalse(automatic)
                     self.assertEqual(ah, 0)
                     phase += 1
                     vm.reg_write(AX, next(console))
@@ -203,7 +219,7 @@ class Foreground(unittest.TestCase):
             vm.mem_write(addr, (current + 8).to_bytes(4, "little"))
         vm.hook_add(UC_HOOK_MEM_READ, clock, begin=0x46c, end=0x46f)
         vm.hook_add(UC_HOOK_INTR, interrupt)
-        vm.emu_start(BASE + 0x100, BASE + 0x100 + len(self.image), count=150_000)
+        vm.emu_start(BASE + 0x100, BASE + 0x100 + len(image), count=150_000)
         self.assertEqual(len(exits), 1)
         self.assertNotIn(KEY, output)
         self.assertNotIn(SEED, output)
@@ -226,6 +242,14 @@ class Foreground(unittest.TestCase):
     def test_gateway_mac_is_checked_after_rejoin(self):
         self.assertEqual(self.run_client(wrong_post_gateway=True),
             ((0x4c,4),["claim","release","recover","claim","release"],[1,4,12]))
+
+    def test_automatic_client_rejoins_without_operator_only_after_return(self):
+        self.assertEqual(self.run_client(automatic=True), ((0x4c,0),
+            ["claim","release","recover","claim","release"],[1,3,1]))
+
+    def test_automatic_client_times_out_without_return(self):
+        self.assertEqual(self.run_client(automatic=True,no_return=True),
+            ((0x4c,4),["claim","release"],[1,3,0]))
 
 
 if __name__ == "__main__":
