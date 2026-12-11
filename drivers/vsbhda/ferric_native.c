@@ -479,6 +479,7 @@ decline:
  * This opt-in report never acknowledges interrupts or writes a port. */
 struct native_kick {
     uint32_t running, enabled, pending, misc, cir, global, volume, ticks;
+    uint32_t lba, eso_delta;
     uint16_t first, last;
     unsigned cursor_moved;
 };
@@ -508,6 +509,13 @@ static void native_kick_sample(struct native_kick *k)
             break;
     }
     k->cir = inpd(NATIVE_BASE + CIR);
+    k->lba = k->eso_delta = UINT32_MAX;
+    if ((k->cir & 0x1f) == 0) {
+        k->lba = inpd(NATIVE_BASE + LBA);
+        k->eso_delta = inpd(NATIVE_BASE + ESO_DELTA);
+        if ((inpd(NATIVE_BASE + CIR) & 0x1f) != 0)
+            k->lba = k->eso_delta = UINT32_MAX;
+    }
     k->running = inpd(NATIVE_BASE + START);
     k->enabled = inpd(NATIVE_BASE + AINTEN);
     k->pending = inpd(NATIVE_BASE + AINT);
@@ -547,6 +555,8 @@ void ferric_native_kick_report(void)
            KICK_WORDS(k.misc), KICK_WORDS(k.cir));
     printf("ALIKICK: global=%04x%04x volume=%04x%04x\n",
            KICK_WORDS(k.global), KICK_WORDS(k.volume));
+    printf("ALIKICK: lba=%04x%04x eso_delta=%04x%04x\n",
+           KICK_WORDS(k.lba), KICK_WORDS(k.eso_delta));
 }
 #undef KICK_WORDS
 

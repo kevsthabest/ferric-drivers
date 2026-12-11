@@ -26,7 +26,7 @@ paths = {
 }
 members = {name: path.read_bytes() for name, path in paths.items()}
 if (b"FALINATIVE" not in members["VSBHDA.EXE"]
-        or b"ALIKICK:" not in members["VSBHDA.EXE"]
+        or b"ALIKICK: lba=" not in members["VSBHDA.EXE"]
         or b"FALITRACE" not in members["VSBHDA.EXE"]
         or b"ALITRACE v1:" not in members["ALITRACE.COM"]
         or b"ALIASET " not in members["ALIASET.JLM"]
@@ -63,6 +63,8 @@ Do not retry or reboot warm after a reset refusal; power off.
 For a silent-output diagnostic, add /FALITRACE to the same VSBHDA
 command (leave the emulated base at 220h). Save the ALIKICK startup lines:
 they record the physical voice after START and before unmasking IRQ11.
+The final line records the voice-0 LBA and ESO/delta register readbacks.
+FFFFFFFF marks unavailable values; no voice is selected by the probe.
 'moved' can detect cursor activity even if the two endpoint values match.
 The observation is bounded and does not touch the ring, registers, or
 interrupt masks except for reads. No game is needed for this startup check.

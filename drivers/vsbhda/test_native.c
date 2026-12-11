@@ -152,6 +152,7 @@ int main(void)
         native_kick_sample(&k);
         assert(k.first == 256 && k.last == 256 && !k.cursor_moved && k.ticks == 2048);
         assert(k.running == 1 && k.enabled == 1 && !k.pending);
+        assert(k.lba == 0x100000UL && k.eso_delta == 0x03ff0eb3UL);
         moving_cursor = 1;
         reg[0xd4/4] = 0x80000001U;
         native_kick_sample(&k);
@@ -161,6 +162,7 @@ int main(void)
         reg[0xa0/4] |= 1; stuck_timer = 1;
         native_kick_sample(&k);
         assert(k.first == 0xffff && k.last == 0xffff && !k.cursor_moved && !k.ticks);
+        assert(k.lba == UINT32_MAX && k.eso_delta == UINT32_MAX);
         reg[0xa0/4] &= ~1U; stuck_timer = 0;
         assert(io_writes == writes_before);
     }
