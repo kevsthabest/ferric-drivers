@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only
  * Included in the pinned review build's AU_CARDS.C. Never autodetected. */
 #include <conio.h>
-#include "DPMIDRV.H"
+#include "DPMI.H"
 #include "LINEAR.H"
-#include "DMABUFF.H"
 #include "ali_voice0.c"
 #include "ali_voice0_pm.c"
 
@@ -94,7 +93,7 @@ static void native_rate(struct audioout_info_s *aui)
         return;
     }
     c->rate = aui->freq_card;
-    MDma_initbuf(aui, NATIVE_BYTES);
+    aui->card_dmasize = NATIVE_BYTES;
 }
 
 static unsigned native_position(struct audioout_info_s *aui)
