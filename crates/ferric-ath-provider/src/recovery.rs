@@ -36,6 +36,10 @@ fn run(attempt: &mut Attempt, hooks: &mut impl Hooks) -> Status {
     Status::Recovered
 }
 
+fn matches_generation(generation: u64, request: &WifiConnectReq) -> bool {
+    generation != 0 && request.reserved[..8] == generation.to_le_bytes()
+}
+
 struct ResidentHooks<'a> {
     request: &'a WifiConnectReq,
     entropy: &'a [u8; 32],
@@ -53,6 +57,7 @@ impl Hooks for ResidentHooks<'_> {
         let (Some(link), Some(region)) = (s.link.as_mut(), s.dma.region()) else { return false; };
         crate::arena::owned_region() == Some(region)
             && link.ap == self.request.bssid && link.channel == self.request.channel
+            && matches_generation(link.recovery_generation, self.request)
             && link.liveness.take()
     }
 
@@ -94,6 +99,16 @@ mod tests {
         fn admitted(&mut self) -> bool { self.calls.push('a'); self.admit }
         fn park(&mut self) -> bool { self.calls.push('p'); self.parked }
         fn rejoin(&mut self) -> bool { self.calls.push('j'); self.joined }
+    }
+    #[test]
+    fn cookie_requires_the_exact_nonzero_association_generation() {
+        let mut req = WifiConnectReq { ssid_len:0, pass_len:0, status:0, channel:0,
+            bssid:[0;6], sta_mac:[0;6], ssid:[0;32], passphrase:[0;64], reserved:[0;48] };
+        assert!(!matches_generation(0, &req));
+        assert!(!matches_generation(1, &req));
+        req.reserved[..8].copy_from_slice(&1u64.to_le_bytes());
+        assert!(matches_generation(1, &req));
+        assert!(!matches_generation(2, &req));
     }
     #[test]
     fn does_not_mutate_on_failed_admission() {

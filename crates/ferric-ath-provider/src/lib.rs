@@ -272,7 +272,11 @@ fn complete_session(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32],reaso
     };
     checkpoint::mark(checkpoint::Stage::SessionReturned);
     match result{
-        Ok(link)=>{s.link=Some(link);0}
+        Ok(link)=>{
+            #[cfg(feature="foreground-recovery-review")]
+            let link = link.with_generation(s.nonce.generation());
+            s.link=Some(link);0
+        }
         Err(failure)=>{
             checkpoint::mark(checkpoint::Stage::Cleanup);
             if s.dma.shutdown(&mut io).is_err(){*reason=RetainReason::SessionCleanup(failure,trace);7}else{8}
@@ -328,6 +332,8 @@ fn ath_reconnect(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32],detail:&
     let mut io=dma_platform::ScanAdapter{mmio:&mut mmio,region};
     match session::resume(&mut io,point,s.info.mac,r,sn,s.info.srev){
         Ok(link)=>{
+            #[cfg(feature="foreground-recovery-review")]
+            let link = link.with_generation(s.nonce.generation());
             s.link=Some(link);s.pause=session::Pause::None;
             if packet_api::ath_packet_ready()!=0 { ath_irq_enable(1); }
             0

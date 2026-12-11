@@ -13,7 +13,7 @@ extern ath_stub_validate,ath_dos_scan,ath_dos_connect,ath_connect_policy,ath_dis
 extern ath_dos_rejoin
 %endif
 %ifdef FOREGROUND_RECOVERY_REVIEW
-extern ath_dos_recover
+extern ath_dos_recover,ath_dos_recovery_generation
 %endif
 %define PKT_BRIDGE_VECTOR 0xF1
 %define TIMER_VECTOR 0x1C
@@ -29,6 +29,7 @@ extern ath_dos_recover
 %define CLIENT_EDI 0
 %define CLIENT_ESI 4
 %define CLIENT_EBX 16
+%define CLIENT_EDX 20
 %define CLIENT_ECX 24
 %define CLIENT_EAX 28
 %define CLIENT_EFLAGS 48
@@ -626,8 +627,11 @@ dispatch:
 %ifdef FOREGROUND_RECOVERY_REVIEW
 .recover:
  ; Opt-in serialized foreground recovery only, with the existing vector.
+ cmp word [ebp+CLIENT_EBX],0
+ je .recover_context
  cmp word [ebp+CLIENT_EBX],0x5257
  jne .recover_refused
+.recover_context:
  cmp dword [net_in_upcall],0
  jne .recover_busy
  cmp dword [pkt_r0_active],0
@@ -637,6 +641,8 @@ dispatch:
  jz .recover_refused
  mov [ath_saved_esp],esp
  mov esp,ath_r0_stack_top
+ cmp word [ebp+CLIENT_EBX],0
+ je .recover_generation
  movzx eax,word [ebp+CLIENT_EDI]
  push eax
  movzx eax,word [ebp+CLIENT_ES]
@@ -644,6 +650,16 @@ dispatch:
  call ath_dos_recover
  mov esp,[ath_saved_esp]
  mov [ebp+CLIENT_EAX],eax
+ jmp .done
+.recover_generation:
+ call ath_dos_recovery_generation  ; EDX:EAX = high:low
+ mov esp,[ath_saved_esp]
+ mov ecx,eax
+ or ecx,edx
+ jz .recover_refused
+ mov [ebp+CLIENT_ECX],eax
+ mov [ebp+CLIENT_EDX],edx
+ mov dword [ebp+CLIENT_EAX],0
  jmp .done
 .recover_busy:
  mov dword [ebp+CLIENT_EAX],2

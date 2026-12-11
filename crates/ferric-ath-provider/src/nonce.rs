@@ -10,6 +10,9 @@ impl Guard {
         Self { counter: 0 }
     }
 
+    #[cfg(feature="foreground-recovery-review")]
+    pub(crate) fn generation(&self) -> u64 { self.counter }
+
     pub fn issue(&mut self, seed: &[u8;32], sta: &[u8;6], ap: &[u8;6]) -> Option<[u8;32]> {
         if seed.iter().all(|b| *b == seed[0]) {
             return None;
