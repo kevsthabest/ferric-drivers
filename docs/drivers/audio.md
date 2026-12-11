@@ -94,3 +94,21 @@ not permission to initialize. Status 1 is wrong/absent hardware and 3 is an
 existing Ferric core. The write half is not callable from DOS: it needs a
 reviewed live witness for the entire I/O range, the PIRQ, and IRQ11. No
 address is guessed and no playback package is made.
+
+### SoundFont and General MIDI
+
+The guarded VSBHDA build requires its existing virtual MPU-401 and
+TinySoundFont support. For General MIDI, use `/P330 /SF:<path-to-your-bank.SF2>`
+(the existing `/P300` alternative is also accepted). Select General MIDI
+or MPU-401 at hexadecimal port 330 in the game, separately from its
+Sound Blaster digital-effects settings. Reuse the same SF2 file as the
+working boot if desired; do not use the integrated `SF2LOAD` program
+against standalone VSBHDA. A requested bank with no supported MPU port,
+or a bank the renderer cannot load with a preset, refuses before IRQ
+installation instead of silently starting without the bank.
+
+The guarded DOS review harness feeds MIDI bytes to the actual VMPU and
+checks that a generated one-preset SF2 renders nonzero PCM. Missing and
+invalid banks must refuse. That is software synthesis evidence only:
+standalone hardware playback is held, and an attended game still must
+demonstrate MIDI music and digital effects separately after admission.

@@ -28,7 +28,46 @@ COMMANDS = [
 ]
 
 
-def run(base, files, commands):
+
+def soundfont_fixture():
+    """One self-authored looped triangle-wave piano preset, no bundled bank."""
+    import struct
+
+    def rec(fmt, *values):
+        return struct.pack("<" + fmt, *values)
+
+    def chunk(tag, data):
+        return tag + rec("I", len(data)) + data + (b"\0" if len(data) & 1 else b"")
+
+    def group(tag, *parts):
+        return chunk(b"LIST", tag + b"".join(parts))
+
+    def preset(name, bag):
+        return rec("20sHHHIII", name, 0, 0, bag, 0, 0, 0)
+
+    def sample(name, start, end, loop_start, loop_end):
+        return rec("20sIIIIIBbHH", name, start, end, loop_start, loop_end, 22050, 60, 0, 0, 1)
+
+    wave = b"".join(rec("h", (16 - abs((i % 64) - 32)) * 850) for i in range(512))
+    sdta = group(b"sdta", chunk(b"smpl", wave + b"\0" * 92))
+    info = group(b"INFO", chunk(b"ifil", rec("HH", 2, 1)), chunk(b"isng", b"EMU8000\0"),
+                 chunk(b"INAM", b"Ferric QEMU tone\0"))
+    pdta = group(
+        b"pdta",
+        chunk(b"phdr", preset(b"Ferric test", 0) + preset(b"EOP", 1)),
+        chunk(b"pbag", rec("HHHH", 0, 0, 1, 0)),
+        chunk(b"pmod", bytes(10)),
+        chunk(b"pgen", rec("HHHH", 41, 0, 60, 0)),
+        chunk(b"inst", rec("20sH20sH", b"Triangle", 0, b"EOI", 1)),
+        chunk(b"ibag", rec("HHHH", 0, 0, 2, 0)),
+        chunk(b"imod", bytes(10)),
+        chunk(b"igen", rec("HHHHHH", 54, 1, 53, 0, 60, 0)),
+        chunk(b"shdr", sample(b"Triangle", 0, 512, 64, 448) + sample(b"EOS", 512, 512, 512, 512)),
+    )
+    return chunk(b"RIFF", b"sfbk" + info + sdta + pdta)
+
+
+def run(base, files, commands, fixtures=()):
     with tempfile.TemporaryDirectory(prefix="aliaud-qemu-") as temp:
         temp = Path(temp)
         image, log, batch = (temp / name for name in ("audio.img", "qemu.log", "AUTOEXEC.BAT"))
@@ -36,7 +75,12 @@ def run(base, files, commands):
         batch.write_bytes(("\r\n".join(["@ECHO OFF", *commands, ""])).encode("ascii"))
         # Pass both host paths and explicit DOS destinations to mcopy; no need
         # for the supplied fixture's host file name to match its DOS name.
-        for path, name in [(batch, "AUTOEXEC.BAT"), *files]:
+        extras = []
+        for name, blob in fixtures:
+            fixture = temp / name
+            fixture.write_bytes(blob)
+            extras.append((fixture, name))
+        for path, name in [(batch, "AUTOEXEC.BAT"), *files, *extras]:
             subprocess.run(["mcopy", "-o", "-i", str(image), str(path), "::/" + name], check=True)
         proc = subprocess.Popen([
             "qemu-system-i386", "-machine", "pc", "-cpu", "pentium3", "-accel", "tcg",
@@ -195,10 +239,16 @@ def main():
         vsb = "VSBHDA /DF:ALISTAND.DRV /B2 > COM1"
         guard = ["VSBHDA /FGTEST > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if args.require_loader_guard else []
         xms = ["VSBHDA /FXMSTEST > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if args.require_loader_guard else []
+        midi = [
+            "VSBHDA /FSFTEST:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "VSBHDA /FSFTEST:MISSING.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            "VSBHDA /FSFTEST:FXBAD.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+        ] if args.require_loader_guard else []
+        sf_files = (("FXTONE.SF2", soundfont_fixture()), ("FXBAD.SF2", b"not a SoundFont")) if midi else ()
         commands = [
             *guard,
             "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-            "HDPMI32I -r > COM1", *xms, vsb,
+            "HDPMI32I -r > COM1", *xms, *midi, vsb,
             "JLOAD ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb,
             "JLOAD -u ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "JLOAD ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb, vsb,
@@ -209,12 +259,14 @@ def main():
             (ROOT / "out/ALIAUD.JLM", "ALIAUD.JLM"), (ROOT / "out/ALIASET.JLM", "ALIASET.JLM"),
             (qpiemu, "QPIEMU.DLL"), (hdpmi, "HDPMI32I.EXE"),
             (drop / "ALISTAND.DRV", "ALISTAND.DRV"), (drop / "VSBHDA.EXE", "VSBHDA.EXE"),
-        ], commands)
+        ], commands, fixtures=sf_files)
         if args.require_loader_guard:
             if serial.count("FERRIC-LOADER-GUARD-PASS") != 1:
                 raise SystemExit("VSBHDA loader guard did not run exactly once")
             if serial.count("FERRIC-XMS-RING-PASS") != 1 or "FERRIC-XMS-RING-REFUSED" in serial:
                 raise SystemExit("VSBHDA checked XMS ring probe failed")
+            if serial.count("FERRIC-SF-RENDER-PASS") != 1 or serial.count("FERRIC-SF-REFUSED 1") != 2:
+                raise SystemExit("VSBHDA SoundFont synthesis or negative controls failed")
         reports = [line.strip() for line in serial.splitlines() if line.startswith("ALISTAND:")]
         missing = "ALISTAND: ALIASET.JLM (FD0D) not loaded"
         legacy = "ALISTAND: provider ABI mismatch"
