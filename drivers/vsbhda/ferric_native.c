@@ -82,7 +82,7 @@ static int native_detect(struct audioout_info_s *aui)
     c->entry = v.x.ip = r.x.di;
     if (__dpmi_simulate_real_mode_procedure_retf(&v) || (v.x.flags & 1) ||
         v.x.ax != 0x0101 || v.x.bx != 0xfd0d || v.x.cx != 0x484c || v.x.dx != 0x414c ||
-        native_request(c, 0, 0, &reply) || reply != 2)
+        native_request(c, 0, 0, &reply) || reply != 3)
         return 0;
     if (native_request(c, 5, 0, &reply) || reply != 1) {
         printf("ALINATIVE: pre-routed ALi audio unavailable\n");
@@ -450,6 +450,10 @@ int ferric_native_arm(void *h)
             printf("ALINATIVE: fail=timer-ack-readback\n");
             return FERRIC_RETAIN;
         }
+    }
+    if (!native_token_op(c, 6)) {
+        printf("ALINATIVE: fail=pci-audio-config\n");
+        return FERRIC_RETAIN;
     }
     if (!native_apply_defaults(c, &defaults)) {
         printf("ALINATIVE: fail=controller-defaults\n");

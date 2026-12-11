@@ -2,7 +2,7 @@
 //! Separate review build. Only attaches to a pre-configured Toshiba rev01
 //! codec behind the verified ALi router. Never enables IRQ or bus mastering.
 
-use ferric_audio_core::{Irq11Plan, PirLocation, irq11_plan};
+use ferric_audio_core::{Irq11Plan, PirLocation, irq11_plan, option1_audio_legacy_config};
 use ferric_audio_core::codec::{CodecIo, prepare_codec};
 use ferric_audio_core::cold_start::{self, BusWrite, ExclusiveResources, ModelIo, Outcome, Snapshot, Write};
 use ferric_audio_core::setup_gate::{self, Broker, Claim, Setup, State};
@@ -27,9 +27,9 @@ struct Held {
 struct HeldCell(UnsafeCell<Option<Held>>);
 unsafe impl Sync for HeldCell {}
 static HELD: HeldCell = HeldCell(UnsafeCell::new(None));
-// Review-only preflight reservation; never authorizes register writes.
+// Scoped audio reservation, promoted before any controller write.
 #[derive(Clone, Copy)]
-struct Preflight { token: u16, route: Snapshot, plan: Irq11Plan, playback_held: bool }
+struct Preflight { token: u16, route: Snapshot, plan: Irq11Plan, playback_held: bool, legacy_attempted: bool }
 struct PreflightState { next: u16, held: Option<Preflight> }
 struct PreflightCell(UnsafeCell<PreflightState>);
 unsafe impl Sync for PreflightCell {} // Same serialized Jemm entry as GRADE.
@@ -466,10 +466,11 @@ fn preflight_route() -> Result<(Snapshot, Irq11Plan), u32> {
 // Packed AX status, BX payload on success. No foreign pointers. The token
 // is a same-boot generation, not a security boundary for arbitrary DOS code.
 // The broker excludes other participating drivers; we do not claim IRQ11
-// or the southbridge. No PCI data writes, reset, START, STOP or PIC changes.
+// or the southbridge. Op 6 alone can apply the existing Option 1 audio
+// function config; no bridge reset, IRQ reroute, START, STOP or PIC changes.
 #[unsafe(no_mangle)]
 pub extern "C" fn aud_setup_preflight(op: u32, token: u32) -> u32 {
-    if op == 0 { return if token == 0 { 2 << 16 } else { 4 }; }
+    if op == 0 { return if token == 0 { 3 << 16 } else { 4 }; }
     if grade() != 0 { return 7; }
     if op == 5 {
         if token != 0 || preflight_held() { return 7; }
@@ -498,11 +499,11 @@ pub extern "C" fn aud_setup_preflight(op: u32, token: u32) -> u32 {
         }
         unsafe {
             (*PREFLIGHT.0.get()).next = next.wrapping_add(1);
-            (*PREFLIGHT.0.get()).held = Some(Preflight { token: next, route, plan, playback_held: false });
+            (*PREFLIGHT.0.get()).held = Some(Preflight { token: next, route, plan, playback_held: false, legacy_attempted: false });
         }
         return u32::from(next) << 16;
     }
-    if !matches!(op, 2 | 3 | 4) { return 4; }
+    if !matches!(op, 2 | 3 | 4 | 6) { return 4; }
     let Some(prior) = (unsafe { (*PREFLIGHT.0.get()).held }) else { return 4; };
     if token != u32::from(prior.token) { return 4; }
     if unsafe { aud_setup_fres_ready() } != 0x0001_0000 { set_grade(1); return 7; }
@@ -519,6 +520,29 @@ pub extern "C" fn aud_setup_preflight(op: u32, token: u32) -> u32 {
         }
         unsafe { (*PREFLIGHT.0.get()).held = Some(Preflight { playback_held: true, ..prior }); }
         return token << 16;
+    }
+    if op == 6 {
+        // Only the already-promoted, idle 00:06.0 audio function. The
+        // loader also holds the mapped ring and has not issued START yet.
+        let unchanged = || cold_snapshot(prior.route.bridge, prior.plan) == Some(prior.route);
+        let quiet = || in32(0xed80) == 0 && in32(0xed84) == 0 &&
+            in32(0xed98) == 0 && in32(0xeda4) == 0 && {
+                let status = in32(0xedb0);
+                status != u32::MAX && status & 0x0300_8fff == 0
+            };
+        if !prior.playback_held || prior.legacy_attempted || !unchanged() || !quiet() {
+            return 7;
+        }
+        let Some(before) = cfg(AUDIO, 0x44) else { return 7; };
+        let Some(next) = option1_audio_legacy_config(before) else { return 7; };
+        if !unchanged() || !quiet() || cfg(AUDIO, 0x44) != Some(before) { return 7; }
+        unsafe { (*PREFLIGHT.0.get()).held = Some(Preflight { legacy_attempted: true, ..prior }); }
+        if next != before {
+            unsafe { aud_setup_cfg_write(selector(AUDIO, 0x44), next) };
+        }
+        return if cfg(AUDIO, 0x44) == Some(next) && unchanged() && quiet() {
+            token << 16
+        } else { 7 };
     }
     if prior.playback_held { return 7; }
     if !preflight_rollback(PREFLIGHT_CLAIMS.len()) { set_grade(1); return 7; }

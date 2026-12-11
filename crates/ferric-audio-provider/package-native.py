@@ -52,7 +52,11 @@ This candidate applies the Option 1 controller defaults only on its
 reserved, verified-idle controller: GLOBAL_CONTROL=80000001h and
 VOLUME=00000000h. On the DynaBook startup capture these had read
 00000000h and 00008080h while the playback cursor stayed at zero.
-Unexpected defaults or failed readbacks refuse playback.
+Unexpected defaults or failed readbacks refuse playback. This build also
+matches Option 1's audio-function PCI config at 44h (only on the reserved,
+verified-idle M5451). It preserves the other fields and changes neither
+the bridge nor the IRQ route. Unknown inputs or a failed readback stop
+before starting voice 0.
 
 For a silent-output diagnostic, add /FALITRACE to the same VSBHDA
 command (leave the emulated base at 220h). Save the ALIKICK startup lines:

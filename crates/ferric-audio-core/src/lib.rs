@@ -10,6 +10,35 @@ pub mod codec;
 #[cfg(feature = "offline-codec")]
 pub mod setup_gate;
 
+/// Known pre-routed Toshiba M5451 rev 01 PCI config 0x44 shapes.
+/// Match only the fields changed by the integrated initializer; preserve
+/// the high and middle bytes. The caller must establish identity and idle.
+pub fn option1_audio_legacy_config(prior: u32) -> Option<u32> {
+    match prior & 0x00ff_00ff {
+        0x000a_0000 | 0x0008_00aa => Some((prior & 0xff00_ff00) | 0x0008_00aa),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod option1_legacy_tests {
+    use super::option1_audio_legacy_config as plan;
+
+    #[test]
+    fn known_boot_and_initialized_preserve_unowned_fields() {
+        assert_eq!(plan(0xe20a_0000), Some(0xe208_00aa));
+        assert_eq!(plan(0xe20a_7b00), Some(0xe208_7baa));
+        assert_eq!(plan(0xe208_00aa), Some(0xe208_00aa));
+    }
+
+    #[test]
+    fn refuses_open_bus_unexpected_fields_and_reset_asserted() {
+        for prior in [u32::MAX, 0, 0xe20a_0001, 0xe20c_0000, 0xe208_0055] {
+            assert_eq!(plan(prior), None);
+        }
+    }
+}
+
 const HEADER: usize = 32;
 const ENTRY: usize = 16;
 const MAX_TABLE: usize = 4096;
