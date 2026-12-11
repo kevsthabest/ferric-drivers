@@ -189,6 +189,10 @@ pub(crate) enum RejoinDetail {
     KeyInstall = 9, RawRxRestore = 10,
     #[cfg(feature="reconnect-bench")] ConnectedFilter = 11,
     InvalidInput = 12,
+    #[cfg(feature="foreground-auto-review")]
+    ScanNoPeer = 13,
+    #[cfg(feature="foreground-auto-review")]
+    ScanUnsafe = 14,
 }
 impl From<Error> for RejoinDetail {
     fn from(error: Error) -> Self {
@@ -204,18 +208,18 @@ impl From<Error> for RejoinDetail {
 }
 pub(crate) fn resume(
     io:&mut impl TransportIo,point:PausePoint,sta:[u8;6],req:&WifiConnectReq,
-    snonce:[u8;32],srev:u32,target:[u8;6],
+    snonce:[u8;32],srev:u32,target:([u8;6],u8),
 )->Result<Link,RejoinDetail>{
     use RejoinDetail as D;
     if !valid(req,&snonce)||!point.matches(point.region,req){return Err(D::InvalidInput);}
     if srev==0||srev==u32::MAX||io.read(0x4020)!=srev{return Err(D::Endpoint);}
     if !transport::tx_slot_retired(io,point.region){return Err(D::TxPending);}
-    if target!=point.bssid
-        && !transport::retarget_parked_bssid(io,&point.bssid,&target,srev){return Err(D::Endpoint);}
+    if target.0!=point.bssid
+        && !transport::retarget_parked_bssid(io,&point.bssid,&target.0,srev){return Err(D::Endpoint);}
     if !transport::enable_raw_rx(io,srev){return Err(D::RawRxEntry);}
-    let t=Transport{io,region:point.region,sta,ap:target,rx_index:point.rx_index};
+    let t=Transport{io,region:point.region,sta,ap:target.0,rx_index:point.rx_index};
     let mut raw=RawHandshake{transport:t,previous:point.group_replay,rx:None};
-    let connected=connection::connect(&mut raw,sta,target,
+    let connected=connection::connect(&mut raw,sta,target.0,
         &req.ssid[..usize::from(req.ssid_len)],&req.passphrase[..usize::from(req.pass_len)],snonce)?;
     let rx=raw.rx.ok_or(D::KeyInstall)?;
     if !transport::enable_raw_rx(raw.transport.io,srev){return Err(D::RawRxRestore);}
@@ -223,7 +227,7 @@ pub(crate) fn resume(
     if !radio::ar2413_set_connected_rx_filter(raw.transport.io){return Err(D::ConnectedFilter);}
     #[cfg(feature="foreground-auto-review")]
     if !radio::ar2413_allow_recovery_beacons(raw.transport.io){return Err(D::ConnectedFilter);}
-    Ok(Link{channel:req.channel,connected,sta,ap:target,rx_index:raw.transport.rx_index,pn:1,raw_rx:Some(rx),
+    Ok(Link{channel:target.1,connected,sta,ap:target.0,rx_index:raw.transport.rx_index,pn:1,raw_rx:Some(rx),
         #[cfg(feature="foreground-recovery-review")]
         liveness:crate::liveness::Evidence::new(),
         #[cfg(feature="foreground-recovery-review")]

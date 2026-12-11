@@ -21,6 +21,8 @@ pub mod recovery;
 mod liveness;
 #[cfg(feature="foreground-auto-review")]
 mod return_gate;
+#[cfg(feature="foreground-auto-review")]
+mod cross_scan;
 mod nonce;
 mod packet_api;
 #[cfg(feature="packet-telemetry")]
@@ -319,9 +321,9 @@ pub extern "C" fn ath_connection_state()->u32{
 }
 
 fn ath_reconnect(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32],detail:&mut Option<session::RejoinDetail>)->u32{
-    ath_reconnect_to(r,sn,detail,None)
+    ath_reconnect_to(r,sn,detail,None,false)
 }
-fn ath_reconnect_to(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32],detail:&mut Option<session::RejoinDetail>,replacement:Option<[u8;6]>)->u32{
+fn ath_reconnect_to(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32],detail:&mut Option<session::RejoinDetail>,replacement:Option<[u8;6]>,sweep:bool)->u32{
     use session::RejoinDetail as D;
     *detail=None;
     if packet_api::ath_packet_callback_active()!=0{return 2;}
@@ -333,14 +335,32 @@ fn ath_reconnect_to(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32],detai
     if s.dma.image_owned()&&arena::owned_region()!=Some(region){
         s.pause=session::Pause::Fault;*detail=Some(D::RetainedState);return 7;
     }
-    let target=replacement.unwrap_or(r.bssid);
-    if target==[0;6]||target[0]&1!=0{return 5;}
-    let Some(sn)=s.nonce.issue(&sn,&s.info.mac,&target)else{return 1;};
+    if sweep&&!cfg!(feature="foreground-auto-review"){return 5;}
+    let target=(replacement.unwrap_or(r.bssid),r.channel);
+    if target.0==[0;6]||target.0[0]&1!=0{return 5;}
+    let nonce=if sweep{None}else{
+        let Some(nonce)=s.nonce.issue(&sn,&s.info.mac,&target.0)else{return 1;};
+        Some(nonce)
+    };
     let session::Pause::Parked(point)=core::mem::replace(&mut s.pause,session::Pause::Fault)
         else{*detail=Some(D::RetainedState);return 7;};
     let mut mmio=registers::Mmio(s.linear);
     ferric_ath5k::engine::set_irq_rx(&mut mmio,false);
     let mut io=dma_platform::ScanAdapter{mmio:&mut mmio,region};
+    #[cfg(feature="foreground-auto-review")]
+    let (target,point,nonce)=if sweep{
+        use crate::cross_scan::Failure;
+        let mut point=point;
+        let target=match crate::cross_scan::find(&mut io,region,s.info.mac,point.bssid,
+            &mut point.rx_index,&r.ssid[..usize::from(r.ssid_len)],s.info.srev){
+            Ok(v)=>v,
+            Err(Failure::NoCandidate)=>{*detail=Some(D::ScanNoPeer);return 7;},
+            Err(Failure::UnsafeState)=>{*detail=Some(D::ScanUnsafe);return 7;},
+        };
+        let nonce=s.nonce.issue(&sn,&s.info.mac,&target.0);
+        (target,point,nonce)
+    }else{(target,point,nonce)};
+    let Some(sn)=nonce else{*detail=Some(D::InvalidInput);return 7;};
     match session::resume(&mut io,point,s.info.mac,r,sn,s.info.srev,target){
         Ok(link)=>{
             #[cfg(feature="foreground-recovery-review")]

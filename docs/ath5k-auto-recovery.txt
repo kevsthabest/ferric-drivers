@@ -35,11 +35,16 @@ No private seed, credentials, mTCP client, or boot edits are distributed.
    It prefers the original BSSID. After a brief original-peer grace
    window, three clean beacons from one new BSSID on the same channel
    can schedule one fresh WPA2 handshake for the exact saved SSID.
-   There is no reset, channel hop, RX-ring reinitialization or new
-   DMA lease on this path. A new BSSID does not imply a new DHCP
-   lease: if the old gateway check fails after authentication, run
-   DHCP before using network apps. A channel change needs a fresh boot
-   and normal ATHCONN discovery.
+   After roughly 18 seconds with no qualifying return on the original
+   channel, request one passive sweep of channels 1-11, after verified
+   park. This stops PCU receive and RX DMA for each retune, keeps the
+   same verified RX pointer and ring, disables hardware ACK/CTS while
+   listening, and never resets, rebuilds or frees the arena. A pair of
+   clean matching beacons earns a fresh WPA2 attempt, not trust.
+   No target, unsafe RX state, or failed join retains the lease and
+   ends the test. Do not retry in that boot. A new BSSID/channel does
+   not imply a usable old IP lease: if the old gateway check fails after
+   authentication, run DHCP before using network apps.
 5. Status 0 is the complete foreground pass; preserve the console log.
    Status 4 is traffic/evidence/time-window refusal (not a hardware
    crash). 5 means not admitted. 7 means retained: stop and cold boot

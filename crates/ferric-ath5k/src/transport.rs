@@ -312,6 +312,13 @@ impl<T:TransportIo> Transport<'_,T>{
         (AuthTx::NoDone,None)
     }
     pub fn receive_raw(&mut self,out:&mut [u8],ms:u32)->Result<Option<usize>,Error>{
+        self.receive_with_rearm(out,ms,true)
+    }
+    /// Poll and recycle completed descriptors, without rewriting RXDP.
+    pub fn receive_retained(&mut self,out:&mut [u8])->Result<Option<usize>,Error>{
+        self.receive_with_rearm(out,0,false)
+    }
+    fn receive_with_rearm(&mut self,out:&mut [u8],ms:u32,rearm:bool)->Result<Option<usize>,Error>{
         self.io.observe_rx_poll();
         let rounds=if ms==0{1}else{ms.min(100)};
         for round in 0..rounds{
@@ -332,7 +339,7 @@ impl<T:TransportIo> Transport<'_,T>{
                 if valid&&!copied{return Err(Error::Transport);}
                 if copied{return Ok(Some(len));}
             }
-            if !found_any{
+            if rearm&&!found_any{
                 let cur_phys=self.region.physical+(self.rx_index*RX_DESC_STRIDE) as u32;
                 let _=engine::rearm_rx_if_halted(self.io,cur_phys);
             }

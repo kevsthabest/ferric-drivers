@@ -138,6 +138,7 @@ mod tests {
         tx: u32,
         statuses: [u32; TX_QUEUE_COUNT],
         ptr: u32,
+        rx_ptr: u32,
         disabled: u32,
         stuck_rx: bool,
         stuck_tx: bool,
@@ -152,6 +153,7 @@ mod tests {
         fn read(&mut self, o: usize) -> u32 {
             match o {
                 AR5K_CR => self.rx,
+                0x0c => self.rx_ptr,
                 AR5K_QCU_TXE => self.tx,
                 AR5K_QCU_TXD => self.disabled,
                 o if (AR5K_QCU_STS_BASE..AR5K_QCU_STS_BASE + TX_QUEUE_COUNT * 4).contains(&o) => {
@@ -168,9 +170,10 @@ mod tests {
         fn write(&mut self, o: usize, v: u32) {
             match o {
                 AR5K_CR => {
-                    assert_eq!(v, AR5K_CR_RXD);
-                    if !self.stuck_rx {
-                        self.rx = 0;
+                    if v == AR5K_CR_RXE {self.rx=v;}
+                    else {
+                        assert_eq!(v, AR5K_CR_RXD);
+                        if !self.stuck_rx {self.rx=0;}
                     }
                 }
                 AR5K_QCU_TXD => {
@@ -209,6 +212,7 @@ mod tests {
             tx: TX_QUEUE_0,
             statuses: [0; TX_QUEUE_COUNT],
             ptr: ORIGINAL_PTR,
+            rx_ptr: 0,
             disabled: 0,
             stuck_rx: false,
             stuck_tx: false,
@@ -218,6 +222,22 @@ mod tests {
             elapsed: 0,
             tx_writes: 0,
         }
+    }
+
+    #[test]
+    fn retained_rx_resume_accepts_only_an_aligned_owned_rx_pointer(){
+        let r=crate::dma::Region::new(0x20000,0x40000).unwrap();
+        let mut m=fixture();
+        m.rx=0;
+        for ptr in [0,0x3ffc0,0x40004,0x40200,u32::MAX]{
+            m.rx_ptr=ptr;
+            assert!(!resume_retained_rx(&mut m,r));
+            assert_eq!((m.rx,m.rx_ptr),(0,ptr));
+        }
+        m.rx_ptr=0x40040;
+        assert!(resume_retained_rx(&mut m,r));
+        assert_eq!((m.rx,m.rx_ptr),(AR5K_CR_RXE,0x40040));
+        assert!(!resume_retained_rx(&mut m,r));
     }
 
     #[test]
@@ -359,6 +379,19 @@ pub fn rearm_rx_if_halted(io:&mut impl RegisterIo,physical:u32)->bool{
     let _=io.read(AR5K_CR);
     true
 }
+/// Resume RX at the existing hardware pointer inside a retained ring.
+/// This is not a DMA drain witness; neither RXDP nor the ring is rewritten.
+pub fn resume_retained_rx(io:&mut impl RegisterIo, region:crate::dma::Region)->bool {
+    use crate::dma::{RX_DESC_COUNT,RX_DESC_STRIDE};
+    let in_ring=|ptr:u32|ptr.checked_sub(region.physical).is_some_and(|offset|
+        (offset as usize)<RX_DESC_COUNT*RX_DESC_STRIDE && (offset as usize)%RX_DESC_STRIDE==0);
+    let cr=io.read(AR5K_CR);
+    if cr==u32::MAX||cr&AR5K_CR_RXE!=0||!in_ring(io.read(0x0c)){return false;}
+    io.write(AR5K_CR,AR5K_CR_RXE);
+    let live=io.read(AR5K_CR);
+    live!=u32::MAX&&live&AR5K_CR_RXE!=0&&in_ring(io.read(0x0c))
+}
+
 /// Start RX only with a prepared ring and an active DMA lease.
 pub fn start_rx(io:&mut impl RegisterIo,physical:u32)->bool{
     if physical==0||physical&15!=0||io.read(AR5K_CR)==u32::MAX{return false;}

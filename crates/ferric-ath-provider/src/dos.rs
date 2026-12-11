@@ -182,6 +182,11 @@ pub extern "C" fn ath_dos_recover(seg: u32, off: u32) -> u32 {
                     0
                 }
                 #[cfg(feature="foreground-auto-review")]
+                Status::ScanRetained(code) => {
+                    state().recovery_spent = true;
+                    0xa900_0007|(u32::from(code)<<16)
+                }
+                #[cfg(feature="foreground-auto-review")]
                 Status::RecoveredAlternate => {
                     state().recovery_spent = true;
                     0xa800_0000
