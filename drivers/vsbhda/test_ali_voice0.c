@@ -4,7 +4,8 @@
 
 struct fixture {
     uint32_t regs[64];
-    unsigned writes, master_at, start_at, fail_at;
+    unsigned writes, master_at, start_at, fail_at, pci_writes, masks;
+    uint32_t last_aint_write;
     unsigned live_checks, idle_checks, fail_idle_at;
     uint16_t command;
     int route_ok, masked, bad_lba, bad_master;
@@ -24,7 +25,7 @@ static int idle(void *p)
 }
 
 static int masked(void *p) { return ((struct fixture *)p)->masked; }
-static int mask(void *p) { ((struct fixture *)p)->masked = 1; return 1; }
+static int mask(void *p) { struct fixture *f = p; ++f->masks; f->masked = 1; return 1; }
 
 static int command(void *p, uint16_t *x)
 {
@@ -37,6 +38,7 @@ static int write_command(void *p, uint16_t x)
 {
     struct fixture *f = p;
     if (++f->writes == f->fail_at) return 0;
+    ++f->pci_writes;
     if (x & 4) {
         f->master_at = f->writes;
         assert(f->masked && f->regs[0xe4 / 4] == 0x100000);
@@ -67,7 +69,12 @@ static int write32(void *p, uint16_t off, uint32_t x)
         assert(f->regs[0xa4 / 4] == 1);
         f->start_at = f->writes;
     }
-    f->regs[off / 4] = x;
+    if (off == 0x98) {
+        f->last_aint_write = x;
+        f->regs[off / 4] &= ~x;
+    } else {
+        f->regs[off / 4] = x;
+    }
     return 1;
 }
 
@@ -94,7 +101,7 @@ static void reset(struct fixture *f, struct ali_lease *l, struct ali_voice_adapt
     f->command = 1;
     f->masked = 1;
     f->route_ok = 1;
-    *a = (struct ali_voice_adapter){&ops, f, l, &ticket, 48000, 0, 0};
+    *a = (struct ali_voice_adapter){&ops, f, l, &ticket, 48000, 0, 0, 0, 0};
 }
 
 int main(void)
@@ -151,5 +158,37 @@ int main(void)
     f.fail_at = f.writes + 2;
     assert(!ali_voice0_quiet_retain(&a) && !a.quiet_readback && a.stop_attempted);
     assert(!ali_can_release_resources(&l));
+    reset(&f, &l, &a);
+    f.command = 7;
+    f.fail_idle_at = 1;
+    assert(ali_voice0_arm(&a) == FERRIC_CLEAN_REFUSAL && f.writes == 0);
+    reset(&f, &l, &a);
+    f.command = 7;
+    f.regs[0xb0 / 4] = 0x20;
+    assert(ali_voice0_arm(&a) == FERRIC_CLEAN_REFUSAL && f.writes == 0);
+    reset(&f, &l, &a);
+    f.command = 7;
+    assert(!ali_voice0_irq(&a) && !f.writes);
+    assert(ali_voice0_arm(&a) == FERRIC_STARTED && f.command == 7 && !f.pci_writes);
+    count = f.writes;
+    f.regs[0xb0 / 4] = 0x8000; /* Other event; not owned by voice 0. */
+    f.regs[0x98 / 4] = 1;
+    assert(!ali_voice0_irq(&a) && f.writes == count);
+    f.regs[0xb0 / 4] = 0x8020;
+    f.regs[0x98 / 4] = 4;
+    assert(!ali_voice0_irq(&a) && f.writes == count);
+    f.regs[0x98 / 4] = UINT32_MAX;
+    assert(!ali_voice0_irq(&a) && f.writes == count);
+    f.regs[0x98 / 4] = 5; /* Acknowledge voice 0 and leave voice 2. */
+    assert(ali_voice0_irq(&a));
+    assert(f.last_aint_write == 1 && f.regs[0x98 / 4] == 4 && f.regs[0xb0 / 4] == 0x8020);
+    f.regs[0x98 / 4] = 1;
+    f.fail_at = f.writes + 1;
+    assert(!ali_voice0_irq(&a) && f.regs[0x98 / 4] == 1);
+    f.fail_at = 0;
+    f.masked = 0;
+    assert(!ali_voice0_quiet_retain(&a) && a.quiet_readback);
+    assert(!f.masked && !f.masks && !f.pci_writes && f.command == 7);
+    assert(!ali_can_release_resources(&l) && !ali_voice0_irq(&a));
     return 0;
 }
