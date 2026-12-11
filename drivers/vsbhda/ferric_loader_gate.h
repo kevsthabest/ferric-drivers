@@ -51,6 +51,57 @@ static int ferric_start_checked(struct ferric_loader_gate *g, unsigned ready,
     return result;
 }
 
+/* The native ALi route is pinned to IRQ11. The slave line itself has to
+ * remain masked even if some other device needs the master cascade. */
+static int ferric_irq_masked(unsigned irq, unsigned mask)
+{
+    return irq == 11 && (mask & (1U << 11)) != 0;
+}
+
+typedef unsigned (*ferric_read_mask)(void *);
+typedef void (*ferric_irq_write)(void *, unsigned);
+
+/* The loader calls this only after a positive arm. Publish the playing
+ * state while delivery is masked; unlock the PIC only afterwards. If
+ * unmask/readback is uncertain, keep the IRQ handler and ring, and try to
+ * mask only our own line. Never restore/rewrite the cascade policy here. */
+static int ferric_finish_irq(struct ferric_loader_gate *g, unsigned irq,
+                             ferric_read_mask mask, ferric_irq_write unmask,
+                             ferric_irq_write remask, ferric_action publish,
+                             void *context)
+{
+    if (g->phase != FERRIC_ARMED)
+        return 0;
+    if (irq == 11 && mask && unmask && remask && publish &&
+        ferric_irq_masked(irq, mask(context)) && publish(context) == 1) {
+        unmask(context, irq);
+        if (!(mask(context) & ((1U << 11) | (1U << 2))))
+            return 1;
+    }
+    g->phase = FERRIC_HELD;
+    if (irq == 11 && remask)
+        remask(context, irq);
+    return 0;
+}
+
+/* First hardware candidate policy: a positive or ambiguous arm never
+ * authorizes software teardown. A quiet request is optional and one-shot;
+ * its return value is not a DMA drain witness. */
+static int ferric_close_boot(struct ferric_loader_gate *g,
+                             ferric_action quiet, void *context)
+{
+    if (g->phase == FERRIC_ARMED) {
+        g->phase = FERRIC_HELD;
+        if (quiet)
+            (void)quiet(context);
+        return 0;
+    }
+    if (g->phase == FERRIC_HELD)
+        return 0;
+    g->phase = FERRIC_CLOSED;
+    return 1;
+}
+
 /* Called before releasing either the resident process, its interrupt
  * handler, or the pinned buffers. A failed stop cannot be retried. */
 static int ferric_close_checked(struct ferric_loader_gate *g,
