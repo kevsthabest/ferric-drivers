@@ -9,7 +9,8 @@ struct ali_voice_io {
     /* Trusted caller: exact broker ownership, live endpoint/route identity,
      * same installed ISR, same pinned ring. No writes in this check. */
     int (*live)(void *, const struct ali_lease *);
-    /* Prove no voice is still fetching; STOP or AINTEN alone is not proof. */
+    /* Legacy I/O-only route's external idle check. The pre-enabled ED00
+     * path checks the live hardware registers via read32 instead. */
     int (*engines_idle)(void *);
     int (*irq_is_masked)(void *);
     int (*mask_irq)(void *);
@@ -29,9 +30,15 @@ struct ali_voice_adapter {
     const struct ali_grant *fresh;
     unsigned rate;
     uint8_t stop_attempted, quiet_readback;
+    /* Set only after successful START. Lifecycle calls and IRQ dispatch
+     * must be serialized by the loader. */
+    uint8_t preenabled_shared, started;
 };
 
 int ali_voice0_arm(void *);
 int ali_voice0_quiet_retain(void *);
+/* True only for a successfully acknowledged voice-0 event. Caller chains
+ * unhandled IRQs; this helper never writes a PIC or sends an EOI. */
+int ali_voice0_irq(void *);
 
 #endif
