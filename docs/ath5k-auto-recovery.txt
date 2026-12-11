@@ -42,3 +42,16 @@ AP omits its SSID/channel, continues its beacons through the disruption,
 or takes too long to return can intentionally refuse. This test does not
 restore an existing TCP connection, run with AGENTD, cover unattended
 idle recovery outside this foreground tool, or handle retained faults.
+
+First-connect startup diagnostics
+---------------------------------
+If status=7 stage=start-retained includes start-check=NN, capture that
+line and stop. The number is hexadecimal and describes the first check
+that refused; it does not authorize retry or release of the DMA arena.
+01 initial interrupt mask     02 initial engine stop
+03 radio initialization       04 post-radio bus master off
+05 post-radio IRQ mask        06 post-radio engine stop
+07 beacon-only RX filter      08 master-enable endpoint recheck
+09 CardBus rejected master enable
+For 03, radio=04 means reset, 05 ADC, 06 AGC, 09 delay, and 00 no
+existing radio subcode. The diagnostic makes no extra hardware accesses.

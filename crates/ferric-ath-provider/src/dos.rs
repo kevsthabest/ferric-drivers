@@ -194,7 +194,12 @@ fn retain_response(reason:RetainReason)->Option<[u8;RETAIN_RESPONSE_LEN]>{
     use crate::session::SessionFailure;
     let (class,detail,tx,rx,tag,status0)=match reason{
         RetainReason::Unknown=>return None,
-        RetainReason::Start=>(1,0,0,0,0,None),
+        RetainReason::Start(check) => {
+            let step=(check&0xff) as u8;
+            if cfg!(feature="foreground-auto-review")&&(1..=9).contains(&step) {
+                (1,step,if step==3{(check>>8) as u8}else{0},0,0xd6,None)
+            }else{(1,0,0,0,0,None)}
+        },
         RetainReason::SessionCleanup(SessionFailure::Auth,t)=>(2,6,t.tx,t.rx,0xd4,t.last_failed_status0),
         RetainReason::SessionCleanup(failure,_)=>(2,failure as u8,0,0,0,None),
         RetainReason::State=>(3,0,0,0,0,None),
@@ -227,7 +232,7 @@ mod tests{
     }
     #[test]fn retained_reply_has_distinct_nonsecret_codes(){
         assert_eq!(retain_response(RetainReason::Unknown),None);
-        assert_eq!(retain_response(RetainReason::Start),Some([1,0x4b,0x52,0xa7,0,0xd3,0,0,0,0,0,0,0,0]));
+        assert_eq!(retain_response(RetainReason::Start(0)),Some([1,0x4b,0x52,0xa7,0,0xd3,0,0,0,0,0,0,0,0]));
         use crate::session::SessionFailure::*;
         for (i,failure) in [Check,Quiesce,Tune,TxSetup,RxStart,Auth,Association,Handshake,
                             KeyInstall,LinkTransport,LinkInput].into_iter().enumerate(){
@@ -238,6 +243,15 @@ mod tests{
                            if i==5{0x34}else{0},if i==5{0x12}else{0}]));
         }
         assert_eq!(retain_response(RetainReason::State),Some([3,0x4b,0x52,0xa7,0,0xd3,0,0,0,0,0,0,0,0]));
+    }
+    #[cfg(feature="foreground-auto-review")]
+    #[test]fn start_detail_reply_keeps_class_status_and_existing_response_bounds(){
+        for step in 1..=9{
+            let r=retain_response(RetainReason::Start((9<<8)|step)).unwrap();
+            assert_eq!(r,[1,0x4b,0x52,0xa7,step as u8,0xd3,if step==3{9}else{0},
+                          0,0xd6,0,0,0,0,0]);
+        }
+        assert_eq!(retain_response(RetainReason::Start(10)),retain_response(RetainReason::Start(0)));
     }
     #[cfg(feature="auto-beacon")]
     #[test]fn distinguish_scan_miss_and_failure_without_claiming_release(){

@@ -17,7 +17,11 @@ nasm -f bin -o out/ATHINIT.COM crates/ferric-ath-provider/asm/athinit.asm
 nasm -f bin -o out/ATHSCAN.COM crates/ferric-ath-provider/asm/athscan.asm
 if [ "${FERRIC_CONNECT_CHECKPOINTS:-0}" = 1 ]; then
     if [ "${FERRIC_AUTO_BEACON:-0}" = 1 ]; then
-        nasm -DCONNECT_RESULT=1 -DAUTO_BEACON=1 -f bin -o out/ATHCONN.COM crates/ferric-ath-provider/asm/athconn.asm
+        start_detail=
+        if [ "${FERRIC_FOREGROUND_AUTO_REVIEW:-0}" = 1 ]; then
+            start_detail=-DSTART_DETAIL=1
+        fi
+        nasm -DCONNECT_RESULT=1 -DAUTO_BEACON=1 ${start_detail:+$start_detail} -f bin -o out/ATHCONN.COM crates/ferric-ath-provider/asm/athconn.asm
     else
         nasm -DCONNECT_RESULT=1 -f bin -o out/ATHCONN.COM crates/ferric-ath-provider/asm/athconn.asm
     fi
