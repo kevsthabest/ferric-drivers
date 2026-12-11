@@ -59,7 +59,12 @@ static int offset(void *opaque, uint16_t port)
 static int read32(void *opaque, uint16_t port, uint32_t *value)
 {
     switch (offset(opaque, port)) {
-    case 0xa0: case 0xa4: case 0xe4:
+    /* Running bitmap aliases and sample timer for the ED00 admission
+     * check, plus pending and status for the shared IRQ handler. */
+    case 0x80: case 0x84: case 0xc8:
+        if (port < 0xed00 || port > 0xedff) return 0;
+        /* fall through */
+    case 0x98: case 0xa0: case 0xa4: case 0xb0: case 0xe4:
         *value = inpd(port);
         return 1;
     }
