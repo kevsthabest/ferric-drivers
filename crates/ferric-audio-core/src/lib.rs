@@ -41,6 +41,9 @@ pub struct Irq11Plan {
 }
 
 impl Irq11Plan {
+    /// Starting bit of the aligned router dword's four-bit selector.
+    pub const fn selector_shift(self) -> u32 { self.shift }
+
     /// Merge the IRQ select into the one aligned dword, preserving every
     /// other route and all unrelated bits. This is not a permission to write.
     pub fn replace_route(self, prior: u32) -> u32 {

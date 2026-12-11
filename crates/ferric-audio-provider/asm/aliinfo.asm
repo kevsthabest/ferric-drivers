@@ -29,6 +29,11 @@ org 100h
  cmp al,'S'
  je .status_arg
 %ifdef AUDIO_SETUP
+ cmp al,'E'
+ jne .test_cold
+ mov bp,7
+ jmp .trailing
+.test_cold:
  cmp al,'C'
  jne .test_setup
  mov bp,6
@@ -89,6 +94,11 @@ org 100h
  jne .bad
  mov ax,[verb]
 %ifdef AUDIO_SETUP
+ cmp ax,7
+ jne .cold_arg
+ mov cx,0x4556
+ jmp .call
+.cold_arg:
  cmp ax,6
  jne .setup_arg
  mov cx,0x434c
@@ -112,6 +122,8 @@ org 100h
  je .setup
  cmp word [verb],6
  je .cold
+ cmp word [verb],7
+ je .evidence
 %endif
  cmp word [verb],1
  jne .bad
@@ -123,6 +135,94 @@ org 100h
  ja .bad
  jmp .exit
 %ifdef AUDIO_SETUP
+.evidence:
+ cmp dx,414ch
+ jne .bad
+ test ax,ax
+ jz .print_evidence
+ cmp ax,7
+ je .exit
+ cmp ax,1
+ jb .bad
+ cmp ax,3
+ ja .bad
+ jmp .exit
+.print_evidence:
+ mov [ev_bar],ebx
+ mov [ev_cmdpin],ecx
+ mov [ev_route],esi
+ mov [ev_meta],edi
+ shr eax,16
+ mov [ev_pic],ax
+ mov ax,3573h ; DOS read of the conventional real-mode IRQ11 vector
+ int 21h
+ mov [ev_vector],bx
+ mov [ev_vector+2],es
+ mov dx,lab_bar
+ mov ah,9
+ int 21h
+ mov eax,[ev_bar]
+ call .hex8
+ mov dx,lab_cmdpin
+ mov ah,9
+ int 21h
+ mov eax,[ev_cmdpin]
+ call .hex8
+ mov dx,lab_route
+ mov ah,9
+ int 21h
+ mov eax,[ev_route]
+ call .hex8
+ mov dx,lab_meta
+ mov ah,9
+ int 21h
+ mov eax,[ev_meta]
+ call .hex8
+ mov dx,lab_pic
+ mov ah,9
+ int 21h
+ mov ax,[ev_pic]
+ call .hex4
+ mov dx,lab_vec
+ mov ah,9
+ int 21h
+ mov ax,[ev_vector+2]
+ call .hex4
+ mov dl,':'
+ mov ah,2
+ int 21h
+ mov ax,[ev_vector]
+ call .hex4
+ mov dx,eol
+ mov ah,9
+ int 21h
+ xor ax,ax
+ jmp .exit
+.hex4:
+ shl eax,16
+ mov cx,4
+ jmp .hex
+.hex8:
+ mov cx,8
+.hex:
+ mov ebx,eax
+.digit:
+ rol ebx,4
+ mov dl,bl
+ and dl,0x0f
+ add dl,'0'
+ cmp dl,'9'
+ jbe .put_digit
+ add dl,'A'-'9'-1
+.put_digit:
+ push ebx
+ push cx
+ mov ah,2
+ int 21h
+ pop cx
+ pop ebx
+ loop .digit
+ ret
 .cold:
  cmp dx,414ch
  jne .bad
@@ -157,6 +257,8 @@ org 100h
  cmp word [verb],3
  je .bad
  cmp word [verb],6
+ je .bad
+ cmp word [verb],7
  je .bad
 %endif
  cmp word [verb],2
@@ -230,6 +332,18 @@ verb dw 0
 msg db 'ALISCHK: status=','$'
 codec_only db 'ALISCHK: codec only; no playback lease',13,10,'$'
 retained db 'ALISCHK: setup incomplete, resources retained; no playback lease',13,10,'$'
+lab_bar db 'ALISCHK: BAR0=','$'
+lab_cmdpin db ' CMDPIN=','$'
+lab_route db ' ROUTE=','$'
+lab_meta db ' ROUTEMETA=','$'
+lab_pic db ' PICELCR=','$'
+lab_vec db ' IRQ11VEC=','$'
+ev_bar dd 0
+ev_cmdpin dd 0
+ev_route dd 0
+ev_meta dd 0
+ev_pic dw 0
+ev_vector dd 0
 %else
 msg db 'ALIINFO: status=','$'
 %endif
