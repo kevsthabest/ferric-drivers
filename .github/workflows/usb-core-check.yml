@@ -387,6 +387,8 @@ jobs:
       - name: Build and exercise NTFS, exFAT, and FAT modes 10..15
         run: |
           docker run --rm -v "$RUNNER_TEMP/cargo-registry:/usr/local/cargo/registry" -v "$RUNNER_TEMP/ci-usb-fixtures/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$RUNNER_TEMP/ntfs:/ntfs:ro" -v "$RUNNER_TEMP/mixed-12:/mixed-12:ro" -v "$RUNNER_TEMP/mixed-16:/mixed-16:ro" -v "$RUNNER_TEMP/mixed-32:/mixed-32:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '
+            FERRIC_USB_PREP=5 sh crates/ferric-usb-provider/build.sh
+            FERRIC_USB_PREP=9 sh crates/ferric-usb-provider/build.sh
             FERRIC_USB_PREP=10 FERRIC_NTFS_USB_RO=1 sh crates/ferric-usb-provider/build.sh
             FERRIC_USB_PREP=10 FERRIC_NTFS_USB_RO=1 sh crates/ferric-ntfs/build.sh
             FERRIC_USB_PREP=10 FERRIC_NTFS_USB_RO=1 sh scripts/test-usbhost-probe-qemu.sh
