@@ -23,7 +23,6 @@ def main(root):
     text = once(text, '#include "AU_CARDS.H"\n', '''#include "AU_CARDS.H"
 #include "ferric_loader_test.h"
 #include "ferric_xms_probe.h"
-#include "AUISTRUC.H"
 
 /* Review build only. The native backend has not been admitted. These hooks
  * must be supplied by a distinct, reviewed integration before any device
