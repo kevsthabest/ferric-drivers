@@ -169,3 +169,8 @@ For an attended capture after approval, boot the isolated DOS profile with
 no FERRIC.JLM or other FD0D provider loaded. Load only `ALIEVID.JLM` with JLOAD
 and run its paired `ALISCHK /E`; preserve the whole output. This is observation,
 not sound setup or a game-ready package.
+
+The evidence-only client accepts `ALISCHK /E` and `ALISCHK /e` (and either
+case of `/G` for inventory grade). Status 8 is a bad option or an unexpected
+provider reply; it is not an ALi route observation. Older #156 builds accept
+uppercase switches only. Additional option characters still refuse.
