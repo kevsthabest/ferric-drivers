@@ -35,6 +35,9 @@ struct ali_voice_adapter {
     uint8_t preenabled_shared, started;
 };
 
+/* Exactly ED00, read-only. Caller must establish ownership and independently
+ * verify the route on both sides. This never grants playback. */
+int ali_voice0_preroute_idle(int (*read32)(void *, uint16_t, uint32_t *), void *);
 int ali_voice0_arm(void *);
 int ali_voice0_quiet_retain(void *);
 /* True only for a successfully acknowledged voice-0 event. Caller chains

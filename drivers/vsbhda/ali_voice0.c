@@ -28,47 +28,46 @@ static int read_voice(const struct ali_voice_adapter *a, uint16_t offset, uint32
 /* START and STOP are commands on write and the same 32-voice running
  * bitmap on read (illumos audiots.c, hardware notes). Read both: neither
  * issuing STOP nor seeing AINTEN=0 proves that voices have stopped. */
-static int address_engines_quiet(const struct ali_voice_adapter *a)
+static int address_engines_quiet(int (*read32)(void *, uint16_t, uint32_t *), void *ctx)
 {
     uint32_t start, stop, pending, enabled, misc;
-    return read_voice(a, START, &start) && start == 0 &&
-        read_voice(a, AINT, &pending) && pending == 0 &&
-        read_voice(a, AINTEN, &enabled) && enabled == 0 &&
-        read_voice(a, MISCINT, &misc) && misc != UINT32_MAX &&
+    const uint16_t base = 0xed00;
+    return read32(ctx, base + START, &start) == 1 && start == 0 &&
+        read32(ctx, base + AINT, &pending) == 1 && pending == 0 &&
+        read32(ctx, base + AINTEN, &enabled) == 1 && enabled == 0 &&
+        read32(ctx, base + MISCINT, &misc) == 1 && misc != UINT32_MAX &&
         !(misc & 0x03008fffUL) &&
-        read_voice(a, STOP, &stop) && stop == 0;
+        read32(ctx, base + STOP, &stop) == 1 && stop == 0;
 }
 
-/* Check the pre-enabled route without touching PCI command, PIC, the
- * channel selector, or the engines. STIMER is a liveness/separation check,
- * not an elapsed-time or PCI-drain measurement. Ownership is separate. */
-static int prerouted_idle(const struct ali_voice_adapter *a)
+/* The sample timer separates observations; this is not PCI drain proof. */
+int ali_voice0_preroute_idle(int (*read32)(void *, uint16_t, uint32_t *), void *ctx)
 {
     uint32_t first, next, step;
-    uint16_t command;
     unsigned poll;
-    if (!address_engines_quiet(a) ||
-        !read_voice(a, STIMER, &first) || first == UINT32_MAX)
+    if (!read32 || !address_engines_quiet(read32, ctx) ||
+        read32(ctx, 0xed00 + STIMER, &first) != 1 || first == UINT32_MAX)
         return 0;
     for (poll = 0; poll < 4096; ++poll) {
-        if (!read_voice(a, STIMER, &next) || next == UINT32_MAX)
+        if (read32(ctx, 0xed00 + STIMER, &next) != 1 || next == UINT32_MAX)
             return 0;
         step = next - first;
         if (step >= 0x80000000UL) /* backwards, not unsigned rollover */
             return 0;
         if (step >= 2)
-            return address_engines_quiet(a) &&
-                a->io->live(a->context, a->lease) == 1 &&
-                a->io->irq_is_masked(a->context) == 1 &&
-                a->io->command(a->context, &command) == 1 && command == 7;
+            return address_engines_quiet(read32, ctx);
     }
     return 0;
 }
 
 static int idle_for_route(const struct ali_voice_adapter *a, int preenabled)
 {
+    uint16_t command;
     if (preenabled)
-        return prerouted_idle(a);
+        return ali_voice0_preroute_idle(a->io->read32, a->context) &&
+            a->io->live(a->context, a->lease) == 1 &&
+            a->io->irq_is_masked(a->context) == 1 &&
+            a->io->command(a->context, &command) == 1 && command == 7;
     return a->io->engines_idle && a->io->engines_idle(a->context) == 1;
 }
 

@@ -2,6 +2,7 @@
  * VSBHDA loader diagnostic. Never exposes playback callbacks.
  * Do not issue the reserved command to older providers that could arm DMA.
  */
+#include <conio.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -9,6 +10,7 @@
 #include "LINEAR.H"
 #include "DPMIDRV.H"
 #include "ali_route_status.h"
+#include "ali_voice0.h"
 
 #define STAND_DDB      0xfd0dU
 #define STAND_MARKER   0x414cU
@@ -32,6 +34,68 @@ static int query_route(uint16_t segment, uint16_t entry, struct ali_route_result
     if (__dpmi_simulate_real_mode_procedure_retf(&regs))
         return ALI_ROUTE_INVALID;
     return ali_decode_route(route, regs.x.flags, regs.x.ax, regs.x.bx, regs.x.cx, regs.x.dx);
+}
+
+/* Private ALIASET review verb. An older provider can only refuse AX=8.
+ * Transport failures and malformed success replies never become grants. */
+static int preflight_call(uint16_t segment, uint16_t entry,
+                          uint16_t op, uint16_t token, uint16_t *result)
+{
+    __dpmi_regs r = {0};
+    r.x.cs = segment;
+    r.x.ip = entry;
+    r.x.ax = 8;
+    r.x.cx = 0x5052;
+    r.x.si = op;
+    r.x.di = token;
+    if (__dpmi_simulate_real_mode_procedure_retf(&r) ||
+        (r.x.flags & 1) || r.x.cx != 0x5052 || r.x.dx != STAND_MARKER)
+        return -1;
+    if (r.x.ax) return r.x.bx == 0 ? r.x.ax : -1;
+    *result = r.x.bx;
+    return 0;
+}
+
+static int preflight_read(void *unused, uint16_t port, uint32_t *value)
+{
+    (void)unused;
+    switch (port) {
+    case 0xed80: case 0xed84: case 0xed98: case 0xeda4: case 0xedb0: case 0xedc8:
+        *value = inpd(port);
+        return 1;
+    }
+    return 0;
+}
+
+static void probe_owned_idle(uint16_t segment, uint16_t entry)
+{
+    uint16_t token = 0, reply = 0;
+    int status, idle, current, released;
+    if (preflight_call(segment, entry, 0, 0, &reply) || reply != 1) {
+        printf("ALIPREF: provider preflight unavailable\n");
+        return;
+    }
+    status = preflight_call(segment, entry, 1, 0, &token);
+    if (status != 0 || !token) {
+        if (status < 0 || (status == 0 && !token))
+            printf("ALIPREF: reservation response uncertain; playback held\n");
+        else
+            printf("ALIPREF: reservation refused status=%d\n", status);
+        return;
+    }
+    /* No card/ring/ISR exists yet. STATUS only: always release the
+     * read-only reservation, even if the route drifts or the chip is busy. */
+    current = preflight_call(segment, entry, 2, token, &reply) == 0 && reply == token;
+    idle = current && ali_voice0_preroute_idle(preflight_read, NULL);
+    if (idle)
+        current = preflight_call(segment, entry, 2, token, &reply) == 0 && reply == token;
+    released = preflight_call(segment, entry, 3, token, &reply) == 0 && reply == token;
+    if (!released)
+        printf("ALIPREF: reservation retained; playback held\n");
+    else if (idle && current)
+        printf("ALIPREF: address engines idle; reservation released\n");
+    else
+        printf("ALIPREF: idle not established; reservation released\n");
 }
 
 static int diagnose(struct audioout_info_s *aui)
@@ -80,6 +144,8 @@ static int diagnose(struct audioout_info_s *aui)
     else
         printf("ALIROUTE: prepared port=%X IRQ=%u rev=%u; playback held\n",
                (unsigned)route.port, (unsigned)route.irq, (unsigned)route.revision);
+
+    probe_owned_idle(lookup.x.es, lookup.x.di);
 
     grant.x.cs = lookup.x.es;
     grant.x.ip = lookup.x.di;
