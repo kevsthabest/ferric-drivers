@@ -257,6 +257,8 @@ def main():
             "JLOAD ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb,
             "JLOAD -u ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "JLOAD ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb, vsb,
+            *(["VSBHDA /FALINATIVE /B2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD"]
+              if args.require_loader_guard else []),
             "JLOAD -u ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb,
             *COMMANDS[-6:],
         ]
@@ -282,7 +284,10 @@ def main():
         preflights = [line.strip() for line in serial.splitlines() if line.startswith("ALIPREF:")]
         if preflights != ["ALIPREF: reservation refused status=1"] * 2:
             raise SystemExit("ALISTAND owned preflight did not refuse absent ALi hardware")
-        if reports != [missing, legacy, held, held, missing] or serial.count("Error: VSBHDA not installed.") != 5:
+        if args.require_loader_guard and serial.count("ALINATIVE: pre-routed ALi audio unavailable") != 1:
+            raise SystemExit("native audio candidate did not refuse the absent route")
+        expected_refusals = 6 if args.require_loader_guard else 5
+        if reports != [missing, legacy, held, held, missing] or serial.count("Error: VSBHDA not installed.") != expected_refusals:
             raise SystemExit("ALISTAND playback exclusion failed")
 
     if args.vsbhda_dir:
