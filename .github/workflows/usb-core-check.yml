@@ -45,189 +45,109 @@ on:
       - 'rust-toolchain.toml'
       - 'targets/**'
   workflow_dispatch:
+concurrency:
+  group: usb-core-check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
-  check:
+  preflight:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: docker build -t ferric-drivers-build .
-      - run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh scripts/run-host-tests.sh && sh scripts/run-host-tests.sh --features ferric-usb-host/scoped-msc scoped_msc_tests && sh crates/gate1-svc/build.sh && sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
-      - name: Build the pinned FD0B broker fixture
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ferric-drivers-build:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/cargo-registry
+          key: cargo-reg-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-reg-${{ runner.os }}-
+      - name: Fail-fast compile gate and host unit tests
         run: |
+          mkdir -p "$RUNNER_TEMP/cargo-registry"
+          docker run --rm -v "$RUNNER_TEMP/cargo-registry:/usr/local/cargo/registry" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '
+            pin=$(mktemp)
+            trap "rm -f \"$pin\"" EXIT
+            dd if=/dev/zero of="$pin" bs=1048 count=1 status=none
+            export FERRIC_NATIVE_FAT_PIN_PATH="$pin"
+            export FERRIC_NATIVE_EXFAT_PIN_PATH="$pin"
+            for feat in emulated-ohci ss2000m-observe ss2000m-exfat-write scoped-exfat-write; do
+              cargo check --release -p ferric-usb-provider --target targets/i386-unknown-none.json --features "$feat"
+            done
+            sh scripts/run-host-tests.sh
+            sh scripts/run-host-tests.sh --features ferric-usb-host/scoped-msc scoped_msc_tests
+          '
+      - name: Run Unicorn DOS unit and mouse handler tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends acpica-tools nasm
+          python3 -m venv "$RUNNER_TEMP/unicorn-tests"
+          "$RUNNER_TEMP/unicorn-tests/bin/pip" install -q unicorn==2.1.4
+          "$RUNNER_TEMP/unicorn-tests/bin/python" scripts/test-necfat-dos.py -v
+          "$RUNNER_TEMP/unicorn-tests/bin/python" scripts/test-nec-dos-mouse.py
+      - name: Build shared FD0B broker and idle OHCI BIOS fixtures
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-usb-fixtures"
           git fetch --depth=1 origin 5cc9048e5c8e6ee5d3f90f8e0d260501608cf347
           git worktree add --detach "$RUNNER_TEMP/usb-fres" 5cc9048e5c8e6ee5d3f90f8e0d260501608cf347
-          docker run --rm -v "$RUNNER_TEMP/usb-fres:/work" -w /work ferric-drivers-build sh crates/ferric-res/build.sh
-          docker run --rm -v "$RUNNER_TEMP/usb-fres/out:/fres:ro" -v "$PWD:/work" -w /work ferric-drivers-build cp /fres/FRES.JLM out/PREPFRES.JLM
-      - name: Build the idle PCI OHCI fixture BIOS
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends acpica-tools nasm ntfs-3g dosfstools mtools
-          sh scripts/build-usb-idle-bios.sh "$RUNNER_TEMP/usb-idle-bios.bin"
-      - run: docker run --rm -e FERRIC_USB_PREP=1 -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
-      - run: docker run --rm -e FERRIC_USB_PREP=2 -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
-      - run: docker run --rm -e FERRIC_USB_PREP=3 -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
-      - run: docker run --rm -e FERRIC_USB_PREP=4 -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
-      - run: docker run --rm -e FERRIC_USB_PREP=5 -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
-      - name: Build and exercise the passive NEC observer
-        run: |
-          docker run --rm -e FERRIC_USB_PREP=6 -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh && cd out && sha256sum NECOBS.JLM NECOBS.COM > NECOBS.SHA'
-      - name: Upload passive NEC observer for review
-        uses: actions/upload-artifact@v4
+          docker run --rm -v "$RUNNER_TEMP/cargo-registry:/usr/local/cargo/registry" -v "$RUNNER_TEMP/usb-fres:/work" -w /work ferric-drivers-build sh crates/ferric-res/build.sh
+          cp "$RUNNER_TEMP/usb-fres/out/FRES.JLM" "$RUNNER_TEMP/ci-usb-fixtures/PREPFRES.JLM"
+          sh scripts/build-usb-idle-bios.sh "$RUNNER_TEMP/ci-usb-fixtures/usb-idle-bios.bin"
+          git -C "$RUNNER_TEMP/usb-fres" rev-parse HEAD > "$RUNNER_TEMP/ci-usb-fixtures/broker-sha.txt"
+      - uses: actions/upload-artifact@v4
         with:
-          name: nec-ownership-observer-${{ github.sha }}
-          path: |
-            out/NECOBS.JLM
-            out/NECOBS.COM
-            out/NECOBS.SHA
-            out/usbhost-qemu/ss2000m-observe-refusals.log
+          name: ci-usb-fixtures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-usb-fixtures/
+          retention-days: 1
           if-no-files-found: error
-      - name: Build and exercise the NEC ownership flag diagnostic
-        run: |
-          docker run --rm -e FERRIC_USB_PREP=7 -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh && cd out && sha256sum NECFLAG.JLM NECFLAG.COM > NECFLAG.SHA'
-      - name: Upload the NEC ownership flag diagnostic for review
-        uses: actions/upload-artifact@v4
+
+  native-seal:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          name: nec-ownership-flags-${{ github.sha }}
-          path: |
-            out/NECFLAG.JLM
-            out/NECFLAG.COM
-            out/NECFLAG.SHA
-            out/usbhost-qemu/ss2000m-flags-refusals.log
-          if-no-files-found: error
-      - name: Build and exercise the isolated NEC release candidate
-        run: |
-          docker run --rm -e FERRIC_USB_PREP=8 -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh && cd out && sha256sum NECREL.JLM NECREL.COM > NECREL.SHA'
-      - name: Upload the NEC release candidate for review
-        uses: actions/upload-artifact@v4
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
         with:
-          name: nec-ownership-release-${{ github.sha }}
-          path: |
-            out/NECREL.JLM
-            out/NECREL.COM
-            out/NECREL.SHA
-            out/usbhost-qemu/ss2000m-release-refusals.log
-          if-no-files-found: error
-      - name: Build and exercise the guarded NEC mixed candidate
-        run: |
-          docker run --rm -e FERRIC_USB_PREP=9 -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh && cd out && sha256sum NECNEW.JLM NECNEW.COM NECNEW.SYS PREPFRES.JLM > NECNEW.SHA'
-      - name: Build and exercise read-only standalone USB NTFS
-        run: |
-          mkdir "$RUNNER_TEMP/ntfs"
-          python3 scripts/build-usb-ntfs-fixture.py "$RUNNER_TEMP/ntfs/mbr.img"
-          python3 scripts/build-usb-ntfs-fixture.py "$RUNNER_TEMP/ntfs/gpt.img" --style gpt
-          docker run --rm -e FERRIC_USB_PREP=10 -e FERRIC_NTFS_USB_RO=1 -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh crates/ferric-ntfs/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
-          docker run --rm -e FERRIC_USB_PREP=11 -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -e FERRIC_USB_NTFS_DIR=/ntfs -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$RUNNER_TEMP/ntfs:/ntfs:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh && cd out && sha256sum NECBLK.JLM NECBLK.COM NTFSUSB.JLM NTFSCHK.COM PREPFRES.JLM > NECBLK.SHA'
-      - name: Upload the standalone NEC NTFS review candidate
-        uses: actions/upload-artifact@v4
+          context: .
+          load: true
+          tags: ferric-drivers-build:latest
+          cache-from: type=gha
+      - uses: actions/cache@v4
         with:
-          name: nec-standalone-ntfs-review-${{ github.sha }}
-          path: |
-            out/NECBLK.JLM
-            out/NECBLK.COM
-            out/NTFSUSB.JLM
-            out/NTFSCHK.COM
-            out/PREPFRES.JLM
-            out/NECBLK.SHA
-            out/usbhost-qemu/ss2000m-block-refusals.log
-            out/usbhost-qemu/emulated-ntfs-mbr.log
-            out/usbhost-qemu/emulated-ntfs-gpt.log
-          if-no-files-found: error
-      - name: Verify read-only NTFS DOS drive lettering in FreeDOS
-        run: |
-          docker run --rm -e FERRIC_USB_PREP=11 -e FERRIC_NTFS_USB_RO=2 -e FERRIC_USB_NTFS_REDIR=1 -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -e FERRIC_USB_NTFS_DIR=/ntfs -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$RUNNER_TEMP/ntfs:/ntfs:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-ntfs/build.sh && sh scripts/test-usbhost-probe-qemu.sh && cd out && sha256sum NECBLK.JLM NECBLK.COM NTFSRED.JLM NREDIR.COM PREPFRES.JLM > NTFSRED.SHA'
-      - name: Upload the reviewed-shape NTFS drive-letter candidate
-        uses: actions/upload-artifact@v4
+          path: ${{ runner.temp }}/cargo-registry
+          key: cargo-reg-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-reg-${{ runner.os }}-
+      - uses: actions/download-artifact@v4
         with:
-          name: ntfs-drive-letter-review-${{ github.sha }}
-          path: |
-            out/NECBLK.JLM
-            out/NECBLK.COM
-            out/NTFSRED.JLM
-            out/NREDIR.COM
-            out/PREPFRES.JLM
-            out/NTFSRED.SHA
-            out/usbhost-qemu/ntfs-drive-letter-*.log
-          if-no-files-found: error
-      - name: Verify read-only exFAT DOS drive lettering in FreeDOS
+          name: ci-usb-fixtures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-usb-fixtures
+      - name: Prepare shared fixtures and mixed-16 images
         run: |
-          docker run --rm -e FERRIC_USB_PREP=11 -e FERRIC_USB_EXFAT_REDIR=1 -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-exfat-usb/build.sh && sh scripts/test-usbhost-probe-qemu.sh && cd out && sha256sum NECBLK.JLM NECBLK.COM EXFATRO.JLM EREDIR.COM PREPFRES.JLM > EXFATRO.SHA'
-      - name: Upload standalone read-only exFAT drive-letter review bundle
-        uses: actions/upload-artifact@v4
-        with:
-          name: exfat-drive-letter-review-${{ github.sha }}
-          path: |
-            out/NECBLK.JLM
-            out/NECBLK.COM
-            out/EXFATRO.JLM
-            out/EREDIR.COM
-            out/PREPFRES.JLM
-            out/EXFATRO.SHA
-            out/usbhost-qemu/exfat-drive-letter-*.log
-          if-no-files-found: error
-      - name: Upload the guarded NEC mixed candidate for review
-        uses: actions/upload-artifact@v4
-        with:
-          name: nec-mixed-takeover-${{ github.sha }}
-          path: |
-            out/NECNEW.JLM
-            out/NECNEW.COM
-            out/NECNEW.SYS
-            out/PREPFRES.JLM
-            out/NECNEW.SHA
-            out/usbhost-qemu/ss2000m-takeover-refusals.log
-          if-no-files-found: error
-      - name: Test read-only FAT unit request handling
-        run: |
-          python3 -m venv "$RUNNER_TEMP/necfat-tests"
-          "$RUNNER_TEMP/necfat-tests/bin/pip" install unicorn==2.1.4
-          "$RUNNER_TEMP/necfat-tests/bin/python" scripts/test-necfat-dos.py -v
-      - name: Build native NECFAT and rehearse DOS drive letters
-        run: |
-          docker run --rm -e FERRIC_USB_PREP=12 -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && cd out && sha256sum NECFAT.JLM NECFAT.COM NECFAT.SYS PREPFRES.JLM > NECFAT.SHA'
-          docker run --rm -e FERRIC_USB_PREP=13 -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
-      - name: Upload standalone NEC FAT drive-letter review bundle
-        uses: actions/upload-artifact@v4
-        with:
-          name: nec-fat-letters-review-${{ github.sha }}
-          path: |
-            out/NECFAT.JLM
-            out/NECFAT.COM
-            out/NECFAT.SYS
-            out/PREPFRES.JLM
-            out/NECFAT.SHA
-            out/usbhost-qemu/fat-letters-*.log
-          if-no-files-found: error
-      - name: Verify common mount command and mixed read-only letters
-        run: |
-          for bits in 12 16 32; do
-            mkdir "$RUNNER_TEMP/mixed-$bits"
-            for style in mbr gpt; do
-              python3 scripts/build-usb-mixed-fixture.py "$RUNNER_TEMP/mixed-$bits/$style.img" --style "$style" --fat-bits "$bits"
-            done
+          mkdir -p out "$RUNNER_TEMP/cargo-registry" "$RUNNER_TEMP/mixed-16"
+          cp "$RUNNER_TEMP/ci-usb-fixtures/PREPFRES.JLM" out/PREPFRES.JLM
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ntfs-3g dosfstools mtools
+          for style in mbr gpt; do
+            python3 scripts/build-usb-mixed-fixture.py "$RUNNER_TEMP/mixed-16/$style.img" --style "$style" --fat-bits 16
           done
-          docker run --rm -e FERRIC_USB_PREP=12 -v "$PWD:/work" -w /work ferric-drivers-build sh crates/ferric-usb-provider/build.sh
-          docker run --rm -e FERRIC_USB_PREP=13 -e FERRIC_USB_MIXED_MOUNT=1 -e FERRIC_USB_MIXED_DIR=/mixed -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/mixed-16:/mixed:ro" -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
-          docker run --rm -v "$PWD:/work" -w /work/out ferric-drivers-build sh -ec 'sha256sum NECFAT.JLM NECFAT.COM NECFAT.SYS USBMOUNT.COM PREPFRES.JLM NTFSRED.JLM NREDIR.COM EXFATRO.JLM EREDIR.COM > USBMOUNT.SHA'
-      - name: Verify FAT writes on disposable QEMU media only
-        run: |
-          docker run --rm -e FERRIC_USB_PREP=14 -v "$PWD:/work" -w /work ferric-drivers-build sh crates/ferric-usb-provider/build.sh
-          for bits in 12 16 32; do
-            docker run --rm -e FERRIC_USB_PREP=14 -e FERRIC_USB_MIXED_MOUNT=1 -e FERRIC_USB_FAT_BITS="$bits" -e FERRIC_USB_MIXED_DIR=/mixed -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/mixed-$bits:/mixed:ro" -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-usbhost-probe-qemu.sh
-          done
-      - name: Verify fixed exFAT file creation on disposable QEMU media
-        run: |
-          docker run --rm -e FERRIC_USB_PREP=14 -e FERRIC_USB_EXFAT_WRITE=1 -e FERRIC_USB_MIXED_DIR=/mixed -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/mixed-16:/mixed:ro" -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/test-usbhost-probe-qemu.sh
-      - name: Verify ordinary DOS COPY and close failure on exFAT in QEMU
-        run: |
-          docker run --rm -e FERRIC_USB_PREP=15 -e FERRIC_USB_EXFAT_COPY=1 -e FERRIC_USB_MIXED_DIR=/mixed -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/mixed-16:/mixed:ro" -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && FERRIC_NTFS_USB_RO=4 sh crates/ferric-ntfs/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
       - name: Build the separate native FAT candidate with no writable media pin
         run: |
-          docker run --rm -e FERRIC_USB_PREP=16 -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && cd out && sha256sum NECFWR.JLM NECFWR.COM NECWRT.SYS USBRWMNT.COM > FAT-OFF.SHA'
+          docker run --rm -e FERRIC_USB_PREP=16 -v "$RUNNER_TEMP/cargo-registry:/usr/local/cargo/registry" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && cd out && sha256sum NECFWR.JLM NECFWR.COM NECWRT.SYS USBRWMNT.COM > FAT-OFF.SHA'
       - name: Upload unbound native FAT candidate for offline review only
         uses: actions/upload-artifact@v4
         with:
@@ -239,19 +159,12 @@ jobs:
             out/USBRWMNT.COM
             out/FAT-OFF.SHA
           if-no-files-found: error
-      - name: Exercise the assembled DOS mouse handler
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y nasm
-          python3 -m venv "$RUNNER_TEMP/scoped-mouse-tests"
-          "$RUNNER_TEMP/scoped-mouse-tests/bin/pip" install unicorn==2.1.4
-          "$RUNNER_TEMP/scoped-mouse-tests/bin/python" scripts/test-nec-dos-mouse.py
       - name: Build and seal the unbound native FAT and exFAT candidate
         env:
           SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           mkdir "$RUNNER_TEMP/usb-native-sealed"
-          docker run --rm -e FERRIC_USB_PREP=17 -v "$RUNNER_TEMP/usb-native-sealed:/sealed" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '
+          docker run --rm -e FERRIC_USB_PREP=17 -v "$RUNNER_TEMP/cargo-registry:/usr/local/cargo/registry" -v "$RUNNER_TEMP/usb-native-sealed:/sealed" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '
             sh crates/ferric-usb-provider/build.sh
             FERRIC_NTFS_USB_RO=5 sh crates/ferric-ntfs/build.sh
             FERRIC_NTFS_USB_RO=6 sh crates/ferric-ntfs/build.sh
@@ -267,9 +180,9 @@ jobs:
             python3 scripts/build-usb-scoped-fixture-pins.py "$RUNNER_TEMP/mixed-16/$style.img" "$RUNNER_TEMP/mixed-16/$style"
             fat_sha=$(sha256sum "$RUNNER_TEMP/mixed-16/$style.fat" | cut -d' ' -f1)
             exfat_sha=$(sha256sum "$RUNNER_TEMP/mixed-16/$style.exfat" | cut -d' ' -f1)
-            docker run --rm -e FERRIC_USB_PREP=18 -e FERRIC_USB_EXFAT_COPY=1 -e FERRIC_USB_MIXED_DIR=/mixed -e FERRIC_USB_MIXED_STYLE="$style" -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -e FERRIC_NATIVE_FAT_PIN="/mixed/$style.fat" -e FERRIC_NATIVE_FAT_PIN_SHA256="$fat_sha" -e FERRIC_NATIVE_EXFAT_PIN="/mixed/$style.exfat" -e FERRIC_NATIVE_EXFAT_PIN_SHA256="$exfat_sha" -v "$RUNNER_TEMP/mixed-16:/mixed:ro" -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
+            docker run --rm -e FERRIC_USB_PREP=18 -e FERRIC_USB_EXFAT_COPY=1 -e FERRIC_USB_MIXED_DIR=/mixed -e FERRIC_USB_MIXED_STYLE="$style" -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -e FERRIC_NATIVE_FAT_PIN="/mixed/$style.fat" -e FERRIC_NATIVE_FAT_PIN_SHA256="$fat_sha" -e FERRIC_NATIVE_EXFAT_PIN="/mixed/$style.exfat" -e FERRIC_NATIVE_EXFAT_PIN_SHA256="$exfat_sha" -v "$RUNNER_TEMP/cargo-registry:/usr/local/cargo/registry" -v "$RUNNER_TEMP/mixed-16:/mixed:ro" -v "$RUNNER_TEMP/ci-usb-fixtures/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
           done
-          docker run --rm -e FERRIC_USB_PREP=18 -e FERRIC_USB_EXFAT_COPY=1 -e FERRIC_USB_SCOPE_REFUSAL=1 -e FERRIC_USB_MIXED_DIR=/mixed -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/mixed-16:/mixed:ro" -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
+          docker run --rm -e FERRIC_USB_PREP=18 -e FERRIC_USB_EXFAT_COPY=1 -e FERRIC_USB_SCOPE_REFUSAL=1 -e FERRIC_USB_MIXED_DIR=/mixed -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/cargo-registry:/usr/local/cargo/registry" -v "$RUNNER_TEMP/mixed-16:/mixed:ro" -v "$RUNNER_TEMP/ci-usb-fixtures/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
       - name: Reverify sealed native bits after all emulator builds
         run: |
           cd "$RUNNER_TEMP/usb-native-sealed"
@@ -293,6 +206,291 @@ jobs:
             out/usbhost-qemu/mixed-exfat-copy-scoped-*.log
             out/usbhost-qemu/mixed-scoped-write-*.log
           if-no-files-found: error
+
+  ohci-candidates:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ferric-drivers-build:latest
+          cache-from: type=gha
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/cargo-registry
+          key: cargo-reg-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-reg-${{ runner.os }}-
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-usb-fixtures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-usb-fixtures
+      - name: Build and exercise OHCI modes 0..9
+        run: |
+          mkdir -p out "$RUNNER_TEMP/cargo-registry"
+          cp "$RUNNER_TEMP/ci-usb-fixtures/PREPFRES.JLM" out/PREPFRES.JLM
+          docker run --rm -v "$RUNNER_TEMP/cargo-registry:/usr/local/cargo/registry" -v "$RUNNER_TEMP/ci-usb-fixtures/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '
+            sh crates/gate1-svc/build.sh
+            sh crates/ferric-usb-provider/build.sh
+            sh scripts/test-usbhost-probe-qemu.sh
+            FERRIC_USB_PREP=1 FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin sh crates/ferric-usb-provider/build.sh
+            FERRIC_USB_PREP=1 FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin sh scripts/test-usbhost-probe-qemu.sh
+            FERRIC_USB_PREP=2 FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin sh crates/ferric-usb-provider/build.sh
+            FERRIC_USB_PREP=2 FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin sh scripts/test-usbhost-probe-qemu.sh
+            FERRIC_USB_PREP=3 sh crates/ferric-usb-provider/build.sh
+            FERRIC_USB_PREP=3 sh scripts/test-usbhost-probe-qemu.sh
+            FERRIC_USB_PREP=4 sh crates/ferric-usb-provider/build.sh
+            FERRIC_USB_PREP=4 sh scripts/test-usbhost-probe-qemu.sh
+            FERRIC_USB_PREP=5 sh crates/ferric-usb-provider/build.sh
+            FERRIC_USB_PREP=5 sh scripts/test-usbhost-probe-qemu.sh
+            FERRIC_USB_PREP=6 sh crates/ferric-usb-provider/build.sh
+            FERRIC_USB_PREP=6 sh scripts/test-usbhost-probe-qemu.sh
+            (cd out && sha256sum NECOBS.JLM NECOBS.COM > NECOBS.SHA)
+            FERRIC_USB_PREP=7 sh crates/ferric-usb-provider/build.sh
+            FERRIC_USB_PREP=7 sh scripts/test-usbhost-probe-qemu.sh
+            (cd out && sha256sum NECFLAG.JLM NECFLAG.COM > NECFLAG.SHA)
+            FERRIC_USB_PREP=8 sh crates/ferric-usb-provider/build.sh
+            FERRIC_USB_PREP=8 sh scripts/test-usbhost-probe-qemu.sh
+            (cd out && sha256sum NECREL.JLM NECREL.COM > NECREL.SHA)
+            FERRIC_USB_PREP=9 sh crates/ferric-usb-provider/build.sh
+            FERRIC_USB_PREP=9 sh scripts/test-usbhost-probe-qemu.sh
+            (cd out && sha256sum NECNEW.JLM NECNEW.COM NECNEW.SYS PREPFRES.JLM > NECNEW.SHA)
+          '
+      - name: Upload passive NEC observer for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: nec-ownership-observer-${{ github.sha }}
+          path: |
+            out/NECOBS.JLM
+            out/NECOBS.COM
+            out/NECOBS.SHA
+            out/usbhost-qemu/ss2000m-observe-refusals.log
+          if-no-files-found: error
+      - name: Upload the NEC ownership flag diagnostic for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: nec-ownership-flags-${{ github.sha }}
+          path: |
+            out/NECFLAG.JLM
+            out/NECFLAG.COM
+            out/NECFLAG.SHA
+            out/usbhost-qemu/ss2000m-flags-refusals.log
+          if-no-files-found: error
+      - name: Upload the NEC release candidate for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: nec-ownership-release-${{ github.sha }}
+          path: |
+            out/NECREL.JLM
+            out/NECREL.COM
+            out/NECREL.SHA
+            out/usbhost-qemu/ss2000m-release-refusals.log
+          if-no-files-found: error
+      - name: Upload the guarded NEC mixed candidate for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: nec-mixed-takeover-${{ github.sha }}
+          path: |
+            out/NECNEW.JLM
+            out/NECNEW.COM
+            out/NECNEW.SYS
+            out/PREPFRES.JLM
+            out/NECNEW.SHA
+            out/usbhost-qemu/ss2000m-takeover-refusals.log
+          if-no-files-found: error
+      - name: Seal the native NEC review bundle
+        shell: bash
+        env:
+          SUBJECT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/nec-ohci-review"
+          mkdir "$bundle"
+          install -m 0644 out/NECMIX.JLM out/NECMIX.COM out/NECRO.SYS "$bundle/"
+          install -m 0644 out/PREPFRES.JLM "$bundle/FRES.JLM"
+          broker_sha=$(cat "$RUNNER_TEMP/ci-usb-fixtures/broker-sha.txt")
+          (
+            cd "$bundle"
+            for file in NECMIX.JLM NECMIX.COM NECRO.SYS FRES.JLM; do
+              test -s "$file"
+            done
+            sha256sum NECMIX.JLM NECMIX.COM NECRO.SYS FRES.JLM > SHA256SUMS
+            sha256sum --strict --check SHA256SUMS
+            printf '%s\n' 'purpose=review-only' "source_head=$SUBJECT_SHA" \
+              "source_checkout=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" \
+              "broker_source=$broker_sha" \
+              "run_id=$GITHUB_RUN_ID" "run_attempt=$GITHUB_RUN_ATTEMPT" > PROVENANCE.TXT
+          )
+      - name: Upload the exact native NEC review bundle (not a hardware pass)
+        uses: actions/upload-artifact@v4
+        with:
+          name: nec-ohci-review-${{ github.sha }}
+          path: ${{ runner.temp }}/nec-ohci-review/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: usbhost-inventory-${{ github.sha }}
+          path: |
+            out/USBHOST.JLM
+            out/USBINFO.COM
+            out/USBPREP.COM
+            out/usbhost-qemu/*.log
+          if-no-files-found: warn
+
+  fs-and-ehci:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ferric-drivers-build:latest
+          cache-from: type=gha
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/cargo-registry
+          key: cargo-reg-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-reg-${{ runner.os }}-
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-usb-fixtures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-usb-fixtures
+      - name: Build NTFS and mixed disk fixtures
+        run: |
+          mkdir -p out "$RUNNER_TEMP/cargo-registry" "$RUNNER_TEMP/ntfs"
+          cp "$RUNNER_TEMP/ci-usb-fixtures/PREPFRES.JLM" out/PREPFRES.JLM
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ntfs-3g dosfstools mtools
+          python3 scripts/build-usb-ntfs-fixture.py "$RUNNER_TEMP/ntfs/mbr.img"
+          python3 scripts/build-usb-ntfs-fixture.py "$RUNNER_TEMP/ntfs/gpt.img" --style gpt
+          for bits in 12 16 32; do
+            mkdir "$RUNNER_TEMP/mixed-$bits"
+            for style in mbr gpt; do
+              python3 scripts/build-usb-mixed-fixture.py "$RUNNER_TEMP/mixed-$bits/$style.img" --style "$style" --fat-bits "$bits"
+            done
+          done
+      - name: Build and exercise NTFS, exFAT, and FAT modes 10..15
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/cargo-registry:/usr/local/cargo/registry" -v "$RUNNER_TEMP/ci-usb-fixtures/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$RUNNER_TEMP/ntfs:/ntfs:ro" -v "$RUNNER_TEMP/mixed-12:/mixed-12:ro" -v "$RUNNER_TEMP/mixed-16:/mixed-16:ro" -v "$RUNNER_TEMP/mixed-32:/mixed-32:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '
+            FERRIC_USB_PREP=10 FERRIC_NTFS_USB_RO=1 sh crates/ferric-usb-provider/build.sh
+            FERRIC_USB_PREP=10 FERRIC_NTFS_USB_RO=1 sh crates/ferric-ntfs/build.sh
+            FERRIC_USB_PREP=10 FERRIC_NTFS_USB_RO=1 sh scripts/test-usbhost-probe-qemu.sh
+
+            FERRIC_USB_PREP=11 FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin FERRIC_USB_NTFS_DIR=/ntfs sh crates/ferric-usb-provider/build.sh
+            FERRIC_USB_PREP=11 FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin FERRIC_USB_NTFS_DIR=/ntfs sh scripts/test-usbhost-probe-qemu.sh
+            (cd out && sha256sum NECBLK.JLM NECBLK.COM NTFSUSB.JLM NTFSCHK.COM PREPFRES.JLM > NECBLK.SHA)
+
+            FERRIC_USB_PREP=11 FERRIC_NTFS_USB_RO=2 FERRIC_USB_NTFS_REDIR=1 FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin FERRIC_USB_NTFS_DIR=/ntfs sh crates/ferric-ntfs/build.sh
+            FERRIC_USB_PREP=11 FERRIC_NTFS_USB_RO=2 FERRIC_USB_NTFS_REDIR=1 FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin FERRIC_USB_NTFS_DIR=/ntfs sh scripts/test-usbhost-probe-qemu.sh
+            (cd out && sha256sum NECBLK.JLM NECBLK.COM NTFSRED.JLM NREDIR.COM PREPFRES.JLM > NTFSRED.SHA)
+
+            FERRIC_USB_PREP=11 FERRIC_USB_EXFAT_REDIR=1 FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin sh crates/ferric-exfat-usb/build.sh
+            FERRIC_USB_PREP=11 FERRIC_USB_EXFAT_REDIR=1 FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin sh scripts/test-usbhost-probe-qemu.sh
+            (cd out && sha256sum NECBLK.JLM NECBLK.COM EXFATRO.JLM EREDIR.COM PREPFRES.JLM > EXFATRO.SHA)
+
+            FERRIC_USB_PREP=12 sh crates/ferric-usb-provider/build.sh
+            (cd out && sha256sum NECFAT.JLM NECFAT.COM NECFAT.SYS PREPFRES.JLM > NECFAT.SHA)
+
+            FERRIC_USB_PREP=13 FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin sh crates/ferric-usb-provider/build.sh
+            FERRIC_USB_PREP=13 FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin sh scripts/test-usbhost-probe-qemu.sh
+            FERRIC_USB_PREP=13 FERRIC_USB_MIXED_MOUNT=1 FERRIC_USB_MIXED_DIR=/mixed-16 FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin sh scripts/test-usbhost-probe-qemu.sh
+            (cd out && sha256sum NECFAT.JLM NECFAT.COM NECFAT.SYS USBMOUNT.COM PREPFRES.JLM NTFSRED.JLM NREDIR.COM EXFATRO.JLM EREDIR.COM > USBMOUNT.SHA)
+
+            FERRIC_USB_PREP=14 sh crates/ferric-usb-provider/build.sh
+            for bits in 12 16 32; do
+              FERRIC_USB_PREP=14 FERRIC_USB_MIXED_MOUNT=1 FERRIC_USB_FAT_BITS="$bits" FERRIC_USB_MIXED_DIR="/mixed-$bits" FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin sh scripts/test-usbhost-probe-qemu.sh
+            done
+            FERRIC_USB_PREP=14 FERRIC_USB_EXFAT_WRITE=1 FERRIC_USB_MIXED_DIR=/mixed-16 FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin sh scripts/test-usbhost-probe-qemu.sh
+
+            FERRIC_USB_PREP=15 FERRIC_USB_EXFAT_COPY=1 FERRIC_USB_MIXED_DIR=/mixed-16 FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin sh crates/ferric-usb-provider/build.sh
+            FERRIC_NTFS_USB_RO=4 sh crates/ferric-ntfs/build.sh
+            FERRIC_USB_PREP=15 FERRIC_USB_EXFAT_COPY=1 FERRIC_USB_MIXED_DIR=/mixed-16 FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin sh scripts/test-usbhost-probe-qemu.sh
+          '
+      - name: Verify standalone EHCI ownership and storage in FreeDOS
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/cargo-registry:/usr/local/cargo/registry" -v "$RUNNER_TEMP/ci-usb-fixtures/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '
+            sh crates/gate1-svc/build.sh
+            FERRIC_USB_PREP=2 sh crates/ferric-usb-provider/build.sh
+            FERRIC_USB_BASE_IMAGE_OUT=out/ehci-freedos-base.img sh scripts/test-usbhost-probe-qemu.sh
+            FERRIC_EHCI_TEST_RETENTION=1 sh scripts/build-ehci-emulated-prepare.sh
+            python3 scripts/test-ehci-emulated-prepare.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --integrated out/FERRIC.JLM --retain --out out/ehci-prepare-qemu
+            FERRIC_EHCI_EMULATOR_READ=1 sh scripts/build-ehci-emulated-prepare.sh
+            python3 scripts/test-ehci-emulated-read.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --out out/ehci-read-qemu
+            FERRIC_EHCI_EMULATOR_READ=2 sh scripts/build-ehci-emulated-prepare.sh
+            python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --out out/ehci-fat-qemu
+            FERRIC_EHCI_EMULATOR_READ=3 sh scripts/build-ehci-emulated-prepare.sh
+            python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --ohci-mouse-dir out --out out/ehci-mixed-current-qemu
+            FERRIC_EHCI_EMULATOR_READ=4 sh scripts/build-ehci-emulated-prepare.sh
+            python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --shared-companions --out out/ehci-shared-qemu
+          '
+      - name: Upload the standalone NEC NTFS review candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: nec-standalone-ntfs-review-${{ github.sha }}
+          path: |
+            out/NECBLK.JLM
+            out/NECBLK.COM
+            out/NTFSUSB.JLM
+            out/NTFSCHK.COM
+            out/PREPFRES.JLM
+            out/NECBLK.SHA
+            out/usbhost-qemu/ss2000m-block-refusals.log
+            out/usbhost-qemu/emulated-ntfs-mbr.log
+            out/usbhost-qemu/emulated-ntfs-gpt.log
+          if-no-files-found: error
+      - name: Upload the reviewed-shape NTFS drive-letter candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: ntfs-drive-letter-review-${{ github.sha }}
+          path: |
+            out/NECBLK.JLM
+            out/NECBLK.COM
+            out/NTFSRED.JLM
+            out/NREDIR.COM
+            out/PREPFRES.JLM
+            out/NTFSRED.SHA
+            out/usbhost-qemu/ntfs-drive-letter-*.log
+          if-no-files-found: error
+      - name: Upload standalone read-only exFAT drive-letter review bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: exfat-drive-letter-review-${{ github.sha }}
+          path: |
+            out/NECBLK.JLM
+            out/NECBLK.COM
+            out/EXFATRO.JLM
+            out/EREDIR.COM
+            out/PREPFRES.JLM
+            out/EXFATRO.SHA
+            out/usbhost-qemu/exfat-drive-letter-*.log
+          if-no-files-found: error
+      - name: Upload standalone NEC FAT drive-letter review bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: nec-fat-letters-review-${{ github.sha }}
+          path: |
+            out/NECFAT.JLM
+            out/NECFAT.COM
+            out/NECFAT.SYS
+            out/PREPFRES.JLM
+            out/NECFAT.SHA
+            out/usbhost-qemu/fat-letters-*.log
+          if-no-files-found: error
       - name: Upload native read-only mixed-mount candidate and emulator evidence
         uses: actions/upload-artifact@v4
         with:
@@ -313,62 +511,20 @@ jobs:
             out/usbhost-qemu/mixed-exfat-write-*.log
             out/usbhost-qemu/mixed-exfat-copy-*.log
           if-no-files-found: error
-      - name: Verify standalone EHCI ownership and storage in FreeDOS
-        run: |
-          docker run --rm -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '
-            FERRIC_USB_BASE_IMAGE_OUT=out/ehci-freedos-base.img sh scripts/test-usbhost-probe-qemu.sh
-            FERRIC_EHCI_TEST_RETENTION=1 sh scripts/build-ehci-emulated-prepare.sh
-            python3 scripts/test-ehci-emulated-prepare.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --integrated out/FERRIC.JLM --retain --out out/ehci-prepare-qemu
-            FERRIC_EHCI_EMULATOR_READ=1 sh scripts/build-ehci-emulated-prepare.sh
-            python3 scripts/test-ehci-emulated-read.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --out out/ehci-read-qemu
-            FERRIC_EHCI_EMULATOR_READ=2 sh scripts/build-ehci-emulated-prepare.sh
-            python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --out out/ehci-fat-qemu
-            FERRIC_EHCI_EMULATOR_READ=3 sh scripts/build-ehci-emulated-prepare.sh
-            python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --ohci-mouse-dir out --out out/ehci-mixed-current-qemu
-            FERRIC_EHCI_EMULATOR_READ=4 sh scripts/build-ehci-emulated-prepare.sh
-            python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --shared-companions --out out/ehci-shared-qemu
-          '
-      - name: Seal the native NEC review bundle
-        shell: bash
-        env:
-          SUBJECT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          set -euo pipefail
-          bundle="$RUNNER_TEMP/nec-ohci-review"
-          mkdir "$bundle"
-          install -m 0644 out/NECMIX.JLM out/NECMIX.COM out/NECRO.SYS "$bundle/"
-          install -m 0644 out/PREPFRES.JLM "$bundle/FRES.JLM"
-          (
-            cd "$bundle"
-            for file in NECMIX.JLM NECMIX.COM NECRO.SYS FRES.JLM; do
-              test -s "$file"
-            done
-            sha256sum NECMIX.JLM NECMIX.COM NECRO.SYS FRES.JLM > SHA256SUMS
-            sha256sum --strict --check SHA256SUMS
-            printf '%s\n' 'purpose=review-only' "source_head=$SUBJECT_SHA" \
-              "source_checkout=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" \
-              "broker_source=$(git -C "$RUNNER_TEMP/usb-fres" rev-parse HEAD)" \
-              "run_id=$GITHUB_RUN_ID" "run_attempt=$GITHUB_RUN_ATTEMPT" > PROVENANCE.TXT
-          )
-      - name: Upload the exact native NEC review bundle (not a hardware pass)
-        uses: actions/upload-artifact@v4
-        with:
-          name: nec-ohci-review-${{ github.sha }}
-          path: ${{ runner.temp }}/nec-ohci-review/
-          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: usbhost-inventory-${{ github.sha }}
+          name: ehci-logs-${{ github.sha }}
           path: |
-            out/USBHOST.JLM
-            out/USBINFO.COM
-            out/USBPREP.COM
-            out/usbhost-qemu/*.log
             out/ehci-prepare-qemu/*.log
             out/ehci-read-qemu/*.log
             out/ehci-fat-qemu/*.log
-            out/ehci-mixed-qemu/*.log
             out/ehci-mixed-current-qemu/*.log
             out/ehci-shared-qemu/*.log
           if-no-files-found: warn
+
+  check:
+    needs: [preflight, native-seal, ohci-candidates, fs-and-ehci]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "All USB helper checks passed."
