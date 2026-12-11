@@ -15,6 +15,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Exercise the assembled attended COM
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm
+          python3 -m pip install --quiet unicorn
+          python3 scripts/test_athrecov_client.py -v
       - run: docker build -t ferric-drivers-build .
       - name: Compile and purity-check the review-only JLM (do not publish)
         run: |
@@ -23,11 +28,6 @@ jobs:
             -e FERRIC_PACKET_BENCH=1 -e FERRIC_PACKET_TELEMETRY=1 -e FERRIC_RECONNECT_BENCH=1 \
             -e FERRIC_FOREGROUND_RECOVERY_REVIEW=1 ferric-drivers-build \
             sh crates/ferric-ath-provider/build.sh
-      - name: Exercise the assembled attended COM
-        run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm
-          python3 -m pip install --quiet unicorn
-          python3 scripts/test_athrecov_client.py -v
       - name: Validate the native export was linked
         run: |
           nm out/ferric_ath_provider_jlm.o | grep -E ' [Tt] ath_dos_recover
