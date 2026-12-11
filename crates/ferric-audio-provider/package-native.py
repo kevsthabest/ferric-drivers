@@ -55,8 +55,10 @@ VOLUME=00000000h. On the DynaBook startup capture these had read
 Unexpected defaults or failed readbacks refuse playback. This build also
 matches Option 1's audio-function PCI config at 44h (only on the reserved,
 verified-idle M5451). It preserves the other fields and changes neither
-the bridge nor the IRQ route. Unknown inputs or a failed readback stop
-before starting voice 0.
+the bridge nor the IRQ route. After admission the build pulses only
+the audio function's reset bit and verifies release, then reapplies
+the local defaults. Unknown state or failed readback stops before voice 0.
+Do not retry or reboot warm after a reset refusal; power off.
 
 For a silent-output diagnostic, add /FALITRACE to the same VSBHDA
 command (leave the emulated base at 220h). Save the ALIKICK startup lines:

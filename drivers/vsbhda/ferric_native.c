@@ -82,7 +82,7 @@ static int native_detect(struct audioout_info_s *aui)
     c->entry = v.x.ip = r.x.di;
     if (__dpmi_simulate_real_mode_procedure_retf(&v) || (v.x.flags & 1) ||
         v.x.ax != 0x0101 || v.x.bx != 0xfd0d || v.x.cx != 0x484c || v.x.dx != 0x414c ||
-        native_request(c, 0, 0, &reply) || reply != 3)
+        native_request(c, 0, 0, &reply) || reply != 4)
         return 0;
     if (native_request(c, 5, 0, &reply) || reply != 1) {
         printf("ALINATIVE: pre-routed ALi audio unavailable\n");
@@ -356,6 +356,21 @@ static int native_apply_defaults(struct native_card *c, const struct native_defa
            inpd(NATIVE_BASE + NATIVE_VOLUME) == 0;
 }
 
+/* An actual reset may set the same timer-only flag as firmware.
+ * Never acknowledge a mixed status or a live engine. */
+static int native_ack_timer(struct native_card *c)
+{
+    uint32_t misc;
+    if (!native_token_op(c, 2) || !native_irq_masked(c) ||
+        !address_engines_quiet(ali_voice_pm_ops.read32, &c->pm, 1) ||
+        ali_voice_pm_ops.read32(&c->pm, NATIVE_BASE + MISCINT, &misc) != 1 ||
+        (misc != 0 && misc != TIMER_TARGET))
+        return 0;
+    if (misc == TIMER_TARGET)
+        outpd(NATIVE_BASE + MISCINT, TIMER_TARGET);
+    return ali_voice0_preroute_idle(ali_voice_pm_ops.read32, &c->pm);
+}
+
 /* Called only by the guarded MAIN after its actual ISR + traps are
  * installed. Refusals after promotion retain the card, ring and vectors. */
 int ferric_native_arm(void *h)
@@ -364,7 +379,7 @@ int ferric_native_arm(void *h)
     struct native_card *c;
     struct ali_ring ring = {0};
     struct native_idle_trace trace = {0};
-    struct native_defaults defaults;
+    struct native_defaults defaults, now;
     int status;
     if (!ferric_native_selected(h))
         return FERRIC_CLEAN_REFUSAL;
@@ -432,31 +447,20 @@ int ferric_native_arm(void *h)
     }
     if (!native_token_op(c, 4))
         return FERRIC_RETAIN;
-    if (trace.saw_target) {
-        /* Only the observed timer-only case qualifies for an acknowledge.
-         * Ownership is now retained, the ISR/ring are still installed, and
-         * no voice or interrupt-enable bit may be set. Never echo MISCINT. */
-        uint32_t misc;
-        if (!native_token_op(c, 2) || !native_irq_masked(c) ||
-            !address_engines_quiet(ali_voice_pm_ops.read32, &c->pm, 1) ||
-            ali_voice_pm_ops.read32(&c->pm, NATIVE_BASE + MISCINT, &misc) != 1 ||
-            (misc != 0 && misc != TIMER_TARGET)) {
-            printf("ALINATIVE: fail=timer-ack-precheck\n");
-            return FERRIC_RETAIN;
-        }
-        if (misc == TIMER_TARGET)
-            outpd(NATIVE_BASE + MISCINT, TIMER_TARGET);
-        if (!ali_voice0_preroute_idle(ali_voice_pm_ops.read32, &c->pm)) {
-            printf("ALINATIVE: fail=timer-ack-readback\n");
-            return FERRIC_RETAIN;
-        }
-    }
-    if (!native_token_op(c, 6)) {
-        printf("ALINATIVE: fail=pci-audio-config\n");
+    if (trace.saw_target && !native_ack_timer(c)) {
+        printf("ALINATIVE: fail=timer-ack\n");
         return FERRIC_RETAIN;
     }
-    if (!native_apply_defaults(c, &defaults)) {
-        printf("ALINATIVE: fail=controller-defaults\n");
+    if (!native_token_op(c, 2) || !native_irq_masked(c) ||
+        !address_engines_quiet(ali_voice_pm_ops.read32, &c->pm, 0) ||
+        !native_read_defaults(&now) || now.global != defaults.global ||
+        now.volume != defaults.volume || !native_token_op(c, 6)) {
+        printf("ALINATIVE: fail=local-audio-reset\n");
+        return FERRIC_RETAIN;
+    }
+    if (!native_ack_timer(c) || !native_read_defaults(&defaults) ||
+        !native_apply_defaults(c, &defaults)) {
+        printf("ALINATIVE: fail=post-reset-defaults\n");
         return FERRIC_RETAIN;
     }
     if (!native_codec_start(c))

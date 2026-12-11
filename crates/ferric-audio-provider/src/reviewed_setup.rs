@@ -2,7 +2,7 @@
 //! Separate review build. Only attaches to a pre-configured Toshiba rev01
 //! codec behind the verified ALi router. Never enables IRQ or bus mastering.
 
-use ferric_audio_core::{Irq11Plan, PirLocation, irq11_plan, option1_audio_legacy_config};
+use ferric_audio_core::{Irq11Plan, PirLocation, irq11_plan, option1_audio_legacy_config, option1_local_audio_reset};
 use ferric_audio_core::codec::{CodecIo, prepare_codec};
 use ferric_audio_core::cold_start::{self, BusWrite, ExclusiveResources, ModelIo, Outcome, Snapshot, Write};
 use ferric_audio_core::setup_gate::{self, Broker, Claim, Setup, State};
@@ -467,10 +467,11 @@ fn preflight_route() -> Result<(Snapshot, Irq11Plan), u32> {
 // is a same-boot generation, not a security boundary for arbitrary DOS code.
 // The broker excludes other participating drivers; we do not claim IRQ11
 // or the southbridge. Op 6 alone can apply the existing Option 1 audio
-// function config; no bridge reset, IRQ reroute, START, STOP or PIC changes.
+// device reset and function config; no bridge reset, IRQ reroute,
+// START, STOP or PIC changes.
 #[unsafe(no_mangle)]
 pub extern "C" fn aud_setup_preflight(op: u32, token: u32) -> u32 {
-    if op == 0 { return if token == 0 { 3 << 16 } else { 4 }; }
+    if op == 0 { return if token == 0 { 4 << 16 } else { 4 }; }
     if grade() != 0 { return 7; }
     if op == 5 {
         if token != 0 || preflight_held() { return 7; }
@@ -525,22 +526,37 @@ pub extern "C" fn aud_setup_preflight(op: u32, token: u32) -> u32 {
         // Only the already-promoted, idle 00:06.0 audio function. The
         // loader also holds the mapped ring and has not issued START yet.
         let unchanged = || cold_snapshot(prior.route.bridge, prior.plan) == Some(prior.route);
-        let quiet = || in32(0xed80) == 0 && in32(0xed84) == 0 &&
+        let quiet = |timer_only| in32(0xed80) == 0 && in32(0xed84) == 0 &&
             in32(0xed98) == 0 && in32(0xeda4) == 0 && {
                 let status = in32(0xedb0);
-                status != u32::MAX && status & 0x0300_8fff == 0
+                status != u32::MAX && (status & 0x0300_8fff == 0 || (timer_only && status == 0x8000))
             };
-        if !prior.playback_held || prior.legacy_attempted || !unchanged() || !quiet() {
+        if !prior.playback_held || prior.legacy_attempted || !unchanged() || !quiet(false) {
             return 7;
         }
         let Some(before) = cfg(AUDIO, 0x44) else { return 7; };
         let Some(next) = option1_audio_legacy_config(before) else { return 7; };
-        if !unchanged() || !quiet() || cfg(AUDIO, 0x44) != Some(before) { return 7; }
+        if !unchanged() || !quiet(false) || cfg(AUDIO, 0x44) != Some(before) { return 7; }
         unsafe { (*PREFLIGHT.0.get()).held = Some(Preflight { legacy_attempted: true, ..prior }); }
+        let mut clock = Native {
+            bridge: prior.route.bridge, base: 0xed00, plan: prior.plan, original: None,
+        };
+        let pulsed = option1_local_audio_reset(before, || cfg(AUDIO, 0x44), |expected, value| {
+            // During reset do not use a codec register as a witness.
+            // Verify the same function and route before either config write.
+            if !unchanged() || (expected == before && !quiet(false)) ||
+                cfg(AUDIO, 0x44) != Some(expected)
+            { return false; }
+            unsafe { aud_setup_cfg_write(selector(AUDIO, 0x44), value) };
+            true
+        }, |us| clock.delay_us(us));
+        if !pulsed || !unchanged() || !quiet(true) || cfg(AUDIO, 0x44) != Some(before) {
+            return 7;
+        }
         if next != before {
             unsafe { aud_setup_cfg_write(selector(AUDIO, 0x44), next) };
         }
-        return if cfg(AUDIO, 0x44) == Some(next) && unchanged() && quiet() {
+        return if cfg(AUDIO, 0x44) == Some(next) && unchanged() && quiet(true) {
             token << 16
         } else { 7 };
     }

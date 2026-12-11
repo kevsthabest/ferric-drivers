@@ -20,6 +20,28 @@ pub fn option1_audio_legacy_config(prior: u32) -> Option<u32> {
     }
 }
 
+/// Pulse only M5451 config 44h bit 18. Bit 19 is already set in
+/// both admitted baseline shapes. Caller must own and validate the function.
+pub fn option1_local_audio_reset(
+    before: u32,
+    mut read: impl FnMut() -> Option<u32>,
+    mut write: impl FnMut(u32, u32) -> bool,
+    mut delay: impl FnMut(u32) -> bool,
+) -> bool {
+    const RESET: u32 = 0x0004_0000;
+    if option1_audio_legacy_config(before).is_none() || !delay(50) ||
+        read() != Some(before)
+    { return false; }
+    let asserted = before | RESET;
+    if !write(before, asserted) { return false; }
+    let held = delay(500);
+    // Release the exact asserted state even when the hold clock failed.
+    // Do not overwrite any unrelated bit if the readback drifted.
+    if read() != Some(asserted) || !write(asserted, before) { return false; }
+    let recovered = delay(5_000);
+    held && recovered && read() == Some(before)
+}
+
 #[cfg(test)]
 mod option1_legacy_tests {
     use super::option1_audio_legacy_config as plan;
@@ -29,6 +51,47 @@ mod option1_legacy_tests {
         assert_eq!(plan(0xe20a_0000), Some(0xe208_00aa));
         assert_eq!(plan(0xe20a_7b00), Some(0xe208_7baa));
         assert_eq!(plan(0xe208_00aa), Some(0xe208_00aa));
+    }
+
+    #[test]
+    fn audio_reset_deasserts_even_when_hold_clock_fails() {
+        use core::cell::{Cell, RefCell};
+        use super::option1_local_audio_reset;
+        let base = 0xe20a_0000;
+        for hold_ok in [true, false] {
+            let val = Cell::new(base);
+            let writes = RefCell::new([0; 2]);
+            let count = Cell::new(0usize);
+            let result = option1_local_audio_reset(base, || Some(val.get()), |expected, next| {
+                assert_eq!(val.get(), expected);
+                writes.borrow_mut()[count.get()] = next;
+                count.set(count.get() + 1);
+                val.set(next);
+                true
+            }, |us| us != 500 || hold_ok);
+            assert_eq!(result, hold_ok);
+            assert_eq!(*writes.borrow(), [base | 0x0004_0000, base]);
+        }
+    }
+
+    #[test]
+    fn audio_reset_refuses_unknown_and_reports_no_clock_before_writing() {
+        use super::option1_local_audio_reset;
+        assert!(!option1_local_audio_reset(0, || panic!(), |_, _| panic!(), |_| panic!()));
+        assert!(!option1_local_audio_reset(0xe20a_0000, || panic!(), |_, _| panic!(), |_| false));
+    }
+
+    #[test]
+    fn audio_reset_does_not_clobber_drifted_readback() {
+        use core::cell::Cell;
+        use super::option1_local_audio_reset;
+        let before = 0xe20a_0000;
+        let val = Cell::new(before);
+        assert!(!option1_local_audio_reset(before, || Some(val.get()), |_, next| {
+            assert_eq!(next, 0xe20e_0000);
+            val.set(next | 1);
+            true
+        }, |_| true));
     }
 
     #[test]
