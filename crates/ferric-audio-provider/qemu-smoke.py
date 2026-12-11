@@ -134,6 +134,8 @@ def main():
                         help="require the ALISTAND refusal driver in the model build drop")
     parser.add_argument("--require-loader-guard", action="store_true",
                         help="execute the loader's synthetic guard cases in DOS")
+    parser.add_argument("--require-route-evidence", action="store_true",
+                        help="verify the separate ALIEVID observation-only provider")
     args = parser.parse_args()
     if args.require_loader_guard and not args.require_standalone_refusal:
         parser.error("--require-loader-guard requires the ALISTAND lab build")
@@ -307,6 +309,27 @@ def main():
         if (preview != [missing, grade, grade, missing]
                 or serial.count("Error: VSBHDA not installed.") != 4):
             raise SystemExit("VSBHDA standalone consumer ABI or lifetime mismatch")
+
+
+    if args.require_route_evidence:
+        drop = ROOT / "out/ali-evidence"
+        commands = [
+            "ALISCHK /E > COM1", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
+            "JLOAD ALIEVID.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISCHK /G > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISCHK > COM1", "IF ERRORLEVEL 2 GOTO BAD", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            "ALISCHK /E > COM1", "IF ERRORLEVEL 2 GOTO BAD", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            "ALIEVTST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "JLOAD -u ALIEVID.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISCHK /E > COM1", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
+            *COMMANDS[-6:],
+        ]
+        serial = run(args.base, [(drop / name, name)
+                     for name in ("ALIEVID.JLM", "ALISCHK.COM", "ALIEVTST.COM")], commands)
+        replies = [line.strip() for line in serial.splitlines() if line.startswith("ALISCHK: status=")]
+        if (replies != ["ALISCHK: status=" + str(code) for code in (9, 1, 1, 9)]
+                or "ALISCHK: BAR0=" in serial or "ALIEVID-REFUSALS-PASS" not in serial):
+            raise SystemExit("ALIEVID read-only provider/refusal matrix failed")
 
 
 if __name__ == "__main__":

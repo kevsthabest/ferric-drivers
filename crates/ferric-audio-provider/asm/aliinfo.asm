@@ -3,6 +3,13 @@
 cpu 386
 bits 16
 org 100h
+%ifdef AUDIO_EVIDENCE
+ %ifdef AUDIO_SETUP
+  %error setup and evidence clients are mutually exclusive
+ %endif
+ ; Reuse the exact report printer but refuse setup/legacy verbs below.
+ %define AUDIO_SETUP 1
+%endif
  cld
  push cs
  pop ds
@@ -64,6 +71,15 @@ org 100h
  je .trailing
  jmp .bad
 .claimed_arg:
+%ifdef AUDIO_EVIDENCE
+ cmp bp,1
+ je .evidence_arg_ok
+ cmp bp,2
+ je .evidence_arg_ok
+ cmp bp,7
+ jne .bad
+.evidence_arg_ok:
+%endif
  mov si,bp
 .lookup:
  mov [verb],si
@@ -82,7 +98,11 @@ org 100h
  xor ax,ax
  call far [entry]
  jc .bad
-%ifdef AUDIO_SETUP
+%ifdef AUDIO_EVIDENCE
+ cmp cx,4556h
+ jne .bad
+ cmp ax,0102h
+%elifdef AUDIO_SETUP
  cmp ax,0101h
 %else
  cmp ax,0100h
