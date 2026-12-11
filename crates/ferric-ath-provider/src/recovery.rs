@@ -38,13 +38,13 @@ fn run(attempt: &mut Attempt, hooks: &mut impl Hooks) -> Status {
 
 struct ResidentHooks<'a> {
     request: &'a WifiConnectReq,
-    entropy: [u8; 32],
+    entropy: &'a [u8; 32],
 }
 
 impl Hooks for ResidentHooks<'_> {
     fn admitted(&mut self) -> bool {
         if crate::packet_api::ath_packet_callback_active() != 0
-            || !crate::session::valid(self.request, &self.entropy)
+            || !crate::session::valid(self.request, self.entropy)
         { return false; }
         let s = crate::state();
         if !crate::verified_bench_endpoint(s) || s.linear == 0 || s.slot.is_none()
@@ -64,7 +64,7 @@ impl Hooks for ResidentHooks<'_> {
         // The existing rejoin validates the retained endpoint and arena again,
         // calls the resident nonce guard and performs a new WPA2 handshake.
         // Never bypass its terminal fault or recycle a failing attempt.
-        crate::ath_reconnect(self.request, self.entropy, &mut None) == 0
+        crate::ath_reconnect(self.request, *self.entropy, &mut None) == 0
     }
 }
 
@@ -78,9 +78,9 @@ impl Hooks for ResidentHooks<'_> {
 /// entropy and session-scoped credentials. The bounded descriptor signal
 /// measures loss of link usability under ordinary traffic; it does not prove
 /// RF cause, AP identity, or USB/DMA teardown safety. No DOS command or
-/// interrupt calls this seam.
+/// interrupt other than the experimental foreground DDB verb calls this seam.
 pub unsafe fn run_on_liveness_signal(
-    attempt: &mut Attempt, request: &WifiConnectReq, entropy: [u8; 32],
+    attempt: &mut Attempt, request: &WifiConnectReq, entropy: &[u8; 32],
 ) -> Status {
     run(attempt, &mut ResidentHooks { request, entropy })
 }

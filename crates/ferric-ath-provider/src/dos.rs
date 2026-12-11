@@ -116,6 +116,55 @@ pub extern "C" fn ath_dos_rejoin(seg:u32,off:u32)->u32{
     }
     status
 }
+#[cfg(feature="foreground-recovery-review")]
+const RECOVERY_READ_LEN: u32 = 192;
+
+#[cfg(feature="foreground-recovery-review")]
+fn recovery_buffer(seg: u32, off: u32, arena: Option<u32>) -> Option<u32> {
+    let src = buffer(seg, off, RECOVERY_READ_LEN)?;
+    if arena.is_some_and(|linear| overlap(src, RECOVERY_READ_LEN, linear, WIFI_DMA_SIZE as u32)) {
+        return None;
+    }
+    Some(src)
+}
+
+/// Private-stack, CLI-held foreground DDB adapter. ASM rejects vector loss
+/// and active callbacks before entry; recheck registered clients here.
+#[cfg(feature="foreground-recovery-review")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ath_dos_recover(seg: u32, off: u32) -> u32 {
+    use crate::recovery::{Attempt, Status, run_on_liveness_signal};
+    let arena = crate::arena::owned_region().or_else(|| state().dma.region());
+    let Some(src) = recovery_buffer(seg, off, arena.map(|r| r.linear)) else { return 1; };
+    let mut req = unsafe { core::ptr::read_unaligned(src as *const WifiConnectReq) };
+    let mut nonce = unsafe { core::ptr::read_unaligned((src + 160) as *const [u8;32]) };
+    for i in 0..RECOVERY_READ_LEN { unsafe { core::ptr::write_volatile((src + i) as *mut u8, 0) } }
+
+    let status = if crate::packet_api::ath_packet_busy() != 0 { 2 }
+        else if !crate::checkpoint::eligible() { 5 }
+        else if state().recovery_spent { 8 }
+        else {
+            let mut permit = Attempt::armed();
+            // DDB caller is serialized with IRQs disabled on ath_r0_stack.
+            let outcome = unsafe { run_on_liveness_signal(&mut permit, &req, &nonce) };
+            match outcome {
+                Status::NotAdmitted => 5,
+                Status::AlreadyAttempted => 8,
+                Status::ParkRefused | Status::RejoinRefused => {
+                    state().recovery_spent = true;
+                    7
+                }
+                Status::Recovered => {
+                    state().recovery_spent = true;
+                    0
+                }
+            }
+        };
+    for b in &mut req.passphrase { unsafe { core::ptr::write_volatile(b, 0) } }
+    for b in &mut nonce { unsafe { core::ptr::write_volatile(b, 0) } }
+    status
+}
+
 const RETAIN_RESPONSE_LEN:usize=14;
 fn retain_response(reason:RetainReason)->Option<[u8;RETAIN_RESPONSE_LEN]>{
     // Byte 3 was the channel (1..11) in the incoming request.
@@ -139,6 +188,16 @@ fn retain_response(reason:RetainReason)->Option<[u8;RETAIN_RESPONSE_LEN]>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[cfg(feature="foreground-recovery-review")]
+    #[test]
+    fn recovery_request_bounds_and_arena_overlap() {
+        assert_eq!(recovery_buffer(0x100,0,None), Some(0x1000));
+        assert_eq!(recovery_buffer(0x20,0,None), None);
+        assert_eq!(recovery_buffer(0x100,0xff80,None), None);
+        assert_eq!(recovery_buffer(0x9ff0,0,None), None);
+        assert_eq!(recovery_buffer(0x100,0,Some(0x1080)), None);
+        assert_eq!(recovery_buffer(0x100,0,Some(0x2000)), Some(0x1000));
+    }
     #[test]fn retained_reply_has_distinct_nonsecret_codes(){
         assert_eq!(retain_response(RetainReason::Unknown),None);
         assert_eq!(retain_response(RetainReason::Start),Some([1,0x4b,0x52,0xa7,0,0xd3,0,0,0,0,0,0,0,0]));
