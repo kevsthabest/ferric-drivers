@@ -196,7 +196,8 @@ mod tests{
         assert_eq!(recovery_buffer(0x100,0,[None;2],None), Some(0x1000));
         assert_eq!(recovery_buffer(0x20,0,[None;2],None), None);
         assert_eq!(recovery_buffer(0x100,0xff80,[None;2],None), None);
-        assert_eq!(recovery_buffer(0x9ff0,0,[None;2],None), None);
+        assert_eq!(recovery_buffer(0x9ff0,0,[None;2],None), Some(0x9ff00));
+        assert_eq!(recovery_buffer(0x9ff8,0,[None;2],None), None);
         assert_eq!(recovery_buffer(0x100,0,[Some(0x1080),None],None), None);
         assert_eq!(recovery_buffer(0x100,0,[Some(0x2000),None],None), Some(0x1000));
         assert_eq!(recovery_buffer(0x100,0,[None,Some(0x1080)],None), None);
