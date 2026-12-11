@@ -1,0 +1,103 @@
+#include <assert.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <stddef.h>
+#include "AUISTRUC.H"
+#include "ferric_native.c"
+
+unsigned int _linear_rmstack = 0x2000U;
+int ferric_native_requested = 1;
+static unsigned char scratch[4], ringmem[4096];
+static uint32_t reg[64], timer;
+static uint16_t codec[128];
+static unsigned reserved, promoted, released, did_start, codec_writes, io_writes;
+static int busy, pic_masked = 1, absent, bad_codec, mismatch;
+void *NearPtr(unsigned long p) { assert(p == _linear_rmstack); return scratch; }
+unsigned MDma_initbuf(struct audioout_info_s *a, unsigned n)
+{ a->card_dmasize = n; return n; }
+int __dpmi_simulate_real_mode_procedure_retf(__dpmi_regs *r)
+{
+    if (r->x.ax==0x1684) { r->x.es=0x1000; r->x.di=0x30; return 0; }
+    assert(r->x.cs == 0x1000 && r->x.ip == 0x30);
+    if (r->x.ax==0) { r->x.ax=0x0101; r->x.bx=0xfd0d; r->x.cx=0x484c; r->x.dx=0x414c; return 0; }
+    assert(r->x.ax==8 && r->x.cx==0x5052);
+    r->x.dx=0x414c;
+    r->x.ax=0;
+    switch (r->x.si) {
+    case 0: r->x.bx=2; return 0;
+    case 5: r->x.bx=absent?0:1; r->x.ax=absent?1:0; return 0;
+    case 1: assert(!reserved && !promoted); reserved=1; r->x.bx=42; return 0;
+    case 2: assert(reserved && r->x.di==42); r->x.bx=42; return 0;
+    case 3: assert(reserved && !promoted && r->x.di==42); reserved=0; released++; r->x.bx=42; return 0;
+    case 4: assert(reserved && !promoted && r->x.di==42); promoted=1; r->x.bx=42; return 0;
+    default: assert(0); return -1;
+    }
+}
+unsigned long inpd(unsigned int p)
+{
+    assert(reserved && p>=0xed00 && p<=0xedff);
+    if(p==0xedc8)return timer++;
+    if(p==0xed80 && busy)return 2;
+    return reg[(p-0xed00)/4];
+}
+unsigned inpw(unsigned int p) { assert(p==0xede2); return 256; }
+int inp(unsigned int p) { assert(p==0xa1); return pic_masked?8:0; }
+unsigned long outpd(unsigned int p,unsigned long v)
+{
+    assert(reserved && promoted && p>=0xed00 && p<=0xedff);
+    if (p==0xed40 || p==0xed44) {
+        unsigned id=v&0x7f;
+        if (p==0xed40) { codec_writes++; codec[id]=(v>>16) | (id==0x26 ? 0x0f : 0); }
+        reg[(p-0xed00)/4] = ((uint32_t)(bad_codec ? 0xffff :
+               (mismatch && id == 2 ? 0xffff : codec[id]))<<16);
+    } else if(p==0xed98){
+        reg[(p-0xed00)/4]&=~v;
+    } else {
+        if(p==0xed80){ assert(v==1 && codec_writes==5); did_start++; }
+        reg[(p-0xed00)/4]=v;
+    }
+    io_writes++;
+    return v;
+}
+int outp(unsigned int p,int v) { return outpd(p,v); }
+static void init(struct audioout_info_s *a,struct native_card *c)
+{
+    memset(a,0,sizeof(*a));memset(c,0,sizeof(*c));memset(reg,0,sizeof(reg));
+    memset(codec,0,sizeof(codec)); codec[0x26]=0xf; codec[0x7c]=0x4144; codec[0x7e]=0xa6;
+    reserved=promoted=released=did_start=codec_writes=io_writes=0;
+    absent=busy=bad_codec=mismatch=0; pic_masked=1;
+    /* AC97 ready flags are read-only, keep them set in the simulated part. */
+    a->card_handler=&native_card_info;
+    a->card_private_data=c;
+    a->freq_card=44100;
+}
+int main(void)
+{
+    struct audioout_info_s a;
+    struct native_card c;
+    init(&a,&c); absent=1; assert(!native_detect(&a) && !reserved && !io_writes);
+    init(&a,&c); assert(native_detect(&a) && a.card_irq==11 && !reserved);
+    assert(!ferric_native_buffer(&a,0x3ffff800UL,ringmem,4096,2048));
+    assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
+    native_rate(&a); assert(a.card_dmasize==4096);
+    busy=1;
+    assert(ferric_native_arm(&a)==FERRIC_CLEAN_REFUSAL && released==1 && !io_writes);
+    init(&a,&c); assert(native_detect(&a));
+    assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
+    native_rate(&a); bad_codec=1;
+    assert(ferric_native_arm(&a)==FERRIC_RETAIN && promoted && !released && !did_start);
+    init(&a,&c); assert(native_detect(&a));
+    assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
+    native_rate(&a); mismatch=1;
+    assert(ferric_native_arm(&a)==FERRIC_RETAIN && promoted && !released && !did_start);
+    init(&a,&c); assert(native_detect(&a));
+    assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
+    native_rate(&a);
+    assert(ferric_native_arm(&a)==FERRIC_STARTED && did_start==1 && !released);
+    assert(ferric_native_playing(&a) && native_position(&a)==1024);
+    assert(!native_interrupt(&c));
+    reg[0xb0/4]=0x20; reg[0x98/4]=5;
+    assert(native_interrupt(&c) && reg[0x98/4]==4);
+    return 0;
+}
