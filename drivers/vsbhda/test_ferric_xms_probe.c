@@ -70,5 +70,15 @@ int main(void){
     assert(ferric_xms_probe()==6 && !allocated && !mapped && !locks);
     flags=2;
     assert(ferric_xms_probe()==8 && !allocated && !mapped && !locks);
+    {
+        struct ferric_xms_ring ring = {0};
+        flags = calls = 0;
+        assert(!ferric_xms_pin(&ring) && ring.state == FXMS_PINNED &&
+               ring.handle == 79 && ring.physical == 0x200000 && calls == 7);
+        assert(ferric_xms_pin(&ring) == 12 && calls == 7);
+        assert(!ferric_xms_unpin(&ring) && ring.state == FXMS_EMPTY &&
+               !ring.handle && !ring.physical && calls == 12);
+        assert(ferric_xms_unpin(&ring) == 12 && calls == 12);
+    }
     return 0;
 }

@@ -41,58 +41,94 @@ static int ferric_xms_info(const struct ferric_xms_entry *entry,
         r.h.bh == locks && r.x.dx == FXMS_KIB;
 }
 
-static int ferric_xms_probe(void)
-{
+enum ferric_xms_state { FXMS_EMPTY, FXMS_PINNED, FXMS_RETAINED };
+struct ferric_xms_ring {
     struct ferric_xms_entry xms;
-    __dpmi_regs r;
-    __dpmi_meminfo map = {0};
+    __dpmi_meminfo map;
     uint16_t handle;
     uint32_t physical;
-    volatile uint32_t *words;
-    int result;
-    if (!ferric_xms_entry(&xms))
-        return 1;
-    if (!ferric_xms_call(&xms, 0x0900, FXMS_KIB, &r) || !r.x.dx)
-        return 2;
-    handle = r.x.dx;
-    if (!ferric_xms_info(&xms, handle, 0))
-        return 3; /* Identity/lock ownership not established. */
-    if (!ferric_xms_call(&xms, 0x0c00, handle, &r))
-        return 4; /* Ambiguous lock completion: never guess state. */
-    physical = ((uint32_t)r.x.dx << 16) | r.x.bx;
-    if (!ferric_xms_info(&xms, handle, 1))
-        return 5;
-    result = 6;
-    if (physical < 0x100000UL || (physical & 1023U) ||
-        physical > 0x3fffffffUL - (FXMS_BYTES - 1U))
-        goto unlock;
-    map.address = physical;
-    map.size = FXMS_BYTES;
-    /* If the host does not confirm completion, do not unlock a potentially
-       mapped block; no DMA can have been armed by this diagnostic. */
-    if (__dpmi_physical_address_mapping(&map))
-        return 7;
-    result = 8;
-    if (map.address && map.address <= 0xffffffffUL - (FXMS_BYTES - 1U) &&
-        !(map.address & 3U)) {
-        words = NearPtr(map.address);
-        words[0] = 0x514f4f4cUL;
-        words[FXMS_BYTES / 4 - 1] = 0x5a31f7e2UL;
-        if (words[0] == 0x514f4f4cUL &&
-            words[FXMS_BYTES / 4 - 1] == 0x5a31f7e2UL)
-            result = 0;
-        words[0] = 0;
-        words[FXMS_BYTES / 4 - 1] = 0;
-    }
-    if (__dpmi_free_physical_address_mapping(&map))
-        return 9;
-unlock:
-    if (!ferric_xms_info(&xms, handle, 1) ||
-        !ferric_xms_call(&xms, 0x0d00, handle, 0) ||
-        !ferric_xms_info(&xms, handle, 0))
+    enum ferric_xms_state state;
+};
+
+static int ferric_xms_release_lock(struct ferric_xms_ring *ring)
+{
+    if (!ferric_xms_info(&ring->xms, ring->handle, 1) ||
+        !ferric_xms_call(&ring->xms, 0x0d00, ring->handle, 0) ||
+        !ferric_xms_info(&ring->xms, ring->handle, 0))
         return 10;
-    if (!ferric_xms_call(&xms, 0x0a00, handle, 0))
+    if (!ferric_xms_call(&ring->xms, 0x0a00, ring->handle, 0))
         return 11;
-    return result;
+    ring->handle = 0;
+    ring->physical = 0;
+    ring->map.address = 0;
+    ring->state = FXMS_EMPTY;
+    return 0;
+}
+
+/* Call only while the loader can prove that the device was never armed. */
+static int ferric_xms_unpin(struct ferric_xms_ring *ring)
+{
+    if (ring->state != FXMS_PINNED)
+        return 12;
+    ring->state = FXMS_RETAINED;
+    if (__dpmi_free_physical_address_mapping(&ring->map))
+        return 9;
+    return ferric_xms_release_lock(ring);
+}
+
+static int ferric_xms_pin(struct ferric_xms_ring *ring)
+{
+    __dpmi_regs r;
+    if (ring->state != FXMS_EMPTY)
+        return 12;
+    if (!ferric_xms_entry(&ring->xms))
+        return 1;
+    ring->state = FXMS_RETAINED;
+    if (!ferric_xms_call(&ring->xms, 0x0900, FXMS_KIB, &r) || !r.x.dx)
+        return 2;
+    ring->handle = r.x.dx;
+    if (!ferric_xms_info(&ring->xms, ring->handle, 0))
+        return 3;
+    if (!ferric_xms_call(&ring->xms, 0x0c00, ring->handle, &r))
+        return 4;
+    ring->physical = ((uint32_t)r.x.dx << 16) | r.x.bx;
+    if (!ferric_xms_info(&ring->xms, ring->handle, 1))
+        return 5;
+    if (ring->physical < 0x100000UL || (ring->physical & 1023U) ||
+        ring->physical > 0x3fffffffUL - (FXMS_BYTES - 1U)) {
+        int result = ferric_xms_release_lock(ring);
+        return result ? result : 6;
+    }
+    ring->map.address = ring->physical;
+    ring->map.size = FXMS_BYTES;
+    /* Do not guess whether an unconfirmed mapping or lock is still live. */
+    if (__dpmi_physical_address_mapping(&ring->map))
+        return 7;
+    ring->state = FXMS_PINNED;
+    if (!ring->map.address || ring->map.address > 0xffffffffUL - (FXMS_BYTES - 1U) ||
+        (ring->map.address & 3U)) {
+        int result = ferric_xms_unpin(ring);
+        return result ? result : 8;
+    }
+    return 0;
+}
+
+static int ferric_xms_probe(void)
+{
+    struct ferric_xms_ring ring = {0};
+    volatile uint32_t *words;
+    int result = ferric_xms_pin(&ring), cleanup;
+    if (result)
+        return result;
+    words = NearPtr(ring.map.address);
+    words[0] = 0x514f4f4cUL;
+    words[FXMS_BYTES / 4 - 1] = 0x5a31f7e2UL;
+    if (words[0] != 0x514f4f4cUL ||
+        words[FXMS_BYTES / 4 - 1] != 0x5a31f7e2UL)
+        result = 8;
+    words[0] = 0;
+    words[FXMS_BYTES / 4 - 1] = 0;
+    cleanup = ferric_xms_unpin(&ring);
+    return cleanup ? cleanup : result;
 }
 #endif

@@ -23,6 +23,7 @@ def main(root):
     text = once(text, '#include "AU_CARDS.H"\n', '''#include "AU_CARDS.H"
 #include "ferric_loader_test.h"
 #include "ferric_xms_probe.h"
+#include "AUISTRUC.H"
 
 /* Review build only. The native backend has not been admitted. These hooks
  * must be supplied by a distinct, reviewed integration before any device
@@ -32,12 +33,30 @@ static int ferric_legacy_setrate(void *h, int rate, int channels, int bits)
 {
     return AU_setrate(h, rate, channels, bits);
 }
-/* Explicit refusal until software-only ring preparation is wired. */
+static struct ferric_xms_ring ferric_ali_ring;
+
+/* Prepare real locked memory and VSBHDA software format state only. */
 static int ferric_ali_prepare_rate(void *h, int rate, int channels, int bits)
 {
-    (void)h; (void)rate; (void)channels; (void)bits;
-    return 0;
+    struct audioout_info_s *aui = h;
+    if (!aui || aui->card_pDmaBuffer || aui->card_dmasize ||
+        channels != 2 || bits != 16 || ferric_xms_pin(&ferric_ali_ring))
+        return 0;
+    aui->card_pDmaBuffer = NearPtr(ferric_ali_ring.map.address);
+    memset(aui->card_pDmaBuffer, 0, FXMS_BYTES);
+    aui->card_dmasize = FXMS_BYTES;
+    aui->card_buffers = 2;
+    aui->card_period_size = FXMS_BYTES / 2;
+    aui->freq_card = rate;
+    aui->chan_card = channels;
+    aui->bits_card = bits;
+    aui->sampleshift_card = 1;
+    aui->card_wave_id = WAVEID_PCM_SLE;
+    aui->card_bytespersign = 4;
+    return rate;
 }
+
+/* Native owner must still bind this receipt to the exact route and ISR. */
 static int ferric_ali_ring_ready(void *h) { (void)h; return 0; }
 static int ferric_ali_arm(void *h) { (void)h; return FERRIC_CLEAN_REFUSAL; }
 static int ferric_ali_stop(void *h) { (void)h; return 0; }
@@ -53,7 +72,15 @@ static void ferric_loader_pic_remask(void *h, unsigned irq)
     (void)h;
     PIC_SetIRQMask(PIC_GetIRQMask() | (1U << irq));
 }
-static void ferric_ali_release(void *h) { (void)h; }
+static void ferric_ali_release(void *h)
+{
+    struct audioout_info_s *aui = h;
+    /* The loader only calls this after a clean, never-armed close. */
+    if (ferric_ali_ring.state == FXMS_PINNED && !ferric_xms_unpin(&ferric_ali_ring) && aui) {
+        aui->card_pDmaBuffer = NULL;
+        aui->card_dmasize = 0;
+    }
+}
 static struct ferric_loader_gate ferric_gate = { FERRIC_IDLE };
 static int ferric_selected;
 static int ferric_int31_installed;
@@ -78,6 +105,18 @@ static int ferric_int31_installed;
         int rc;
         bOMode = OM_DOS;
         rc = ferric_xms_probe();
+        if (!rc) {
+            struct audioout_info_s local = {0};
+            int rate = ferric_ali_prepare_rate(&local, 44100, 2, 16);
+            if (rate != 44100 || local.card_handler || !local.card_pDmaBuffer ||
+                local.card_dmasize != FXMS_BYTES || local.card_period_size != FXMS_BYTES / 2 ||
+                local.card_buffers != 2 || local.card_bytespersign != 4 ||
+                local.card_pDmaBuffer[0] || local.card_pDmaBuffer[FXMS_BYTES - 1])
+                rc = 13;
+            ferric_ali_release(&local);
+            if (ferric_ali_ring.state != FXMS_EMPTY || local.card_pDmaBuffer || local.card_dmasize)
+                rc = 14;
+        }
         if (rc)
             printf("FERRIC-XMS-RING-REFUSED %d\\n", rc);
         else
