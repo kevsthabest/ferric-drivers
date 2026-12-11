@@ -4,8 +4,10 @@ cpu 386
 bits 32
 extern aud_preview_probe
 %ifdef AUDIO_SETUP
-extern aud_setup_once, aud_setup_grade, aud_setup_can_unload, aud_setup_route, aud_setup_cold_check
+extern aud_setup_once, aud_setup_grade, aud_setup_can_unload, aud_setup_route, aud_setup_cold_check, aud_setup_evidence
 %endif
+%define CLIENT_EDI 0
+%define CLIENT_ESI 4
 %define CLIENT_EAX 28
 %define CLIENT_EBX 16
 %define CLIENT_EDX 20
@@ -103,6 +105,8 @@ dispatch:
  je .route
  cmp word [ebp+CLIENT_EAX],6
  je .cold_check
+ cmp word [ebp+CLIENT_EAX],7
+ je .evidence
 %endif
  cmp word [ebp+CLIENT_EAX],1
  jne .unsupported
@@ -174,6 +178,33 @@ dispatch:
  mov edi,esp
  mov esp,aliaset_stack_end
  call aud_setup_cold_check
+ mov esp,edi
+ pop edi
+ jmp .reply
+.evidence:
+ cmp word [ebp+CLIENT_ECX],0x4556
+ jne .unsupported
+ call core_present
+ test eax,eax
+ jnz .occupied
+ push edi
+ mov edi,esp
+ mov esp,aliaset_stack_end
+ sub esp,16
+ push esp
+ call aud_setup_evidence
+ add esp,4
+ test ax,ax
+ jnz .evidence_done
+ mov ecx,[esp]
+ mov [ebp+CLIENT_EBX],ecx
+ mov ecx,[esp+4]
+ mov [ebp+CLIENT_ECX],ecx
+ mov ecx,[esp+8]
+ mov [ebp+CLIENT_ESI],ecx
+ mov ecx,[esp+12]
+ mov [ebp+CLIENT_EDI],ecx
+.evidence_done:
  mov esp,edi
  pop edi
  jmp .reply

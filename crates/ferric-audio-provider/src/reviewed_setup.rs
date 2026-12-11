@@ -321,6 +321,33 @@ pub extern "C" fn aud_setup_cold_check() -> u32 {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn aud_setup_evidence(out: *mut u32) -> u32 {
+    // Private result storage is on the JLM's own stack, not DOS memory.
+    // No broker claims, codec ports, CFC writes, PIT changes, or DMA setup.
+    if grade() != 0 { return 7; }
+    if cfg(AUDIO, 0) != Some(0x5451_10b9) { return 1; }
+    let Some(bridge) = discover_bridge() else { return 2; };
+    let rom = unsafe { core::slice::from_raw_parts(0xf0000 as *const u8, 65536) };
+    let Ok(plan) = irq11_plan(rom, bridge, AUDIO, 1) else { return 2; };
+    let Some(s) = cold_snapshot(bridge, plan) else { return 2; };
+    if s.audio_id != 0x5451_10b9 || s.bridge_id != 0x1533_10b9 ||
+        s.audio_class_rev != 0x0401_0001 || s.audio_subsystem != 0x0004_1179 ||
+        s.irq_pin_line >> 8 != 1 || cold_snapshot(bridge, plan) != Some(s)
+    { return 2; }
+    let devfn = u32::from(bridge.device) << 3 | u32::from(bridge.function);
+    let details = u32::from(plan.router_register) | (plan.selector_shift() << 8) |
+        (devfn << 16) | (u32::from(s.d0) << 24);
+    unsafe {
+        out.add(0).write(s.bar);
+        out.add(1).write(u32::from(s.command) | (u32::from(s.irq_pin_line) << 16));
+        out.add(2).write(s.route_register);
+        out.add(3).write(details);
+    }
+    // AX=0 means observed, never release/ownership/idle/admission.
+    (u32::from(s.slave_mask) << 16) | (u32::from(s.elcr_high) << 24)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn aud_setup_once() -> u32 {
     if grade() != 0 { return 7; }
     if unsafe { aud_setup_fres_ready() } != 0x0001_0000 { return 4; }

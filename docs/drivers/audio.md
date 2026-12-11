@@ -112,3 +112,45 @@ checks that a generated one-preset SF2 renders nonzero PCM. Missing and
 invalid banks must refuse. That is software synthesis evidence only:
 standalone hardware playback is held, and an attended game still must
 demonstrate MIDI music and digital effects separately after admission.
+
+### Read-only cold route observations
+
+`ALISCHK /E` asks the review provider for two equal snapshots of the exact
+Toshiba M5451/unique M1533 and its validated BIOS PIRQ entry. It does not claim
+resources, access codec ports, enable bus master, or change PCI configuration
+data, PIC, ELCR, or IRQ handlers. The PCI address selector is restored after
+each data read.
+
+- `BAR0`: full endpoint BAR0; `CMDPIN`: high byte PCI pin, next byte line,
+  low word PCI command.
+- `ROUTE`: raw matched router dword. `ROUTEMETA`: low byte router register,
+  next byte selector bit shift, next byte M1533 devfn on bus 0, bit 24 D0.
+  The target selector is `(ROUTE >> shift) & 0xF`.
+- `PICELCR`: high byte ELCR, low byte slave PIC mask (IRQ11 is bit 3 in both);
+  `IRQ11VEC` is the separate DOS query of the conventional real-mode vector
+  73h after the snapshot, not evidence about protected-mode handlers.
+- Status 0 means observations only. Status 1 is absent/wrong endpoint ID;
+  2 is unsupported/unstable exact inputs; 3 is integrated core resident;
+  7 is review setup already touched. No success report is emitted on refusal.
+
+This does not discover every active PIRQ/IRQ11 sharer, establish vacancy of
+an I/O range, prove an idle DMA engine, or hand out a playback lease. Use
+it to narrow those checks on the same boot, not as permission to initialize.
+
+Use a complete same-boot `PCIEVID.COM` capture as a separate cross-check,
+without modifying or probing the range. Offline, run:
+
+```sh
+python3 scripts/audit_audio_pcievid.py --io-base <candidate-base> PCIEVID.TXT
+```
+
+Supply the proposed aligned 256-byte range from the review, not a default
+derived from this command. The report lists other PCI functions that declare
+IRQ11 without the PCI disable bit, report a pending interrupt, or have a
+decoded I/O BAR base inside that range. Its result is always
+`ownership_not_established`, even with no flagged rows. The capture does not
+size BARs, cover buses beyond 04, or establish firmware/legacy reservations
+or actual IRQ ownership. A historical DynaBook inventory
+[records IRQ11 sharing](https://github.com/kevsthabest/ferric-dos/blob/main/docs/hardware/SUPPORT-MATRIX.md);
+keep network, USB and audio runs in separate boots and reconcile the live
+observations instead of assuming the old declaration means an active handler.
