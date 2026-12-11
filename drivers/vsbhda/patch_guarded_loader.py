@@ -27,6 +27,16 @@ def main(root):
  * must be supplied by a distinct, reviewed integration before any device
  * session uses the guarded branch. */
 static int ferric_ali_selected(void *h) { (void)h; return 0; }
+static int ferric_legacy_setrate(void *h, int rate, int channels, int bits)
+{
+    return AU_setrate(h, rate, channels, bits);
+}
+/* Explicit refusal until software-only ring preparation is wired. */
+static int ferric_ali_prepare_rate(void *h, int rate, int channels, int bits)
+{
+    (void)h; (void)rate; (void)channels; (void)bits;
+    return 0;
+}
 static int ferric_ali_ring_ready(void *h) { (void)h; return 0; }
 static int ferric_ali_arm(void *h) { (void)h; return FERRIC_CLEAN_REFUSAL; }
 static int ferric_ali_stop(void *h) { (void)h; return 0; }
@@ -63,6 +73,15 @@ static int ferric_selected;
     if (!ferric_selected) {
         AU_setmixer_init( gm.hAU );
         AU_setmixer_outs( gm.hAU, MIXER_SETMODE_ABSOLUTE, gvars.vol * 100/9 );
+    }''')
+    text = once(text, '    gvars.freq = AU_setrate( gm.hAU, gvars.freq, HW_CHANNELS, HW_BITS );',
+                '''    {
+        int rate = ferric_prepare_rate(ferric_selected, ferric_legacy_setrate,
+                                       ferric_ali_prepare_rate, gm.hAU,
+                                       gvars.freq, HW_CHANNELS, HW_BITS);
+        if (ferric_selected && !rate)
+            goto errexit;
+        gvars.freq = rate;
     }''')
     text = once(text, '        _InstallInt31( &gvars );\n        PIC_UnmaskIRQ( AU_getirq( gm.hAU ) );\n        AU_start( gm.hAU );',
                 '''        if (ferric_selected) {

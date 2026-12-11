@@ -10,6 +10,25 @@ enum ferric_ready_bits {
 };
 struct ferric_loader_gate { enum ferric_phase phase; };
 typedef int (*ferric_action)(void *);
+typedef int (*ferric_rate_action)(void *, int, int, int);
+
+/* While the guarded backend has no admitted IRQ or ring, it must never fall
+ * through to the normal card's setrate callback. Its explicit preparation
+ * hook must touch software state only: no device I/O or DMA arming. */
+static int ferric_prepare_rate(int guarded, ferric_rate_action legacy,
+                               ferric_rate_action prepare, void *context,
+                               int requested, int channels, int bits)
+{
+    if (!guarded)
+        return legacy ? legacy(context, requested, channels, bits) : 0;
+    if (requested < 4000 || requested > 48000 || channels != 2 || bits != 16 ||
+        !prepare)
+        return 0;
+    {
+        int prepared = prepare(context, requested, channels, bits);
+        return prepared >= 4000 && prepared <= 48000 ? prepared : 0;
+    }
+}
 
 /* Only a positive driver acknowledgement can reach STARTED. Unknown or
  * possibly mutating failures retain, including any attempted re-entry. */
