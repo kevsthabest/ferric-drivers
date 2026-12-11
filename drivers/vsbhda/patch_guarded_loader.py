@@ -5,6 +5,7 @@ import shutil
 import sys
 from pathlib import Path
 
+VSBHDA_AU_SHA = "12692d0481f8e3028a940ce0122be80fbf3f86c0b3f827900493b1e2f466faca"
 VSBHDA_MAIN_SHA = "7546e865d809e3d8c27c771537dc2d65bf18c9956df30af0e20a3554e6f7ffa7"
 
 
@@ -30,6 +31,11 @@ def main(root):
 #include "tsf/TSF.H"
 extern tsf *tsfrenderer;
 extern struct globalvars gvars;
+int ferric_native_requested;
+extern int ferric_native_selected(void *);
+extern int ferric_native_buffer(void *, uint32_t, void *, unsigned, unsigned);
+extern int ferric_native_arm(void *);
+extern int ferric_native_playing(void *);
 
 /* The diagnostic uses VMPU's actual file loader and MIDI byte path, and no
  * chosen card or PCM hardware. MPU is not registered in this probe. */
@@ -61,10 +67,6 @@ static int ferric_soundfont_probe(char *path)
     return rc;
 }
 
-/* Review build only. The native backend has not been admitted. These hooks
- * must be supplied by a distinct, reviewed integration before any device
- * session uses the guarded branch. */
-static int ferric_ali_selected(void *h) { (void)h; return 0; }
 static int ferric_legacy_setrate(void *h, int rate, int channels, int bits)
 {
     return AU_setrate(h, rate, channels, bits);
@@ -89,14 +91,25 @@ static int ferric_ali_prepare_rate(void *h, int rate, int channels, int bits)
     ferric_ali_pcm.rate = rate;
     ferric_ali_pcm.channels = channels;
     ferric_ali_pcm.bits = bits;
+    if (ferric_native_requested) {
+        if (!ferric_native_buffer(h, ferric_ali_ring.physical,
+                                  NearPtr(ferric_ali_ring.map.address),
+                                  FXMS_BYTES, FXMS_BYTES / 2))
+            return 0;
+        return AU_setrate(h, rate, channels, bits); /* software-only native rate hook */
+    }
     return rate;
 }
 
-/* Native owner must still bind this receipt to the exact route and ISR. */
-static int ferric_ali_ring_ready(void *h) { (void)h; return 0; }
-static int ferric_ali_arm(void *h) { (void)h; return FERRIC_CLEAN_REFUSAL; }
+static int ferric_ali_ring_ready(void *h)
+{
+    return ferric_native_selected(h) && h == ferric_ali_pcm.owner &&
+        ferric_ali_pcm.bytes == FXMS_BYTES && ferric_ali_pcm.period == FXMS_BYTES / 2 &&
+        ferric_ali_ring.state == FXMS_PINNED &&
+        ferric_xms_info(&ferric_ali_ring.xms, ferric_ali_ring.handle, 1);
+}
+/* The first hardware candidate has no live unload or restart. */
 static int ferric_ali_stop(void *h) { (void)h; return 0; }
-static int ferric_ali_publish_playing(void *h) { (void)h; return 0; }
 static unsigned ferric_loader_pic_mask(void *h) { (void)h; return PIC_GetIRQMask(); }
 static void ferric_loader_pic_unmask(void *h, unsigned irq)
 {
@@ -106,7 +119,9 @@ static void ferric_loader_pic_unmask(void *h, unsigned irq)
 static void ferric_loader_pic_remask(void *h, unsigned irq)
 {
     (void)h;
-    PIC_SetIRQMask(PIC_GetIRQMask() | (1U << irq));
+    /* Not the only device on IRQ11. Keep the ring and hook if readback
+     * fails, but do not disable other devices as part of error handling. */
+    (void)irq;
 }
 static void ferric_ali_release(void *h)
 {
@@ -182,7 +197,7 @@ static int ferric_int31_installed;
     }
     bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;''')
     text = once(text, '    AU_setmixer_init( gm.hAU );\n\n    AU_setmixer_outs( gm.hAU, MIXER_SETMODE_ABSOLUTE, gvars.vol * 100/9 );',
-                '''    ferric_selected = ferric_ali_selected(gm.hAU);
+                '''    ferric_selected = ferric_native_selected(gm.hAU);
     /* Do not call codec mixer callbacks before admitting the guarded card. */
     if (!ferric_selected) {
         AU_setmixer_init( gm.hAU );
@@ -236,11 +251,11 @@ static int ferric_int31_installed;
                 ready |= FERRIC_PINNED_ROUTE;
             if (ferric_irq_masked(irq, PIC_GetIRQMask()))
                 ready |= FERRIC_IRQ_MASKED;
-            if (ferric_start_checked(&ferric_gate, ready, ferric_ali_arm, gm.hAU) != FERRIC_STARTED)
+            if (ferric_start_checked(&ferric_gate, ready, ferric_native_arm, gm.hAU) != FERRIC_STARTED)
                 goto errexit;
             if (!ferric_finish_irq(&ferric_gate, irq, ferric_loader_pic_mask,
                                    ferric_loader_pic_unmask, ferric_loader_pic_remask,
-                                   ferric_ali_publish_playing, gm.hAU))
+                                   ferric_native_playing, gm.hAU))
                 goto errexit;
         } else {
             _InstallInt31( &gvars );
@@ -251,15 +266,40 @@ static int ferric_int31_installed;
     if (ferric_selected &&
         !ferric_close_boot(&ferric_gate, ferric_ali_stop, gm.hAU)) {
         /* Returning from main would release live DPMI resources. The
-           unavailable native backend must not substitute a normal exit. */
+           native backend must not substitute a normal exit. */
         printf("Ferric audio: resources held; cold power-off required\\n");
         for (;;) { }
     }
     ReleaseRes();
     if (ferric_selected)
         ferric_ali_release(gm.hAU);''')
+    text = once(text, '            argv[i]++;\n            for( j = 0;', '''            argv[i]++;
+            if (strlen(argv[i]) == 10 && !memicmp(argv[i], "FALINATIVE", 10)) {
+                ferric_native_requested = 1;
+                continue;
+            }
+            for( j = 0;''')
+    text = once(text, '    if ( (gm.hAU = AU_init( &gvars ) ) == 0 ) {',
+                '''    if (ferric_native_requested && driver_name) {
+        printf("Ferric audio: /FALINATIVE cannot be combined with /DF\\n");
+        goto errexit;
+    }
+    if ( (gm.hAU = AU_init( &gvars ) ) == 0 ) {''')
     main_file.write_bytes(text.replace("\n", "\r\n").encode("ascii"))
-    for name in ("ferric_loader_gate.h", "ferric_loader_test.h", "ferric_xms_probe.h"):
+    au = root / "src" / "AU_CARDS.C"
+    raw = au.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != VSBHDA_AU_SHA:
+        raise SystemExit("VSBHDA AU_CARDS.C is not the pinned preimage")
+    source = raw.decode("ascii").replace("\r\n", "\n")
+    source = once(source, '#include "AUISTRUC.H"\n', '#include "AUISTRUC.H"\n#include "ferric_native.c"\n')
+    source = once(source, 'int i, err;', 'int i, err = 0;')
+    source = once(source, 'for ( ; i < NUMCARDS; i++ ) {\n\t\taui->card_handler = sndcard_info_table[i];',
+                  '''for ( ; i < (ferric_native_requested ? 1 : NUMCARDS); i++ ) {
+        aui->card_handler = ferric_native_requested ? &native_card_info : sndcard_info_table[i];''')
+    au.write_bytes(source.replace("\n", "\r\n").encode("ascii"))
+    for name in ("ferric_loader_gate.h", "ferric_loader_test.h", "ferric_xms_probe.h",
+                 "ferric_native.c", "ali_voice0.c", "ali_voice0.h",
+                 "ali_voice0_pm.c", "ali_voice0_pm.h", "alilease.h"):
         shutil.copyfile(Path(__file__).parent / name, root / "src" / name)
 
 
