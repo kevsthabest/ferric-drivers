@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Seal the opt-in native sound candidate without integrated drivers or fonts."""
+import hashlib
+import os
+import re
+import sys
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+fres = Path(sys.argv[1])
+out = Path("out/ali-native-release")
+out.mkdir(parents=True, exist_ok=True)
+head = os.environ["FERRIC_SOURCE_HEAD"]
+built = os.environ["GITHUB_SHA"]
+run, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
+if not all(re.fullmatch(r"[0-9a-f]{40}", x) for x in (head, built)):
+    raise SystemExit("Need exact head and build commit")
+if not (run.isdecimal() and attempt.isdecimal()):
+    raise SystemExit("Need exact hosted run and attempt")
+paths = {
+    "ALIASET.JLM": Path("out/ALIASET.JLM"),
+    "VSBHDA.EXE": Path("out/vsbhda/VSBHDA.EXE"),
+    "FRES.JLM": fres / "FRES.JLM",
+    "QPIEMU.DLL": Path("out/vsbhda/QPIEMU.DLL"),
+}
+members = {name: path.read_bytes() for name, path in paths.items()}
+if (b"FALINATIVE" not in members["VSBHDA.EXE"]
+        or b"ALIASET " not in members["ALIASET.JLM"]
+        or b"FRES    " not in members["FRES.JLM"]
+        or hashlib.sha256(members["FRES.JLM"]).hexdigest() !=
+        (fres / "FRES.sha256").read_text().strip()):
+    raise SystemExit("Candidate identities do not match")
+members["README.TXT"] = """DynaBook SS2000M standalone ALi M5451 game audio candidate
+No physical audio success is claimed by the emulator run.
+
+Use a separate attended DOS boot. Leave Option 1 and its files untouched.
+Requires the existing known JemmEx/HDPMI32I setup; no FERRIC.JLM, other FD0D
+module or other Sound Blaster emulator in this boot. Run from a fresh
+directory after verifying SHA256SUMS. Load one copy of the pinned FRES.JLM
+and ALIASET.JLM via JLOAD and use the existing QPIEMU/HDPMI32I startup.
+Do not load any other sound setup tool. Use the native flag explicitly:
+  VSBHDA /FALINATIVE /P330 /SF:C:\\PATH\\YOURBANK.SF2
+Substitute the exact Option 1 bank path (and /P300 only if that is what
+Option 1 uses). /DF is not allowed with /FALINATIVE. This build uses the
+known existing ED00/IRQ11 route; a cold/unrouted or busy controller
+refuses. It does not reset a cold codec or move PCI/IRQ resources.
+
+In a DOS game, test Sound Blaster digital effects and General MIDI at the
+same MPU port separately. Listen for actual audio; exit to DOS and
+relaunch once without reloading VSBHDA. Record the exact startup result
+and note any silence, distortion, hang, or regression. After opening a
+native session do not unload or reboot warm; full power-off is the clean
+exit. If the loader reports retained resources, stop and power off. Do
+not retry this build in the same boot. An emulator PASS does not verify
+speaker output, firmware startup state, or simultaneous peer IRQ traffic.
+""".replace("\n", "\r\n").encode("ascii")
+members["PROVENANCE.TXT"] = (
+    "mode=standalone-native-game-audio-candidate; not hardware-qualified\r\n"
+    f"source_head={head}\r\nbuild_commit={built}\r\n"
+    f"workflow_run={run}\r\nworkflow_attempt={attempt}\r\n"
+    "fres_source=5cc9048e5c8e6ee5d3f90f8e0d260501608cf347\r\n"
+    "vsbhda_source=d14149613d26caa5680d65748c6b8ed0283a6d12\r\n"
+).encode("ascii")
+members["SHA256SUMS"] = "".join(
+    f"{hashlib.sha256(data).hexdigest()}  {name}\n"
+    for name, data in sorted(members.items())
+).encode("ascii")
+archive = out / "ALI-NATIVE-GAME.zip"
+with ZipFile(archive, "w") as z:
+    for name, data in sorted(members.items()):
+        info = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+        info.external_attr = 0o100644 << 16
+        z.writestr(info, data, compress_type=ZIP_DEFLATED)
+digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+(out / (archive.name + ".sha256")).write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+print(f"{digest}  {archive.name}")
