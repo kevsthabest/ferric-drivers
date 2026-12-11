@@ -22,3 +22,6 @@ Desktop.ini
 .DS_Store
 
 __pycache__/
+
+# Local DOS Wi-Fi credentials (plaintext; never add to a package).
+[Ww][Ii][Ff][Ii].[Cc][Ff][Gg]
