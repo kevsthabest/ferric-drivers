@@ -317,8 +317,11 @@ def main():
             "ALISCHK /E > COM1", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
             "JLOAD ALIEVID.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "ALISCHK /G > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ALISCHK /g > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "ALISCHK > COM1", "IF ERRORLEVEL 2 GOTO BAD", "IF NOT ERRORLEVEL 1 GOTO BAD",
             "ALISCHK /E > COM1", "IF ERRORLEVEL 2 GOTO BAD", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            "ALISCHK /e > COM1", "IF ERRORLEVEL 2 GOTO BAD", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            "ALISCHK /eX > COM1", "IF ERRORLEVEL 9 GOTO BAD", "IF NOT ERRORLEVEL 8 GOTO BAD",
             "ALIEVTST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "JLOAD -u ALIEVID.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "ALISCHK /E > COM1", "IF ERRORLEVEL 10 GOTO BAD", "IF NOT ERRORLEVEL 9 GOTO BAD",
@@ -327,7 +330,7 @@ def main():
         serial = run(args.base, [(drop / name, name)
                      for name in ("ALIEVID.JLM", "ALISCHK.COM", "ALIEVTST.COM")], commands)
         replies = [line.strip() for line in serial.splitlines() if line.startswith("ALISCHK: status=")]
-        if (replies != ["ALISCHK: status=" + str(code) for code in (9, 1, 1, 9)]
+        if (replies != ["ALISCHK: status=" + str(code) for code in (9, 1, 1, 1, 8, 9)]
                 or "ALISCHK: BAR0=" in serial or "ALIEVID-REFUSALS-PASS" not in serial):
             raise SystemExit("ALIEVID read-only provider/refusal matrix failed")
 

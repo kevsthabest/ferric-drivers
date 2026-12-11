@@ -31,6 +31,11 @@ org 100h
  jz .bad
  lodsb
  dec cx
+%ifdef AUDIO_EVIDENCE
+ ; FreeDOS can preserve the case of a switch in the PSP command tail.
+ ; Only the option letter is normalized, not its prefix or trailing input.
+ and al,0xdf
+%endif
  cmp al,'P'
  je .prep_arg
  cmp al,'S'
