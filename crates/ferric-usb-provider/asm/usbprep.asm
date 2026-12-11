@@ -303,6 +303,8 @@ int33_handler:
 %ifdef USB_DOS_MOUSE_V2
  cmp ax,0x21
  je .detect
+ cmp ax,0x22
+ je .diag_bytes
  cmp ax,1
  je .show
  cmp ax,2

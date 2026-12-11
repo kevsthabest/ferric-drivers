@@ -83,6 +83,25 @@
  mov es,ax
  pop ax
  iret
+.diag_bytes:
+ push ds
+ push cs
+ pop ds
+ push ax
+ push di
+ push dx
+ mov di,dx
+ xor bx,bx
+ xor dx,dx
+ mov ax,0x1f
+ call far [entry]
+ mov bx,dx
+ mov cx,ax
+ pop dx
+ pop di
+ pop ax
+ pop ds
+ iret
 
 mouse_reset:
  call cursor_erase

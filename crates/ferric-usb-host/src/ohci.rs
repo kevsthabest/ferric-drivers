@@ -755,6 +755,47 @@ impl UsbMscState {
     }
 }
 
+struct MouseDiag {
+    flags: u8,
+    max_xferred: u8,
+    raw0_or: u8,
+    slots: [[u8; 8]; 5],
+}
+
+impl MouseDiag {
+    const ZERO: Self = Self {
+        flags: 0,
+        max_xferred: 0,
+        raw0_or: 0,
+        slots: [[0; 8]; 5],
+    };
+
+    fn record(&mut self, raw: &[u8; 16], xferred: usize) {
+        if xferred == 0 {
+            return;
+        }
+        let len = xferred.min(255) as u8;
+        if len > self.max_xferred {
+            self.max_xferred = len;
+        }
+        self.raw0_or |= raw[0];
+        let snap = [len, raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6]];
+        if self.slots[0][0] == 0 && (raw[0] != 0 || raw[1] != 0 || raw[2] != 0 || raw[3] != 0) {
+            self.slots[0] = snap;
+        }
+        if self.slots[1][0] == 0 && raw[0] != 0 {
+            self.slots[1] = snap;
+        }
+        if self.slots[2][0] == 0 && raw[1] == 0 && raw[2] == 0 {
+            self.slots[2] = snap;
+        }
+        if raw[0] != 0 || raw[3] != 0 || raw[4] != 0 || raw[5] != 0 || (raw[1] == 0 && raw[2] == 0) {
+            self.slots[3] = snap;
+        }
+        self.slots[4] = snap;
+    }
+}
+
 struct OhciState {
     mapped_phys: u32,
     mapped_lin: u32,
@@ -772,6 +813,7 @@ struct OhciState {
     // two contexts never truly run in parallel, they only nest.
     poll_active: bool,
     mouse: UsbHidEndpoint,
+    mouse_diag: MouseDiag,
     mouse_td_alt: bool,
     mouse_td_idx: u8,
     mouse_wheel_dz: i32,
@@ -795,6 +837,7 @@ impl OhciState {
             hid_active: false,
             poll_active: false,
             mouse: UsbHidEndpoint::ZERO,
+            mouse_diag: MouseDiag::ZERO,
             mouse_td_alt: false,
             mouse_td_idx: 0,
             mouse_wheel_dz: 0,
@@ -820,6 +863,33 @@ fn ohci_state() -> &'static mut OhciState {
 
 pub fn ohci_reset() {
     *ohci_state() = OhciState::new();
+}
+
+/// Snapshot mouse endpoint setup and raw HID report bytes for read-only
+/// diagnostics (48-byte buffer matching `MTEST.COM` `INT 33h AX=0022h`).
+#[cfg(feature = "emulated-ohci")]
+pub fn mouse_diag_snapshot(feed_btn_or: u8) -> ([u8; 48], u32) {
+    let st = ohci_state();
+    let mut out = [0u8; 48];
+    out[0] = 0xA5;
+    out[1] = st.mouse.if_num;
+    out[2] = st.mouse.ep;
+    out[3] = st.mouse.max_pkt as u8;
+    out[4] = st.mouse_diag.flags;
+    out[5] = st.mouse_diag.max_xferred;
+    out[6] = st.mouse_diag.raw0_or;
+    out[7] = feed_btn_or;
+    let mut s = 0usize;
+    while s < 5 {
+        let base = 8 + s * 8;
+        let mut b = 0usize;
+        while b < 8 {
+            out[base + b] = st.mouse_diag.slots[s][b];
+            b += 1;
+        }
+        s += 1;
+    }
+    (out, st.mouse.reports)
 }
 
 #[inline]
@@ -1420,8 +1490,11 @@ unsafe fn arm_mouse_periodic(
         let setup_boot = [0x21, 0x0B, 0x00, 0x00, m.if_num, 0x00, 0x00, 0x00];
         let setup_idle = [0x21, 0x0A, 0x00, 0x00, m.if_num, 0x00, 0x00, 0x00];
         unsafe {
-            let _ = ohci_control_xfer(base, dma_lin, dma_phys, m.addr, m.low_speed, m.max_pkt0, &setup_boot, None);
-            let _ = ohci_control_xfer(base, dma_lin, dma_phys, m.addr, m.low_speed, m.max_pkt0, &setup_idle, None);
+            let boot_ok = ohci_control_xfer(base, dma_lin, dma_phys, m.addr, m.low_speed, m.max_pkt0, &setup_boot, None).is_some();
+            let idle_ok = ohci_control_xfer(base, dma_lin, dma_phys, m.addr, m.low_speed, m.max_pkt0, &setup_idle, None).is_some();
+            st.mouse_diag.flags |= u8::from(m.low_speed)
+                | (u8::from(boot_ok) << 1)
+                | (u8::from(idle_ok) << 2);
             let dummy_phys = dma_phys + INTR_TD_MOUSE_DUMMY_REL as u32;
             dma_w32(dma_lin, INTR_TD_MOUSE_DUMMY_REL, 0);
             dma_w32(dma_lin, INTR_TD_MOUSE_DUMMY_REL + 4, 0);
@@ -1657,6 +1730,7 @@ pub unsafe fn start_prepared_ohci(
     if matches!(client_mode, 3 | 4 | 5) {
         let st = ohci_state();
         if st.kbd.active {
+            st.mouse_diag.flags |= 1 << 3;
             let k = st.kbd;
             let setup_boot = [0x21, 0x0B, 0x00, 0x00, k.if_num, 0x00, 0x00, 0x00];
             let setup_idle = [0x21, 0x0A, 0x00, 0x00, k.if_num, 0x00, 0x00, 0x00];
@@ -2087,6 +2161,7 @@ pub unsafe extern "C" fn gate1_usb_poll() {
                     raw[i] = unsafe { core::ptr::read_volatile(ptr.add(i)) };
                     i += 1;
                 }
+                st.mouse_diag.record(&raw, xferred);
                 if let Some((dx, dy, dz, buttons)) =
                     decode_usb_mouse_report(&raw[..xferred], st.mouse.max_pkt)
                 {
