@@ -8,6 +8,7 @@
 
 unsigned int _linear_rmstack = 0x2000U;
 int ferric_native_requested = 1;
+int ferric_native_trace_requested;
 static unsigned char scratch[4], ringmem[4096];
 static uint32_t reg[64], timer;
 static uint16_t codec[128];
@@ -128,9 +129,28 @@ int main(void)
     assert(ferric_native_arm(&a)==FERRIC_STARTED && did_start==1 && !released);
     assert(ferric_native_playing(&a) && native_position(&a)==1024);
     assert(!native_interrupt(&c));
+    assert(ferric_native_trace_read(&a,0xe0)==-1);
+    ferric_native_trace_requested=1;
+    ferric_native_trace_pcm(&a,(const char *)ringmem,4);
+    ringmem[3]=1;
+    ferric_native_trace_pcm(&a,(const char *)ringmem,4);
+    ringmem[3]=0;
+    assert(!native_interrupt(&c) && !c.trace_irqs);
     reg[0xb0/4]=0x20; reg[0x98/4]=5;
     assert(native_interrupt(&c) && reg[0x98/4]==4);
     assert(!timer_acks);
+    assert(ferric_native_trace_read(&a,0xe0)=='F');
+    assert(ferric_native_trace_read(&a,0xe1)=='A');
+    assert(ferric_native_trace_read(&a,0xe3)==1);
+    assert(ferric_native_trace_read(&a,0xe5)==1); /* raw CSO=256 */
+    assert(ferric_native_trace_read(&a,0xe6)==1); /* IRQs */
+    assert(ferric_native_trace_read(&a,0xea)==2); /* PCM blocks */
+    assert(ferric_native_trace_read(&a,0xee)==1); /* nonzero blocks */
+    reg[0xa0/4]=1;
+    assert(ferric_native_trace_read(&a,0xe0)=='F');
+    assert(ferric_native_trace_read(&a,0xe3)==0);
+    assert(ferric_native_trace_read(&a,0xe4)==0xff);
+    ferric_native_trace_requested=0;
 
     init(&a,&c); assert(native_detect(&a));
     assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));

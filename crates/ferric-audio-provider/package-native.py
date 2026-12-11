@@ -21,10 +21,13 @@ paths = {
     "ALIASET.JLM": Path("out/ALIASET.JLM"),
     "VSBHDA.EXE": Path("out/vsbhda/VSBHDA.EXE"),
     "FRES.JLM": fres / "FRES.JLM",
+    "ALITRACE.COM": Path("out/vsbhda/ALITRACE.COM"),
     "QPIEMU.DLL": Path("out/vsbhda/QPIEMU.DLL"),
 }
 members = {name: path.read_bytes() for name, path in paths.items()}
 if (b"FALINATIVE" not in members["VSBHDA.EXE"]
+        or b"FALITRACE" not in members["VSBHDA.EXE"]
+        or b"ALITRACE v1:" not in members["ALITRACE.COM"]
         or b"ALIASET " not in members["ALIASET.JLM"]
         or b"FRES    " not in members["FRES.JLM"]
         or hashlib.sha256(members["FRES.JLM"]).hexdigest() !=
@@ -44,6 +47,15 @@ Substitute the exact Option 1 bank path (and /P300 only if that is what
 Option 1 uses). /DF is not allowed with /FALINATIVE. This build uses the
 known existing ED00/IRQ11 route; a cold/unrouted or busy controller
 refuses. It does not reset a cold codec or move PCI/IRQ resources.
+
+For a silent-output diagnostic, add /FALITRACE to the same VSBHDA
+command (leave the emulated base at 220h). Run ALITRACE.COM at the DOS
+prompt before and after a single short game session, not inside the game.
+Save both ALITRACE v1 lines. Bytes in order: raw-CSO validity (one byte),
+raw CSO (two bytes), accepted voice-0 IRQs, PCM writes, and PCM writes
+containing nonzero bytes (four bytes each). All multibyte fields are
+little-endian. This observes the actual PCM handoff and does not inject
+a tone, change the mixer, or modify the DMA buffer.
 
 In a DOS game, test Sound Blaster digital effects and General MIDI at the
 same MPU port separately. Listen for actual audio; exit to DOS and

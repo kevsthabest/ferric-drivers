@@ -11,6 +11,7 @@
 #define NATIVE_BYTES 4096U
 extern unsigned int _linear_rmstack;
 extern int ferric_native_requested;
+extern int ferric_native_trace_requested;
 
 struct native_card {
     uint16_t segment, entry, token;
@@ -21,6 +22,8 @@ struct native_card {
     uint32_t physical;
     unsigned rate;
     int mapped;
+    volatile uint32_t trace_irqs, trace_blocks, trace_nonzero;
+    uint8_t trace_snapshot[18];
 };
 
 static int native_request(struct native_card *c, uint16_t op, uint16_t token,
@@ -110,7 +113,10 @@ static unsigned native_position(struct audioout_info_s *aui)
 static int native_interrupt(void *opaque)
 {
     struct native_card *c = opaque;
-    return ali_voice0_irq(&c->adapter);
+    int handled = ali_voice0_irq(&c->adapter);
+    if (handled && ferric_native_trace_requested)
+        c->trace_irqs++;
+    return handled;
 }
 
 static const struct sndcard_info_s native_card_info = {
@@ -123,6 +129,63 @@ int ferric_native_selected(void *h)
 {
     struct audioout_info_s *aui = h;
     return aui && aui->card_handler == &native_card_info;
+}
+
+/* Observe the actual PCM handoff, without writing a second time or
+ * printing from the hardware ISR. The mixer writes at most one ring. */
+static void ferric_native_trace_pcm(void *h, const char *pcm, unsigned bytes)
+{
+    struct audioout_info_s *aui = h;
+    struct native_card *c;
+    unsigned i;
+    if (!ferric_native_trace_requested || !ferric_native_selected(h) || !bytes)
+        return;
+    c = aui->card_private_data;
+    if (!c->adapter.started)
+        return;
+    c->trace_blocks++;
+    for (i = 0; i < bytes && i < NATIVE_BYTES; ++i)
+        if (pcm[i]) {
+            c->trace_nonzero++;
+            break;
+        }
+}
+
+static void trace_dword(uint8_t *dst, uint32_t val)
+{
+    unsigned i;
+    for (i = 0; i < 4; ++i)
+        dst[i] = (uint8_t)(val >> (8 * i));
+}
+
+/* Optional read-only diagnostics over otherwise unused emulated mixer
+ * indices. A read of E0 latches the report; subsequent bytes never touch
+ * the hardware, the selected voice, interrupt status or DMA contents. */
+int ferric_native_trace_read(void *h, unsigned index)
+{
+    struct audioout_info_s *aui = h;
+    struct native_card *c;
+    uint16_t cso;
+    uint8_t *d;
+    if (!ferric_native_trace_requested || !ferric_native_selected(h) ||
+        index < 0xe0 || index >= 0xe0 + 18)
+        return -1;
+    c = aui->card_private_data;
+    if (!c->adapter.started)
+        return -1;
+    d = c->trace_snapshot;
+    if (index == 0xe0) {
+        cso = 0xffff;
+        if ((inpd(NATIVE_BASE + CIR) & 0x1f) == 0)
+            cso = inpw(NATIVE_BASE + 0xe2);
+        d[0] = 'F'; d[1] = 'A'; d[2] = 1;
+        d[3] = cso < NATIVE_BYTES / 4;
+        d[4] = (uint8_t)cso; d[5] = (uint8_t)(cso >> 8);
+        trace_dword(d + 6, c->trace_irqs);
+        trace_dword(d + 10, c->trace_blocks);
+        trace_dword(d + 14, c->trace_nonzero);
+    }
+    return d[index - 0xe0];
 }
 
 int ferric_native_buffer(void *h, uint32_t physical, void *mapped,

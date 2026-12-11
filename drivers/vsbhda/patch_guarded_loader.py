@@ -32,6 +32,7 @@ def main(root):
 extern tsf *tsfrenderer;
 extern struct globalvars gvars;
 int ferric_native_requested;
+int ferric_native_trace_requested;
 extern int ferric_native_selected(void *);
 extern int ferric_native_buffer(void *, uint32_t, void *, unsigned, unsigned);
 extern int ferric_native_arm(void *);
@@ -310,6 +311,10 @@ static int ferric_int31_installed;
                 ferric_native_requested = 1;
                 continue;
             }
+            if (strlen(argv[i]) == 9 && !memicmp(argv[i], "FALITRACE", 9)) {
+                ferric_native_trace_requested = 1;
+                continue;
+            }
             for( j = 0;''')
     text = once(text, '    if ( (gm.hAU = AU_init( &gvars ) ) == 0 ) {',
                 '''    if (ferric_native_requested && driver_name) {
@@ -328,7 +333,25 @@ static int ferric_int31_installed;
     source = once(source, 'for ( ; i < NUMCARDS; i++ ) {\n\t\taui->card_handler = sndcard_info_table[i];',
                   '''for ( ; i < (ferric_native_requested ? 1 : NUMCARDS); i++ ) {
         aui->card_handler = ferric_native_requested ? &native_card_info : sndcard_info_table[i];''')
+    source = once(source,
+        '\t/* v2.1: for better module isolation call writedata() directly if not defined in card handler */',
+        '\tferric_native_trace_pcm(aui, pData, samples << aui->sampleshift_card);\n'
+        '\t/* v2.1: for better module isolation call writedata() directly if not defined in card handler */')
     au.write_bytes(source.replace("\n", "\r\n").encode("ascii"))
+    sb = root / "src" / "VSB.C"
+    raw = sb.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != "5abd6ad5e902fbb5c2f5cc89df6cb5ee2e4d2eea9d581592cfd873fc1a549fc7":
+        raise SystemExit("VSBHDA VSB.C is not the pinned preimage")
+    source = raw.decode("ascii").replace("\r\n", "\n")
+    source = once(source, "static uint8_t VSB_Mixer_Read( void )\n",
+        "extern int ferric_native_trace_read(void *, unsigned);\n"
+        "static uint8_t VSB_Mixer_Read( void )\n")
+    source = once(source, "#ifdef MIXERREADLOG\n",
+        "    int ferric_byte = ferric_native_trace_read(vsb.hAU, vsb.MixerRegIndex);\n"
+        "    if (ferric_byte >= 0) return (uint8_t)ferric_byte;\n"
+        "#ifdef MIXERREADLOG\n")
+    sb.write_bytes(source.replace("\n", "\r\n").encode("ascii"))
+
     for name in ("ferric_loader_gate.h", "ferric_loader_test.h", "ferric_xms_probe.h",
                  "ferric_native.c", "ali_voice0.c", "ali_voice0.h",
                  "ali_voice0_pm.c", "ali_voice0_pm.h", "alilease.h"):

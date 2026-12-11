@@ -62,6 +62,9 @@ fi
 ln -sf RES res
 make -s -f Linux.mak ow/VSBHDA.EXE CC=wcc386 CPP=wpp386 LIB=wlib LINK=wlink ASM="$asm" USEJWL=0
 nasm -f bin "$src/prep.asm" -o VSBPREP.COM
+if [ "${FERRIC_VSBHDA_GUARDED_REVIEW:-0}" = 1 ]; then
+    nasm -f bin "$src/alitrace.asm" -o "$out/ALITRACE.COM"
+fi
 # Match upstream's PATCHPE step for WLink. FreeDOS uses the HX DOS stub
 # for PX files; an ordinary PE signature gives DOS loader error 11.
 python3 - <<'PYBUILD'
