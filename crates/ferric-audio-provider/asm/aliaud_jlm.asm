@@ -4,7 +4,16 @@ cpu 386
 bits 32
 extern aud_preview_probe
 %ifdef AUDIO_SETUP
-extern aud_setup_once, aud_setup_grade, aud_setup_can_unload, aud_setup_route, aud_setup_cold_check, aud_setup_evidence
+ %ifdef AUDIO_EVIDENCE
+  %error setup and evidence builds are mutually exclusive
+ %endif
+ %define AUDIO_ROUTE 1
+ extern aud_setup_once, aud_setup_grade, aud_setup_can_unload, aud_setup_route, aud_setup_cold_check
+%elifdef AUDIO_EVIDENCE
+ %define AUDIO_ROUTE 1
+%endif
+%ifdef AUDIO_ROUTE
+ extern aud_setup_evidence
 %endif
 %define CLIENT_EDI 0
 %define CLIENT_ESI 4
@@ -30,6 +39,8 @@ _ddb:
  dw 0
 %ifdef AUDIO_SETUP
  db "ALIASET "
+%elifdef AUDIO_EVIDENCE
+ db "ALIEVID "
 %else
  db "ALIAUD  "
 %endif
@@ -105,6 +116,8 @@ dispatch:
  je .route
  cmp word [ebp+CLIENT_EAX],6
  je .cold_check
+%endif
+%ifdef AUDIO_ROUTE
  cmp word [ebp+CLIENT_EAX],7
  je .evidence
 %endif
@@ -122,6 +135,9 @@ dispatch:
 %ifdef AUDIO_SETUP
  mov dword [ebp+CLIENT_ECX],0x484c ; playback is explicitly held
  mov eax,0x0101 ; adds read-only scalar route status
+%elifdef AUDIO_EVIDENCE
+ mov dword [ebp+CLIENT_ECX],0x4556 ; evidence-only, no setup or playback
+ mov eax,0x0102
 %else
  mov eax,0x0100 ; inventory ABI
 %endif
@@ -181,6 +197,8 @@ dispatch:
  mov esp,edi
  pop edi
  jmp .reply
+%endif
+%ifdef AUDIO_ROUTE
 .evidence:
  cmp word [ebp+CLIENT_ECX],0x4556
  jne .unsupported
@@ -208,6 +226,8 @@ dispatch:
  mov esp,edi
  pop edi
  jmp .reply
+%endif
+%ifdef AUDIO_SETUP
 .playback:
  ; Quarantine old callers too: no hardware access, owner claim or grant.
  mov dword [ebp+CLIENT_EBX],0
@@ -261,12 +281,14 @@ aud_preview_cfg_read:
  ret
 
 
-%ifdef AUDIO_SETUP
+%ifdef AUDIO_ROUTE
 section .bss align=16
 alignb 16
 aliaset_stack: resb 8192
 aliaset_stack_end:
 section .text align=4
+%endif
+%ifdef AUDIO_SETUP
 
 ; Check the unified FD0B broker's name, version and function count.
 ; Refuse a duplicate "FRES    " at FD07 while allowing CRASHLOG at FD07.

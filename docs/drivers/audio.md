@@ -154,3 +154,18 @@ or actual IRQ ownership. A historical DynaBook inventory
 [records IRQ11 sharing](https://github.com/kevsthabest/ferric-dos/blob/main/docs/hardware/SUPPORT-MATRIX.md);
 keep network, USB and audio runs in separate boots and reconcile the live
 observations instead of assuming the old declaration means an active handler.
+
+### Observation-only package
+
+The hosted `ali-route-observation` artifact contains a separately hashed
+`ALIEVID-ROUTE.zip`: `ALIEVID.JLM` (FD0D ABI 0102), its matching `ALISCHK.COM`,
+`PROVENANCE.TXT`, and `SHA256SUMS`. Use the inner ZIP hash and member hashes;
+the Actions wrapper ZIP is not the inner ZIP. This is not the ALIASET review
+provider. Production/default builds are untouched. The evidence provider
+exposes inventory and `/E` only, and the historical setup and playback verbs
+both refuse. QEMU's direct refusal test is not in the ZIP.
+
+For an attended capture after approval, boot the isolated DOS profile with
+no FERRIC.JLM or other FD0D provider loaded. Load only `ALIEVID.JLM` with JLOAD
+and run its paired `ALISCHK /E`; preserve the whole output. This is observation,
+not sound setup or a game-ready package.
