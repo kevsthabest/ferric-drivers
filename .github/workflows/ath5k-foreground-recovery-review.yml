@@ -1,0 +1,28 @@
+name: ATH5K foreground recovery review
+on:
+  push:
+    branches: [agent/brocolli/ath5k-foreground-adapter]
+    paths:
+      - 'crates/ferric-ath-provider/**'
+      - '.github/workflows/ath5k-foreground-recovery-review.yml'
+  pull_request:
+    paths:
+      - 'crates/ferric-ath-provider/src/recovery.rs'
+      - '.github/workflows/ath5k-foreground-recovery-review.yml'
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check the pinned Rust toolchain
+        run: rustc --version
+      - name: Build and test adapter alongside existing provider regressions
+        working-directory: ${{ runner.temp }}
+        run: cargo +nightly-2026-11-20 test --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" --locked --offline -p ferric-ath-provider --features foreground-recovery-review
+      - name: Check unchanged default and preview feature paths
+        working-directory: ${{ runner.temp }}
+        run: |
+          cargo +nightly-2026-11-20 test --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" --locked --offline -p ferric-ath-provider
+          cargo +nightly-2026-11-20 test --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" --locked --offline -p ferric-ath-provider --features reconnect-bench

@@ -1,0 +1,131 @@
+//! Experimental opt-in foreground seam. No DOS entry point or loss detector.
+//! None of the released build features turn this on.
+use ferric_ath5k::connection::WifiConnectReq;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Status {
+    /// No physical action ran; a caller may wait for foreground admission.
+    NotAdmitted,
+    AlreadyAttempted,
+    ParkRefused,
+    RejoinRefused,
+    Recovered,
+}
+
+/// A one-shot permit owned by the foreground caller for one association.
+/// The caller must discard it when that association ends or is replaced.
+pub struct Attempt(bool);
+
+impl Attempt {
+    pub const fn armed() -> Self { Self(false) }
+    pub fn cancel(&mut self) { self.0 = true; }
+}
+
+trait Hooks {
+    fn admitted(&mut self) -> bool;
+    fn park(&mut self) -> bool;
+    fn rejoin(&mut self) -> bool;
+}
+
+fn run(attempt: &mut Attempt, hooks: &mut impl Hooks) -> Status {
+    if attempt.0 { return Status::AlreadyAttempted; }
+    if !hooks.admitted() { return Status::NotAdmitted; }
+    attempt.cancel(); // Consume before the first mutation, including failures.
+    if !hooks.park() { return Status::ParkRefused; }
+    if !hooks.rejoin() { return Status::RejoinRefused; }
+    Status::Recovered
+}
+
+struct ResidentHooks<'a> {
+    request: &'a WifiConnectReq,
+    entropy: [u8; 32],
+}
+
+impl Hooks for ResidentHooks<'_> {
+    fn admitted(&mut self) -> bool {
+        if crate::packet_api::ath_packet_callback_active() != 0
+            || !crate::session::valid(self.request, &self.entropy)
+        { return false; }
+        let s = crate::state();
+        if !crate::verified_bench_endpoint(s) || s.linear == 0 || s.slot.is_none()
+            || !s.dma.image_owned() || !matches!(s.pause, crate::session::Pause::None)
+        { return false; }
+        let (Some(link), Some(region)) = (s.link.as_mut(), s.dma.region()) else { return false; };
+        crate::arena::owned_region() == Some(region)
+            && link.ap == self.request.bssid && link.channel == self.request.channel
+            && link.liveness.take()
+    }
+
+    fn park(&mut self) -> bool {
+        crate::ath_disconnect() == 0 && crate::ath_connect_policy() == 4
+    }
+
+    fn rejoin(&mut self) -> bool {
+        // The existing rejoin validates the retained endpoint and arena again,
+        // calls the resident nonce guard and performs a new WPA2 handshake.
+        // Never bypass its terminal fault or recycle a failing attempt.
+        crate::ath_reconnect(self.request, self.entropy, &mut None) == 0
+    }
+}
+
+/// Internal foreground entry for a future separately-reviewed supervisor.
+///
+/// # Safety
+/// Call only through the resident's serialized foreground dispatch, never
+/// from a timer, IRQ, receive upcall, or a caller that can re-enter it. The
+/// live Link owns its own one-use evidence; the caller must invalidate its
+/// permit on manual disconnect/session replacement and provide fresh private
+/// entropy and session-scoped credentials. The bounded descriptor signal
+/// measures loss of link usability under ordinary traffic; it does not prove
+/// RF cause, AP identity, or USB/DMA teardown safety. No DOS command or
+/// interrupt calls this seam.
+pub unsafe fn run_on_liveness_signal(
+    attempt: &mut Attempt, request: &WifiConnectReq, entropy: [u8; 32],
+) -> Status {
+    run(attempt, &mut ResidentHooks { request, entropy })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[derive(Default)]
+    struct Fake { admit: bool, parked: bool, joined: bool, calls: Vec<char> }
+    impl Hooks for Fake {
+        fn admitted(&mut self) -> bool { self.calls.push('a'); self.admit }
+        fn park(&mut self) -> bool { self.calls.push('p'); self.parked }
+        fn rejoin(&mut self) -> bool { self.calls.push('j'); self.joined }
+    }
+    #[test]
+    fn does_not_mutate_on_failed_admission() {
+        let mut h = Fake::default();
+        let mut a = Attempt::armed();
+        assert_eq!(run(&mut a, &mut h), Status::NotAdmitted);
+        assert_eq!(h.calls, ['a']);
+    }
+    #[test]
+    fn refuse_park_never_rejoins_or_retries() {
+        let mut h = Fake { admit: true, ..Fake::default() };
+        let mut a = Attempt::armed();
+        assert_eq!(run(&mut a, &mut h), Status::ParkRefused);
+        assert_eq!(run(&mut a, &mut h), Status::AlreadyAttempted);
+        assert_eq!(h.calls, ['a','p']);
+    }
+    #[test]
+    fn requires_join_success_after_park() {
+        for (joined, result) in [(false,Status::RejoinRefused),(true,Status::Recovered)] {
+            let mut h = Fake { admit: true, parked: true, joined, ..Fake::default() };
+            let mut a = Attempt::armed();
+            assert_eq!(run(&mut a, &mut h), result);
+            assert_eq!(run(&mut a, &mut h), Status::AlreadyAttempted);
+            assert_eq!(h.calls, ['a','p','j']);
+        }
+    }
+    #[test]
+    fn operator_cancel_prevents_any_adapter_call() {
+        let mut h = Fake::default();
+        let mut a = Attempt::armed();
+        a.cancel();
+        assert_eq!(run(&mut a, &mut h), Status::AlreadyAttempted);
+        assert!(h.calls.is_empty());
+    }
+}
