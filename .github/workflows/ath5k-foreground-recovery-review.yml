@@ -19,8 +19,10 @@ jobs:
       - name: Check the pinned Rust toolchain
         run: rustc --version
       - name: Build and test adapter alongside existing provider regressions
-        run: cargo test --locked --offline -p ferric-ath-provider --features foreground-recovery-review
+        working-directory: ${{ runner.temp }}
+        run: cargo +nightly-2026-11-20 test --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" --locked --offline -p ferric-ath-provider --features foreground-recovery-review
       - name: Check unchanged default and preview feature paths
+        working-directory: ${{ runner.temp }}
         run: |
-          cargo test --locked --offline -p ferric-ath-provider
-          cargo test --locked --offline -p ferric-ath-provider --features reconnect-bench
+          cargo +nightly-2026-11-20 test --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" --locked --offline -p ferric-ath-provider
+          cargo +nightly-2026-11-20 test --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" --locked --offline -p ferric-ath-provider --features reconnect-bench
