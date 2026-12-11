@@ -10,6 +10,8 @@ on:
       - 'crates/abi/**'
       - 'scripts/build-freedos-qemu-floppy.sh'
       - 'scripts/check_readonly.py'
+      - 'scripts/audit_audio_pcievid.py'
+      - 'scripts/test_audit_audio_pcievid.py'
       - 'scripts/check_*purity.py'
       - 'Cargo*'
       - 'Dockerfile'
@@ -27,6 +29,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Test passive audio PCI capture triage
+        run: python3 scripts/test_audit_audio_pcievid.py
       - run: docker build -t ferric-audio-check .
       - name: Run host codec and claim-order tests
         run: |
