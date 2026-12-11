@@ -61,14 +61,80 @@ static int ferric_rate_test(void)
     return 0;
 }
 
+struct ferric_irq_fixture {
+    unsigned mask, unmask_residual, trace;
+    int publish_success;
+};
+static unsigned ferric_fixture_irq_mask(void *p)
+{
+    return ((struct ferric_irq_fixture *)p)->mask;
+}
+static void ferric_fixture_unmask(void *p, unsigned irq)
+{
+    struct ferric_irq_fixture *t = p;
+    t->trace = t->trace * 10 + 2;
+    t->mask &= ~((1U << irq) | (1U << 2));
+    t->mask |= t->unmask_residual;
+}
+static void ferric_fixture_remask(void *p, unsigned irq)
+{
+    struct ferric_irq_fixture *t = p;
+    t->trace = t->trace * 10 + 3;
+    t->mask |= 1U << irq;
+}
+static int ferric_fixture_publish(void *p)
+{
+    struct ferric_irq_fixture *t = p;
+    t->trace = t->trace * 10 + 1;
+    return t->publish_success;
+}
+static int ferric_boot_test(void)
+{
+    struct ferric_loader_gate g = {FERRIC_IDLE};
+    struct ferric_irq_fixture f = {0, 0, 0, 1};
+    struct ferric_fixture q = {0, 0, FERRIC_STARTED, 1};
+    unsigned i, const_mask = (1U << 11) | (1U << 2) | (1U << 9);
+    if (ferric_irq_masked(5, const_mask) || ferric_irq_masked(11, 1U << 2) ||
+        !ferric_irq_masked(11, 1U << 11))
+        return 1;
+    if (ferric_finish_irq(&g, 11, ferric_fixture_irq_mask, ferric_fixture_unmask,
+                          ferric_fixture_remask, ferric_fixture_publish, &f) ||
+        f.trace || !ferric_close_boot(&g, ferric_fixture_stop, &q) || q.stops)
+        return 2;
+    /* Test successful activation, IRQ readback failure, cascade readback
+     * failure, and software publish refusal. Other PIC lines survive. */
+    for (i = 0; i < 4; ++i) {
+        int ok;
+        g.phase = FERRIC_ARMED;
+        f.mask = const_mask;
+        f.trace = 0;
+        f.unmask_residual = i == 1 ? 1U << 11 : (i == 2 ? 1U << 2 : 0);
+        f.publish_success = i != 3;
+        ok = ferric_finish_irq(&g, 11, ferric_fixture_irq_mask, ferric_fixture_unmask,
+                               ferric_fixture_remask, ferric_fixture_publish, &f);
+        if (ok != (i == 0) || f.trace != (i == 0 ? 12U : (i == 3 ? 13U : 123U)) ||
+            !(f.mask & (1U << 9)) || ferric_irq_masked(11, f.mask) == ok ||
+            (!ok && g.phase != FERRIC_HELD))
+            return 3;
+        if (ferric_close_boot(&g, ferric_fixture_stop, &q) ||
+            q.stops != 1 || g.phase != FERRIC_HELD ||
+            ferric_close_boot(&g, ferric_fixture_stop, &q) || q.stops != 1)
+            return 4;
+    }
+    return 0;
+}
+
 static int ferric_loader_test(void)
 {
     struct ferric_loader_gate g;
     struct ferric_fixture t = {0, 0, FERRIC_STARTED, 1};
     unsigned i;
     int rate_result = ferric_rate_test();
+    int boot_result = ferric_boot_test();
     if (rate_result)
         return 10 + rate_result;
+    if (boot_result)
+        return 20 + boot_result;
     g.phase = FERRIC_IDLE;
     for (i = 0; i < FERRIC_ALL_READY; ++i)
         if (ferric_start_checked(&g, i, ferric_fixture_arm, &t) != FERRIC_CLEAN_REFUSAL ||

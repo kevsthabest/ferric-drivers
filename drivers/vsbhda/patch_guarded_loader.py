@@ -40,13 +40,28 @@ static int ferric_ali_prepare_rate(void *h, int rate, int channels, int bits)
 static int ferric_ali_ring_ready(void *h) { (void)h; return 0; }
 static int ferric_ali_arm(void *h) { (void)h; return FERRIC_CLEAN_REFUSAL; }
 static int ferric_ali_stop(void *h) { (void)h; return 0; }
-static void ferric_ali_publish_playing(void *h) { (void)h; }
+static int ferric_ali_publish_playing(void *h) { (void)h; return 0; }
+static unsigned ferric_loader_pic_mask(void *h) { (void)h; return PIC_GetIRQMask(); }
+static void ferric_loader_pic_unmask(void *h, unsigned irq)
+{
+    (void)h;
+    PIC_UnmaskIRQ(irq);
+}
+static void ferric_loader_pic_remask(void *h, unsigned irq)
+{
+    (void)h;
+    PIC_SetIRQMask(PIC_GetIRQMask() | (1U << irq));
+}
 static void ferric_ali_release(void *h) { (void)h; }
 static struct ferric_loader_gate ferric_gate = { FERRIC_IDLE };
 static int ferric_selected;
+static int ferric_int31_installed;
 ''')
+    text = once(text, '\t_UninstallInt31(); /* must be called before SNDISR_Exit() */',
+                '''    if (!ferric_selected || ferric_int31_installed)
+        _UninstallInt31(); /* must be called before SNDISR_Exit() */''')
     text = once(text, '\tAU_close( gm.hAU );\n\tReleaseRes();', '''    if (ferric_selected) {
-        if (!ferric_close_checked(&ferric_gate, ferric_ali_stop, gm.hAU)) {
+        if (!ferric_close_boot(&ferric_gate, ferric_ali_stop, gm.hAU)) {
             printf("Ferric audio: stop not verified; unload refused\\n");
             return;
         }
@@ -83,27 +98,37 @@ static int ferric_selected;
             goto errexit;
         gvars.freq = rate;
     }''')
+    text = once(text, '    gm.bISR = SNDISR_Init( gm.hAU, gvars.vol * 256/9 );',
+                '''    if (ferric_selected &&
+        !ferric_irq_masked(AU_getirq(gm.hAU), PIC_GetIRQMask()))
+        goto errexit;
+    gm.bISR = SNDISR_Init( gm.hAU, gvars.vol * 256/9 );
+    if (ferric_selected &&
+        (!gm.bISR || !ferric_irq_masked(AU_getirq(gm.hAU), PIC_GetIRQMask())))
+        goto errexit;''')
     text = once(text, '        _InstallInt31( &gvars );\n        PIC_UnmaskIRQ( AU_getirq( gm.hAU ) );\n        AU_start( gm.hAU );',
                 '''        if (ferric_selected) {
             unsigned ready = gm.bISR ? FERRIC_ISR_READY : 0;
             unsigned irq = AU_getirq(gm.hAU);
-            unsigned irq_bit, unmask_bits;
-            if (irq < 3 || irq >= 16 || !_InstallInt31(&gvars))
+            if (!ferric_irq_masked(irq, PIC_GetIRQMask()))
                 goto errexit;
-            irq_bit = 1U << irq;
-            unmask_bits = irq_bit | (irq >= 8 ? 1U << 2 : 0);
-            if (ferric_ali_ring_ready(gm.hAU))
-                ready |= FERRIC_PINNED_ROUTE;
-            if (PIC_GetIRQMask() & irq_bit)
-                ready |= FERRIC_IRQ_MASKED;
-            if (ferric_start_checked(&ferric_gate, ready, ferric_ali_arm, gm.hAU) != FERRIC_STARTED)
-                goto errexit;
-            ferric_ali_publish_playing(gm.hAU);
-            PIC_UnmaskIRQ(irq);
-            if (PIC_GetIRQMask() & unmask_bits) {
+            if (!_InstallInt31(&gvars)) {
+                /* A failed composite vector install can be partial. Do
+                   not free code or try to restore uncaptured vectors. */
                 ferric_gate.phase = FERRIC_HELD;
                 goto errexit;
             }
+            ferric_int31_installed = 1;
+            if (ferric_ali_ring_ready(gm.hAU))
+                ready |= FERRIC_PINNED_ROUTE;
+            if (ferric_irq_masked(irq, PIC_GetIRQMask()))
+                ready |= FERRIC_IRQ_MASKED;
+            if (ferric_start_checked(&ferric_gate, ready, ferric_ali_arm, gm.hAU) != FERRIC_STARTED)
+                goto errexit;
+            if (!ferric_finish_irq(&ferric_gate, irq, ferric_loader_pic_mask,
+                                   ferric_loader_pic_unmask, ferric_loader_pic_remask,
+                                   ferric_ali_publish_playing, gm.hAU))
+                goto errexit;
         } else {
             _InstallInt31( &gvars );
             PIC_UnmaskIRQ( AU_getirq( gm.hAU ) );
@@ -111,7 +136,7 @@ static int ferric_selected;
         }''')
     text = once(text, 'errexit:\n    ReleaseRes();', '''errexit:
     if (ferric_selected &&
-        !ferric_close_checked(&ferric_gate, ferric_ali_stop, gm.hAU)) {
+        !ferric_close_boot(&ferric_gate, ferric_ali_stop, gm.hAU)) {
         /* Returning from main would release live DPMI resources. The
            unavailable native backend must not substitute a normal exit. */
         printf("Ferric audio: resources held; cold power-off required\\n");
