@@ -68,30 +68,38 @@ start:
 .save_mode:
  mov [mode],al
 %ifdef AUTO_BEACON
- cmp al,8
- jne .read_seed
- ; No switches selects discovery. /M is an explicit manual override.
+ ; No switches selects discovery in image mode. /M and /F
+ ; are explicit standalone first-connect options.
  xor cx,cx
  mov cl,[0x80]
  cmp cx,127
  ja .invalid
  mov si,0x81
  call tail_spaces
- jcxz .auto_select
+ jcxz .default_mode
+ cmp byte [mode],8
+ jne .invalid
  cmp cx,2
  jb .invalid
  cmp byte [si],'/'
  jne .invalid
  mov al,[si+1]
  and al,0xdf
- cmp al,'M'
- jne .invalid
+ mov bl,al
  add si,2
  sub cx,2
  call tail_spaces
  test cx,cx
  jnz .invalid
- jmp .read_seed
+ cmp bl,'M'
+ je .read_seed
+ cmp bl,'F'
+ jne .invalid
+ mov byte [from_file],1
+ jmp .auto_select
+.default_mode:
+ cmp byte [mode],8
+ jne .read_seed
 .auto_select:
  mov byte [auto],1
 .read_seed:
@@ -114,6 +122,16 @@ start:
  jc .invalid
  cmp ax,32
  jne .invalid
+%ifdef AUTO_BEACON
+ cmp byte [from_file],1
+ jne .prompt
+ call load_creds
+ jnc .credentials_ready
+ mov dx,msg_credentials
+ call puts
+ jmp .invalid
+.prompt:
+%endif
  ; SSID, channel and BSSID input. Password is never echoed.
  mov dx,msg_ssid
  call puts
@@ -188,6 +206,9 @@ start:
  cmp ax,8
  jb .invalid
  mov [request+1],al
+%ifdef AUTO_BEACON
+.credentials_ready:
+%endif
 %ifdef REJOIN_ONLY
  jmp .reuse
 %else
@@ -451,6 +472,111 @@ line:
  pop bx
  ret
 %ifdef AUTO_BEACON
+; The file is read-only and opt-in. A short/malformed file must never
+; reach the resident; neither contents nor the passphrase are printed.
+load_creds:
+ mov ax,0x3d00
+ mov dx,credentials_file
+ int 0x21
+ jc .bad
+ mov bx,ax
+ mov dx,credentials_buf
+ mov cx,100
+ mov ah,0x3f
+ int 0x21
+ pushf
+ push ax
+ mov ah,0x3e
+ int 0x21
+ pop cx
+ jc .close_bad
+ popf
+ jc .bad
+ cmp cx,100
+ jae .bad
+ push ds
+ pop es
+ mov si,credentials_buf
+ mov di,request+16
+ mov bx,32
+ call credential_line
+ jc .bad
+ test ax,ax
+ jz .bad
+ mov [request],al
+ mov di,request+48
+ mov bx,63
+ call credential_line
+ jc .bad
+ cmp ax,8
+ jb .bad
+ test cx,cx
+ jnz .bad
+ mov [request+1],al
+ clc
+ jmp .clean
+.close_bad:
+ popf
+.bad:
+ stc
+.clean:
+ pushf
+ push ds
+ pop es
+ mov di,credentials_buf
+ mov cx,100
+ xor ax,ax
+ cld
+ rep stosb
+ popf
+ ret
+
+; DS:SI source, CX bytes left, ES:DI destination and BX max length.
+; Preserve spaces and DOS code-page bytes in SSIDs, reject control bytes.
+; A WPA2 passphrase is printable ASCII (7-bit).
+credential_line:
+ xor dx,dx
+.next:
+ jcxz .done
+ lodsb
+ dec cx
+ cmp al,10
+ je .done
+ cmp al,13
+ je .cr
+ cmp al,32
+ jb .bad
+ cmp al,127
+ je .bad
+ cmp bx,63
+ jne .copy
+ cmp al,126
+ ja .bad
+.copy:
+ cmp dx,bx
+ jae .bad
+ stosb
+ inc dx
+ jmp .next
+.cr:
+ jcxz .bad
+ lodsb
+ dec cx
+ cmp al,10
+ jne .bad
+.done:
+ mov ax,dx
+ clc
+ ret
+.bad:
+ stc
+ ret
+
+from_file: db 0
+credentials_file: db 'WIFI.CFG',0
+credentials_buf: times 100 db 0
+msg_credentials: db CONNECT_NAME,'Cannot read valid WIFI.CFG (two lines: SSID and WPA2 passphrase).',13,10,'$'
+
 tail_spaces:
  jcxz .done
  cmp byte [si],' '

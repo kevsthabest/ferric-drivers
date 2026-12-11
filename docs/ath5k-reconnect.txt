@@ -25,3 +25,19 @@ Stop after the first unexpected result. No warm retries after a retained
 fault, DMA release, forced unload, or automatic reboot. No production
 qualification claim. Successful QEMU refusals do not prove wireless
 rejoin or live raw encrypted receive support.
+
+Optional saved first-connect credentials
+----------------------------------------
+In the DOS directory you run ATHCONN from, create WIFI.CFG with exactly
+two lines: the SSID (1-32 bytes) then the WPA2 passphrase (8-63 printable
+ASCII characters). No labels, quotes, comments, or blank lines. LF or
+DOS CRLF both work; the last newline is optional. Spaces are literal.
+Use ATHCONN /F for beacon-based first connect with that file. ATHCONN
+without arguments still prompts without echo, and /M remains manual
+with hidden credentials. /F does not apply to ATHJOIN. Each cold boot
+still needs its own existing fresh NONCE.BIN; WIFI.CFG does not replace it.
+
+WIFI.CFG is plaintext on disk. Create it locally with a DOS editor; do
+not put the real file in Git, a package, an uploaded log, or a shared
+folder. No credential file is shipped. Missing or malformed input stops
+without connecting and never echoes the file contents.
