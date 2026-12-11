@@ -279,6 +279,9 @@ def main():
         routes = [line.strip() for line in serial.splitlines() if line.startswith("ALIROUTE:")]
         if routes != ["ALIROUTE: no prepared codec route"] * 2:
             raise SystemExit("ALISTAND scalar route refusal did not match")
+        preflights = [line.strip() for line in serial.splitlines() if line.startswith("ALIPREF:")]
+        if preflights != ["ALIPREF: reservation refused status=1"] * 2:
+            raise SystemExit("ALISTAND owned preflight did not refuse absent ALi hardware")
         if reports != [missing, legacy, held, held, missing] or serial.count("Error: VSBHDA not installed.") != 5:
             raise SystemExit("ALISTAND playback exclusion failed")
 
