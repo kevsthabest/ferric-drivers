@@ -1,0 +1,495 @@
+; Included only in the opt-in ATHRECOV client. No persistence except
+; a wiped, inert callback allocation if checked release ever fails.
+recovery_client:
+    mov ax,0x3560
+    int 0x21
+    mov [pkt_vector],bx
+    mov [pkt_vector+2],es
+    mov eax,[pkt_vector]
+    test eax,eax
+    jz .refused
+
+    ; Request fields and generation were captured before traffic.
+    mov dx,msg_station_ip
+    call puts
+    mov di,arp_station_ip
+    call read_ipv4
+    jc .invalid
+    mov dx,msg_gateway_ip
+    call puts
+    mov di,arp_gateway_ip
+    call read_ipv4
+    jc .invalid
+    mov eax,[arp_station_ip]
+    cmp eax,[arp_gateway_ip]
+    je .invalid
+
+    ; Bounded on-link ARP only; the operator supplies the owned gateway.
+    cmp byte [probe+34],1
+    jne .refused
+    push ds
+    pop es
+    mov si,probe+36
+    mov di,arp_station_mac
+    mov cx,6
+    cld
+    rep movsb
+    mov si,arp_station_mac
+    mov di,arp_src
+    mov cx,6
+    rep movsb
+
+    xor bx,bx
+    call check_cookie
+    jc .refused
+    call claim_packet
+    jc .refused
+    mov dx,msg_baseline
+    call bios_puts
+    call verify_gateway_reply
+    jc .traffic_fail_live
+
+    mov dx,msg_begin
+    call bios_puts
+    call console_key
+    jc .cancel_live
+    cmp al,'L'
+    jne .cancel_live
+    call verify_gateway_reply ; refresh the last healthy RX before asking for loss
+    jc .traffic_fail_live
+    mov dx,msg_interrupt
+    call bios_puts
+    mov bp,12
+.collect:
+    xor bx,bx
+    call check_cookie
+    jc .traffic_fail_live
+    call send_probe
+    call pace
+    jc .traffic_fail_live
+    mov bx,1
+    call check_cookie
+    jnc .pending
+    dec bp
+    jnz .collect
+    jmp .traffic_fail_live
+.pending:
+    mov dx,msg_restore
+    call bios_puts
+    ; No additional TX while pending. Operator confirms AP is back.
+    call console_key
+    jc .cancel_live
+    cmp al,'R'
+    jne .cancel_live
+    mov bx,1
+    call check_cookie
+    jc .traffic_fail_live
+    call release_packet
+    jc .pin_callback
+    push cs
+    pop es
+    mov di,request
+    mov ax,0x002f
+    mov bx,0x5257
+    call far [entry]
+    jc .refused
+    test ax,ax
+    jnz .driver_status
+    ; Build no second request and never try a second recovery.
+    call wipe
+    call claim_packet
+    jc .refused
+    mov dx,msg_post
+    call bios_puts
+    call verify_gateway_reply
+    jc .traffic_fail_live
+    call release_packet
+    jc .pin_callback
+    xor ax,ax
+    ret
+.driver_status:
+    ret
+.cancel_live:
+    call release_packet
+    jc .pin_callback
+.refused:
+    mov ax,5
+    ret
+.invalid:
+    mov ax,1
+    ret
+.traffic_fail_live:
+    call release_packet
+    jc .pin_callback
+    mov ax,4
+    ret
+.pin_callback:
+    ; A failed release must never free a still-published callback.
+    mov byte [receive_on],0
+    mov word [status],7
+    mov dx,msg_callback_retained
+    call bios_puts
+    call wipe
+    mov dx,(program_end-$$+0x100+15)/16
+    mov ax,0x3107
+    int 0x21
+
+check_cookie:
+    ; BX=0 established association, BX=1 pending loss for that association.
+    mov ax,0x002f
+    call far [entry]
+    jc .bad
+    test ax,ax
+    jnz .bad
+    cmp ecx,[request+112]
+    jne .bad
+    cmp edx,[request+116]
+    jne .bad
+    clc
+    ret
+.bad:
+    stc
+    ret
+
+safe_pkt:
+    ; Do not call a replacement owner, even when releasing our own handle.
+    pushf
+    cli
+    push fs
+    push eax
+    xor ax,ax
+    mov fs,ax
+    mov eax,[fs:0x180]
+    cmp eax,[cs:pkt_vector]
+    pop eax
+    pop fs
+    jne .bad
+    int 0x60
+    jc .bad
+    popf
+    clc
+    ret
+.bad:
+    popf
+    stc
+    ret
+
+claim_packet:
+    push cs
+    pop es
+    mov di,receiver
+    mov si,arp_type
+    mov ax,0x0201
+    mov bx,0xffff
+    mov cx,2
+    xor dx,dx
+    call safe_pkt
+    jc .done
+    mov [pkt_handle],ax
+    mov byte [receive_on],1
+.done:
+    ret
+
+release_packet:
+    mov byte [receive_on],0
+    mov bx,[pkt_handle]
+    mov ax,0x0300
+    call safe_pkt
+    jc .done
+    mov word [pkt_handle],0
+.done:
+    ret
+
+send_probe:
+    push si
+    mov si,arp_packet
+    mov cx,60
+    mov ax,0x0400
+    call safe_pkt
+    pop si
+    ret
+
+verify_gateway_reply:
+    mov byte [got_reply],0
+    mov bp,12
+.poll:
+    call send_probe
+    jc .miss
+    call pace
+    jc .miss
+    cmp byte [got_reply],1
+    je .seen
+    dec bp
+    jnz .poll
+.miss:
+    stc
+    ret
+.seen:
+    clc
+    ret
+
+receiver:
+    ; Packet-driver two-phase receive callback, never a DOS or recovery call.
+    cmp ax,0
+    jne .filled
+    push cs
+    pop es
+    xor di,di
+    cmp byte [cs:receive_on],1
+    jne .decline
+    cmp cx,42
+    jb .decline
+    cmp cx,1514
+    ja .decline
+    mov di,arp_reply
+    retf
+.decline:
+    push ax
+    xor ax,ax
+    mov es,ax
+    pop ax
+    retf
+.filled:
+    cmp ax,1
+    jne .return
+    cmp byte [cs:receive_on],1
+    jne .return
+    cmp cx,42
+    jb .return
+    cmp cx,1514
+    ja .return
+    pusha
+    push ds
+    push es
+    push cs
+    pop ds
+    push cs
+    pop es
+    cld
+    cmp word [arp_reply+12],0x0608
+    jne .skip
+    cmp dword [arp_reply+14],0x00080100
+    jne .skip
+    cmp dword [arp_reply+18],0x02000406
+    jne .skip
+    mov eax,[arp_reply+28]
+    cmp eax,[arp_gateway_ip]
+    jne .skip
+    mov eax,[arp_reply+38]
+    cmp eax,[arp_station_ip]
+    jne .skip
+    mov cx,6
+    mov si,arp_reply
+    mov di,arp_station_mac
+    repe cmpsb
+    jne .skip
+    mov cx,6
+    mov si,arp_reply+32
+    mov di,arp_station_mac
+    repe cmpsb
+    jne .skip
+    mov cx,6
+    mov si,arp_reply+6
+    mov di,arp_reply+22
+    repe cmpsb
+    jne .skip
+    test byte [arp_reply+22],1
+    jnz .skip
+    mov eax,[arp_reply+22]
+    or ax,[arp_reply+26]
+    jz .skip
+    ; The second phase must see the same gateway MAC as the baseline.
+    mov si,arp_reply+22
+    mov di,gateway_mac
+    mov cx,6
+    cmp byte [gateway_known],0
+    jne .same
+    rep movsb
+    mov byte [gateway_known],1
+    jmp .accept
+.same:
+    repe cmpsb
+    jne .skip
+.accept:
+    mov byte [got_reply],1
+.skip:
+    pop es
+    pop ds
+    popa
+.return:
+    retf
+
+bios_puts:
+    ; No DOS calls while registered: DOS Ctrl-Break may terminate an app.
+    pusha
+    mov si,dx
+.next:
+    lodsb
+    cmp al,'$'
+    je .done
+    mov ah,0x0e
+    mov bx,0x0007
+    int 0x10
+    jmp .next
+.done:
+    popa
+    ret
+
+console_key:
+    push ebx
+    push ecx
+    push edx
+    call ticks
+    mov edx,eax
+    mov ecx,4000000
+.poll:
+    mov ah,1
+    int 0x16
+    jnz .read
+    call ticks
+    cmp eax,edx
+    jb .escape
+    sub eax,edx
+    cmp eax,540
+    jae .escape
+    dec ecx
+    jnz .poll
+    jmp .escape
+.read:
+    xor ah,ah
+    int 0x16
+    cmp al,27
+    je .escape
+    and al,0xdf
+    clc
+    jmp .done
+.escape:
+    stc
+.done:
+    pop edx
+    pop ecx
+    pop ebx
+    ret
+
+ticks:
+    push fs
+    pushf
+    cli
+    xor ax,ax
+    mov fs,ax
+    mov eax,[fs:0x46c]
+    popf
+    pop fs
+    ret
+
+pace:
+    ; 8 BIOS ticks between trials; capped spins refuse a stalled BIOS clock.
+    push ecx
+    push edx
+    call ticks
+    mov edx,eax
+    mov ecx,4000000
+.spin:
+    call ticks
+    cmp eax,edx
+    jb .stop       ; midnight or clock anomaly
+    sub eax,edx
+    cmp eax,8
+    jae .ok
+    dec ecx
+    jnz .spin
+.stop:
+    stc
+    jmp .out
+.ok:
+    clc
+.out:
+    pop edx
+    pop ecx
+    ret
+
+read_ipv4:
+    push di
+    mov di,ip_input
+    push ds
+    pop es
+    mov cx,16
+    xor ax,ax
+    rep stosb
+    mov di,ip_input
+    mov cx,15
+    call line
+    pop di
+    jc .bad
+    mov si,ip_input
+    mov cx,4
+.octet:
+    xor bx,bx
+    xor dx,dx
+.digits:
+    lodsb
+    cmp al,'0'
+    jb .delimiter
+    cmp al,'9'
+    ja .bad
+    and ax,0x000f
+    inc dx
+    cmp dx,3
+    ja .bad
+    imul bx,bx,10
+    add bx,ax
+    cmp bx,255
+    ja .bad
+    jmp .digits
+.delimiter:
+    test dx,dx
+    jz .bad
+    mov [di],bl
+    inc di
+    dec cx
+    jz .final
+    cmp al,'.'
+    jne .bad
+    jmp .octet
+.final:
+    test al,al
+    jnz .bad
+    cmp byte [di-4],0
+    je .bad
+    cmp byte [di-4],127
+    je .bad
+    cmp byte [di-4],224
+    jae .bad
+    cmp byte [di-1],0xff
+    je .bad
+    clc
+    ret
+.bad:
+    stc
+    ret
+
+pkt_vector: dd 0
+pkt_handle: dw 0
+receive_on: db 0
+got_reply: db 0
+gateway_known: db 0
+gateway_mac: times 6 db 0
+arp_type: db 8,6
+arp_packet: times 6 db 0xff
+arp_src: times 6 db 0
+    db 8,6, 0,1, 8,0, 6,4, 0,1
+arp_station_mac: times 6 db 0
+arp_station_ip: times 4 db 0
+    times 6 db 0
+arp_gateway_ip: times 4 db 0
+    times 18 db 0
+ip_input: times 16 db 0
+arp_reply: times 1514 db 0
+msg_station_ip: db 'Your current leased DOS IPv4 address: $'
+msg_gateway_ip: db 'Your local gateway IPv4 address: $'
+msg_baseline: db 'Checking the local gateway before the interruption.',13,10,'$'
+msg_begin: db 'Press L when ready for a brief controlled AP interruption; Esc cancels.',13,10,'$'
+msg_interrupt: db 'Interrupt the same AP now. Waiting for bounded loss evidence.',13,10,'$'
+msg_restore: db 'Loss observed. After the same AP returns press R; Esc cancels.',13,10,'$'
+msg_post: db 'Fresh WPA2 rejoin succeeded. Checking the same local gateway.',13,10,'$'
+msg_callback_retained: db 'Packet release could not be verified. Wiped, inert callback kept; reboot before reuse.',13,10,'$'

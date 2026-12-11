@@ -68,7 +68,9 @@ case "${FERRIC_FOREGROUND_RECOVERY_REVIEW:-0}" in
     1) test "${FERRIC_RECONNECT_BENCH:-0}" = 1
        set -- "$@" --features foreground-recovery-review
        RECOVERY_EXPORT=ath_dos_recover
-       RECOVERY_GENERATION_EXPORT=ath_dos_recovery_generation ;;
+       RECOVERY_GENERATION_EXPORT=ath_dos_recovery_generation
+       nasm -DRECOVERY_CLIENT=1 -f bin -o out/ATHRECOV.COM crates/ferric-ath-provider/asm/athconn.asm
+       python3 scripts/check_asm_purity.py crates/ferric-ath-provider/asm/athrecov.inc ;;
     *) echo "Invalid foreground recovery review mode" >&2; exit 2 ;;
 esac
 cargo build --release -p ferric-ath-provider --target targets/i386-unknown-none.json "$@"

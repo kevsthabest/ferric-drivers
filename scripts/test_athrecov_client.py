@@ -1,0 +1,232 @@
+"""Exercise actual ATHRECOV.COM and its actual receive callback offline."""
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_INTR, UC_HOOK_MEM_READ
+from unicorn.x86_const import (
+    UC_X86_REG_AX as AX, UC_X86_REG_BX as BX, UC_X86_REG_CX as CX,
+    UC_X86_REG_DX as DX, UC_X86_REG_ECX as ECX, UC_X86_REG_EDX as EDX,
+    UC_X86_REG_CS as CS, UC_X86_REG_DS as DS, UC_X86_REG_ES as ES,
+    UC_X86_REG_SS as SS, UC_X86_REG_SP as SP, UC_X86_REG_SI as SI,
+    UC_X86_REG_DI as DI, UC_X86_REG_EFLAGS as FLAGS,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+SEG = 0x2000
+BASE = SEG << 4
+DDB = 0x3000
+VECTOR = 0x1234000d
+COOKIE = 0x1234abcd87654321
+STATION = bytes.fromhex("021346d7848a")
+GATEWAY = bytes.fromhex("023344556677")
+LOCAL = bytes([192, 0, 2, 10])
+REMOTE = bytes([192, 0, 2, 1])
+SEED = bytes(range(32))
+KEY = b"testpassphrase"
+
+
+class Foreground(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as d:
+            program = Path(d, "ATHRECOV.COM")
+            subprocess.run(["nasm", "-DRECOVERY_CLIENT=1", "-f", "bin", "-o", str(program),
+                "crates/ferric-ath-provider/asm/athconn.asm"], cwd=ROOT, check=True)
+            cls.image = program.read_bytes()
+
+    def run_client(self, *, refuse_release=False, new_generation=False, rejoin_status=0,
+                   wrong_post_gateway=False, cancel=False):
+        vm = Uc(UC_ARCH_X86, UC_MODE_16)
+        vm.mem_map(0, 0x100000)
+        vm.mem_write(BASE + 0x100, self.image)
+        vm.mem_write(DDB << 4, b"\xcd\xfe\xcb")
+        vm.mem_write(0x180, VECTOR.to_bytes(4, "little"))
+        for reg in (CS, SS, DS, ES):
+            vm.reg_write(reg, SEG)
+        keys = iter(b"TestAP\r6\r02060708090A\r" + KEY + b"\r192.0.2.10\r192.0.2.1\r")
+        console = iter(b"L\x1b" if cancel else b"LR")
+        output = bytearray()
+        events = []
+        exits = []
+        callback = None
+        request = None
+        phase = 0
+        misses = 0
+        frame_counts = [0, 0, 0]
+
+        def flag(mask, on):
+            vm.reg_write(FLAGS, (vm.reg_read(FLAGS) & ~mask) | (mask if on else 0))
+
+        def call_receiver(packet):
+            """Run both callback phases in the real COM, isolated like a far upcall."""
+            cpu = Uc(UC_ARCH_X86, UC_MODE_16)
+            cpu.mem_map(0, 0x100000)
+            cpu.mem_write(BASE, bytes(vm.mem_read(BASE, 65536)))
+            stop = 0xf000
+            for sub in (0, 1):
+                for reg in (CS, SS, DS, ES):
+                    cpu.reg_write(reg, SEG)
+                cpu.reg_write(SP, 0xff00)
+                cpu.mem_write(BASE + 0xff00, stop.to_bytes(2, "little") + SEG.to_bytes(2, "little"))
+                cpu.reg_write(AX, sub)
+                cpu.reg_write(CX, len(packet))
+                cpu.emu_start(BASE + callback, BASE + stop, count=1000)
+                if sub == 0:
+                    self.assertEqual(cpu.reg_read(ES), SEG)
+                    dest = (cpu.reg_read(ES) << 4) + cpu.reg_read(DI)
+                    self.assertGreater(dest, BASE + 0x100)
+                    cpu.mem_write(dest, packet)
+            vm.mem_write(BASE + 0x100, bytes(cpu.mem_read(BASE + 0x100, len(self.image))))
+
+        def interrupt(_, no, _data):
+            nonlocal callback, request, phase, misses
+            tick = int.from_bytes(vm.mem_read(0x46c, 4), "little")
+            vm.mem_write(0x46c, (tick + 8).to_bytes(4, "little"))
+            ax = vm.reg_read(AX)
+            ah = ax >> 8
+            flag(1, False)
+            if no == 0x2f:
+                self.assertEqual((ax, vm.reg_read(BX)), (0x1684, 0xfd0a))
+                vm.reg_write(ES, DDB)
+                vm.reg_write(DI, 0)
+            elif no == 0xfe:
+                if ax == 0x0e:
+                    ptr = (vm.reg_read(ES) << 4) + vm.reg_read(DI)
+                    vm.mem_write(ptr+1, b"\x04")
+                    vm.mem_write(ptr+34, b"\x01")
+                    vm.mem_write(ptr+36, STATION)
+                    vm.reg_write(AX, 0)
+                    return
+                self.assertEqual(ax, 0x2f)
+                op = vm.reg_read(BX)
+                if op in (0, 1):
+                    cookie = COOKIE + (new_generation and phase == 2)
+                    vm.reg_write(AX, 5 if op and misses < 3 else 0)
+                    vm.reg_write(ECX, cookie & 0xffffffff)
+                    vm.reg_write(EDX, cookie >> 32)
+                else:
+                    self.assertEqual(op, 0x5257)
+                    self.assertIsNone(callback)
+                    ptr = (vm.reg_read(ES) << 4) + vm.reg_read(DI)
+                    self.assertEqual(ptr, request)
+                    data = bytes(vm.mem_read(ptr, 192))
+                    self.assertEqual(data[48:48+len(KEY)], KEY)
+                    self.assertEqual(data[112:120], COOKIE.to_bytes(8, "little"))
+                    self.assertEqual(data[160:192], SEED)
+                    events.append("recover")
+                    vm.mem_write(ptr, bytes(192))
+                    vm.reg_write(AX, rejoin_status)
+            elif no == 0x60:
+                if ax == 0x0201:
+                    self.assertIsNone(callback)
+                    ptr = (vm.reg_read(DS) << 4) + vm.reg_read(SI)
+                    self.assertEqual(bytes(vm.mem_read(ptr, 2)), b"\x08\x06")
+                    self.assertEqual(vm.reg_read(CX), 2)
+                    self.assertEqual(vm.reg_read(ES), SEG)
+                    callback = vm.reg_read(DI)
+                    vm.reg_write(AX, 1)
+                    events.append("claim")
+                elif ax == 0x0300:
+                    self.assertIsNotNone(callback)
+                    self.assertEqual(vm.reg_read(BX), 1)
+                    events.append("release")
+                    if refuse_release:
+                        flag(1, True)
+                    else:
+                        callback = None
+                elif ax == 0x0400:
+                    self.assertIsNotNone(callback)
+                    self.assertLess(frame_counts[phase], 25)
+                    self.assertEqual(vm.reg_read(CX), 60)
+                    ptr = (vm.reg_read(DS) << 4) + vm.reg_read(SI)
+                    data = bytes(vm.mem_read(ptr, 60))
+                    self.assertEqual(data[:22], b"\xff"*6 + STATION + bytes.fromhex("08060001080006040001"))
+                    self.assertEqual(data[22:42], STATION + LOCAL + b"\0"*6 + REMOTE)
+                    frame_counts[phase] += 1
+                    if phase == 1 and frame_counts[1] > 1:
+                        misses += 1
+                        flag(1, True)
+                    else:
+                        gw = bytes.fromhex("0233445566ff") if phase == 2 and wrong_post_gateway else GATEWAY
+                        call_receiver(STATION + gw + data[12:20] + b"\x00\x02" +
+                            gw + REMOTE + STATION + LOCAL + b"\0"*18)
+                else:
+                    self.fail(f"unexpected packet-driver call {ax:04x}")
+            elif no == 0x16:
+                if ah == 1:
+                    flag(0x40, False)
+                else:
+                    self.assertEqual(ah, 0)
+                    phase += 1
+                    vm.reg_write(AX, next(console))
+            elif no == 0x10:
+                self.assertEqual(ah, 0x0e)
+                output.append(ax & 255)
+            elif no == 0x21:
+                if ah not in (0x31, 0x4c):
+                    self.assertIsNone(callback, "DOS call while callback remains live")
+                if ah == 0x4a or ah == 0x3e:
+                    pass
+                elif ah == 0x3d:
+                    vm.reg_write(AX, 5)
+                elif ah == 0x3f:
+                    ptr = (vm.reg_read(DS) << 4) + vm.reg_read(DX)
+                    request = ptr - 160
+                    vm.mem_write(ptr, SEED)
+                    vm.reg_write(AX, len(SEED))
+                elif ah == 0x08:
+                    vm.reg_write(AX, next(keys))
+                elif ah == 0x35:
+                    self.assertEqual(ax, 0x3560)
+                    vm.reg_write(BX, VECTOR & 0xffff)
+                    vm.reg_write(ES, VECTOR >> 16)
+                elif ah in (0x09, 2):
+                    if ah == 0x09:
+                        ptr = (vm.reg_read(DS) << 4) + vm.reg_read(DX)
+                        output.extend(bytes(vm.mem_read(ptr, 256)).split(b"$",1)[0])
+                    else:
+                        output.append(vm.reg_read(DX) & 255)
+                elif ah in (0x31, 0x4c):
+                    self.assertIsNotNone(request)
+                    self.assertEqual(bytes(vm.mem_read(request, 193)), bytes(193))
+                    exits.append((ah, ax & 255))
+                    vm.emu_stop()
+                else:
+                    self.fail(f"unexpected DOS call {ax:04x}")
+            else:
+                self.fail(f"unexpected interrupt {no:02x}")
+
+        def clock(_, _access, addr, size, _value, _data):
+            self.assertEqual((addr, size), (0x46c, 4))
+            current = int.from_bytes(vm.mem_read(addr, 4), "little")
+            vm.mem_write(addr, (current + 8).to_bytes(4, "little"))
+        vm.hook_add(UC_HOOK_MEM_READ, clock, begin=0x46c, end=0x46f)
+        vm.hook_add(UC_HOOK_INTR, interrupt)
+        vm.emu_start(BASE + 0x100, BASE + 0x100 + len(self.image), count=150_000)
+        self.assertEqual(len(exits), 1)
+        self.assertNotIn(KEY, output)
+        self.assertNotIn(SEED, output)
+        return exits[0], events, frame_counts
+
+    def test_checked_release_recover_reacquire_and_matching_gateway(self):
+        self.assertEqual(self.run_client(), ((0x4c,0),["claim","release","recover","claim","release"],[1,4,1]))
+
+    def test_failed_release_pins_without_recovery(self):
+        self.assertEqual(self.run_client(refuse_release=True), ((0x31,7),["claim","release"],[1,4,0]))
+
+    def test_stale_generation_and_cancel_never_recover(self):
+        for kwargs, status in [({"new_generation":True},4),({"cancel":True},5)]:
+            with self.subTest(**kwargs):
+                self.assertEqual(self.run_client(**kwargs), ((0x4c,status),["claim","release"],[1,4,0]))
+
+    def test_failed_rejoin_never_reacquires(self):
+        self.assertEqual(self.run_client(rejoin_status=7), ((0x4c,7),["claim","release","recover"],[1,4,0]))
+
+    def test_gateway_mac_is_checked_after_rejoin(self):
+        self.assertEqual(self.run_client(wrong_post_gateway=True),
+            ((0x4c,4),["claim","release","recover","claim","release"],[1,4,12]))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,16 +6,19 @@ use ferric_ath5k::connection::AuthTx;
 const MIN_GAP: u32 = 4;
 const MAX_WINDOW: u32 = 55;
 const MAX_RX_AGE: u32 = 90;
+// Longer than the formation window, but bounded (~30 s at DOS BIOS rate).
+// Starts exactly once when qualifying evidence forms; extra retries do not refresh it.
+const HANDOFF_WINDOW: u32 = 540;
 const TRIALS: u8 = 3;
 
 pub(crate) struct Evidence {
     tick: u32, last_rx: Option<u32>, first: u32, previous: u32,
-    failures: u8, stopped: bool,
+    failures: u8, pending_since: Option<u32>, stopped: bool,
 }
 
 impl Evidence {
     pub(crate) const fn new() -> Self {
-        Self { tick: 0, last_rx: None, first: 0, previous: 0, failures: 0, stopped: false }
+        Self { tick: 0, last_rx: None, first: 0, previous: 0, failures: 0, pending_since: None, stopped: false }
     }
     pub(crate) fn tick(&mut self) {
         self.tick = self.tick.wrapping_add(1);
@@ -25,18 +28,26 @@ impl Evidence {
         if self.failures != 0 && self.tick.wrapping_sub(self.first) > MAX_WINDOW {
             self.failures = 0;
         }
+        if self.pending_since.is_some_and(|tick| self.tick.wrapping_sub(tick) > HANDOFF_WINDOW) {
+            self.pending_since = None;
+            self.stopped = true;
+        }
     }
     pub(crate) fn clean_receive(&mut self) { self.last_rx = Some(self.tick); }
-    pub(crate) fn peer_data(&mut self) { self.failures = 0; }
+    pub(crate) fn peer_data(&mut self) {
+        self.failures = 0;
+        self.pending_since = None;
+    }
 
     pub(crate) fn tx(&mut self, status: AuthTx, raw: Option<u32>) {
         if self.stopped { return; }
         match status {
-            AuthTx::DoneOk => self.failures = 0,
+            AuthTx::DoneOk => self.peer_data(),
             // AR5212 status 0 low nibble: OK, excessive retries, FIFO
             // underrun, filtered. Require exact retry-only plus nonzero
             // short/long retry count, and a recent clean RX descriptor copy.
             AuthTx::DoneNotOk if raw.is_some_and(|w| w & 0xf == 2 && w & 0xff0 != 0) => {
+                if self.pending_since.is_some() { return; }
                 if self.last_rx.is_none() { self.failures = 0; return; }
                 if self.failures == 0 {
                     self.first = self.tick;
@@ -45,15 +56,20 @@ impl Evidence {
                 }
                 self.previous = self.tick;
                 self.failures = self.failures.saturating_add(1).min(TRIALS);
+                if self.failures == TRIALS { self.pending_since = Some(self.tick); }
             }
-            _ => { self.stopped = true; self.failures = 0; }
+            _ => { self.peer_data(); self.stopped = true; }
         }
     }
 
+    pub(crate) fn pending(&self) -> bool {
+        !self.stopped && self.pending_since.is_some()
+    }
+
     pub(crate) fn take(&mut self) -> bool {
-        if self.stopped || self.last_rx.is_none() || self.failures < TRIALS { return false; }
+        if !self.pending() { return false; }
         self.stopped = true;
-        self.failures = 0;
+        self.peer_data();
         true
     }
 }
@@ -123,7 +139,27 @@ mod tests {
         e.tx(AuthTx::DoneOk, None);
         assert!(!e.take());
         streak(&mut e);
-        advance(&mut e, MAX_WINDOW + 1);
+        advance(&mut e, HANDOFF_WINDOW + 1);
+        assert!(!e.take());
+    }
+    #[test]
+    fn handoff_outlives_formation_but_is_not_refreshed_by_retries() {
+        let mut e = Evidence::new();
+        e.clean_receive();
+        streak(&mut e);
+        advance(&mut e, MAX_RX_AGE + MAX_WINDOW);
+        assert!(e.pending());
+        e.tx(AuthTx::DoneNotOk, RETRY);
+        advance(&mut e, HANDOFF_WINDOW);
+        assert!(!e.pending());
+    }
+    #[test]
+    fn a_descriptor_fault_invalidates_a_pending_handoff() {
+        let mut e = Evidence::new();
+        e.clean_receive();
+        streak(&mut e);
+        assert!(e.pending());
+        e.tx(AuthTx::BadStatus, None);
         assert!(!e.take());
     }
     #[test]

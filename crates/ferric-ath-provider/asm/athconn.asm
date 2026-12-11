@@ -3,7 +3,10 @@
 cpu 386
 bits 16
 org 0x100
-%ifdef REJOIN_ONLY
+%ifdef RECOVERY_CLIENT
+ %define CONNECT_NAME 'ATHRECOV: '
+ %define CONNECT_CALL 0x2f
+%elifdef REJOIN_ONLY
  %define CONNECT_NAME 'ATHJOIN: '
  %define CONNECT_CALL 0x2e
 %else
@@ -43,6 +46,19 @@ start:
  cmp byte [probe+1],4
  jne .unready
  ; Ask before opening the nonce file, accepting credentials or allocating DMA.
+%ifdef RECOVERY_CLIENT
+ cmp byte [0x80],0
+ jne .invalid
+ mov ax,0x002f
+ xor bx,bx
+ call far [entry]
+ jc .policy_unknown
+ test ax,ax
+ jnz .policy_refused
+ mov [request+112],ecx
+ mov [request+116],edx
+ jmp .read_seed
+%endif
  mov ax,0x26
  call far [entry]
  jc .policy_unknown
@@ -94,8 +110,8 @@ start:
  jmp .read_seed
 .auto_select:
  mov byte [auto],1
-.read_seed:
 %endif
+.read_seed:
  mov ax,0x3d00
  mov dx,nonce_file
  int 0x21
@@ -188,6 +204,11 @@ start:
  cmp ax,8
  jb .invalid
  mov [request+1],al
+%ifdef RECOVERY_CLIENT
+ call recovery_client
+ mov [status],ax
+ jmp .exit
+%endif
 %ifdef REJOIN_ONLY
  jmp .reuse
 %else
@@ -756,6 +777,9 @@ msg_unready: db CONNECT_NAME,'No active probe. Run ATHPROBE after CBSTART; ATHDI
 msg_policy_refused: db CONNECT_NAME,'The resident refused this connection state.',13,10,'$'
 msg_status: db CONNECT_NAME,'status=$'
 crlf: db 13,10,'$'
+%ifdef RECOVERY_CLIENT
+%include "crates/ferric-ath-provider/asm/athrecov.inc"
+%endif
 align 2
 times 512 db 0
 stack_top:
