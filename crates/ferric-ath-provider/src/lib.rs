@@ -15,6 +15,8 @@ mod checkpoint;
 #[cfg(all(feature="retained-bench",feature="prepare-only"))]
 compile_error!("prepare-only and retained-bench are mutually exclusive");
 mod session;
+#[cfg(feature="foreground-recovery-review")]
+pub mod recovery;
 mod nonce;
 mod packet_api;
 #[cfg(feature="packet-telemetry")]
