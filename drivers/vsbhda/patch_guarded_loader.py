@@ -32,12 +32,30 @@ static int ferric_legacy_setrate(void *h, int rate, int channels, int bits)
 {
     return AU_setrate(h, rate, channels, bits);
 }
-/* Explicit refusal until software-only ring preparation is wired. */
+static struct ferric_xms_ring ferric_ali_ring;
+static struct {
+    void *owner;
+    unsigned bytes, period, rate, channels, bits;
+} ferric_ali_pcm;
+
+/* MAIN owns the memory receipt; AU_CARDS.C owns the private output
+ * layout. Do not pass a ring pointer into an unadmitted card. */
 static int ferric_ali_prepare_rate(void *h, int rate, int channels, int bits)
 {
-    (void)h; (void)rate; (void)channels; (void)bits;
-    return 0;
+    if (!h || ferric_ali_pcm.owner ||
+        channels != 2 || bits != 16 || ferric_xms_pin(&ferric_ali_ring))
+        return 0;
+    memset(NearPtr(ferric_ali_ring.map.address), 0, FXMS_BYTES);
+    ferric_ali_pcm.owner = h;
+    ferric_ali_pcm.bytes = FXMS_BYTES;
+    ferric_ali_pcm.period = FXMS_BYTES / 2;
+    ferric_ali_pcm.rate = rate;
+    ferric_ali_pcm.channels = channels;
+    ferric_ali_pcm.bits = bits;
+    return rate;
 }
+
+/* Native owner must still bind this receipt to the exact route and ISR. */
 static int ferric_ali_ring_ready(void *h) { (void)h; return 0; }
 static int ferric_ali_arm(void *h) { (void)h; return FERRIC_CLEAN_REFUSAL; }
 static int ferric_ali_stop(void *h) { (void)h; return 0; }
@@ -53,7 +71,13 @@ static void ferric_loader_pic_remask(void *h, unsigned irq)
     (void)h;
     PIC_SetIRQMask(PIC_GetIRQMask() | (1U << irq));
 }
-static void ferric_ali_release(void *h) { (void)h; }
+static void ferric_ali_release(void *h)
+{
+    /* The loader only calls this after a clean, never-armed close. */
+    if (h == ferric_ali_pcm.owner && ferric_ali_ring.state == FXMS_PINNED &&
+        !ferric_xms_unpin(&ferric_ali_ring))
+        memset(&ferric_ali_pcm, 0, sizeof(ferric_ali_pcm));
+}
 static struct ferric_loader_gate ferric_gate = { FERRIC_IDLE };
 static int ferric_selected;
 static int ferric_int31_installed;
@@ -78,6 +102,22 @@ static int ferric_int31_installed;
         int rc;
         bOMode = OM_DOS;
         rc = ferric_xms_probe();
+        if (!rc) {
+            unsigned local = 0;
+            int rate = ferric_ali_prepare_rate(&local, 44100, 2, 16);
+            if (rate != 44100 || ferric_ali_pcm.owner != &local ||
+                ferric_ali_pcm.bytes != FXMS_BYTES || ferric_ali_pcm.period != FXMS_BYTES / 2 ||
+                ferric_ali_pcm.channels != 2 || ferric_ali_pcm.bits != 16)
+                rc = 13;
+            if (!rc) {
+                const unsigned char *pcm = NearPtr(ferric_ali_ring.map.address);
+                if (pcm[0] || pcm[FXMS_BYTES - 1])
+                    rc = 13;
+            }
+            ferric_ali_release(&local);
+            if (ferric_ali_ring.state != FXMS_EMPTY || ferric_ali_pcm.owner || ferric_ali_pcm.bytes)
+                rc = 14;
+        }
         if (rc)
             printf("FERRIC-XMS-RING-REFUSED %d\\n", rc);
         else
