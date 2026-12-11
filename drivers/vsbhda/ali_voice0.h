@@ -9,7 +9,8 @@ struct ali_voice_io {
     /* Trusted caller: exact broker ownership, live endpoint/route identity,
      * same installed ISR, same pinned ring. No writes in this check. */
     int (*live)(void *, const struct ali_lease *);
-    /* Prove no voice is still fetching; STOP or AINTEN alone is not proof. */
+    /* Legacy I/O-only route's external idle check. The pre-enabled ED00
+     * path checks the live hardware registers via read32 instead. */
     int (*engines_idle)(void *);
     int (*irq_is_masked)(void *);
     int (*mask_irq)(void *);
