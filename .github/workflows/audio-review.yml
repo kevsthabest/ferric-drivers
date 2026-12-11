@@ -74,6 +74,17 @@ jobs:
             git -C "$dir" checkout -q --detach FETCH_HEAD
             test "$(git -C "$dir" rev-parse HEAD)" = "$2"
           done
+          # Exercise the compiled native card callbacks against simulated port
+          # and provider I/O, using the exact upstream ABI headers.
+          stubs=$(mktemp -d)
+          printf '%s\n' 'unsigned long inpd(unsigned int);' 'unsigned inpw(unsigned int);' 'int inp(unsigned int);' \
+            'unsigned long outpd(unsigned int, unsigned long);' 'int outp(unsigned int,int);' >"$stubs/conio.h"
+          printf '%s\n' 'void *NearPtr(unsigned long);' >"$stubs/LINEAR.H"
+          printf '%s\n' 'unsigned MDma_initbuf(struct audioout_info_s *, unsigned);' >"$stubs/DMABUFF.H"
+          cc -std=c99 -Wall -Wextra -Werror -Wno-unused-function -pedantic -fsanitize=undefined \
+            -I"$stubs" -I"$RUNNER_TEMP/audio-vsbhda/include" -I"$RUNNER_TEMP/audio-vsbhda/srcdrv" \
+            drivers/vsbhda/test_native.c -o /tmp/test-ferric-native
+          /tmp/test-ferric-native
           mkdir -p out/vsbhda
           docker run --rm -e FERRIC_VSBHDA_MODEL=1 -e FERRIC_VSBHDA_STANDALONE=1 -e FERRIC_VSBHDA_GUARDED_REVIEW=1 -v "$PWD:/src:ro" \
             -v "$PWD/out/vsbhda:/drop" -v "$RUNNER_TEMP/audio-vsbhda:/vsbhda:ro" \
@@ -107,4 +118,18 @@ jobs:
           path: |
             out/ali-evidence-release/ALIEVID-ROUTE.zip
             out/ali-evidence-release/ALIEVID-ROUTE.zip.sha256
+          if-no-files-found: error
+      - name: Seal the opt-in standalone game audio candidate
+        env:
+          FERRIC_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 crates/ferric-audio-provider/package-native.py "$RUNNER_TEMP/audio-fres/out"
+          cd out/ali-native-release
+          sha256sum --check ALI-NATIVE-GAME.zip.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ali-native-game-review
+          path: |
+            out/ali-native-release/ALI-NATIVE-GAME.zip
+            out/ali-native-release/ALI-NATIVE-GAME.zip.sha256
           if-no-files-found: error
