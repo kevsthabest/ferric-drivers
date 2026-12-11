@@ -81,7 +81,8 @@ case "${FERRIC_FOREGROUND_AUTO_REVIEW:-0}" in
     0) ;;
     1) test "${FERRIC_FOREGROUND_RECOVERY_REVIEW:-0}" = 1
        set -- "$@" --features foreground-auto-review
-       nasm -DRECOVERY_CLIENT=1 -DAUTO_RECOVERY_CLIENT=1 -f bin -o out/ATHAUTO.COM crates/ferric-ath-provider/asm/athconn.asm ;;
+       nasm -DRECOVERY_CLIENT=1 -DAUTO_RECOVERY_CLIENT=1 -f bin -o out/ATHAUTO.COM crates/ferric-ath-provider/asm/athconn.asm
+       python3 scripts/check_asm_purity.py --athauto-tsc crates/ferric-ath-provider/asm/athauto_tsc.inc ;;
     *) echo "Invalid automatic foreground review mode" >&2; exit 2 ;;
 esac
 cargo build --release -p ferric-ath-provider --target targets/i386-unknown-none.json "$@"

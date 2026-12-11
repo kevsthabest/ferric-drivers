@@ -6,7 +6,7 @@ import unittest
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_INTR, UC_HOOK_MEM_READ
 from unicorn.x86_const import (
     UC_X86_REG_AX as AX, UC_X86_REG_BX as BX, UC_X86_REG_CX as CX,
-    UC_X86_REG_DX as DX, UC_X86_REG_ECX as ECX, UC_X86_REG_EDX as EDX,
+    UC_X86_REG_DX as DX, UC_X86_REG_EAX as EAX, UC_X86_REG_ECX as ECX, UC_X86_REG_EDX as EDX,
     UC_X86_REG_CS as CS, UC_X86_REG_DS as DS, UC_X86_REG_ES as ES,
     UC_X86_REG_SS as SS, UC_X86_REG_SP as SP, UC_X86_REG_SI as SI,
     UC_X86_REG_DI as DI, UC_X86_REG_EFLAGS as FLAGS,
@@ -35,13 +35,13 @@ class Foreground(unittest.TestCase):
                 "crates/ferric-ath-provider/asm/athconn.asm"], cwd=ROOT, check=True)
             cls.image = program.read_bytes()
             auto = Path(d, "ATHAUTO.COM")
-            subprocess.run(["nasm", "-DRECOVERY_CLIENT=1", "-DAUTO_RECOVERY_CLIENT=1", "-f", "bin",
+            subprocess.run(["nasm", "-DRECOVERY_CLIENT=1", "-DAUTO_RECOVERY_CLIENT=1", "-DATHAUTO_TEST_CLOCK=1", "-f", "bin",
                 "-o", str(auto), "crates/ferric-ath-provider/asm/athconn.asm"], cwd=ROOT, check=True)
             cls.auto_image = auto.read_bytes()
 
     def run_client(self, *, refuse_release=False, new_generation=False, rejoin_status=0,
                    wrong_post_gateway=False, cancel=False, automatic=False, no_return=False,
-                   precheck=None, captured_output=None):
+                   precheck=None, captured_output=None, slow_clock=False):
         image = self.auto_image if automatic else self.image
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
         vm.mem_map(0, 0x100000)
@@ -61,6 +61,8 @@ class Foreground(unittest.TestCase):
         misses = 0
         return_queries = 0
         frame_counts = [0, 0, 0]
+        cycles = 1 << 34
+        reads = 0
 
         def flag(mask, on):
             vm.reg_write(FLAGS, (vm.reg_read(FLAGS) & ~mask) | (mask if on else 0))
@@ -87,9 +89,10 @@ class Foreground(unittest.TestCase):
             vm.mem_write(BASE + 0x100, bytes(cpu.mem_read(BASE + 0x100, len(image))))
 
         def interrupt(_, no, _data):
-            nonlocal callback, request, phase, misses, return_queries
+            nonlocal callback, request, phase, misses, return_queries, cycles
             tick = int.from_bytes(vm.mem_read(0x46c, 4), "little")
-            vm.mem_write(0x46c, (tick + 8).to_bytes(4, "little"))
+            if no != 0xfd:
+                vm.mem_write(0x46c, (tick + 8).to_bytes(4, "little"))
             ax = vm.reg_read(AX)
             ah = ax >> 8
             flag(1, False)
@@ -97,6 +100,11 @@ class Foreground(unittest.TestCase):
                 self.assertEqual((ax, vm.reg_read(BX)), (0x1684, 0xfd0a))
                 vm.reg_write(ES, DDB)
                 vm.reg_write(DI, 0)
+            elif no == 0xfd:
+                self.assertTrue(automatic)
+                cycles += {"clock-stalled": 750_000_000, "clock-backward-tsc": -1}.get(precheck, 1000)
+                vm.reg_write(EAX, cycles & 0xffffffff)
+                vm.reg_write(EDX, cycles >> 32)
             elif no == 0xfe:
                 if ax == 0x0e:
                     ptr = (vm.reg_read(ES) << 4) + vm.reg_read(DI)
@@ -220,9 +228,18 @@ class Foreground(unittest.TestCase):
                 self.fail(f"unexpected interrupt {no:02x}")
 
         def clock(_, _access, addr, size, _value, _data):
+            nonlocal reads
             self.assertEqual((addr, size), (0x46c, 4))
             current = int.from_bytes(vm.mem_read(addr, 4), "little")
-            advance = -1 if precheck == "clock" else 8
+            reads += 1
+            if precheck == "clock":
+                advance = -1
+            elif precheck == "clock-stalled":
+                advance = 0
+            elif slow_clock:
+                advance = int(reads % 32 == 0)
+            else:
+                advance = 8
             vm.mem_write(addr, (current + advance).to_bytes(4, "little"))
         vm.hook_add(UC_HOOK_MEM_READ, clock, begin=0x46c, end=0x46f)
         vm.hook_add(UC_HOOK_INTR, interrupt)
@@ -239,6 +256,8 @@ class Foreground(unittest.TestCase):
             ("send", b"arp-send-refused", 1),
             ("no-reply", b"no-matching-gateway-reply", 12),
             ("clock", b"clock-wait-failed", 1),
+            ("clock-stalled", b"clock-wait-failed", 1),
+            ("clock-backward-tsc", b"clock-wait-failed", 1),
             ("no-beacon", b"no-matching-current-ap-beacon", 1),
         ):
             with self.subTest(cause=cause):
@@ -246,6 +265,13 @@ class Foreground(unittest.TestCase):
                 result = self.run_client(automatic=True, precheck=cause, captured_output=output)
                 self.assertEqual(result, ((0x4c,4),["claim","release"],[sends,0,0]))
                 self.assertIn(b"ATHAUTO: precheck=" + label + b"\r\n", output)
+
+    def test_automatic_waits_for_real_bios_progress_below_watchdog(self):
+        output = bytearray()
+        result = self.run_client(automatic=True, slow_clock=True, captured_output=output)
+        self.assertEqual(result[0], (0x4c,0))
+        self.assertIn("recover", result[1])
+        self.assertNotIn(b"clock-wait-failed", output)
 
     def test_checked_release_recover_reacquire_and_matching_gateway(self):
         self.assertEqual(self.run_client(), ((0x4c,0),["claim","release","recover","claim","release"],[1,4,1]))

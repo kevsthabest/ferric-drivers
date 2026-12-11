@@ -31,7 +31,7 @@ DIRECTIVES = {"bits", "cpu", "section", "global", "extern", "org",
               "align", "times"}
 
 
-def scan(path: Path) -> list[str]:
+def scan(path: Path, allowed: frozenset[str] = frozenset()) -> list[str]:
     bad = []
     for lineno, raw in enumerate(path.read_text().splitlines(), 1):
         line = raw.split(";", 1)[0].strip()
@@ -41,7 +41,7 @@ def scan(path: Path) -> list[str]:
         if not line:
             continue
         mnemonic = line.split()[0].lower().rstrip(":")
-        if mnemonic in DIRECTIVES or mnemonic.startswith("."):
+        if mnemonic in DIRECTIVES or mnemonic in allowed or mnemonic.startswith("."):
             continue
         if (mnemonic in FORBIDDEN_EXACT
                 or SETCC_RE.match(mnemonic)
@@ -52,15 +52,25 @@ def scan(path: Path) -> list[str]:
 
 def main(argv: list[str]) -> int:
     violations: list[str] = []
-    for name in argv[1:]:
-        violations.extend(scan(Path(name)))
+    if argv[1:2] == ["--athauto-tsc"]:
+        # Only the opt-in DynaBook foreground helper can request this
+        # exception. All resident and ordinary client checks stay 386.
+        path = Path("crates/ferric-ath-provider/asm/athauto_tsc.inc")
+        if len(argv) != 3 or Path(argv[2]).resolve() != (Path(__file__).resolve().parent.parent / path).resolve():
+            print("FAIL: --athauto-tsc is only for the ATHAUTO watchdog helper")
+            return 1
+        violations.extend(scan(Path(argv[2]), frozenset({"cpuid", "rdtsc"})))
+    else:
+        for name in argv[1:]:
+            violations.extend(scan(Path(name)))
     if violations:
         for v in violations:
             print(v)
         print(f"FAIL: asm purity check found {len(violations)} forbidden "
               f"instruction(s).")
         return 1
-    print(f"PASS: asm purity clean ({len(argv) - 1} source file(s)).")
+    print("PASS: asm purity clean (ATHAUTO-only TSC allowance)." if argv[1:2] == ["--athauto-tsc"]
+          else f"PASS: asm purity clean ({len(argv) - 1} source file(s)).")
     return 0
 
 
