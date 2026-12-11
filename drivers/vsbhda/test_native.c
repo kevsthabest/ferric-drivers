@@ -16,7 +16,8 @@ static unsigned reserved, promoted, released, did_start, codec_writes, io_writes
 static unsigned reads, timer_acks;
 static int sticky_target, unmask_on_promotion, mix_on_promotion;
 static int stuck_timer, reserve_status, route_changed;
-static int moving_cursor;
+static int moving_cursor, sticky_global, sticky_volume, defaults_drift;
+static unsigned defaults_writes;
 static int busy, pic_masked = 1, absent, bad_codec, mismatch;
 void *NearPtr(unsigned long p) { assert(p == _linear_rmstack); return scratch; }
 int __dpmi_simulate_real_mode_procedure_retf(__dpmi_regs *r)
@@ -39,6 +40,7 @@ int __dpmi_simulate_real_mode_procedure_retf(__dpmi_regs *r)
     case 3: assert(reserved && !promoted && r->x.di==42); reserved=0; released++; r->x.bx=42; return 0;
     case 4: assert(reserved && !promoted && r->x.di==42); promoted=1;
         if (unmask_on_promotion) pic_masked=0;
+        if (defaults_drift) reg[0xa8/4]=0;
         if (mix_on_promotion) reg[0xb0/4]|=0x20;
         r->x.bx=42; return 0;
     default: assert(0); return -1;
@@ -67,6 +69,13 @@ unsigned long outpd(unsigned int p,unsigned long v)
         timer_acks++;
         if (!sticky_target)
             reg[(p-0xed00)/4]&=~v;
+    } else if (p==0xedd4 || p==0xeda8) {
+        assert(pic_masked && !codec_writes && !did_start);
+        assert(!reg[0x80/4] && !reg[0xa4/4]);
+        assert(v == (p==0xedd4 ? 0x80000001UL : 0));
+        defaults_writes++;
+        if (!(p==0xedd4 ? sticky_global : sticky_volume))
+            reg[(p-0xed00)/4]=v;
     } else if(p==0xed98){
         reg[(p-0xed00)/4]&=~v;
     } else {
@@ -82,7 +91,8 @@ static void init(struct audioout_info_s *a,struct native_card *c)
     memset(a,0,sizeof(*a));memset(c,0,sizeof(*c));memset(reg,0,sizeof(reg));
     memset(codec,0,sizeof(codec)); codec[0x26]=0xf; codec[0x7c]=0x4144; codec[0x7e]=0xa6;
     reserved=promoted=released=did_start=codec_writes=io_writes=0;
-    reads=timer_acks=0; moving_cursor=0; sticky_target=unmask_on_promotion=mix_on_promotion=0;
+    reg[0xa8/4]=0x8080;
+    reads=timer_acks=defaults_writes=0; moving_cursor=sticky_global=sticky_volume=defaults_drift=0; sticky_target=unmask_on_promotion=mix_on_promotion=0;
     stuck_timer=reserve_status=route_changed=absent=busy=bad_codec=mismatch=0; pic_masked=1;
     /* AC97 ready flags are read-only, keep them set in the simulated part. */
     a->card_handler=&native_card_info;
@@ -128,6 +138,7 @@ int main(void)
     assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
     native_rate(&a);
     assert(ferric_native_arm(&a)==FERRIC_STARTED && did_start==1 && !released);
+    assert(defaults_writes==2 && reg[0xd4/4]==0x80000001UL && !reg[0xa8/4]);
     assert(ferric_native_playing(&a) && native_position(&a)==1024);
     {
         struct native_kick k = {0};
@@ -206,5 +217,35 @@ int main(void)
     native_rate(&a); reg[0xb0/4]=0x8000; mix_on_promotion=1;
     assert(ferric_native_arm(&a)==FERRIC_RETAIN && promoted &&
            !io_writes && !released);
+    init(&a,&c); assert(native_detect(&a));
+    assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
+    native_rate(&a); reg[0xd4/4]=0x80000001U; reg[0xa8/4]=0;
+    assert(ferric_native_arm(&a)==FERRIC_STARTED && did_start && !defaults_writes);
+
+    init(&a,&c); assert(native_detect(&a));
+    assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
+    native_rate(&a); reg[0xd4/4]=2;
+    assert(ferric_native_arm(&a)==FERRIC_CLEAN_REFUSAL && released && !promoted && !io_writes);
+
+    init(&a,&c); assert(native_detect(&a));
+    assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
+    native_rate(&a); reg[0xa8/4]=0x1234;
+    assert(ferric_native_arm(&a)==FERRIC_CLEAN_REFUSAL && released && !promoted && !io_writes);
+
+    init(&a,&c); assert(native_detect(&a));
+    assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
+    native_rate(&a); defaults_drift=1;
+    assert(ferric_native_arm(&a)==FERRIC_RETAIN && promoted && !released && !io_writes);
+
+    init(&a,&c); assert(native_detect(&a));
+    assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
+    native_rate(&a); sticky_global=1;
+    assert(ferric_native_arm(&a)==FERRIC_RETAIN && promoted && !released && defaults_writes==1 && !codec_writes && !did_start);
+
+    init(&a,&c); assert(native_detect(&a));
+    assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
+    native_rate(&a); sticky_volume=1;
+    assert(ferric_native_arm(&a)==FERRIC_RETAIN && promoted && !released && defaults_writes==2 && !codec_writes && !did_start);
+
     return 0;
 }

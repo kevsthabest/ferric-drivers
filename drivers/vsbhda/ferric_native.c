@@ -9,6 +9,10 @@
 
 #define NATIVE_BASE 0xed00U
 #define NATIVE_BYTES 4096U
+#define NATIVE_GLOBAL 0xd4U
+#define NATIVE_VOLUME 0xa8U
+#define OPTION1_GLOBAL 0x80000001UL
+#define BOOT_VOLUME 0x00008080UL
 extern unsigned int _linear_rmstack;
 extern int ferric_native_requested;
 extern int ferric_native_trace_requested;
@@ -318,6 +322,40 @@ static int native_idle_read(void *opaque, uint16_t port, uint32_t *value)
     return trace->ok;
 }
 
+/* Use the two controller defaults already applied by gate1_audio_init
+ * (not the much broader bridge reset or PCI/IRQ config). Accept only
+ * the observed DynaBook idle inputs and the Option 1 values. The
+ * boot-lifetime claim is in place before either write; this does not
+ * arm any voice or change interrupt routing. */
+struct native_defaults { uint32_t global, volume; };
+
+static int native_read_defaults(struct native_defaults *d)
+{
+    d->global = inpd(NATIVE_BASE + NATIVE_GLOBAL);
+    d->volume = inpd(NATIVE_BASE + NATIVE_VOLUME);
+    return (d->global == 0 || d->global == OPTION1_GLOBAL) &&
+           (d->volume == 0 || d->volume == BOOT_VOLUME);
+}
+
+static int native_apply_defaults(struct native_card *c, const struct native_defaults *before)
+{
+    struct native_defaults now;
+    if (!native_token_op(c, 2) || !native_irq_masked(c) ||
+        !ali_voice0_preroute_idle(ali_voice_pm_ops.read32, &c->pm) ||
+        !native_read_defaults(&now) || now.global != before->global ||
+        now.volume != before->volume)
+        return 0;
+    if (now.global != OPTION1_GLOBAL) {
+        outpd(NATIVE_BASE + NATIVE_GLOBAL, OPTION1_GLOBAL);
+        if (inpd(NATIVE_BASE + NATIVE_GLOBAL) != OPTION1_GLOBAL)
+            return 0;
+    }
+    if (now.volume != 0)
+        outpd(NATIVE_BASE + NATIVE_VOLUME, 0);
+    return inpd(NATIVE_BASE + NATIVE_GLOBAL) == OPTION1_GLOBAL &&
+           inpd(NATIVE_BASE + NATIVE_VOLUME) == 0;
+}
+
 /* Called only by the guarded MAIN after its actual ISR + traps are
  * installed. Refusals after promotion retain the card, ring and vectors. */
 int ferric_native_arm(void *h)
@@ -326,6 +364,7 @@ int ferric_native_arm(void *h)
     struct native_card *c;
     struct ali_ring ring = {0};
     struct native_idle_trace trace = {0};
+    struct native_defaults defaults;
     int status;
     if (!ferric_native_selected(h))
         return FERRIC_CLEAN_REFUSAL;
@@ -387,6 +426,10 @@ int ferric_native_arm(void *h)
                    (unsigned)trace.port, trace.ok);
         goto decline;
     }
+    if (!native_read_defaults(&defaults)) {
+        printf("ALINATIVE: fail=controller-baseline\n");
+        goto decline;
+    }
     if (!native_token_op(c, 4))
         return FERRIC_RETAIN;
     if (trace.saw_target) {
@@ -407,6 +450,10 @@ int ferric_native_arm(void *h)
             printf("ALINATIVE: fail=timer-ack-readback\n");
             return FERRIC_RETAIN;
         }
+    }
+    if (!native_apply_defaults(c, &defaults)) {
+        printf("ALINATIVE: fail=controller-defaults\n");
+        return FERRIC_RETAIN;
     }
     if (!native_codec_start(c))
         return FERRIC_RETAIN;
@@ -457,8 +504,8 @@ static void native_kick_sample(struct native_kick *k)
     k->enabled = inpd(NATIVE_BASE + AINTEN);
     k->pending = inpd(NATIVE_BASE + AINT);
     k->misc = inpd(NATIVE_BASE + MISCINT);
-    k->global = inpd(NATIVE_BASE + 0xd4);
-    k->volume = inpd(NATIVE_BASE + 0xa8);
+    k->global = inpd(NATIVE_BASE + NATIVE_GLOBAL);
+    k->volume = inpd(NATIVE_BASE + NATIVE_VOLUME);
 }
 
 static struct native_kick native_kick_snapshot;

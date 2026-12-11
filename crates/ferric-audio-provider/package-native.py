@@ -48,6 +48,11 @@ Substitute the exact Option 1 bank path (and /P300 only if that is what
 Option 1 uses). /DF is not allowed with /FALINATIVE. This build uses the
 known existing ED00/IRQ11 route; a cold/unrouted or busy controller
 refuses. It does not reset a cold codec or move PCI/IRQ resources.
+This candidate applies the Option 1 controller defaults only on its
+reserved, verified-idle controller: GLOBAL_CONTROL=80000001h and
+VOLUME=00000000h. On the DynaBook startup capture these had read
+00000000h and 00008080h while the playback cursor stayed at zero.
+Unexpected defaults or failed readbacks refuse playback.
 
 For a silent-output diagnostic, add /FALITRACE to the same VSBHDA
 command (leave the emulated base at 220h). Save the ALIKICK startup lines:
@@ -55,7 +60,10 @@ they record the physical voice after START and before unmasking IRQ11.
 'moved' can detect cursor activity even if the two endpoint values match.
 The observation is bounded and does not touch the ring, registers, or
 interrupt masks except for reads. No game is needed for this startup check.
-For a separate game session, run ALITRACE.COM at the DOS
+If ALIKICK reports moved=1 and returns to DOS normally, continue to one
+game in the same boot. If it reports moved=0, or startup refuses, save
+the startup lines and stop; do not launch a game in that boot.
+For playback diagnostics, run ALITRACE.COM at the DOS
 prompt before and after a single short game session, not inside the game.
 Save both ALITRACE v1 lines. Bytes in order: raw-CSO validity (one byte),
 raw CSO (two bytes), accepted voice-0 IRQs, PCM writes, and PCM writes
