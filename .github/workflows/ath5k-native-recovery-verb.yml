@@ -1,10 +1,12 @@
-name: ATH5K native recovery verb (review only)
+name: ATH5K attended recovery review
 on:
   pull_request:
     paths:
       - '.github/workflows/ath5k-native-recovery-verb.yml'
       - 'crates/ferric-ath-provider/**'
       - 'scripts/test_athrecov_client.py'
+      - 'scripts/seal-ath5k-attended-recovery.py'
+      - 'docs/ath5k-attended-recovery.txt'
 permissions:
   contents: read
 jobs:
@@ -15,36 +17,43 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Exercise the assembled attended COM
+      - name: Exercise all assembled DOS client variants and the attended callback
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm
           python3 -m pip install --quiet unicorn
           python3 scripts/test_athrecov_client.py -v
           python3 scripts/test_athconn_preflight.py -v
       - run: docker build -t ferric-drivers-build .
-      - name: Compile and purity-check the review-only JLM (do not publish)
+      - name: Compile and purity-check the opt-in i386 DOS bundle
         run: |
           docker run --rm -v "$PWD:/work" -w /work \
             -e FERRIC_RETAINED_BENCH=1 -e FERRIC_CONNECT_CHECKPOINTS=1 -e FERRIC_AUTO_BEACON=1 \
             -e FERRIC_PACKET_BENCH=1 -e FERRIC_PACKET_TELEMETRY=1 -e FERRIC_RECONNECT_BENCH=1 \
             -e FERRIC_FOREGROUND_RECOVERY_REVIEW=1 ferric-drivers-build \
             sh crates/ferric-ath-provider/build.sh
-      - name: Validate the native export was linked
+      - name: Validate both native exports and expected COM
         run: |
-          nm out/ferric_ath_provider_jlm.o | grep -E ' [Tt] ath_dos_recover
-      - name: Run host buffer bounds and recovery tests with the existing toolchain
-        run: |
-          docker run --rm -v "$PWD:/work" -w /tmp ferric-drivers-build cargo test \
-            --manifest-path /work/Cargo.toml -p ferric-ath-provider --features foreground-recovery-review
-
-          nm out/ferric_ath_provider_jlm.o | grep -E ' [Tt] ath_dos_recovery_generation
-      - name: Run host buffer bounds and recovery tests with the existing toolchain
-        run: |
-          docker run --rm -v "$PWD:/work" -w /tmp ferric-drivers-build cargo test \
-            --manifest-path /work/Cargo.toml -p ferric-ath-provider --features foreground-recovery-review
-
+          nm out/ferric_ath_provider_jlm.o | grep -E ' [Tt] ath_dos_recover$'
+          nm out/ferric_ath_provider_jlm.o | grep -E ' [Tt] ath_dos_recovery_generation$'
           test -s out/ATHRECOV.COM
-      - name: Run host buffer bounds and recovery tests with the existing toolchain
+      - name: Run host boundary, liveness and recovery tests with the pinned toolchain
         run: |
           docker run --rm -v "$PWD:/work" -w /tmp ferric-drivers-build cargo test \
             --manifest-path /work/Cargo.toml -p ferric-ath-provider --features foreground-recovery-review
+      - name: Seal the separate attended review package
+        env:
+          SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '
+            sh crates/ferric-res/build.sh
+            sh crates/ferric-cb-provider/build.sh
+            nasm -f bin -o out/FD01CHK.COM crates/cbprobe/asm/fd01chk.asm
+            python3 scripts/check_asm_purity.py crates/cbprobe/asm/fd01chk.asm
+            python3 scripts/normalize_pe_timestamp.py out/FRES.JLM out/CARDBUS.JLM out/ATH5K.JLM
+          '
+          python3 scripts/seal-ath5k-attended-recovery.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: attended-ath5k-recovery-review-${{ github.event.pull_request.head.sha }}
+          path: out/attended-recovery-review/
+          if-no-files-found: error
