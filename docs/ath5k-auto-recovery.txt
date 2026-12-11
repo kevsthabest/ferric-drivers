@@ -55,3 +55,11 @@ that refused; it does not authorize retry or release of the DMA arena.
 09 CardBus rejected master enable
 For 03, radio=04 means reset, 05 ADC, 06 AGC, 09 delay, and 00 no
 existing radio subcode. The diagnostic makes no extra hardware accesses.
+
+If ATHAUTO returns status 4 before it starts watching, look for its
+precheck= line. arp-send-refused means its packet send did not return
+success. no-matching-gateway-reply means the completed baseline probes
+did not yield an accepted ARP reply. clock-wait-failed means its bounded
+BIOS tick wait failed. no-matching-current-ap-beacon means gateway ARP
+passed but the current-peer beacon check never admitted the watcher.
+None of these is an attempted rejoin. Leave the AP up in all four cases.

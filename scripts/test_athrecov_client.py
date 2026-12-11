@@ -40,7 +40,8 @@ class Foreground(unittest.TestCase):
             cls.auto_image = auto.read_bytes()
 
     def run_client(self, *, refuse_release=False, new_generation=False, rejoin_status=0,
-                   wrong_post_gateway=False, cancel=False, automatic=False, no_return=False):
+                   wrong_post_gateway=False, cancel=False, automatic=False, no_return=False,
+                   precheck=None, captured_output=None):
         image = self.auto_image if automatic else self.image
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
         vm.mem_map(0, 0x100000)
@@ -109,14 +110,15 @@ class Foreground(unittest.TestCase):
                 if op in (0, 1, 2, 3):
                     if op == 3:
                         self.assertTrue(automatic)
-                        phase = 1
+                        if precheck != "no-beacon":
+                            phase = 1
                     if op == 2:
                         self.assertTrue(automatic)
                         return_queries += 1
                         if not no_return and return_queries >= 2:
                             phase = 2
                     cookie = COOKIE + (new_generation and phase == 2)
-                    denied = (op == 1 and misses < 3) or (op == 2 and (no_return or return_queries < 2))
+                    denied = (op == 3 and precheck == "no-beacon") or (op == 1 and misses < 3) or (op == 2 and (no_return or return_queries < 2))
                     vm.reg_write(AX, 5 if denied else 0)
                     vm.reg_write(ECX, cookie & 0xffffffff)
                     vm.reg_write(EDX, cookie >> 32)
@@ -159,7 +161,11 @@ class Foreground(unittest.TestCase):
                     self.assertEqual(data[:22], b"\xff"*6 + STATION + bytes.fromhex("08060001080006040001"))
                     self.assertEqual(data[22:42], STATION + LOCAL + b"\0"*6 + REMOTE)
                     frame_counts[phase] += 1
-                    if phase == 1 and (automatic or frame_counts[1] > 1):
+                    if phase == 0 and precheck == "send":
+                        flag(1, True)
+                    elif phase == 0 and precheck == "no-reply":
+                        pass
+                    elif phase == 1 and (automatic or frame_counts[1] > 1):
                         misses += 1
                         flag(1, True)
                     else:
@@ -216,14 +222,30 @@ class Foreground(unittest.TestCase):
         def clock(_, _access, addr, size, _value, _data):
             self.assertEqual((addr, size), (0x46c, 4))
             current = int.from_bytes(vm.mem_read(addr, 4), "little")
-            vm.mem_write(addr, (current + 8).to_bytes(4, "little"))
+            advance = -1 if precheck == "clock" else 8
+            vm.mem_write(addr, (current + advance).to_bytes(4, "little"))
         vm.hook_add(UC_HOOK_MEM_READ, clock, begin=0x46c, end=0x46f)
         vm.hook_add(UC_HOOK_INTR, interrupt)
         vm.emu_start(BASE + 0x100, BASE + 0x100 + len(image), count=150_000)
         self.assertEqual(len(exits), 1)
         self.assertNotIn(KEY, output)
         self.assertNotIn(SEED, output)
+        if captured_output is not None:
+            captured_output.extend(output)
         return exits[0], events, frame_counts
+
+    def test_automatic_precheck_reports_distinct_failures_and_does_not_recover(self):
+        for cause, label, sends in (
+            ("send", b"arp-send-refused", 1),
+            ("no-reply", b"no-matching-gateway-reply", 12),
+            ("clock", b"clock-wait-failed", 1),
+            ("no-beacon", b"no-matching-current-ap-beacon", 1),
+        ):
+            with self.subTest(cause=cause):
+                output = bytearray()
+                result = self.run_client(automatic=True, precheck=cause, captured_output=output)
+                self.assertEqual(result, ((0x4c,4),["claim","release"],[sends,0,0]))
+                self.assertIn(b"ATHAUTO: precheck=" + label + b"\r\n", output)
 
     def test_checked_release_recover_reacquire_and_matching_gateway(self):
         self.assertEqual(self.run_client(), ((0x4c,0),["claim","release","recover","claim","release"],[1,4,1]))

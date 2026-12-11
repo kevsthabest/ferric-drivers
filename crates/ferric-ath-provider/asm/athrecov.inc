@@ -47,24 +47,32 @@ recovery_client:
     mov dx,msg_baseline
     call bios_puts
     call verify_gateway_reply
-    jc .traffic_fail_live
-
 %ifdef AUTO_RECOVERY_CLIENT
+    jc .baseline_failed
     mov bp,12
 .warm_peer:
     mov bx,3
     call check_cookie
     jnc .warm_ready
     call pace
-    jc .traffic_fail_live
+    jc .warm_clock_failed
     dec bp
     jnz .warm_peer
+    mov word [precheck_message],msg_precheck_beacon
+    jmp .traffic_fail_live
+.baseline_failed:
+    mov dx,[baseline_failure]
+    mov [precheck_message],dx
+    jmp .traffic_fail_live
+.warm_clock_failed:
+    mov word [precheck_message],msg_precheck_clock
     jmp .traffic_fail_live
 .warm_ready:
     mov dx,msg_watch
     call bios_puts
     mov bp,90
 %else
+    jc .traffic_fail_live
     mov dx,msg_begin
     call bios_puts
     call console_key
@@ -163,6 +171,13 @@ recovery_client:
 .traffic_fail_live:
     call release_packet
     jc .pin_callback
+%ifdef AUTO_RECOVERY_CLIENT
+    mov dx,[precheck_message]
+    test dx,dx
+    jz .no_precheck_message
+    call bios_puts
+.no_precheck_message:
+%endif
     mov ax,4
     ret
 .pin_callback:
@@ -255,14 +270,23 @@ verify_gateway_reply:
     mov byte [got_reply],0
     mov bp,12
 .poll:
+%ifdef AUTO_RECOVERY_CLIENT
+    mov word [baseline_failure],msg_precheck_send
+%endif
     call send_probe
     jc .miss
+%ifdef AUTO_RECOVERY_CLIENT
+    mov word [baseline_failure],msg_precheck_clock
+%endif
     call pace
     jc .miss
     cmp byte [got_reply],1
     je .seen
     dec bp
     jnz .poll
+%ifdef AUTO_RECOVERY_CLIENT
+    mov word [baseline_failure],msg_precheck_reply
+%endif
 .miss:
     stc
     ret
@@ -555,4 +579,13 @@ msg_callback_retained: db 'Packet release could not be verified. Wiped, inert ca
 %ifdef AUTO_RECOVERY_CLIENT
 msg_watch: db 'Watching this association for a brief local AP interruption. Esc cancels.',13,10,'$'
 msg_wait_return: db 'Loss observed. Waiting for beacons from the same AP; Esc cancels.',13,10,'$'
+%endif
+
+%ifdef AUTO_RECOVERY_CLIENT
+baseline_failure: dw 0
+precheck_message: dw 0
+msg_precheck_send: db 'ATHAUTO: precheck=arp-send-refused',13,10,'$'
+msg_precheck_clock: db 'ATHAUTO: precheck=clock-wait-failed',13,10,'$'
+msg_precheck_reply: db 'ATHAUTO: precheck=no-matching-gateway-reply',13,10,'$'
+msg_precheck_beacon: db 'ATHAUTO: precheck=no-matching-current-ap-beacon',13,10,'$'
 %endif
