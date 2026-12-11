@@ -425,6 +425,16 @@ pub fn ar2413_allow_recovery_beacons(io: &mut impl RegisterIo) -> bool {
     io.read(AR5K_RX_FILTER_5211) == filter
 }
 
+/// Mask/unmask the AR5211+ PCU receiver while preserving ACK/decrypt policy.
+pub fn ar2413_retained_pcu_rx(io:&mut impl RegisterIo, enabled:bool)->bool{
+    const DIS_RX:u32=0x20;
+    let diag=io.read(AR5K_DIAG_SW_5211);
+    if diag==u32::MAX{return false;}
+    let want=if enabled{diag&!DIS_RX}else{diag|DIS_RX};
+    io.write(AR5K_DIAG_SW_5211,want);
+    io.read(AR5K_DIAG_SW_5211)==want
+}
+
 /// Configure only beacon reception, with hardware-generated ACK and CTS
 /// disabled, before authorizing the auto-scan's master enable.
 pub fn ar2413_beacon_only(io:&mut impl RegisterIo)->bool{

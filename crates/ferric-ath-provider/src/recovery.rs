@@ -12,6 +12,8 @@ pub enum Status {
     Recovered,
     #[cfg(feature="foreground-auto-review")]
     RecoveredAlternate,
+    #[cfg(feature="foreground-auto-review")]
+    ScanRetained(u8),
 }
 
 /// A one-shot permit owned by the foreground caller for one association.
@@ -46,6 +48,8 @@ struct ResidentHooks<'a> {
     request: &'a WifiConnectReq,
     entropy: &'a [u8; 32],
     replacement: Option<[u8;6]>,
+    sweep: bool,
+    detail: Option<crate::session::RejoinDetail>,
 }
 
 impl Hooks for ResidentHooks<'_> {
@@ -64,8 +68,13 @@ impl Hooks for ResidentHooks<'_> {
         #[cfg(feature="foreground-auto-review")]
         {
             if !link.return_gate.matches_network(&self.request.ssid,self.request.ssid_len){return false;}
-            let Some(target)=link.return_gate.target(link.ap,link.liveness.pending())else{return false;};
-            if target!=link.ap{self.replacement=Some(target);}
+            let scan_requested=self.request.reserved[8]==0xa9;
+            if self.request.reserved[8]!=0&&!scan_requested{return false;}
+            if let Some(target)=link.return_gate.target(link.ap,link.liveness.pending()){
+                if target!=link.ap{self.replacement=Some(target);}
+            }else if scan_requested&&link.return_gate.can_sweep(link.liveness.pending()){
+                self.sweep=true;
+            }else{return false;}
         }
         link.liveness.take()
     }
@@ -78,7 +87,7 @@ impl Hooks for ResidentHooks<'_> {
         // The existing rejoin validates the retained endpoint and arena again,
         // calls the resident nonce guard and performs a new WPA2 handshake.
         // Never bypass its terminal fault or recycle a failing attempt.
-        crate::ath_reconnect_to(self.request, *self.entropy, &mut None,self.replacement) == 0
+        crate::ath_reconnect_to(self.request, *self.entropy, &mut self.detail,self.replacement,self.sweep) == 0
     }
 }
 
@@ -96,10 +105,19 @@ impl Hooks for ResidentHooks<'_> {
 pub unsafe fn run_on_liveness_signal(
     attempt: &mut Attempt, request: &WifiConnectReq, entropy: &[u8; 32],
 ) -> Status {
-    let mut hooks=ResidentHooks { request, entropy, replacement:None };
+    let mut hooks=ResidentHooks { request, entropy, replacement:None, sweep:false, detail:None };
     let result=run(attempt,&mut hooks);
     #[cfg(feature="foreground-auto-review")]
-    if result==Status::Recovered&&hooks.replacement.is_some(){return Status::RecoveredAlternate;}
+    {
+        if result==Status::Recovered&&(hooks.replacement.is_some()||hooks.sweep){return Status::RecoveredAlternate;}
+        if result==Status::RejoinRefused&&hooks.sweep{
+            return Status::ScanRetained(match hooks.detail {
+                Some(crate::session::RejoinDetail::ScanNoPeer)=>1,
+                Some(crate::session::RejoinDetail::ScanUnsafe)=>2,
+                _=>3,
+            });
+        }
+    }
     result
 }
 

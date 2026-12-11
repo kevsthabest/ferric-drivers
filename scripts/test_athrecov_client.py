@@ -138,6 +138,7 @@ class Foreground(unittest.TestCase):
                     data = bytes(vm.mem_read(ptr, 192))
                     self.assertEqual(data[48:48+len(KEY)], KEY)
                     self.assertEqual(data[112:120], COOKIE.to_bytes(8, "little"))
+                    self.assertEqual(data[120], 0xa9 if automatic and no_return else 0)
                     self.assertEqual(data[160:192], SEED)
                     events.append("recover")
                     vm.mem_write(ptr, bytes(192))
@@ -305,9 +306,13 @@ class Foreground(unittest.TestCase):
         self.assertEqual(self.run_client(automatic=True), ((0x4c,0),
             ["claim","release","recover","claim","release"],[1,3,1]))
 
-    def test_automatic_client_times_out_without_return(self):
-        self.assertEqual(self.run_client(automatic=True,no_return=True),
-            ((0x4c,4),["claim","release"],[1,3,0]))
+    def test_automatic_client_scans_once_after_no_same_channel_return(self):
+        output = bytearray()
+        self.assertEqual(self.run_client(automatic=True,no_return=True,
+                                        rejoin_status=0xa9010007,captured_output=output),
+            ((0x4c,7),["claim","release","recover"],[1,3,0]))
+        self.assertIn(b"Trying one passive scan", output)
+        self.assertIn(b"saved WPA2 network not confirmed", output)
 
 
 if __name__ == "__main__":

@@ -124,6 +124,13 @@ recovery_client:
     mov bx,2
     call check_cookie
     jnc .handoff
+    cmp bp,24            ; 40 x 8 BIOS ticks on the original channel first
+    jne .pace_return
+    mov byte [request+120],0xa9
+    mov dx,msg_cross_scan
+    call bios_puts
+    jmp .handoff
+.pace_return:
     call pace
     jc .traffic_fail_live
     dec bp
@@ -187,6 +194,25 @@ recovery_client:
     xor ax,ax
     ret
 .driver_status:
+%ifdef AUTO_RECOVERY_CLIENT
+    cmp eax,0xa9010007
+    jne .scan_not_empty
+    mov dx,msg_cross_no_peer
+    jmp .scan_report
+.scan_not_empty:
+    cmp eax,0xa9020007
+    jne .scan_not_unsafe
+    mov dx,msg_cross_unsafe
+    jmp .scan_report
+.scan_not_unsafe:
+    cmp eax,0xa9030007
+    jne .driver_return
+    mov dx,msg_cross_auth
+.scan_report:
+    call bios_puts
+    mov ax,7
+.driver_return:
+%endif
     ret
 .cancel_live:
     call release_packet
@@ -660,6 +686,10 @@ msg_wait_return: db 'Loss observed. Looking for the saved network on this channe
 
 %ifdef AUTO_RECOVERY_CLIENT
 msg_tsc_unavailable: db 'ATHAUTO: precheck=cpu-timestamp-counter-unavailable',13,10,'$'
+msg_cross_scan: db 'No return on the original channel. Trying one passive scan.',13,10,'$'
+msg_cross_no_peer: db 'Cross-channel scan: saved WPA2 network not confirmed.',13,10,'$'
+msg_cross_unsafe: db 'Cross-channel scan: retained RX checks refused.',13,10,'$'
+msg_cross_auth: db 'Cross-channel scan finished, but the fresh connection failed.',13,10,'$'
 alternate_join: db 0
 msg_alternate_join: db 'New AP authenticated. Checking the previous gateway.',13,10,'$'
 msg_alternate_gateway: db 'Previous gateway not verified. Run DHCP before using network apps.',13,10,'$'

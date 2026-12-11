@@ -69,6 +69,13 @@ impl ReturnGate {
         self.alternate=Some(Candidate{ap,tick:self.tick,seq,count:1});
     }
 
+    pub(crate) fn can_sweep(&self,pending:bool)->bool{
+        // Caller has already waited on the original channel; do not act
+        // until the resident independently saw the peer's beacon gap.
+        pending && self.baseline && self.saw_quiet
+            && self.tick.wrapping_sub(self.quiet_since)>=ORIGINAL_GRACE
+    }
+
     pub(crate) fn target(&self, old:[u8;6], pending:bool)->Option<[u8;6]>{
         if self.ready(pending){return Some(old);}
         if !pending || !self.saw_quiet || self.tick.wrapping_sub(self.quiet_since)<ORIGINAL_GRACE {
@@ -142,6 +149,8 @@ mod tests {
             wait(&mut g,4,true);
         }
         assert_eq!(g.target(old,true),Some(new));
+        assert!(g.can_sweep(true));
+        assert!(!g.can_sweep(false));
         g.note(20,true);
         g.tick(true);
         g.note(21,true);
