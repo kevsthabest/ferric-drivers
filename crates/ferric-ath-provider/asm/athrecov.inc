@@ -153,14 +153,35 @@ recovery_client:
     jc .refused
     test ax,ax
     jnz .driver_status
+%ifdef AUTO_RECOVERY_CLIENT
+    cmp eax,0xa8000000
+    jne .same_peer
+    mov byte [alternate_join],1
+.same_peer:
+%endif
     ; Build no second request and never try a second recovery.
     call wipe
     call claim_packet
     jc .refused
     mov dx,msg_post
+%ifdef AUTO_RECOVERY_CLIENT
+    cmp byte [alternate_join],1
+    jne .post_message
+    mov dx,msg_alternate_join
+.post_message:
+%endif
     call bios_puts
     call verify_gateway_reply
+%ifdef AUTO_RECOVERY_CLIENT
+    jnc .post_pass
+    cmp byte [alternate_join],1
+    jne .traffic_fail_live
+    mov word [precheck_message],msg_alternate_gateway
+    jmp .traffic_fail_live
+.post_pass:
+%else
     jc .traffic_fail_live
+%endif
     call release_packet
     jc .pin_callback
     xor ax,ax
@@ -634,11 +655,14 @@ msg_post: db 'Fresh WPA2 rejoin succeeded. Checking the same local gateway.',13,
 msg_callback_retained: db 'Packet release could not be verified. Wiped, inert callback kept; reboot before reuse.',13,10,'$'
 %ifdef AUTO_RECOVERY_CLIENT
 msg_watch: db 'Watching this association for a brief local AP interruption. Esc cancels.',13,10,'$'
-msg_wait_return: db 'Loss observed. Waiting for beacons from the same AP; Esc cancels.',13,10,'$'
+msg_wait_return: db 'Loss observed. Looking for the saved network on this channel; Esc cancels.',13,10,'$'
 %endif
 
 %ifdef AUTO_RECOVERY_CLIENT
 msg_tsc_unavailable: db 'ATHAUTO: precheck=cpu-timestamp-counter-unavailable',13,10,'$'
+alternate_join: db 0
+msg_alternate_join: db 'New AP authenticated. Checking the previous gateway.',13,10,'$'
+msg_alternate_gateway: db 'Previous gateway not verified. Run DHCP before using network apps.',13,10,'$'
 baseline_failure: dw 0
 precheck_message: dw 0
 msg_precheck_send: db 'ATHAUTO: precheck=arp-send-refused',13,10,'$'

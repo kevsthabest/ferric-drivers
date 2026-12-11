@@ -28,10 +28,18 @@ No private seed, credentials, mTCP client, or boot edits are distributed.
    establish the baseline gateway and fresh beacons of the exact AP.
 4. When it says it is watching, briefly interrupt only that privately
    controlled AP. It watches about 40 seconds for loss, then allows up to
-   about 30 seconds for verified same-peer beacon return. There is no L
+   about 30 seconds for a matching network beacon on the current channel. There is no L
    or R key in this build. On a qualifying return the program attempts
    one fresh WPA2 rejoin, verifies a reply from the same gateway, and
    releases its own handle again. Press Esc to stop the watch.
+   It prefers the original BSSID. After a brief original-peer grace
+   window, three clean beacons from one new BSSID on the same channel
+   can schedule one fresh WPA2 handshake for the exact saved SSID.
+   There is no reset, channel hop, RX-ring reinitialization or new
+   DMA lease on this path. A new BSSID does not imply a new DHCP
+   lease: if the old gateway check fails after authentication, run
+   DHCP before using network apps. A channel change needs a fresh boot
+   and normal ATHCONN discovery.
 5. Status 0 is the complete foreground pass; preserve the console log.
    Status 4 is traffic/evidence/time-window refusal (not a hardware
    crash). 5 means not admitted. 7 means retained: stop and cold boot

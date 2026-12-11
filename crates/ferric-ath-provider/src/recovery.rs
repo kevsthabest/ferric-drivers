@@ -10,6 +10,8 @@ pub enum Status {
     ParkRefused,
     RejoinRefused,
     Recovered,
+    #[cfg(feature="foreground-auto-review")]
+    RecoveredAlternate,
 }
 
 /// A one-shot permit owned by the foreground caller for one association.
@@ -40,16 +42,10 @@ fn matches_generation(generation: u64, request: &WifiConnectReq) -> bool {
     generation != 0 && request.reserved[..8] == generation.to_le_bytes()
 }
 
-#[cfg(feature="foreground-auto-review")]
-fn return_admitted(link:&crate::session::Link)->bool {
-    link.return_gate.ready(link.liveness.pending())
-}
-#[cfg(not(feature="foreground-auto-review"))]
-fn return_admitted(_: &crate::session::Link)->bool { true }
-
 struct ResidentHooks<'a> {
     request: &'a WifiConnectReq,
     entropy: &'a [u8; 32],
+    replacement: Option<[u8;6]>,
 }
 
 impl Hooks for ResidentHooks<'_> {
@@ -62,11 +58,16 @@ impl Hooks for ResidentHooks<'_> {
             || !s.dma.image_owned() || !matches!(s.pause, crate::session::Pause::None)
         { return false; }
         let (Some(link), Some(region)) = (s.link.as_mut(), s.dma.region()) else { return false; };
-        crate::arena::owned_region() == Some(region)
-            && link.ap == self.request.bssid && link.channel == self.request.channel
-            && matches_generation(link.recovery_generation, self.request)
-            && return_admitted(link)
-            && link.liveness.take()
+        if crate::arena::owned_region()!=Some(region) || link.ap!=self.request.bssid
+            || link.channel!=self.request.channel || !matches_generation(link.recovery_generation,self.request)
+        { return false; }
+        #[cfg(feature="foreground-auto-review")]
+        {
+            if !link.return_gate.matches_network(&self.request.ssid,self.request.ssid_len){return false;}
+            let Some(target)=link.return_gate.target(link.ap,link.liveness.pending())else{return false;};
+            if target!=link.ap{self.replacement=Some(target);}
+        }
+        link.liveness.take()
     }
 
     fn park(&mut self) -> bool {
@@ -77,7 +78,7 @@ impl Hooks for ResidentHooks<'_> {
         // The existing rejoin validates the retained endpoint and arena again,
         // calls the resident nonce guard and performs a new WPA2 handshake.
         // Never bypass its terminal fault or recycle a failing attempt.
-        crate::ath_reconnect(self.request, *self.entropy, &mut None) == 0
+        crate::ath_reconnect_to(self.request, *self.entropy, &mut None,self.replacement) == 0
     }
 }
 
@@ -95,7 +96,11 @@ impl Hooks for ResidentHooks<'_> {
 pub unsafe fn run_on_liveness_signal(
     attempt: &mut Attempt, request: &WifiConnectReq, entropy: &[u8; 32],
 ) -> Status {
-    run(attempt, &mut ResidentHooks { request, entropy })
+    let mut hooks=ResidentHooks { request, entropy, replacement:None };
+    let result=run(attempt,&mut hooks);
+    #[cfg(feature="foreground-auto-review")]
+    if result==Status::Recovered&&hooks.replacement.is_some(){return Status::RecoveredAlternate;}
+    result
 }
 
 #[cfg(test)]

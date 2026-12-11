@@ -145,12 +145,19 @@ fn wpa2_psk_ccmp(rsn:&[u8])->bool{
 /// clean RX frame excluding FCS. No probe response, missing channel or
 /// alternate BSSID is evidence of return; WPA2 still must succeed later.
 pub fn recovery_beacon_sequence(frame:&[u8], ap:&[u8;6], channel:u8, ssid:&[u8])->Option<u16>{
+    let (bssid,seq)=recovery_network_beacon(frame,channel,ssid)?;
+    (bssid==*ap).then_some(seq)
+}
+
+/// A beacon-only candidate for a fresh WPA2 handshake on the current channel.
+/// It carries no authority to retune the radio or to use previous link keys.
+pub fn recovery_network_beacon(frame:&[u8], channel:u8, ssid:&[u8])->Option<([u8;6],u16)>{
     if frame.get(..2)!=Some(&[0x80,0]){return None;}
     let (hdr,_)=wifi_core::frame::parse_header(frame)?;
-    if hdr.addr1!=[0xff;6]||hdr.addr2!=*ap||hdr.addr3!=*ap||hdr.seq&15!=0{return None;}
+    if hdr.addr1!=[0xff;6]||hdr.addr2!=hdr.addr3||hdr.seq&15!=0{return None;}
     let beacon=wifi_core::frame::parse_beacon(frame)?;
-    if beacon.channel!=Some(channel)||eligible(&beacon,channel,0,ssid)?.bssid!=*ap{return None;}
-    Some(hdr.seq>>4)
+    if beacon.channel!=Some(channel)||eligible(&beacon,channel,0,ssid)?.bssid!=hdr.addr3{return None;}
+    Some((hdr.addr3,hdr.seq>>4))
 }
 
 fn prefer(old:Option<Target>,candidate:Target)->Option<Target>{
@@ -231,6 +238,15 @@ mod tests{
             1,0,0,15,172,4,1,0,0,15,172,4,1,0,0,15,172,2];
         raw[36..].copy_from_slice(&ies);
         assert_eq!(recovery_beacon_sequence(&raw,&ap,6,b"foo"),Some(0x123));
+        let newer=[2,9,4,5,6,7];
+        raw[10..16].copy_from_slice(&newer);
+        raw[16..22].copy_from_slice(&newer);
+        assert_eq!(recovery_network_beacon(&raw,6,b"foo"),Some((newer,0x123)));
+        assert_eq!(recovery_network_beacon(&raw,1,b"foo"),None);
+        assert_eq!(recovery_network_beacon(&raw,6,b"bar"),None);
+        assert_eq!(recovery_beacon_sequence(&raw,&ap,6,b"foo"),None);
+        raw[10..16].copy_from_slice(&ap);
+        raw[16..22].copy_from_slice(&ap);
         assert_eq!(recovery_beacon_sequence(&raw,&ap,1,b"foo"),None);
         assert_eq!(recovery_beacon_sequence(&raw,&ap,6,b"bar"),None);
         raw[10] ^= 2;
