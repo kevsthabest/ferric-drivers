@@ -24,6 +24,43 @@ def main(root):
 #include "ferric_loader_test.h"
 #include "ferric_xms_probe.h"
 
+#if !VMPU || !SOUNDFONT
+#error Ferric guarded VSBHDA requires VMPU and TinySoundFont
+#endif
+#include "tsf/TSF.H"
+extern tsf *tsfrenderer;
+extern struct globalvars gvars;
+
+/* The diagnostic uses VMPU's actual file loader and MIDI byte path, and no
+ * chosen card or PCM hardware. MPU is not registered in this probe. */
+static int ferric_soundfont_probe(char *path)
+{
+    short pcm[512];
+    unsigned i;
+    int rc = 1;
+    gvars.soundfont = path;
+    gvars.mpu = 0;
+    VMPU_Init(22050);
+    if (tsfrenderer && tsf_get_presetcount(tsfrenderer) > 0) {
+        VMPU_SBMidi_RawWrite(0xc0);
+        VMPU_SBMidi_RawWrite(0);
+        VMPU_SBMidi_RawWrite(0x90);
+        VMPU_SBMidi_RawWrite(60);
+        VMPU_SBMidi_RawWrite(100);
+        VMPU_Process_Messages();
+        tsf_render_short(tsfrenderer, pcm, 256, 0);
+        rc = 2;
+        for (i = 0; i < 512; ++i) {
+            if (pcm[i]) {
+                rc = 0;
+                break;
+            }
+        }
+    }
+    VMPU_Exit();
+    return rc;
+}
+
 /* Review build only. The native backend has not been admitted. These hooks
  * must be supplied by a distinct, reviewed integration before any device
  * session uses the guarded branch. */
@@ -97,7 +134,17 @@ static int ferric_int31_installed;
     if (ferric_selected)
         ferric_ali_release(gm.hAU);''')
     text = once(text, '    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;',
-                '''    /* Check the actual protected-mode XMS path; no device is selected. */
+                '''    if (argc == 2 && !strncmp(argv[1], "/FSFTEST:", 9)) {
+        int rc;
+        bOMode = OM_DOS;
+        rc = ferric_soundfont_probe(argv[1] + 9);
+        if (rc)
+            printf("FERRIC-SF-REFUSED %d\\n", rc);
+        else
+            printf("FERRIC-SF-RENDER-PASS\\n");
+        return rc;
+    }
+    /* Check the actual protected-mode XMS path; no device is selected. */
     if (argc == 2 && !strcmp(argv[1], "/FXMSTEST")) {
         int rc;
         bOMode = OM_DOS;
@@ -151,13 +198,27 @@ static int ferric_int31_installed;
         gvars.freq = rate;
     }''')
     text = once(text, '    gm.bISR = SNDISR_Init( gm.hAU, gvars.vol * 256/9 );',
-                '''    if (ferric_selected &&
+                '''    if (ferric_selected) {
+        if (gvars.soundfont && gvars.mpu != 0x330 && gvars.mpu != 0x300) {
+            printf("Ferric audio: /SF requires /P330 or /P300\\n");
+            goto errexit;
+        }
+        VMPU_Init(gvars.freq);
+        if (gvars.soundfont && (!tsfrenderer || tsf_get_presetcount(tsfrenderer) <= 0)) {
+            printf("Ferric audio: requested SoundFont unavailable; not installed\\n");
+            goto errexit;
+        }
+    }
+    if (ferric_selected &&
         !ferric_irq_masked(AU_getirq(gm.hAU), PIC_GetIRQMask()))
         goto errexit;
     gm.bISR = SNDISR_Init( gm.hAU, gvars.vol * 256/9 );
     if (ferric_selected &&
         (!gm.bISR || !ferric_irq_masked(AU_getirq(gm.hAU), PIC_GetIRQMask())))
         goto errexit;''')
+    text = once(text, '    VMPU_Init( gvars.freq );',
+                '''    if (!ferric_selected)
+        VMPU_Init( gvars.freq );''')
     text = once(text, '        _InstallInt31( &gvars );\n        PIC_UnmaskIRQ( AU_getirq( gm.hAU ) );\n        AU_start( gm.hAU );',
                 '''        if (ferric_selected) {
             unsigned ready = gm.bISR ? FERRIC_ISR_READY : 0;
