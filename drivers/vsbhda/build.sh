@@ -47,15 +47,15 @@ if [ "${FERRIC_VSBHDA_MODEL:-0}" = 1 ]; then
         alias __sndcard_info=_ALIMODEL_sndcard_info lib helpers.lib,"$WATCOM/lib386/dos/clib3s.lib" op q,nodefaultlibs disable 1014
 fi
 if [ "${FERRIC_VSBHDA_STANDALONE:-0}" = 1 ]; then
-    # Compile the native register adapter, but don't link it into the
-    # diagnostic or offer native selection without an admitted provider.
+    # Link the read-only admission probe into the review driver. Its
+    # detect path still cannot select a card or begin native playback.
     wcc386 -q -oxa -ms -ecc -5s -fp5 -fpi87 -wcd=111 -I"$WATCOM/h" \
         -I"$src" -fo=ali_voice0.obj "$src/ali_voice0.c"
     wcc386 -q -oxa -ms -ecc -5s -fp5 -fpi87 -wcd=111 -I"$WATCOM/h" \
         -I"$src" -fo=ali_voice0_pm.obj "$src/ali_voice0_pm.c"
     wcc386 -q -oxa -ms -ecc -5s -fp5 -fpi87 -wcd=111 -Isrcdrv -Iinclude -I"$WATCOM/h" \
         -I"$src" -fo=alistand.obj "$src/ALISTAND.C"
-    wlink format dos file alistand.obj,owdrv/LIBMAIN32.obj name ALISTAND.DRV \
+    wlink format dos file alistand.obj,ali_voice0.obj,owdrv/LIBMAIN32.obj name ALISTAND.DRV \
         alias __sndcard_info=_ALISTAND_sndcard_info lib helpers.lib,"$WATCOM/lib386/dos/clib3s.lib" op q,nodefaultlibs disable 1014
 fi
 # Upstream uses a lowercase stub path in Linux.mak.
