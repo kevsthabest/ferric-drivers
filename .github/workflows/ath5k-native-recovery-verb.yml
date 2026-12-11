@@ -44,14 +44,16 @@ jobs:
         env:
           SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '
+          docker run --rm -v "$PWD:/work" -w /work \
+            -e SOURCE_HEAD -e GITHUB_SHA -e GITHUB_RUN_ID -e GITHUB_RUN_ATTEMPT \
+            ferric-drivers-build sh -ec '
             sh crates/ferric-res/build.sh
             sh crates/ferric-cb-provider/build.sh
             nasm -f bin -o out/FD01CHK.COM crates/cbprobe/asm/fd01chk.asm
             python3 scripts/check_asm_purity.py crates/cbprobe/asm/fd01chk.asm
             python3 scripts/normalize_pe_timestamp.py out/FRES.JLM out/CARDBUS.JLM out/ATH5K.JLM
+            python3 scripts/seal-ath5k-attended-recovery.py
           '
-          python3 scripts/seal-ath5k-attended-recovery.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: attended-ath5k-recovery-review-${{ github.event.pull_request.head.sha }}
