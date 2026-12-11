@@ -54,10 +54,14 @@ unsafe fn ath_map(_:u32,_:u32)->u32{0}
 unsafe fn ath_unmap(_:u32)->u32{0}
 #[cfg(test)]
 unsafe fn ath_ohci_cfg(_:u32)->u32{u32::MAX}
-struct Resident{slot:Option<u32>,linear:u32,diag_linear:u32,control_linear:u32,map_trace:trace::MapTrace,dma:Lease,info:WifiProbeInfo,trace:trace::Trace,scan:WifiScanResult,link:Option<session::Link>,pause:session::Pause,nonce:nonce::Guard,nf_ticks:u32}
+struct Resident{slot:Option<u32>,linear:u32,diag_linear:u32,control_linear:u32,map_trace:trace::MapTrace,dma:Lease,info:WifiProbeInfo,trace:trace::Trace,scan:WifiScanResult,link:Option<session::Link>,pause:session::Pause,nonce:nonce::Guard,nf_ticks:u32,
+    #[cfg(feature="foreground-recovery-review")] recovery_spent:bool,
+}
 struct Cell(UnsafeCell<Resident>);
 unsafe impl Sync for Cell{}
-static STATE:Cell=Cell(UnsafeCell::new(Resident{slot:None,linear:0,diag_linear:0,control_linear:0,map_trace:trace::MapTrace::ZERO,dma:Lease::new(),info:WifiProbeInfo::ZERO,trace:trace::Trace::ZERO,scan:WifiScanResult::ZERO,link:None,pause:session::Pause::None,nonce:nonce::Guard::new(),nf_ticks:0}));
+static STATE:Cell=Cell(UnsafeCell::new(Resident{slot:None,linear:0,diag_linear:0,control_linear:0,map_trace:trace::MapTrace::ZERO,dma:Lease::new(),info:WifiProbeInfo::ZERO,trace:trace::Trace::ZERO,scan:WifiScanResult::ZERO,link:None,pause:session::Pause::None,nonce:nonce::Guard::new(),nf_ticks:0,
+    #[cfg(feature="foreground-recovery-review")] recovery_spent:false,
+}));
 fn state()->&'static mut Resident{unsafe{&mut *STATE.0.get()}}
 fn eligible(info:&CardBusSlotInfo)->bool{
     info.present!=0&&info.stage==5&&info.card_present!=0&&info.is_cardbus!=0&&info.powered_3v3!=0&&
@@ -268,7 +272,11 @@ fn complete_session(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32],reaso
     };
     checkpoint::mark(checkpoint::Stage::SessionReturned);
     match result{
-        Ok(link)=>{s.link=Some(link);0}
+        Ok(link)=>{
+            #[cfg(feature="foreground-recovery-review")]
+            let link = link.with_generation(s.nonce.generation());
+            s.link=Some(link);0
+        }
         Err(failure)=>{
             checkpoint::mark(checkpoint::Stage::Cleanup);
             if s.dma.shutdown(&mut io).is_err(){*reason=RetainReason::SessionCleanup(failure,trace);7}else{8}
@@ -324,6 +332,8 @@ fn ath_reconnect(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32],detail:&
     let mut io=dma_platform::ScanAdapter{mmio:&mut mmio,region};
     match session::resume(&mut io,point,s.info.mac,r,sn,s.info.srev){
         Ok(link)=>{
+            #[cfg(feature="foreground-recovery-review")]
+            let link = link.with_generation(s.nonce.generation());
             s.link=Some(link);s.pause=session::Pause::None;
             if packet_api::ath_packet_ready()!=0 { ath_irq_enable(1); }
             0

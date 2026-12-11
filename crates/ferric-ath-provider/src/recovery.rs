@@ -36,15 +36,19 @@ fn run(attempt: &mut Attempt, hooks: &mut impl Hooks) -> Status {
     Status::Recovered
 }
 
+fn matches_generation(generation: u64, request: &WifiConnectReq) -> bool {
+    generation != 0 && request.reserved[..8] == generation.to_le_bytes()
+}
+
 struct ResidentHooks<'a> {
     request: &'a WifiConnectReq,
-    entropy: [u8; 32],
+    entropy: &'a [u8; 32],
 }
 
 impl Hooks for ResidentHooks<'_> {
     fn admitted(&mut self) -> bool {
         if crate::packet_api::ath_packet_callback_active() != 0
-            || !crate::session::valid(self.request, &self.entropy)
+            || !crate::session::valid(self.request, self.entropy)
         { return false; }
         let s = crate::state();
         if !crate::verified_bench_endpoint(s) || s.linear == 0 || s.slot.is_none()
@@ -53,6 +57,7 @@ impl Hooks for ResidentHooks<'_> {
         let (Some(link), Some(region)) = (s.link.as_mut(), s.dma.region()) else { return false; };
         crate::arena::owned_region() == Some(region)
             && link.ap == self.request.bssid && link.channel == self.request.channel
+            && matches_generation(link.recovery_generation, self.request)
             && link.liveness.take()
     }
 
@@ -64,7 +69,7 @@ impl Hooks for ResidentHooks<'_> {
         // The existing rejoin validates the retained endpoint and arena again,
         // calls the resident nonce guard and performs a new WPA2 handshake.
         // Never bypass its terminal fault or recycle a failing attempt.
-        crate::ath_reconnect(self.request, self.entropy, &mut None) == 0
+        crate::ath_reconnect(self.request, *self.entropy, &mut None) == 0
     }
 }
 
@@ -78,9 +83,9 @@ impl Hooks for ResidentHooks<'_> {
 /// entropy and session-scoped credentials. The bounded descriptor signal
 /// measures loss of link usability under ordinary traffic; it does not prove
 /// RF cause, AP identity, or USB/DMA teardown safety. No DOS command or
-/// interrupt calls this seam.
+/// interrupt other than the experimental foreground DDB verb calls this seam.
 pub unsafe fn run_on_liveness_signal(
-    attempt: &mut Attempt, request: &WifiConnectReq, entropy: [u8; 32],
+    attempt: &mut Attempt, request: &WifiConnectReq, entropy: &[u8; 32],
 ) -> Status {
     run(attempt, &mut ResidentHooks { request, entropy })
 }
@@ -94,6 +99,16 @@ mod tests {
         fn admitted(&mut self) -> bool { self.calls.push('a'); self.admit }
         fn park(&mut self) -> bool { self.calls.push('p'); self.parked }
         fn rejoin(&mut self) -> bool { self.calls.push('j'); self.joined }
+    }
+    #[test]
+    fn cookie_requires_the_exact_nonzero_association_generation() {
+        let mut req = WifiConnectReq { ssid_len:0, pass_len:0, status:0, channel:0,
+            bssid:[0;6], sta_mac:[0;6], ssid:[0;32], passphrase:[0;64], reserved:[0;48] };
+        assert!(!matches_generation(0, &req));
+        assert!(!matches_generation(1, &req));
+        req.reserved[..8].copy_from_slice(&1u64.to_le_bytes());
+        assert!(matches_generation(1, &req));
+        assert!(!matches_generation(2, &req));
     }
     #[test]
     fn does_not_mutate_on_failed_admission() {

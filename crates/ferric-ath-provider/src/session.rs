@@ -3,6 +3,8 @@ use ferric_ath5k::{connection::{self,WifiConnectReq,Connected,Error,LinkIo},dma:
 pub struct Link{pub channel:u8,pub connected:Connected,pub sta:[u8;6],pub ap:[u8;6],pub rx_index:usize,pub pn:u64,pub raw_rx:Option<ReconnectRx>,
     #[cfg(feature="foreground-recovery-review")]
     pub(crate) liveness:crate::liveness::Evidence,
+    #[cfg(feature="foreground-recovery-review")]
+    pub(crate) recovery_generation:u64,
 }
 pub fn valid(r:&WifiConnectReq,n:&[u8;32])->bool{
     (1..=32).contains(&r.ssid_len)&&(8..=63).contains(&r.pass_len)&&(1..=11).contains(&r.channel)&&r.bssid!=[0;6]&&r.bssid[0]&1==0&&*n!=[0;32]
@@ -54,9 +56,16 @@ pub(crate) fn establish(io:&mut impl TransportIo,region:Region,sta:[u8;6],req:&W
     Ok(Link{channel:req.channel,connected,sta,ap:req.bssid,rx_index:t.rx_index,pn:1,raw_rx:None,
         #[cfg(feature="foreground-recovery-review")]
         liveness:crate::liveness::Evidence::new(),
+        #[cfg(feature="foreground-recovery-review")]
+        recovery_generation:0,
     })
 }
 impl Link{
+    #[cfg(feature="foreground-recovery-review")]
+    pub(crate) fn with_generation(mut self, generation: u64) -> Self {
+        self.recovery_generation = generation;
+        self
+    }
     pub fn send(&mut self,io:&mut impl TransportIo,region:Region,eth:&[u8])->bool{
         if !(14..=1514).contains(&eth.len())||eth[6..12]!=self.sta{return false;}
         let mut frame=[0u8;1600];
@@ -203,6 +212,8 @@ pub(crate) fn resume(
     Ok(Link{channel:req.channel,connected,sta,ap:req.bssid,rx_index:raw.transport.rx_index,pn:1,raw_rx:Some(rx),
         #[cfg(feature="foreground-recovery-review")]
         liveness:crate::liveness::Evidence::new(),
+        #[cfg(feature="foreground-recovery-review")]
+        recovery_generation:0,
     })
 }
 
