@@ -14,8 +14,6 @@ static uint16_t codec[128];
 static unsigned reserved, promoted, released, did_start, codec_writes, io_writes;
 static int busy, pic_masked = 1, absent, bad_codec, mismatch;
 void *NearPtr(unsigned long p) { assert(p == _linear_rmstack); return scratch; }
-unsigned MDma_initbuf(struct audioout_info_s *a, unsigned n)
-{ a->card_dmasize = n; return n; }
 int __dpmi_simulate_real_mode_procedure_retf(__dpmi_regs *r)
 {
     if (r->x.ax==0x1684) { r->x.es=0x1000; r->x.di=0x30; return 0; }
