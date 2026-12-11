@@ -194,10 +194,11 @@ def main():
     if args.model_vsbhda_dir and (args.model_vsbhda_dir / "ALISTAND.DRV").is_file():
         vsb = "VSBHDA /DF:ALISTAND.DRV /B2 > COM1"
         guard = ["VSBHDA /FGTEST > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if args.require_loader_guard else []
+        xms = ["VSBHDA /FXMSTEST > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if args.require_loader_guard else []
         commands = [
             *guard,
             "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-            "HDPMI32I -r > COM1", vsb,
+            "HDPMI32I -r > COM1", *xms, vsb,
             "JLOAD ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb,
             "JLOAD -u ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "JLOAD ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb, vsb,
@@ -209,8 +210,11 @@ def main():
             (qpiemu, "QPIEMU.DLL"), (hdpmi, "HDPMI32I.EXE"),
             (drop / "ALISTAND.DRV", "ALISTAND.DRV"), (drop / "VSBHDA.EXE", "VSBHDA.EXE"),
         ], commands)
-        if args.require_loader_guard and serial.count("FERRIC-LOADER-GUARD-PASS") != 1:
-            raise SystemExit("VSBHDA loader guard did not run exactly once")
+        if args.require_loader_guard:
+            if serial.count("FERRIC-LOADER-GUARD-PASS") != 1:
+                raise SystemExit("VSBHDA loader guard did not run exactly once")
+            if serial.count("FERRIC-XMS-RING-PASS") != 1 or "FERRIC-XMS-RING-REFUSED" in serial:
+                raise SystemExit("VSBHDA checked XMS ring probe failed")
         reports = [line.strip() for line in serial.splitlines() if line.startswith("ALISTAND:")]
         missing = "ALISTAND: ALIASET.JLM (FD0D) not loaded"
         legacy = "ALISTAND: provider ABI mismatch"

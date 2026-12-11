@@ -22,6 +22,7 @@ def main(root):
     text = raw.decode("ascii").replace("\r\n", "\n")
     text = once(text, '#include "AU_CARDS.H"\n', '''#include "AU_CARDS.H"
 #include "ferric_loader_test.h"
+#include "ferric_xms_probe.h"
 
 /* Review build only. The native backend has not been admitted. These hooks
  * must be supplied by a distinct, reviewed integration before any device
@@ -72,7 +73,18 @@ static int ferric_int31_installed;
     if (ferric_selected)
         ferric_ali_release(gm.hAU);''')
     text = once(text, '    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;',
-                '''    /* The offline check exits before any device detection or I/O. */
+                '''    /* Check the actual protected-mode XMS path; no device is selected. */
+    if (argc == 2 && !strcmp(argv[1], "/FXMSTEST")) {
+        int rc;
+        bOMode = OM_DOS;
+        rc = ferric_xms_probe();
+        if (rc)
+            printf("FERRIC-XMS-RING-REFUSED %d\\n", rc);
+        else
+            printf("FERRIC-XMS-RING-PASS\\n");
+        return rc;
+    }
+    /* The offline check exits before any device detection or I/O. */
     if (argc == 2 && !strcmp(argv[1], "/FGTEST")) {
         int rc;
         bOMode = OM_DOS;
@@ -146,7 +158,7 @@ static int ferric_int31_installed;
     if (ferric_selected)
         ferric_ali_release(gm.hAU);''')
     main_file.write_bytes(text.replace("\n", "\r\n").encode("ascii"))
-    for name in ("ferric_loader_gate.h", "ferric_loader_test.h"):
+    for name in ("ferric_loader_gate.h", "ferric_loader_test.h", "ferric_xms_probe.h"):
         shutil.copyfile(Path(__file__).parent / name, root / "src" / name)
 
 
