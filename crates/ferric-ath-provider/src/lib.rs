@@ -336,29 +336,30 @@ fn ath_reconnect_to(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32],detai
         s.pause=session::Pause::Fault;*detail=Some(D::RetainedState);return 7;
     }
     if sweep&&!cfg!(feature="foreground-auto-review"){return 5;}
-    let mut target=(replacement.unwrap_or(r.bssid),r.channel);
+    let target=(replacement.unwrap_or(r.bssid),r.channel);
     if target.0==[0;6]||target.0[0]&1!=0{return 5;}
-    let mut nonce=None;
-    if !sweep{
-        nonce=s.nonce.issue(&sn,&s.info.mac,&target.0);
-        if nonce.is_none(){return 1;}
-    }
-    let session::Pause::Parked(mut point)=core::mem::replace(&mut s.pause,session::Pause::Fault)
+    let nonce=if sweep{None}else{
+        let Some(nonce)=s.nonce.issue(&sn,&s.info.mac,&target.0)else{return 1;};
+        Some(nonce)
+    };
+    let session::Pause::Parked(point)=core::mem::replace(&mut s.pause,session::Pause::Fault)
         else{*detail=Some(D::RetainedState);return 7;};
     let mut mmio=registers::Mmio(s.linear);
     ferric_ath5k::engine::set_irq_rx(&mut mmio,false);
     let mut io=dma_platform::ScanAdapter{mmio:&mut mmio,region};
     #[cfg(feature="foreground-auto-review")]
-    if sweep{
+    let (target,point,nonce)=if sweep{
         use crate::cross_scan::Failure;
-        target=match crate::cross_scan::find(&mut io,region,s.info.mac,point.bssid,
+        let mut point=point;
+        let target=match crate::cross_scan::find(&mut io,region,s.info.mac,point.bssid,
             &mut point.rx_index,&r.ssid[..usize::from(r.ssid_len)],s.info.srev){
             Ok(v)=>v,
             Err(Failure::NoCandidate)=>{*detail=Some(D::ScanNoPeer);return 7;},
             Err(Failure::UnsafeState)=>{*detail=Some(D::ScanUnsafe);return 7;},
         };
-        nonce=s.nonce.issue(&sn,&s.info.mac,&target.0);
-    }
+        let nonce=s.nonce.issue(&sn,&s.info.mac,&target.0);
+        (target,point,nonce)
+    }else{(target,point,nonce)};
     let Some(sn)=nonce else{*detail=Some(D::InvalidInput);return 7;};
     match session::resume(&mut io,point,s.info.mac,r,sn,s.info.srev,target){
         Ok(link)=>{

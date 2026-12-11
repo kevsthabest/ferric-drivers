@@ -131,7 +131,7 @@ mod tests{
             d[22..24].copy_from_slice(&(self.sequence<<4).to_le_bytes());
             d[34]=0x10;
             d[36..44].copy_from_slice(&[0,3,b'L',b'a',b'b',3,1,6]);
-            d[44..66].copy_from_slice(&wifi_core::frame::WPA2_RSN_IE);
+            d[44..66].copy_from_slice(&[48,20,1,0,0,15,172,4,1,0,0,15,172,4,1,0,0,15,172,2,0,0]);
             true
         }
     }
