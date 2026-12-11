@@ -1,6 +1,9 @@
 //! Resident WPA2 connection over the shared polled transport.
 use ferric_ath5k::{connection::{self,WifiConnectReq,Connected,Error,LinkIo},dma::{Region,initialize_rx},engine,radio,transport::{self,Transport,TransportIo},reconnect_rx::{GroupReplay,ReconnectRx}};
-pub struct Link{pub channel:u8,pub connected:Connected,pub sta:[u8;6],pub ap:[u8;6],pub rx_index:usize,pub pn:u64,pub raw_rx:Option<ReconnectRx>}
+pub struct Link{pub channel:u8,pub connected:Connected,pub sta:[u8;6],pub ap:[u8;6],pub rx_index:usize,pub pn:u64,pub raw_rx:Option<ReconnectRx>,
+    #[cfg(feature="foreground-recovery-review")]
+    pub(crate) liveness:crate::liveness::Evidence,
+}
 pub fn valid(r:&WifiConnectReq,n:&[u8;32])->bool{
     (1..=32).contains(&r.ssid_len)&&(8..=63).contains(&r.pass_len)&&(1..=11).contains(&r.channel)&&r.bssid!=[0;6]&&r.bssid[0]&1==0&&*n!=[0;32]
 }
@@ -48,7 +51,10 @@ pub(crate) fn establish(io:&mut impl TransportIo,region:Region,sta:[u8;6],req:&W
     {
         return Err(SessionFailure::LinkTransport);
     }
-    Ok(Link{channel:req.channel,connected,sta,ap:req.bssid,rx_index:t.rx_index,pn:1,raw_rx:None})
+    Ok(Link{channel:req.channel,connected,sta,ap:req.bssid,rx_index:t.rx_index,pn:1,raw_rx:None,
+        #[cfg(feature="foreground-recovery-review")]
+        liveness:crate::liveness::Evidence::new(),
+    })
 }
 impl Link{
     pub fn send(&mut self,io:&mut impl TransportIo,region:Region,eth:&[u8])->bool{
@@ -56,7 +62,19 @@ impl Link{
         let mut frame=[0u8;1600];
         let Some(n)=ferric_ath5k::packet::encap_and_protect_eth(&mut frame,eth,&self.ap,&self.sta,true,&self.connected.tk,&mut self.connected.sequence,&mut self.pn)else{return false;};
         let mut t=Transport{io,region,sta:self.sta,ap:self.ap,rx_index:self.rx_index};
-        t.transmit(&frame[..n],0x0d)
+        #[cfg(feature="foreground-recovery-review")]
+        {
+            use ferric_ath5k::connection::AuthTx;
+            let (status, word) = t.transmit_report(&frame[..n], 0x0d);
+            // Only the ordinary protected ToDS data path observes evidence;
+            // internally generated EAPOL retries do not count as trials.
+            if eth[12..14] != [0x88, 0x8e]
+                && n >= 24 && frame[1] & 0x43 == 0x41 && frame[4..10] == self.ap
+            { self.liveness.tx(status, word); }
+            status == AuthTx::DoneOk
+        }
+        #[cfg(not(feature="foreground-recovery-review"))]
+        { t.transmit(&frame[..n],0x0d) }
     }
     pub fn receive(&mut self,io:&mut impl TransportIo,region:Region,out:&mut [u8])->Result<Option<usize>,Error>{
         let mut raw=[0u8;1600];
@@ -64,12 +82,18 @@ impl Link{
             let mut t=Transport{io,region,sta:self.sta,ap:self.ap,rx_index:self.rx_index};
             let result=t.receive_raw(&mut raw,0);self.rx_index=t.rx_index;
             let Some(n)=result?else{return Ok(None);};
+            #[cfg(feature="foreground-recovery-review")]
+            self.liveness.clean_receive(); // descriptor copied, not peer proof
             let decoded=match &mut self.raw_rx {
                 Some(rx)=>rx.receive(out,&mut raw[..n],&self.sta,&self.ap),
                 None=>ferric_ath5k::packet::receive_eth(out,&raw[..n],&self.sta,&self.ap,true),
             };
             match decoded {
-                Some((ferric_ath5k::packet::RxEthAction::Deliver,n))=>return Ok(Some(n)),
+                Some((ferric_ath5k::packet::RxEthAction::Deliver,n))=>{
+                    #[cfg(feature="foreground-recovery-review")]
+                    self.liveness.peer_data();
+                    return Ok(Some(n));
+                },
                 Some((ferric_ath5k::packet::RxEthAction::Eapol,n))=>{
                     let mut reply=[0u8;256];
                     let mut group=self.sta;group[0]|=1;
@@ -176,7 +200,10 @@ pub(crate) fn resume(
     if !transport::enable_raw_rx(raw.transport.io,srev){return Err(D::RawRxRestore);}
     #[cfg(feature="reconnect-bench")]
     if !radio::ar2413_set_connected_rx_filter(raw.transport.io){return Err(D::ConnectedFilter);}
-    Ok(Link{channel:req.channel,connected,sta,ap:req.bssid,rx_index:raw.transport.rx_index,pn:1,raw_rx:Some(rx)})
+    Ok(Link{channel:req.channel,connected,sta,ap:req.bssid,rx_index:raw.transport.rx_index,pn:1,raw_rx:Some(rx),
+        #[cfg(feature="foreground-recovery-review")]
+        liveness:crate::liveness::Evidence::new(),
+    })
 }
 
 pub enum Pause { None, Fault, Parked(PausePoint) }

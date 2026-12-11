@@ -17,6 +17,8 @@ compile_error!("prepare-only and retained-bench are mutually exclusive");
 mod session;
 #[cfg(feature="foreground-recovery-review")]
 pub mod recovery;
+#[cfg(feature="foreground-recovery-review")]
+mod liveness;
 mod nonce;
 mod packet_api;
 #[cfg(feature="packet-telemetry")]
@@ -369,6 +371,8 @@ pub extern "C" fn ath_irq_enable(enable:u32){
 pub extern "C" fn ath_timer_tick(){
     let s=state();
     if s.linear==0||s.link.is_none(){return;}
+    #[cfg(feature="foreground-recovery-review")]
+    if let Some(link) = s.link.as_mut() { link.liveness.tick(); }
     s.nf_ticks=s.nf_ticks.wrapping_add(1);
     if s.nf_ticks>=182 {
         s.nf_ticks=0;

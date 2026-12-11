@@ -256,6 +256,11 @@ impl<T:TransportIo> Transport<'_,T>{
     pub fn transmit(&mut self,frame:&[u8],rate:u8)->bool{
         self.transmit_result(frame,rate).0==AuthTx::DoneOk
     }
+    /// Same TX path and observation callback; retain the classified result
+    /// for a provider that needs it instead of collapsing it to a boolean.
+    pub fn transmit_report(&mut self, frame: &[u8], rate: u8) -> (AuthTx, Option<u32>) {
+        self.transmit_result(frame, rate)
+    }
     fn transmit_result(&mut self,frame:&[u8],rate:u8)->(AuthTx,Option<u32>){
         let result=self.transmit_inner(frame,rate);
         self.io.observe_tx(result.0,result.1);

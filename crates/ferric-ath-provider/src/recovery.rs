@@ -50,9 +50,10 @@ impl Hooks for ResidentHooks<'_> {
         if !crate::verified_bench_endpoint(s) || s.linear == 0 || s.slot.is_none()
             || !s.dma.image_owned() || !matches!(s.pause, crate::session::Pause::None)
         { return false; }
-        let (Some(link), Some(region)) = (s.link.as_ref(), s.dma.region()) else { return false; };
+        let (Some(link), Some(region)) = (s.link.as_mut(), s.dma.region()) else { return false; };
         crate::arena::owned_region() == Some(region)
             && link.ap == self.request.bssid && link.channel == self.request.channel
+            && link.liveness.take()
     }
 
     fn park(&mut self) -> bool {
@@ -72,13 +73,13 @@ impl Hooks for ResidentHooks<'_> {
 /// # Safety
 /// Call only through the resident's serialized foreground dispatch, never
 /// from a timer, IRQ, receive upcall, or a caller that can re-enter it. The
-/// caller must have separately confirmed current-peer loss on this exact
-/// still-live association, and excluded a driver fault and explicit
-/// disconnect. It must invalidate its permit on manual disconnect/session
-/// replacement, and own fresh private entropy and session-scoped credentials.
-/// An idle timer, DHCP failure, or unauthenticated management frame alone is
-/// not loss evidence. No current DOS command or interrupt calls this seam.
-pub unsafe fn run_after_verified_loss(
+/// live Link owns its own one-use evidence; the caller must invalidate its
+/// permit on manual disconnect/session replacement and provide fresh private
+/// entropy and session-scoped credentials. The bounded descriptor signal
+/// measures loss of link usability under ordinary traffic; it does not prove
+/// RF cause, AP identity, or USB/DMA teardown safety. No DOS command or
+/// interrupt calls this seam.
+pub unsafe fn run_on_liveness_signal(
     attempt: &mut Attempt, request: &WifiConnectReq, entropy: [u8; 32],
 ) -> Status {
     run(attempt, &mut ResidentHooks { request, entropy })
