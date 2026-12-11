@@ -9,8 +9,6 @@ cargo build --locked --release -p ferric-audio-provider --features reviewed-setu
 ld -m elf_i386 -r --gc-sections -T crates/gate1-svc/jlm_merge.ld \
     -u aud_preview_probe -u aud_setup_evidence \
     target/i386-unknown-none/release/libferric_audio_provider.a -o "$drop/core.o"
-undefined=$(nm --undefined-only "$drop/core.o" | awk '{print $2}')
-test "$undefined" = aud_preview_cfg_read
 defined=$(nm --defined-only "$drop/core.o" | awk '{print $3}')
 if printf '%s\n' "$defined" | grep -Eq '^aud_setup_(cfg_write|fres_.*|once|route|cold_check|grade|can_unload)$'; then
     echo "Unexpected mutable or non-observation entry point" >&2
@@ -21,6 +19,12 @@ if objdump -d "$drop/core.o" | grep -Eq '[[:space:]]out(b|w|l)?[[:space:]]'; the
     exit 1
 fi
 objcopy --strip-unneeded --keep-symbol=aud_preview_probe --keep-symbol=aud_setup_evidence "$drop/core.o"
+undefined=$(nm --undefined-only "$drop/core.o" | awk '{print $2}')
+printf 'Evidence link undefined symbols after stripping:\n%s\n' "$undefined"
+if [ "$undefined" != aud_preview_cfg_read ]; then
+    echo "Unexpected ALIEVID dependency" >&2
+    exit 1
+fi
 python3 scripts/check_386_purity.py --require-code "$drop/core.o"
 python3 scripts/check_asm_purity.py "$src/asm/aliaud_jlm.asm" "$src/asm/aliinfo.asm" "$src/asm/alievid_refuse.asm"
 python3 crates/gate1-svc/elf32_to_coff.py "$drop/core.o" "$drop/core.obj"
