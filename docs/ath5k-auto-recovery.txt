@@ -1,0 +1,36 @@
+FERRIC STANDALONE ATH5K - AUTOMATIC FOREGROUND RECOVERY REVIEW
+Target: DynaBook SS 2000M / AR2413 / FreeDOS.
+Test package, not a deployment, background service, or hardware pass.
+
+Only use a fresh separate standalone bench boot as in the tested preview
+(JemmEx NOEMS, JLOAD, no integrated FERRIC.JLM or other resident Wi-Fi or
+INT 60h owner). Keep the working boot menus unchanged. Verify SHA256SUMS.
+No private seed, credentials, mTCP client, or boot edits are distributed.
+
+1. Verify FD01CHK reports no integrated owner. Load the matched FRES.JLM,
+   CARDBUS.JLM and ATH5K.JLM. Use the existing ATHMEM, CBSTART, ATHPROBE and
+   ATHCONN first-connect flow on your own compatible local WPA2 AP. Use
+   a new private 32-byte seed file for this driver load per preview.
+2. ATHINIT once, confirm ATHPKT status, and complete DHCP. Note your
+   station and gateway IPv4 addresses. Exit DHCP and all other packet
+   clients (including AGENTD).
+3. Start ATHAUTO.COM. Supply the exact connected SSID, passphrase,
+   channel and unpunctuated BSSID, then current station/gateway IPv4.
+   It uses one local ARP-only handle and no other destination. It must
+   establish the baseline gateway and fresh beacons of the exact AP.
+4. When it says it is watching, briefly interrupt only that privately
+   controlled AP. It watches about 40 seconds for loss, then allows up to
+   about 30 seconds for verified same-peer beacon return. There is no L
+   or R key in this build. On a qualifying return the program attempts
+   one fresh WPA2 rejoin, verifies a reply from the same gateway, and
+   releases its own handle again. Press Esc to stop the watch.
+5. Status 0 is the complete foreground pass; preserve the console log.
+   Status 4 is traffic/evidence/time-window refusal (not a hardware
+   crash). 5 means not admitted. 7 means retained: stop and cold boot
+   before further experiments. Never run the candidate twice per boot.
+
+Passive beacon signals are not authentication. Environments where the
+AP omits its SSID/channel, continues its beacons through the disruption,
+or takes too long to return can intentionally refuse. This test does not
+restore an existing TCP connection, run with AGENTD, cover unattended
+idle recovery outside this foreground tool, or handle retained faults.

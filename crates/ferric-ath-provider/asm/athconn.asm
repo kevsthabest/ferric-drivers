@@ -4,7 +4,11 @@ cpu 386
 bits 16
 org 0x100
 %ifdef RECOVERY_CLIENT
- %define CONNECT_NAME 'ATHRECOV: '
+  %ifdef AUTO_RECOVERY_CLIENT
+   %define CONNECT_NAME 'ATHAUTO: '
+  %else
+   %define CONNECT_NAME 'ATHRECOV: '
+  %endif
  %define CONNECT_CALL 0x2f
 %elifdef REJOIN_ONLY
  %define CONNECT_NAME 'ATHJOIN: '

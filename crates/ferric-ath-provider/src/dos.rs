@@ -139,7 +139,15 @@ pub extern "C" fn ath_dos_recovery_generation(require_pending: u32) -> u64 {
         || !matches!(s.pause, crate::session::Pause::None) || !crate::checkpoint::eligible()
     { return 0; }
     s.link.as_ref()
-        .filter(|link| require_pending == 0 || (require_pending == 1 && link.liveness.pending()))
+        .filter(|link| match require_pending {
+            0 => true,
+            1 => link.liveness.pending(),
+            #[cfg(feature="foreground-auto-review")]
+            2 => link.return_gate.ready(link.liveness.pending()),
+            #[cfg(feature="foreground-auto-review")]
+            3 => link.return_gate.baseline(),
+            _ => false,
+        })
         .map_or(0, |link| link.recovery_generation)
 }
 

@@ -40,6 +40,13 @@ fn matches_generation(generation: u64, request: &WifiConnectReq) -> bool {
     generation != 0 && request.reserved[..8] == generation.to_le_bytes()
 }
 
+#[cfg(feature="foreground-auto-review")]
+fn return_admitted(link:&crate::session::Link)->bool {
+    link.return_gate.ready(link.liveness.pending())
+}
+#[cfg(not(feature="foreground-auto-review"))]
+fn return_admitted(_: &crate::session::Link)->bool { true }
+
 struct ResidentHooks<'a> {
     request: &'a WifiConnectReq,
     entropy: &'a [u8; 32],
@@ -58,6 +65,7 @@ impl Hooks for ResidentHooks<'_> {
         crate::arena::owned_region() == Some(region)
             && link.ap == self.request.bssid && link.channel == self.request.channel
             && matches_generation(link.recovery_generation, self.request)
+            && return_admitted(link)
             && link.liveness.take()
     }
 

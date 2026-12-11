@@ -627,7 +627,11 @@ dispatch:
 %ifdef FOREGROUND_RECOVERY_REVIEW
 .recover:
  ; Opt-in serialized foreground recovery only, with the existing vector.
+%ifdef FOREGROUND_AUTO_REVIEW
+ cmp word [ebp+CLIENT_EBX],3
+%else
  cmp word [ebp+CLIENT_EBX],1
+%endif
  jbe .recover_context
  cmp word [ebp+CLIENT_EBX],0x5257
  jne .recover_refused
@@ -641,7 +645,11 @@ dispatch:
  jz .recover_refused
  mov [ath_saved_esp],esp
  mov esp,ath_r0_stack_top
+%ifdef FOREGROUND_AUTO_REVIEW
+ cmp word [ebp+CLIENT_EBX],3
+%else
  cmp word [ebp+CLIENT_EBX],1
+%endif
  jbe .recover_generation
  movzx eax,word [ebp+CLIENT_EDI]
  push eax

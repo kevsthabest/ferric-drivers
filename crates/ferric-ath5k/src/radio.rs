@@ -415,6 +415,16 @@ pub fn ar2413_set_connected_rx_filter(io: &mut impl RegisterIo) -> bool {
         && io.read(AR5K_MCAST_FILTER1_5211) == 0
 }
 
+/// Opt-in bench only. Add passive beacons without widening the broadcast/
+/// unicast policy or changing association, DMA, interrupts, RF or keys.
+pub fn ar2413_allow_recovery_beacons(io: &mut impl RegisterIo) -> bool {
+    let ordinary = AR5K_RX_FILTER_UCAST | AR5K_RX_FILTER_BCAST;
+    if io.read(AR5K_RX_FILTER_5211) != ordinary { return false; }
+    let filter = ordinary | AR5K_RX_FILTER_BEACON;
+    io.write(AR5K_RX_FILTER_5211, filter);
+    io.read(AR5K_RX_FILTER_5211) == filter
+}
+
 /// Configure only beacon reception, with hardware-generated ACK and CTS
 /// disabled, before authorizing the auto-scan's master enable.
 pub fn ar2413_beacon_only(io:&mut impl RegisterIo)->bool{
