@@ -1591,21 +1591,24 @@ pub unsafe fn start_prepared_ohci(
     crate::ohci_idle::check(&mut |offset| unsafe { mmio_r32(base, offset as usize) })
         .map_err(StartError::Idle)?;
     if !pci_still_unstarted() { return Err(StartError::PciDrift); }
+    let raw_fi = unsafe { mmio_r32(base, HC_FM_INTERVAL) } & 0x3FFF;
+    let saved_fi = if raw_fi == 0 { OHCI_FI_DEFAULT } else { raw_fi };
+    let fsmps = ((saved_fi.saturating_sub(210)) * 6) / 7;
+    let fi_reg = (fsmps << 16) | (saved_fi & 0x3FFF);
     if !unsafe { emulated_stop(base) } { return Err(StartError::Reset); }
     let g = prepared.geometry();
     let irq_mask = 0xc000_007f;
     let hcca = g.descriptor_physical;
     let dma = g.descriptor_linear;
     unsafe {
-        core::ptr::write_bytes(dma as *mut u8, 0, 3072);
+        core::ptr::write_bytes(dma as *mut u8, 0, OHCI_PAGE_SPAN as usize);
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         mmio_w32(base, HC_INTERRUPT_DISABLE, irq_mask);
         mmio_w32(base, HC_CONTROL_HEAD_ED, 0);
         mmio_w32(base, HC_BULK_HEAD_ED, 0);
         mmio_w32(base, HC_HCCA, hcca);
-        let fi = OHCI_FI_DEFAULT;
-        mmio_w32(base, HC_FM_INTERVAL, (((fi - 210) * 6) / 7) << 16 | fi);
-        mmio_w32(base, HC_PERIODIC_START, fi * 9 / 10);
+        mmio_w32(base, HC_FM_INTERVAL, fi_reg);
+        mmio_w32(base, HC_PERIODIC_START, (saved_fi * 9) / 10);
         if mmio_r32(base, HC_HCCA) != hcca
             || mmio_r32(base, HC_CONTROL_HEAD_ED) != 0
             || mmio_r32(base, HC_BULK_HEAD_ED) != 0
@@ -1616,6 +1619,11 @@ pub unsafe fn start_prepared_ohci(
         if !enable_master() { return Err(StartError::Master); }
         // Only the control schedule is needed for passive discovery.
         mmio_w32(base, HC_CONTROL, HC_CTRL_HCFS_OPERATIONAL | HC_CTRL_CLE);
+        if (mmio_r32(base, HC_FM_INTERVAL) & 0x3FFF_0000) == 0 {
+            // INITRESET quirk fallback (matching gate1_usb_init).
+            mmio_w32(base, HC_FM_INTERVAL, fi_reg);
+            mmio_w32(base, HC_PERIODIC_START, (saved_fi * 9) / 10);
+        }
         if mmio_r32(base, HC_CONTROL) & (HC_CTRL_IR | HC_CTRL_HCFS_MASK | 0x3c)
             != HC_CTRL_HCFS_OPERATIONAL | HC_CTRL_CLE
         {
@@ -1625,18 +1633,48 @@ pub unsafe fn start_prepared_ohci(
         ohci_state().next_addr = 1;
         enumerate_running_bus(base, dma, hcca);
     }
+    let classes = {
+        let st = ohci_state();
+        // Discovery bits, not active DOS services or a claimed storage mount.
+        u8::from(st.mouse.active) | (u8::from(st.kbd.active) << 1)
+            | (u8::from(st.msc.active) << 2) | (u8::from(st.joy.active) << 3)
+    };
+    if matches!(client_mode, 1 | 2 | 4 | 5) && !ohci_state().msc.active {
+        return Err(if client_mode == 5 { StartError::StorageAbsent } else { StartError::Client });
+    }
+    if matches!(client_mode, 3 | 4 | 5) && !ohci_state().mouse.active {
+        return Err(if client_mode == 5 { StartError::MouseAbsent } else { StartError::Client });
+    }
+    if matches!(client_mode, 1 | 2 | 3 | 4 | 5) {
+        let st = ohci_state();
+        st.mapped_lin = base;
+        st.dma_lin = g.arena_linear;
+        st.dma_phys = g.arena_physical;
+        st.base_off = (dma - g.arena_linear) as usize;
+    }
+    // Configure HID boot protocol before bulk MSC transfers, matching gate1_usb_init.
+    let mut mouse_head = 0u32;
+    if matches!(client_mode, 3 | 4 | 5) {
+        let st = ohci_state();
+        if st.kbd.active {
+            let k = st.kbd;
+            let setup_boot = [0x21, 0x0B, 0x00, 0x00, k.if_num, 0x00, 0x00, 0x00];
+            let setup_idle = [0x21, 0x0A, 0x00, 0x00, k.if_num, 0x00, 0x00, 0x00];
+            unsafe {
+                let _ = ohci_control_xfer(base, dma, hcca, k.addr, k.low_speed, k.max_pkt0, &setup_boot, None);
+                let _ = ohci_control_xfer(base, dma, hcca, k.addr, k.low_speed, k.max_pkt0, &setup_idle, None);
+            }
+        }
+        // This fixture does not arm keyboard/gamepad TDs or install their DOS hooks.
+        st.kbd.active = false;
+        st.joy.active = false;
+        mouse_head = unsafe { arm_mouse_periodic(base, dma, hcca, 0, st) };
+        if mouse_head == 0 {
+            return Err(if client_mode == 5 { StartError::MouseSchedule } else { StartError::Client });
+        }
+    }
     // The read-only block mode publishes sectors without requiring FAT.
     if matches!(client_mode, 1 | 2 | 4 | 5) {
-        if !ohci_state().msc.active {
-            return Err(if client_mode == 5 { StartError::StorageAbsent } else { StartError::Client });
-        }
-        {
-            let st = ohci_state();
-            st.mapped_lin = base;
-            st.dma_lin = g.arena_linear;
-            st.dma_phys = g.arena_physical;
-            st.base_off = (dma - g.arena_linear) as usize;
-        }
         // No SCSI writes: the existing initialization uses inquiry,
         // readiness/capacity and reads, followed by the one fixed READ(10).
         unsafe { msc_init_drive(base, dma, hcca, client_mode == 5) };
@@ -1662,27 +1700,10 @@ pub unsafe fn start_prepared_ohci(
         }
     }
     let st = ohci_state();
-    // Discovery bits, not active DOS services or a claimed storage mount.
-    let classes = u8::from(st.mouse.active) | (u8::from(st.kbd.active) << 1)
-        | (u8::from(st.msc.active) << 2) | (u8::from(st.joy.active) << 3);
-    if matches!(client_mode, 3 | 4 | 5) {
-        if !st.mouse.active {
-            return Err(if client_mode == 5 { StartError::MouseAbsent } else { StartError::Client });
-        }
-        st.mapped_lin = base;
-        st.dma_lin = g.arena_linear;
-        st.dma_phys = g.arena_physical;
-        st.base_off = (dma - g.arena_linear) as usize;
-        // This fixture does not arm keyboard/gamepad TDs or install their DOS hooks.
-        st.kbd.active = false;
-        st.joy.active = false;
-        let head = unsafe { arm_mouse_periodic(base, dma, hcca, 0, st) };
-        if head == 0 {
-            return Err(if client_mode == 5 { StartError::MouseSchedule } else { StartError::Client });
-        }
+    if mouse_head != 0 {
         unsafe {
             for i in 0..32 {
-                dma_w32(dma, i * 4, head);
+                dma_w32(dma, i * 4, mouse_head);
             }
             core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
             mmio_w32(base, HC_CONTROL_HEAD_ED, 0);
