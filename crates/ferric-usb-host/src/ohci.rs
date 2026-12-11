@@ -759,7 +759,13 @@ struct MouseDiag {
     flags: u8,
     max_xferred: u8,
     raw0_or: u8,
-    slots: [[u8; 8]; 5],
+    vid: u16,
+    pid: u16,
+    hce_before: u16,
+    rdesc_len: u8,
+    rdesc: [u8; 16],
+    slot_btn_or_first: [u8; 8],
+    slot_latest: [u8; 8],
 }
 
 impl MouseDiag {
@@ -767,7 +773,13 @@ impl MouseDiag {
         flags: 0,
         max_xferred: 0,
         raw0_or: 0,
-        slots: [[0; 8]; 5],
+        vid: 0,
+        pid: 0,
+        hce_before: 0,
+        rdesc_len: 0,
+        rdesc: [0; 16],
+        slot_btn_or_first: [0; 8],
+        slot_latest: [0; 8],
     };
 
     fn record(&mut self, raw: &[u8; 16], xferred: usize) {
@@ -780,19 +792,14 @@ impl MouseDiag {
         }
         self.raw0_or |= raw[0];
         let snap = [len, raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6]];
-        if self.slots[0][0] == 0 && (raw[0] != 0 || raw[1] != 0 || raw[2] != 0 || raw[3] != 0) {
-            self.slots[0] = snap;
+        if raw[0] != 0 && self.slot_btn_or_first[1] == 0 {
+            self.slot_btn_or_first = snap;
+        } else if self.slot_btn_or_first[0] == 0
+            && (raw[0] != 0 || raw[1] != 0 || raw[2] != 0 || raw[3] != 0)
+        {
+            self.slot_btn_or_first = snap;
         }
-        if self.slots[1][0] == 0 && raw[0] != 0 {
-            self.slots[1] = snap;
-        }
-        if self.slots[2][0] == 0 && raw[1] == 0 && raw[2] == 0 {
-            self.slots[2] = snap;
-        }
-        if raw[0] != 0 || raw[3] != 0 || raw[4] != 0 || raw[5] != 0 || (raw[1] == 0 && raw[2] == 0) {
-            self.slots[3] = snap;
-        }
-        self.slots[4] = snap;
+        self.slot_latest = snap;
     }
 }
 
@@ -818,6 +825,7 @@ struct OhciState {
     mouse_td_idx: u8,
     mouse_wheel_dz: i32,
     kbd: UsbHidEndpoint,
+    kbd_discard_keys: bool,
     joy: UsbHidEndpoint,
     gameport: GameportState,
     usb_delay_mult: u32,
@@ -842,6 +850,7 @@ impl OhciState {
             mouse_td_idx: 0,
             mouse_wheel_dz: 0,
             kbd: UsbHidEndpoint::ZERO,
+            kbd_discard_keys: false,
             joy: UsbHidEndpoint::ZERO,
             gameport: GameportState::new(),
             usb_delay_mult: USBDELAY_MIN,
@@ -871,7 +880,7 @@ pub fn ohci_reset() {
 pub fn mouse_diag_snapshot(feed_btn_or: u8) -> ([u8; 48], u32) {
     let st = ohci_state();
     let mut out = [0u8; 48];
-    out[0] = 0xA5;
+    out[0] = 0xA6;
     out[1] = st.mouse.if_num;
     out[2] = st.mouse.ep;
     out[3] = st.mouse.max_pkt as u8;
@@ -879,15 +888,27 @@ pub fn mouse_diag_snapshot(feed_btn_or: u8) -> ([u8; 48], u32) {
     out[5] = st.mouse_diag.max_xferred;
     out[6] = st.mouse_diag.raw0_or;
     out[7] = feed_btn_or;
-    let mut s = 0usize;
-    while s < 5 {
-        let base = 8 + s * 8;
-        let mut b = 0usize;
-        while b < 8 {
-            out[base + b] = st.mouse_diag.slots[s][b];
-            b += 1;
-        }
-        s += 1;
+    let vid = st.mouse_diag.vid.to_le_bytes();
+    let pid = st.mouse_diag.pid.to_le_bytes();
+    let hce = st.mouse_diag.hce_before.to_le_bytes();
+    out[8] = vid[0];
+    out[9] = vid[1];
+    out[10] = pid[0];
+    out[11] = pid[1];
+    out[12] = hce[0];
+    out[13] = hce[1];
+    out[14] = st.mouse_diag.rdesc_len;
+    out[15] = st.kbd.reports as u8;
+    let mut i = 0usize;
+    while i < 16 {
+        out[16 + i] = st.mouse_diag.rdesc[i];
+        i += 1;
+    }
+    let mut b = 0usize;
+    while b < 8 {
+        out[32 + b] = st.mouse_diag.slot_btn_or_first[b];
+        out[40 + b] = st.mouse_diag.slot_latest[b];
+        b += 1;
     }
     (out, st.mouse.reports)
 }
@@ -1664,6 +1685,9 @@ pub unsafe fn start_prepared_ohci(
     crate::ohci_idle::check(&mut |offset| unsafe { mmio_r32(base, offset as usize) })
         .map_err(StartError::Idle)?;
     if !pci_still_unstarted() { return Err(StartError::PciDrift); }
+    let hce_before = unsafe { mmio_r32(base, HCE_CONTROL) };
+    // Disable Legacy Support (OHCI 1.0a Appendix B; RAZ on non-legacy controllers).
+    unsafe { mmio_w32(base, HCE_CONTROL, 0); }
     let raw_fi = unsafe { mmio_r32(base, HC_FM_INTERVAL) } & 0x3FFF;
     let saved_fi = if raw_fi == 0 { OHCI_FI_DEFAULT } else { raw_fi };
     let fsmps = ((saved_fi.saturating_sub(210)) * 6) / 7;
@@ -1729,20 +1753,71 @@ pub unsafe fn start_prepared_ohci(
     let mut mouse_head = 0u32;
     if matches!(client_mode, 3 | 4 | 5) {
         let st = ohci_state();
+        st.mouse_diag.hce_before = hce_before as u16;
+        let dev_n = (st.summary.dev_count as usize).min(st.summary.devices.len());
+        let mut di = 0usize;
+        while di < dev_n {
+            if st.summary.devices[di].addr == st.mouse.addr {
+                st.mouse_diag.vid = st.summary.devices[di].vid;
+                st.mouse_diag.pid = st.summary.devices[di].pid;
+                break;
+            }
+            di += 1;
+        }
+        let m = st.mouse;
+        let setup_rdesc = [0x81, 0x06, 0x00, 0x22, m.if_num, 0x00, 0x40, 0x00];
+        let mut rdesc_buf = [0u8; 64];
+        if let Some(n) = unsafe {
+            ohci_control_xfer(base, dma, hcca, m.addr, m.low_speed, m.max_pkt0, &setup_rdesc, Some(&mut rdesc_buf))
+        } {
+            st.mouse_diag.flags |= 1 << 5;
+            st.mouse_diag.rdesc_len = n.min(255) as u8;
+            let copy_n = n.min(16);
+            let mut ri = 0usize;
+            while ri < copy_n {
+                st.mouse_diag.rdesc[ri] = rdesc_buf[ri];
+                ri += 1;
+            }
+        }
+        let mut head_intr_ed_phys = 0u32;
         if st.kbd.active {
-            st.mouse_diag.flags |= 1 << 3;
+            st.mouse_diag.flags |= (1 << 3) | (1 << 4);
+            st.kbd_discard_keys = true;
             let k = st.kbd;
             let setup_boot = [0x21, 0x0B, 0x00, 0x00, k.if_num, 0x00, 0x00, 0x00];
             let setup_idle = [0x21, 0x0A, 0x00, 0x00, k.if_num, 0x00, 0x00, 0x00];
             unsafe {
                 let _ = ohci_control_xfer(base, dma, hcca, k.addr, k.low_speed, k.max_pkt0, &setup_boot, None);
                 let _ = ohci_control_xfer(base, dma, hcca, k.addr, k.low_speed, k.max_pkt0, &setup_idle, None);
+                let td_phys = hcca + INTR_TD_KBD_REL as u32;
+                let dummy_phys = hcca + INTR_TD_KBD_DUMMY_REL as u32;
+                let buf_phys = hcca + KBD_BUF_REL as u32;
+                dma_w32(dma, INTR_TD_KBD_DUMMY_REL, 0);
+                dma_w32(dma, INTR_TD_KBD_DUMMY_REL + 4, 0);
+                dma_w32(dma, INTR_TD_KBD_DUMMY_REL + 8, 0);
+                dma_w32(dma, INTR_TD_KBD_DUMMY_REL + 12, 0);
+                dma_w32(
+                    dma,
+                    INTR_TD_KBD_REL,
+                    encode_ohci_td_flags(true, TD_PID_IN, TD_NO_INT, TD_TOGGLE_DATA0, TD_CC_NOT_ACCESSED),
+                );
+                dma_w32(dma, INTR_TD_KBD_REL + 4, buf_phys);
+                dma_w32(dma, INTR_TD_KBD_REL + 8, dummy_phys);
+                dma_w32(dma, INTR_TD_KBD_REL + 12, buf_phys + (k.max_pkt as u32) - 1);
+                dma_w32(
+                    dma,
+                    INTR_ED_KBD_REL,
+                    encode_ohci_ed_flags(k.addr, k.ep, k.low_speed, false, k.max_pkt),
+                );
+                dma_w32(dma, INTR_ED_KBD_REL + 4, dummy_phys);
+                dma_w32(dma, INTR_ED_KBD_REL + 8, td_phys);
+                dma_w32(dma, INTR_ED_KBD_REL + 12, head_intr_ed_phys);
+                head_intr_ed_phys = hcca + INTR_ED_KBD_REL as u32;
             }
         }
-        // This fixture does not arm keyboard/gamepad TDs or install their DOS hooks.
-        st.kbd.active = false;
+        // This fixture does not arm gamepad TDs or install DOS keyboard/gamepad hooks.
         st.joy.active = false;
-        mouse_head = unsafe { arm_mouse_periodic(base, dma, hcca, 0, st) };
+        mouse_head = unsafe { arm_mouse_periodic(base, dma, hcca, head_intr_ed_phys, st) };
         if mouse_head == 0 {
             return Err(if client_mode == 5 { StartError::MouseSchedule } else { StartError::Client });
         }
@@ -2232,21 +2307,23 @@ pub unsafe extern "C" fn gate1_usb_poll() {
                     cur[i] = unsafe { core::ptr::read_volatile(ptr.add(2 + i)) };
                 }
                 st.kbd.reports = st.kbd.reports.wrapping_add(1);
-                // Emit newly pressed keys (in `cur` but not in `prev_keys`).
-                for &u in &cur {
-                    if u < 0x04 {
-                        continue;
-                    }
-                    let mut was_down = false;
-                    for &p in &st.kbd.prev_keys {
-                        if p == u {
-                            was_down = true;
-                            break;
+                if !st.kbd_discard_keys {
+                    // Emit newly pressed keys (in `cur` but not in `prev_keys`).
+                    for &u in &cur {
+                        if u < 0x04 {
+                            continue;
                         }
-                    }
-                    if !was_down {
-                        if let Some(bios_word) = hid_usage_to_bios_key(u, mods) {
-                            unsafe { push_bda_key(bios_word) };
+                        let mut was_down = false;
+                        for &p in &st.kbd.prev_keys {
+                            if p == u {
+                                was_down = true;
+                                break;
+                            }
+                        }
+                        if !was_down {
+                            if let Some(bios_word) = hid_usage_to_bios_key(u, mods) {
+                                unsafe { push_bda_key(bios_word) };
+                            }
                         }
                     }
                 }
