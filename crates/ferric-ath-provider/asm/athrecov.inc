@@ -23,6 +23,14 @@ recovery_client:
     mov eax,[arp_station_ip]
     cmp eax,[arp_gateway_ip]
     je .invalid
+%ifdef AUTO_RECOVERY_CLIENT
+    call pace_has_tsc
+    jnc .clock_available
+    mov dx,msg_tsc_unavailable
+    call bios_puts
+    jmp .refused
+.clock_available:
+%endif
 
     ; Bounded on-link ARP only; the operator supplies the owned gateway.
     cmp byte [probe+34],1
@@ -465,7 +473,54 @@ ticks:
     pop fs
     ret
 
+%ifdef AUTO_RECOVERY_CLIENT
+%include "crates/ferric-ath-provider/asm/athauto_tsc.inc"
+%endif
+
 pace:
+%ifdef AUTO_RECOVERY_CLIENT
+    ; BIOS ticks still pace each probe. The TSC only bounds the wait;
+    ; it never substitutes for BIOS progress. 1.5B cycles is ~2 s on
+    ; the 750 MHz target, comfortably beyond eight normal BIOS ticks.
+    push ebx
+    push ecx
+    push edx
+    push esi
+    push edi
+    call ticks
+    mov ebx,eax
+    call read_pace_cycles
+    mov esi,eax
+    mov edi,edx
+    mov ecx,64000000    ; backstop if both clocks stop
+.spin:
+    call read_pace_cycles
+    sub eax,esi
+    sbb edx,edi
+    jnz .stop           ; wrapped/backward or already above budget
+    cmp eax,1500000000
+    jae .stop
+    call ticks
+    cmp eax,ebx
+    jb .stop            ; midnight or clock anomaly
+    sub eax,ebx
+    cmp eax,8
+    jae .ok
+    dec ecx
+    jnz .spin
+.stop:
+    stc
+    jmp .out
+.ok:
+    clc
+.out:
+    pop edi
+    pop esi
+    pop edx
+    pop ecx
+    pop ebx
+    ret
+%else
     ; 8 BIOS ticks between trials; capped spins refuse a stalled BIOS clock.
     push ecx
     push edx
@@ -490,6 +545,7 @@ pace:
     pop edx
     pop ecx
     ret
+%endif
 
 read_ipv4:
     push di
@@ -582,6 +638,7 @@ msg_wait_return: db 'Loss observed. Waiting for beacons from the same AP; Esc ca
 %endif
 
 %ifdef AUTO_RECOVERY_CLIENT
+msg_tsc_unavailable: db 'ATHAUTO: precheck=cpu-timestamp-counter-unavailable',13,10,'$'
 baseline_failure: dw 0
 precheck_message: dw 0
 msg_precheck_send: db 'ATHAUTO: precheck=arp-send-refused',13,10,'$'

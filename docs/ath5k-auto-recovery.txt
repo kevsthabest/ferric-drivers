@@ -63,3 +63,11 @@ did not yield an accepted ARP reply. clock-wait-failed means its bounded
 BIOS tick wait failed. no-matching-current-ap-beacon means gateway ARP
 passed but the current-peer beacon check never admitted the watcher.
 None of these is an attempted rejoin. Leave the AP up in all four cases.
+
+Automatic client pacing on the DynaBook: each probe still requires
+eight forward BIOS ticks. A CPU timestamp counter (TSC) is required
+and only aborts a wait after 1.5 billion cycles, about two seconds
+on the 750 MHz target. No TSC sample can declare a BIOS wait complete.
+A backwards BIOS clock, backwards/over-budget TSC, or the emergency
+spin ceiling refuses. No IRQ, timer configuration, or recovery
+admission changes. This is a watchdog, not clock qualification.
