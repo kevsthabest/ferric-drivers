@@ -419,6 +419,82 @@ decline:
     return FERRIC_CLEAN_REFUSAL;
 }
 
+/* Snapshot hardware after START, while IRQ11 is still masked. The
+ * emulated DSP does not need to be active for the physical ring to run.
+ * This opt-in report never acknowledges interrupts or writes a port. */
+struct native_kick {
+    uint32_t running, enabled, pending, misc, cir, global, volume, ticks;
+    uint16_t first, last;
+    unsigned cursor_moved;
+};
+
+static void native_kick_sample(struct native_kick *k)
+{
+    uint32_t start = inpd(NATIVE_BASE + STIMER);
+    unsigned i;
+    k->first = k->last = 0xffff;
+    if ((inpd(NATIVE_BASE + CIR) & 0x1f) == 0)
+        k->first = k->last = inpw(NATIVE_BASE + CSO + 2);
+    for (i = 0; i < 32768; ++i) {
+        uint32_t now = inpd(NATIVE_BASE + STIMER);
+        if (start == UINT32_MAX || now == UINT32_MAX ||
+            (now - start) >= 0x80000000UL)
+            break;
+        k->ticks = now - start;
+        if ((inpd(NATIVE_BASE + CIR) & 0x1f) == 0) {
+            k->last = inpw(NATIVE_BASE + CSO + 2);
+            if (k->first < NATIVE_BYTES / 4 && k->last < NATIVE_BYTES / 4 &&
+                k->last != k->first)
+                k->cursor_moved = 1;
+        } else {
+            k->last = 0xffff;
+        }
+        if (k->ticks >= 2048)
+            break;
+    }
+    k->cir = inpd(NATIVE_BASE + CIR);
+    k->running = inpd(NATIVE_BASE + START);
+    k->enabled = inpd(NATIVE_BASE + AINTEN);
+    k->pending = inpd(NATIVE_BASE + AINT);
+    k->misc = inpd(NATIVE_BASE + MISCINT);
+    k->global = inpd(NATIVE_BASE + 0xd4);
+    k->volume = inpd(NATIVE_BASE + 0xa8);
+}
+
+static struct native_kick native_kick_snapshot;
+static int native_kick_captured;
+
+#define KICK_WORDS(x) (unsigned)((x) >> 16), (unsigned)((x) & 0xffffU)
+
+void ferric_native_kick_capture(void *h)
+{
+    struct audioout_info_s *aui = h;
+    struct native_card *c;
+    if (!ferric_native_trace_requested || !ferric_native_selected(h))
+        return;
+    c = aui->card_private_data;
+    if (!c->adapter.started || !native_irq_masked(c))
+        return;
+    native_kick_sample(&native_kick_snapshot);
+    native_kick_captured = 1;
+}
+
+void ferric_native_kick_report(void)
+{
+    const struct native_kick k = native_kick_snapshot;
+    if (!native_kick_captured)
+        return;
+    printf("ALIKICK: cso=%04x/%04x moved=%u ticks=%04x%04x run=%04x%04x\n",
+           (unsigned)k.first, (unsigned)k.last, k.cursor_moved,
+           KICK_WORDS(k.ticks), KICK_WORDS(k.running));
+    printf("ALIKICK: irq-enable=%04x%04x pending=%04x%04x misc=%04x%04x cir=%04x%04x\n",
+           KICK_WORDS(k.enabled), KICK_WORDS(k.pending),
+           KICK_WORDS(k.misc), KICK_WORDS(k.cir));
+    printf("ALIKICK: global=%04x%04x volume=%04x%04x\n",
+           KICK_WORDS(k.global), KICK_WORDS(k.volume));
+}
+#undef KICK_WORDS
+
 int ferric_native_playing(void *h)
 {
     struct audioout_info_s *aui = h;

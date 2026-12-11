@@ -37,6 +37,8 @@ extern int ferric_native_selected(void *);
 extern int ferric_native_buffer(void *, uint32_t, void *, unsigned, unsigned);
 extern int ferric_native_arm(void *);
 extern int ferric_native_playing(void *);
+extern void ferric_native_kick_capture(void *);
+extern void ferric_native_kick_report(void);
 
 /* The diagnostic uses VMPU's actual file loader and MIDI byte path, and no
  * chosen card or PCM hardware. MPU is not registered in this probe. */
@@ -284,12 +286,14 @@ static int ferric_int31_installed;
                        arm_rc, ready, mask);
                 goto errexit;
             }
+            ferric_native_kick_capture(gm.hAU);
             if (!ferric_finish_irq(&ferric_gate, irq, ferric_loader_pic_mask,
                                    ferric_loader_pic_unmask, ferric_loader_pic_remask,
                                    ferric_native_playing, gm.hAU)) {
                 printf("ALINATIVE: fail=irq-delivery\\n");
                 goto errexit;
             }
+            ferric_native_kick_report();
         } else {
             _InstallInt31( &gvars );
             PIC_UnmaskIRQ( AU_getirq( gm.hAU ) );

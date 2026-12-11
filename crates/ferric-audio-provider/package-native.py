@@ -26,6 +26,7 @@ paths = {
 }
 members = {name: path.read_bytes() for name, path in paths.items()}
 if (b"FALINATIVE" not in members["VSBHDA.EXE"]
+        or b"ALIKICK:" not in members["VSBHDA.EXE"]
         or b"FALITRACE" not in members["VSBHDA.EXE"]
         or b"ALITRACE v1:" not in members["ALITRACE.COM"]
         or b"ALIASET " not in members["ALIASET.JLM"]
@@ -49,7 +50,12 @@ known existing ED00/IRQ11 route; a cold/unrouted or busy controller
 refuses. It does not reset a cold codec or move PCI/IRQ resources.
 
 For a silent-output diagnostic, add /FALITRACE to the same VSBHDA
-command (leave the emulated base at 220h). Run ALITRACE.COM at the DOS
+command (leave the emulated base at 220h). Save the ALIKICK startup lines:
+they record the physical voice after START and before unmasking IRQ11.
+'moved' can detect cursor activity even if the two endpoint values match.
+The observation is bounded and does not touch the ring, registers, or
+interrupt masks except for reads. No game is needed for this startup check.
+For a separate game session, run ALITRACE.COM at the DOS
 prompt before and after a single short game session, not inside the game.
 Save both ALITRACE v1 lines. Bytes in order: raw-CSO validity (one byte),
 raw CSO (two bytes), accepted voice-0 IRQs, PCM writes, and PCM writes

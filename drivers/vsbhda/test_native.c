@@ -16,6 +16,7 @@ static unsigned reserved, promoted, released, did_start, codec_writes, io_writes
 static unsigned reads, timer_acks;
 static int sticky_target, unmask_on_promotion, mix_on_promotion;
 static int stuck_timer, reserve_status, route_changed;
+static int moving_cursor;
 static int busy, pic_masked = 1, absent, bad_codec, mismatch;
 void *NearPtr(unsigned long p) { assert(p == _linear_rmstack); return scratch; }
 int __dpmi_simulate_real_mode_procedure_retf(__dpmi_regs *r)
@@ -51,7 +52,7 @@ unsigned long inpd(unsigned int p)
     if(p==0xed80 && busy)return 2;
     return reg[(p-0xed00)/4];
 }
-unsigned inpw(unsigned int p) { assert(p==0xede2); return 256; }
+unsigned inpw(unsigned int p) { assert(p==0xede2); return moving_cursor ? (timer & 1023) : 256; }
 int inp(unsigned int p) { assert(p==0xa1); return pic_masked?8:0; }
 unsigned long outpd(unsigned int p,unsigned long v)
 {
@@ -81,7 +82,7 @@ static void init(struct audioout_info_s *a,struct native_card *c)
     memset(a,0,sizeof(*a));memset(c,0,sizeof(*c));memset(reg,0,sizeof(reg));
     memset(codec,0,sizeof(codec)); codec[0x26]=0xf; codec[0x7c]=0x4144; codec[0x7e]=0xa6;
     reserved=promoted=released=did_start=codec_writes=io_writes=0;
-    reads=timer_acks=0; sticky_target=unmask_on_promotion=mix_on_promotion=0;
+    reads=timer_acks=0; moving_cursor=0; sticky_target=unmask_on_promotion=mix_on_promotion=0;
     stuck_timer=reserve_status=route_changed=absent=busy=bad_codec=mismatch=0; pic_masked=1;
     /* AC97 ready flags are read-only, keep them set in the simulated part. */
     a->card_handler=&native_card_info;
@@ -128,6 +129,24 @@ int main(void)
     native_rate(&a);
     assert(ferric_native_arm(&a)==FERRIC_STARTED && did_start==1 && !released);
     assert(ferric_native_playing(&a) && native_position(&a)==1024);
+    {
+        struct native_kick k = {0};
+        unsigned writes_before = io_writes;
+        native_kick_sample(&k);
+        assert(k.first == 256 && k.last == 256 && !k.cursor_moved && k.ticks == 2048);
+        assert(k.running == 1 && k.enabled == 1 && !k.pending);
+        moving_cursor = 1;
+        reg[0xd4/4] = 0x80000001U;
+        native_kick_sample(&k);
+        assert(k.cursor_moved && k.first == k.last && k.global == 0x80000001U);
+        moving_cursor = 0;
+        k = (struct native_kick){0};
+        reg[0xa0/4] |= 1; stuck_timer = 1;
+        native_kick_sample(&k);
+        assert(k.first == 0xffff && k.last == 0xffff && !k.cursor_moved && !k.ticks);
+        reg[0xa0/4] &= ~1U; stuck_timer = 0;
+        assert(io_writes == writes_before);
+    }
     assert(!native_interrupt(&c));
     assert(ferric_native_trace_read(&a,0xe0)==-1);
     ferric_native_trace_requested=1;
