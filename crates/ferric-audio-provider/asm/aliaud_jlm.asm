@@ -8,7 +8,7 @@ extern aud_preview_probe
   %error setup and evidence builds are mutually exclusive
  %endif
  %define AUDIO_ROUTE 1
- extern aud_setup_once, aud_setup_grade, aud_setup_can_unload, aud_setup_route, aud_setup_cold_check
+ extern aud_setup_once, aud_setup_grade, aud_setup_can_unload, aud_setup_route, aud_setup_cold_check, aud_setup_preflight
 %elifdef AUDIO_EVIDENCE
  %define AUDIO_ROUTE 1
 %endif
@@ -116,6 +116,8 @@ dispatch:
  je .route
  cmp word [ebp+CLIENT_EAX],6
  je .cold_check
+ cmp word [ebp+CLIENT_EAX],8
+ je .preflight
 %endif
 %ifdef AUDIO_ROUTE
  cmp word [ebp+CLIENT_EAX],7
@@ -182,6 +184,29 @@ dispatch:
  jmp .unsupported
 .route_unavailable:
  mov eax,2
+ jmp .reply
+.preflight:
+ cmp word [ebp+CLIENT_ECX],0x5052
+ jne .unsupported
+ mov dword [ebp+CLIENT_EBX],0
+ call core_present
+ test eax,eax
+ jnz .occupied
+ push edi
+ mov edi,esp
+ mov esp,aliaset_stack_end
+ movzx eax,word [ebp+CLIENT_EDI] ; generation
+ push eax
+ movzx eax,word [ebp+CLIENT_ESI] ; operation
+ push eax
+ call aud_setup_preflight
+ mov esp,edi
+ pop edi
+ mov ecx,eax
+ shr ecx,16
+ mov [ebp+CLIENT_EBX],ecx
+ mov dword [ebp+CLIENT_ECX],0x5052
+ and eax,0xffff
  jmp .reply
 .cold_check:
  cmp word [ebp+CLIENT_ECX],0x434c
