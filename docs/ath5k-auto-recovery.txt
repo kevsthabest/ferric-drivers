@@ -11,6 +11,14 @@ No private seed, credentials, mTCP client, or boot edits are distributed.
    CARDBUS.JLM and ATH5K.JLM. Use the existing ATHMEM, CBSTART, ATHPROBE and
    ATHCONN first-connect flow on your own compatible local WPA2 AP. Use
    a new private 32-byte seed file for this driver load per preview.
+   Optional: create WIFI.CFG locally in the current DOS directory (two
+   plain lines: SSID, then WPA2 passphrase) and run ATHCONN /F. This
+   uses the same beacon-based selection and first-connect checks.
+   The file is plaintext: never include it in an archive, Git, or logs.
+   Without /F, the existing hidden prompts still work. This does not
+   change ATHAUTO.COM's prompts or repair a first-connect failure.
+   If ATHCONN returns nonzero, stop before ATHINIT or ATHAUTO. For
+   status 7, cold boot before another attempt; no warm retry.
 2. ATHINIT once, confirm ATHPKT status, and complete DHCP. Note your
    station and gateway IPv4 addresses. Exit DHCP and all other packet
    clients (including AGENTD).
