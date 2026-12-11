@@ -71,7 +71,7 @@ static void probe_owned_idle(uint16_t segment, uint16_t entry)
 {
     uint16_t token = 0, reply = 0;
     int status, idle, current, released;
-    if (preflight_call(segment, entry, 0, 0, &reply) || reply != 1) {
+    if (preflight_call(segment, entry, 0, 0, &reply) || (reply != 1 && reply != 2)) {
         printf("ALIPREF: provider preflight unavailable\n");
         return;
     }
