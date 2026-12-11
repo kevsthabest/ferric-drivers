@@ -1,0 +1,574 @@
+/* SPDX-License-Identifier: GPL-2.0-only
+ * Included in the pinned review build's AU_CARDS.C. Never autodetected. */
+#include <conio.h>
+#include <stdio.h>
+#include "DPMI.H"
+#include "LINEAR.H"
+#include "ali_voice0.c"
+#include "ali_voice0_pm.c"
+
+#define NATIVE_BASE 0xed00U
+#define NATIVE_BYTES 4096U
+#define NATIVE_GLOBAL 0xd4U
+#define NATIVE_VOLUME 0xa8U
+#define OPTION1_GLOBAL 0x80000001UL
+#define BOOT_VOLUME 0x00008080UL
+extern unsigned int _linear_rmstack;
+extern int ferric_native_requested;
+extern int ferric_native_trace_requested;
+
+struct native_card {
+    uint16_t segment, entry, token;
+    struct ali_grant grant;
+    struct ali_lease lease;
+    struct ali_voice_adapter adapter;
+    struct ali_voice_pm pm;
+    uint32_t physical;
+    unsigned rate;
+    int mapped;
+    volatile uint32_t trace_irqs, trace_blocks, trace_nonzero;
+    uint8_t trace_snapshot[18];
+};
+
+static int native_request(struct native_card *c, uint16_t op, uint16_t token,
+                          uint16_t *reply)
+{
+    __dpmi_regs r = {0};
+    r.x.cs = c->segment;
+    r.x.ip = c->entry;
+    r.x.ax = 8;
+    r.x.cx = 0x5052;
+    r.x.si = op;
+    r.x.di = token;
+    if (__dpmi_simulate_real_mode_procedure_retf(&r) ||
+        (r.x.flags & 1) || r.x.cx != 0x5052 || r.x.dx != 0x414c)
+        return -1;
+    if (r.x.ax)
+        return r.x.bx == 0 ? r.x.ax : -1;
+    *reply = r.x.bx;
+    return 0;
+}
+
+static int native_token_op(struct native_card *c, unsigned op)
+{
+    uint16_t reply = 0;
+    return c->token && native_request(c, op, c->token, &reply) == 0 &&
+        c->token == reply;
+}
+
+/* No DOS transfer-buffer use after returning from detect. */
+static int native_detect(struct audioout_info_s *aui)
+{
+    struct native_card *c = aui->card_private_data;
+    __dpmi_regs r = {0}, v = {0};
+    uint16_t reply = 0;
+    volatile unsigned char *scratch;
+    unsigned char saved[3];
+    int error;
+    if (!_linear_rmstack || _linear_rmstack < 0x500UL || _linear_rmstack > 0x9fffdUL)
+        return 0;
+    scratch = NearPtr(_linear_rmstack);
+    saved[0] = scratch[0]; saved[1] = scratch[1]; saved[2] = scratch[2];
+    scratch[0] = 0xcd; scratch[1] = 0x2f; scratch[2] = 0xcb;
+    r.x.cs = _linear_rmstack >> 4;
+    r.x.ip = _linear_rmstack & 15;
+    r.x.ax = 0x1684;
+    r.x.bx = 0xfd0d;
+    error = __dpmi_simulate_real_mode_procedure_retf(&r);
+    scratch[0] = saved[0]; scratch[1] = saved[1]; scratch[2] = saved[2];
+    if (error || !(r.x.es | r.x.di))
+        return 0;
+    c->segment = v.x.cs = r.x.es;
+    c->entry = v.x.ip = r.x.di;
+    if (__dpmi_simulate_real_mode_procedure_retf(&v) || (v.x.flags & 1) ||
+        v.x.ax != 0x0101 || v.x.bx != 0xfd0d || v.x.cx != 0x484c || v.x.dx != 0x414c ||
+        native_request(c, 0, 0, &reply) || reply != 4)
+        return 0;
+    if (native_request(c, 5, 0, &reply) || reply != 1) {
+        printf("ALINATIVE: pre-routed ALi audio unavailable\n");
+        return 0;
+    }
+    aui->card_irq = 11;
+    aui->card_buffers = 2;
+    return 1;
+}
+
+static void native_rate(struct audioout_info_s *aui)
+{
+    struct native_card *c = aui->card_private_data;
+    if (!c->mapped || !aui->card_pDmaBuffer) {
+        aui->freq_card = 0;
+        return;
+    }
+    c->rate = aui->freq_card;
+    aui->card_dmasize = NATIVE_BYTES;
+}
+
+static unsigned native_position(struct audioout_info_s *aui)
+{
+    struct native_card *c = aui->card_private_data;
+    unsigned samples;
+    if (!c->adapter.started || (inpd(NATIVE_BASE + 0xa0) & 0x1f) != 0 ||
+        (samples = inpw(NATIVE_BASE + 0xe2)) >= NATIVE_BYTES / 4)
+        return (aui->card_dmalastput + aui->card_bytespersign) % NATIVE_BYTES;
+    return samples * 4;
+}
+
+static int native_interrupt(void *opaque)
+{
+    struct native_card *c = opaque;
+    int handled = ali_voice0_irq(&c->adapter);
+    if (handled && ferric_native_trace_requested)
+        c->trace_irqs++;
+    return handled;
+}
+
+static const struct sndcard_info_s native_card_info = {
+    "Ferric ALi M5451", 0, native_detect, NULL, NULL, NULL, native_rate,
+    NULL, native_position, native_interrupt, NULL, NULL, NULL,
+    sizeof(struct native_card)
+};
+
+int ferric_native_selected(void *h)
+{
+    struct audioout_info_s *aui = h;
+    return aui && aui->card_handler == &native_card_info;
+}
+
+/* Observe the actual PCM handoff, without writing a second time or
+ * printing from the hardware ISR. The mixer writes at most one ring. */
+static void ferric_native_trace_pcm(void *h, const char *pcm, unsigned bytes)
+{
+    struct audioout_info_s *aui = h;
+    struct native_card *c;
+    unsigned i;
+    if (!ferric_native_trace_requested || !ferric_native_selected(h) || !bytes)
+        return;
+    c = aui->card_private_data;
+    if (!c->adapter.started)
+        return;
+    c->trace_blocks++;
+    for (i = 0; i < bytes && i < NATIVE_BYTES; ++i)
+        if (pcm[i]) {
+            c->trace_nonzero++;
+            break;
+        }
+}
+
+static void trace_dword(uint8_t *dst, uint32_t val)
+{
+    unsigned i;
+    for (i = 0; i < 4; ++i)
+        dst[i] = (uint8_t)(val >> (8 * i));
+}
+
+/* Optional read-only diagnostics over otherwise unused emulated mixer
+ * indices. A read of E0 latches the report; subsequent bytes never touch
+ * the hardware, the selected voice, interrupt status or DMA contents. */
+int ferric_native_trace_read(void *h, unsigned index)
+{
+    struct audioout_info_s *aui = h;
+    struct native_card *c;
+    uint16_t cso;
+    uint8_t *d;
+    if (!ferric_native_trace_requested || !ferric_native_selected(h) ||
+        index < 0xe0 || index >= 0xe0 + 18)
+        return -1;
+    c = aui->card_private_data;
+    if (!c->adapter.started)
+        return -1;
+    d = c->trace_snapshot;
+    if (index == 0xe0) {
+        cso = 0xffff;
+        if ((inpd(NATIVE_BASE + CIR) & 0x1f) == 0)
+            cso = inpw(NATIVE_BASE + 0xe2);
+        d[0] = 'F'; d[1] = 'A'; d[2] = 1;
+        d[3] = cso < NATIVE_BYTES / 4;
+        d[4] = (uint8_t)cso; d[5] = (uint8_t)(cso >> 8);
+        trace_dword(d + 6, c->trace_irqs);
+        trace_dword(d + 10, c->trace_blocks);
+        trace_dword(d + 14, c->trace_nonzero);
+    }
+    return d[index - 0xe0];
+}
+
+int ferric_native_buffer(void *h, uint32_t physical, void *mapped,
+                         unsigned bytes, unsigned period)
+{
+    struct audioout_info_s *aui = h;
+    struct native_card *c;
+    if (!ferric_native_selected(h) || !mapped || bytes != NATIVE_BYTES ||
+        period != NATIVE_BYTES / 2 || (physical & 1023U) ||
+        physical < 0x100000UL || physical > 0x3fffffffUL - (NATIVE_BYTES - 1))
+        return 0;
+    c = aui->card_private_data;
+    if (!c || c->mapped)
+        return 0;
+    c->physical = physical;
+    c->mapped = 1;
+    aui->card_period_size = period;
+    aui->card_pDmaBuffer = mapped;
+    return 1;
+}
+
+static int native_current(void *p, const struct ali_lease *l)
+{
+    struct native_card *c = p;
+    return l == &c->lease && native_token_op(c, 2);
+}
+
+static int native_pinned_command(void *p, uint16_t *value)
+{
+    if (!native_token_op(p, 2))
+        return 0;
+    *value = 7; /* the provider verified the full PCI command in this call */
+    return 1;
+}
+
+static int native_irq_masked(void *p)
+{
+    (void)p;
+    return (inp(0xa1) & 8U) != 0;
+}
+
+/* This path never writes PCI command or the PIC. The backend retains
+ * resources for the boot, so these legacy hooks must never authorize I/O. */
+static int native_refuse_mask(void *p) { (void)p; return 0; }
+static int native_refuse_command(void *p, uint16_t w) { (void)p; (void)w; return 0; }
+
+/* AC97 rev 01, initialized by firmware. Do not reset the shared bridge
+ * or codec on a cold/busy response. All calls happen before IRQ delivery. */
+static int native_codec_wait(unsigned reg, uint32_t *value)
+{
+    unsigned i;
+    uint32_t start = inpd(NATIVE_BASE + 0xc8);
+    if (start == UINT32_MAX)
+        return 0;
+    for (i = 0; i < 8192; ++i) {
+        uint32_t sample = inpd(NATIVE_BASE + 0xc8);
+        uint32_t data = inpd(NATIVE_BASE + reg);
+        if (sample == UINT32_MAX || data == UINT32_MAX)
+            return 0;
+        if (!(data & 0x8000U) && sample != start) {
+            *value = data;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int native_codec(struct native_card *c, unsigned port, uint16_t reg,
+                        uint16_t value, uint16_t *readback)
+{
+    uint32_t r;
+    if (!native_token_op(c, 2) || !native_codec_wait(port, &r))
+        return 0;
+    outpd(NATIVE_BASE + port, ((uint32_t)value << 16) | 0x8000U | reg);
+    if (!native_codec_wait(port, &r))
+        return 0;
+    if (readback)
+        *readback = (uint16_t)(r >> 16);
+    return 1;
+}
+
+static int native_codec_start(struct native_card *c)
+{
+    static const uint16_t mixer[][2] = {
+        {0x02, 0x0606}, {0x04, 0x0606}, {0x06, 0x0006}, {0x18, 0x0808}
+    };
+    uint16_t power, id1, id2, readback;
+    unsigned i;
+    if (!native_codec(c, 0x44, 0x26, 0, &power) || power == 0xffff || (power & 0x0f) != 0x0f ||
+        !native_codec(c, 0x44, 0x7c, 0, &id1) || id1 == 0 || id1 == 0xffff ||
+        !native_codec(c, 0x44, 0x7e, 0, &id2) || id2 == 0 || id2 == 0xffff ||
+        !native_codec(c, 0x40, 0x26, 0, NULL))
+        return 0;
+    for (i = 0; i < sizeof mixer / sizeof mixer[0]; ++i) {
+        unsigned reg = mixer[i][0];
+        if (!native_codec(c, 0x40, reg, mixer[i][1], NULL))
+            return 0;
+        /* Attenuation and mute are required on master and PCM. The
+         * headphone/mono endpoints can be unimplemented by the codec. */
+        if ((reg == 0x02 || reg == 0x18) &&
+            (!native_codec(c, 0x44, reg, 0, &readback) ||
+             (readback & 0x9f1fU) != mixer[i][1]))
+            return 0;
+    }
+    return native_codec(c, 0x44, 0x26, 0, &power) && power != 0xffff && (power & 0x0f) == 0x0f;
+}
+
+/* Record only the reads the idle gate already makes. In particular, do
+ * not resample registers after a failed token or a short-circuited read. */
+struct native_idle_trace {
+    struct ali_voice_pm *pm;
+    uint32_t value, first_timer;
+    uint16_t port;
+    unsigned timer_reads;
+    int ok, saw_target;
+};
+
+static int native_idle_read(void *opaque, uint16_t port, uint32_t *value)
+{
+    struct native_idle_trace *trace = opaque;
+    trace->port = port;
+    trace->ok = ali_voice_pm_ops.read32(trace->pm, port, value);
+    if (trace->ok == 1) {
+        trace->value = *value;
+        if (port == NATIVE_BASE + MISCINT && *value == TIMER_TARGET)
+            trace->saw_target = 1;
+        if (port == NATIVE_BASE + 0xc8U && trace->timer_reads++ == 0)
+            trace->first_timer = *value;
+    }
+    return trace->ok;
+}
+
+/* Use the two controller defaults already applied by gate1_audio_init
+ * (not the much broader bridge reset or PCI/IRQ config). Accept only
+ * the observed DynaBook idle inputs and the Option 1 values. The
+ * boot-lifetime claim is in place before either write; this does not
+ * arm any voice or change interrupt routing. */
+struct native_defaults { uint32_t global, volume; };
+
+static int native_read_defaults(struct native_defaults *d)
+{
+    d->global = inpd(NATIVE_BASE + NATIVE_GLOBAL);
+    d->volume = inpd(NATIVE_BASE + NATIVE_VOLUME);
+    return (d->global == 0 || d->global == OPTION1_GLOBAL) &&
+           (d->volume == 0 || d->volume == BOOT_VOLUME);
+}
+
+static int native_apply_defaults(struct native_card *c, const struct native_defaults *before)
+{
+    struct native_defaults now;
+    if (!native_token_op(c, 2) || !native_irq_masked(c) ||
+        !ali_voice0_preroute_idle(ali_voice_pm_ops.read32, &c->pm) ||
+        !native_read_defaults(&now) || now.global != before->global ||
+        now.volume != before->volume)
+        return 0;
+    if (now.global != OPTION1_GLOBAL) {
+        outpd(NATIVE_BASE + NATIVE_GLOBAL, OPTION1_GLOBAL);
+        if (inpd(NATIVE_BASE + NATIVE_GLOBAL) != OPTION1_GLOBAL)
+            return 0;
+    }
+    if (now.volume != 0)
+        outpd(NATIVE_BASE + NATIVE_VOLUME, 0);
+    return inpd(NATIVE_BASE + NATIVE_GLOBAL) == OPTION1_GLOBAL &&
+           inpd(NATIVE_BASE + NATIVE_VOLUME) == 0;
+}
+
+/* An actual reset may set the same timer-only flag as firmware.
+ * Never acknowledge a mixed status or a live engine. */
+static int native_ack_timer(struct native_card *c)
+{
+    uint32_t misc;
+    if (!native_token_op(c, 2) || !native_irq_masked(c) ||
+        !address_engines_quiet(ali_voice_pm_ops.read32, &c->pm, 1) ||
+        ali_voice_pm_ops.read32(&c->pm, NATIVE_BASE + MISCINT, &misc) != 1 ||
+        (misc != 0 && misc != TIMER_TARGET))
+        return 0;
+    if (misc == TIMER_TARGET)
+        outpd(NATIVE_BASE + MISCINT, TIMER_TARGET);
+    return ali_voice0_preroute_idle(ali_voice_pm_ops.read32, &c->pm);
+}
+
+/* Called only by the guarded MAIN after its actual ISR + traps are
+ * installed. Refusals after promotion retain the card, ring and vectors. */
+int ferric_native_arm(void *h)
+{
+    struct audioout_info_s *aui = h;
+    struct native_card *c;
+    struct ali_ring ring = {0};
+    struct native_idle_trace trace = {0};
+    struct native_defaults defaults, now;
+    int status;
+    if (!ferric_native_selected(h))
+        return FERRIC_CLEAN_REFUSAL;
+    c = aui->card_private_data;
+    if (!c->mapped || c->token || c->rate < 4000 || c->rate > 48000) {
+        printf("ALINATIVE: fail=arm-input mapped=%d rate=%u token-present=%u\n",
+               c->mapped, c->rate, (unsigned)(c->token != 0));
+        return FERRIC_CLEAN_REFUSAL;
+    }
+    status = native_request(c, 1, 0, &c->token);
+    if (status) {
+        printf("ALINATIVE: fail=reserve status=%d\n", status);
+        return status < 0 || status == 7 ? FERRIC_RETAIN : FERRIC_CLEAN_REFUSAL;
+    }
+    if (!c->token)
+        return FERRIC_RETAIN;
+    c->grant.ticket = c->token;
+    c->grant.id = 0x545110b9UL;
+    c->grant.port = NATIVE_BASE;
+    c->grant.bdf = 6U << 3;
+    c->grant.revision = 1;
+    c->grant.irq = 11;
+    c->grant.kind = ALI_PLAYBACK;
+    ring.start = c->physical;
+    ring.bytes = NATIVE_BYTES;
+    ring.period = NATIVE_BYTES / 2;
+    ring.last_routed_byte = 0x3fffffffUL;
+    ring.pinned = 1;
+    ring.irq_handler_ready = 1;
+    if (!ali_bind(&c->lease, &c->grant, &ring)) {
+        printf("ALINATIVE: fail=bind\n");
+        goto decline;
+    }
+    c->pm.owner = c;
+    c->pm.lease = &c->lease;
+    c->pm.prove_current = native_current;
+    c->pm.irq11_masked = native_irq_masked;
+    c->pm.mask_irq11 = native_refuse_mask;
+    c->pm.read_pci_command = native_pinned_command;
+    c->pm.write_pci_command = native_refuse_command;
+    c->adapter.io = &ali_voice_pm_ops;
+    c->adapter.context = &c->pm;
+    c->adapter.lease = &c->lease;
+    c->adapter.fresh = &c->grant;
+    c->adapter.rate = c->rate;
+    if (!native_token_op(c, 2)) {
+        printf("ALINATIVE: fail=route-recheck\n");
+        goto decline;
+    }
+    trace.pm = &c->pm;
+    if (!observe_idle(native_idle_read, &trace, 1)) {
+        if (trace.ok == 1)
+            printf("ALINATIVE: fail=idle port=%04x value=%04x%04x timer-first=%04x%04x samples=%u\n",
+                   (unsigned)trace.port, (unsigned)(trace.value >> 16),
+                   (unsigned)(trace.value & 0xffffU), (unsigned)(trace.first_timer >> 16),
+                   (unsigned)(trace.first_timer & 0xffffU), trace.timer_reads);
+        else
+            printf("ALINATIVE: fail=idle-read port=%04x rc=%d\n",
+                   (unsigned)trace.port, trace.ok);
+        goto decline;
+    }
+    if (!native_read_defaults(&defaults)) {
+        printf("ALINATIVE: fail=controller-baseline\n");
+        goto decline;
+    }
+    if (!native_token_op(c, 4))
+        return FERRIC_RETAIN;
+    if (trace.saw_target && !native_ack_timer(c)) {
+        printf("ALINATIVE: fail=timer-ack\n");
+        return FERRIC_RETAIN;
+    }
+    if (!native_token_op(c, 2) || !native_irq_masked(c) ||
+        !address_engines_quiet(ali_voice_pm_ops.read32, &c->pm, 0) ||
+        !native_read_defaults(&now) || now.global != defaults.global ||
+        now.volume != defaults.volume || !native_token_op(c, 6)) {
+        printf("ALINATIVE: fail=local-audio-reset\n");
+        return FERRIC_RETAIN;
+    }
+    if (!native_ack_timer(c) || !native_read_defaults(&defaults) ||
+        !native_apply_defaults(c, &defaults)) {
+        printf("ALINATIVE: fail=post-reset-defaults\n");
+        return FERRIC_RETAIN;
+    }
+    if (!native_codec_start(c))
+        return FERRIC_RETAIN;
+    return ali_voice0_arm(&c->adapter) == FERRIC_STARTED ? FERRIC_STARTED : FERRIC_RETAIN;
+
+decline:
+    if (!native_token_op(c, 3))
+        return FERRIC_RETAIN;
+    c->token = 0;
+    return FERRIC_CLEAN_REFUSAL;
+}
+
+/* Snapshot hardware after START, while IRQ11 is still masked. The
+ * emulated DSP does not need to be active for the physical ring to run.
+ * This opt-in report never acknowledges interrupts or writes a port. */
+struct native_kick {
+    uint32_t running, enabled, pending, misc, cir, global, volume, ticks;
+    uint32_t lba, eso_delta;
+    uint16_t first, last;
+    unsigned cursor_moved;
+};
+
+static void native_kick_sample(struct native_kick *k)
+{
+    uint32_t start = inpd(NATIVE_BASE + STIMER);
+    unsigned i;
+    k->first = k->last = 0xffff;
+    if ((inpd(NATIVE_BASE + CIR) & 0x1f) == 0)
+        k->first = k->last = inpw(NATIVE_BASE + CSO + 2);
+    for (i = 0; i < 32768; ++i) {
+        uint32_t now = inpd(NATIVE_BASE + STIMER);
+        if (start == UINT32_MAX || now == UINT32_MAX ||
+            (now - start) >= 0x80000000UL)
+            break;
+        k->ticks = now - start;
+        if ((inpd(NATIVE_BASE + CIR) & 0x1f) == 0) {
+            k->last = inpw(NATIVE_BASE + CSO + 2);
+            if (k->first < NATIVE_BYTES / 4 && k->last < NATIVE_BYTES / 4 &&
+                k->last != k->first)
+                k->cursor_moved = 1;
+        } else {
+            k->last = 0xffff;
+        }
+        if (k->ticks >= 2048)
+            break;
+    }
+    k->cir = inpd(NATIVE_BASE + CIR);
+    k->lba = k->eso_delta = UINT32_MAX;
+    if ((k->cir & 0x1f) == 0) {
+        k->lba = inpd(NATIVE_BASE + LBA);
+        k->eso_delta = inpd(NATIVE_BASE + ESO_DELTA);
+        if ((inpd(NATIVE_BASE + CIR) & 0x1f) != 0)
+            k->lba = k->eso_delta = UINT32_MAX;
+    }
+    k->running = inpd(NATIVE_BASE + START);
+    k->enabled = inpd(NATIVE_BASE + AINTEN);
+    k->pending = inpd(NATIVE_BASE + AINT);
+    k->misc = inpd(NATIVE_BASE + MISCINT);
+    k->global = inpd(NATIVE_BASE + NATIVE_GLOBAL);
+    k->volume = inpd(NATIVE_BASE + NATIVE_VOLUME);
+}
+
+static struct native_kick native_kick_snapshot;
+static int native_kick_captured;
+
+#define KICK_WORDS(x) (unsigned)((x) >> 16), (unsigned)((x) & 0xffffU)
+
+void ferric_native_kick_capture(void *h)
+{
+    struct audioout_info_s *aui = h;
+    struct native_card *c;
+    if (!ferric_native_trace_requested || !ferric_native_selected(h))
+        return;
+    c = aui->card_private_data;
+    if (!c->adapter.started || !native_irq_masked(c))
+        return;
+    native_kick_sample(&native_kick_snapshot);
+    native_kick_captured = 1;
+}
+
+void ferric_native_kick_report(void)
+{
+    const struct native_kick k = native_kick_snapshot;
+    if (!native_kick_captured)
+        return;
+    printf("ALIKICK: cso=%04x/%04x moved=%u ticks=%04x%04x run=%04x%04x\n",
+           (unsigned)k.first, (unsigned)k.last, k.cursor_moved,
+           KICK_WORDS(k.ticks), KICK_WORDS(k.running));
+    printf("ALIKICK: irq-enable=%04x%04x pending=%04x%04x misc=%04x%04x cir=%04x%04x\n",
+           KICK_WORDS(k.enabled), KICK_WORDS(k.pending),
+           KICK_WORDS(k.misc), KICK_WORDS(k.cir));
+    printf("ALIKICK: global=%04x%04x volume=%04x%04x\n",
+           KICK_WORDS(k.global), KICK_WORDS(k.volume));
+    printf("ALIKICK: lba=%04x%04x eso_delta=%04x%04x\n",
+           KICK_WORDS(k.lba), KICK_WORDS(k.eso_delta));
+}
+#undef KICK_WORDS
+
+int ferric_native_playing(void *h)
+{
+    struct audioout_info_s *aui = h;
+    struct native_card *c;
+    if (!ferric_native_selected(h))
+        return 0;
+    c = aui->card_private_data;
+    if (!c->adapter.started)
+        return 0;
+    aui->card_infobits |= AUI_CARDINFOBIT_PLAYING;
+    return 1;
+}

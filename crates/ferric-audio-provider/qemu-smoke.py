@@ -257,6 +257,9 @@ def main():
             "JLOAD ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb,
             "JLOAD -u ALIAUD.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "JLOAD ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb, vsb,
+            *(["VSBHDA /FALINATIVE /FALITRACE /B2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+               "ALITRACE > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD", "IF ERRORLEVEL 2 GOTO BAD"]
+              if args.require_loader_guard else []),
             "JLOAD -u ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb,
             *COMMANDS[-6:],
         ]
@@ -264,8 +267,11 @@ def main():
             (ROOT / "out/ALIAUD.JLM", "ALIAUD.JLM"), (ROOT / "out/ALIASET.JLM", "ALIASET.JLM"),
             (qpiemu, "QPIEMU.DLL"), (hdpmi, "HDPMI32I.EXE"),
             (drop / "ALISTAND.DRV", "ALISTAND.DRV"), (drop / "VSBHDA.EXE", "VSBHDA.EXE"),
+            *([(drop / "ALITRACE.COM", "ALITRACE.COM")] if args.require_loader_guard else []),
         ], commands, fixtures=sf_files)
         if args.require_loader_guard:
+            if serial.count("ALITRACE: no report at 220h") != 1 or "ALITRACE v1:" in serial:
+                raise SystemExit("ALITRACE did not refuse when native hardware was absent")
             if serial.count("FERRIC-LOADER-GUARD-PASS") != 1:
                 raise SystemExit("VSBHDA loader guard did not run exactly once")
             if serial.count("FERRIC-XMS-RING-PASS") != 1 or "FERRIC-XMS-RING-REFUSED" in serial:
@@ -282,7 +288,10 @@ def main():
         preflights = [line.strip() for line in serial.splitlines() if line.startswith("ALIPREF:")]
         if preflights != ["ALIPREF: reservation refused status=1"] * 2:
             raise SystemExit("ALISTAND owned preflight did not refuse absent ALi hardware")
-        if reports != [missing, legacy, held, held, missing] or serial.count("Error: VSBHDA not installed.") != 5:
+        if args.require_loader_guard and serial.count("ALINATIVE: pre-routed ALi audio unavailable") != 1:
+            raise SystemExit("native audio candidate did not refuse the absent route")
+        expected_refusals = 6 if args.require_loader_guard else 5
+        if reports != [missing, legacy, held, held, missing] or serial.count("Error: VSBHDA not installed.") != expected_refusals:
             raise SystemExit("ALISTAND playback exclusion failed")
 
     if args.vsbhda_dir:

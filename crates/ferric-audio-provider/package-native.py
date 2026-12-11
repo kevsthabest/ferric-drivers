@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Seal the opt-in native sound candidate without integrated drivers or fonts."""
+import hashlib
+import os
+import re
+import sys
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+fres = Path(sys.argv[1])
+out = Path("out/ali-native-release")
+out.mkdir(parents=True, exist_ok=True)
+head = os.environ["FERRIC_SOURCE_HEAD"]
+built = os.environ["GITHUB_SHA"]
+run, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
+if not all(re.fullmatch(r"[0-9a-f]{40}", x) for x in (head, built)):
+    raise SystemExit("Need exact head and build commit")
+if not (run.isdecimal() and attempt.isdecimal()):
+    raise SystemExit("Need exact hosted run and attempt")
+paths = {
+    "ALIASET.JLM": Path("out/ALIASET.JLM"),
+    "VSBHDA.EXE": Path("out/vsbhda/VSBHDA.EXE"),
+    "FRES.JLM": fres / "FRES.JLM",
+    "ALITRACE.COM": Path("out/vsbhda/ALITRACE.COM"),
+    "QPIEMU.DLL": Path("out/vsbhda/QPIEMU.DLL"),
+}
+members = {name: path.read_bytes() for name, path in paths.items()}
+if (b"FALINATIVE" not in members["VSBHDA.EXE"]
+        or b"ALIKICK: lba=" not in members["VSBHDA.EXE"]
+        or b"FALITRACE" not in members["VSBHDA.EXE"]
+        or b"ALITRACE v1:" not in members["ALITRACE.COM"]
+        or b"ALIASET " not in members["ALIASET.JLM"]
+        or b"FRES    " not in members["FRES.JLM"]
+        or hashlib.sha256(members["FRES.JLM"]).hexdigest() !=
+        (fres / "FRES.sha256").read_text().strip()):
+    raise SystemExit("Candidate identities do not match")
+members["README.TXT"] = """DynaBook SS2000M standalone ALi M5451 game audio candidate
+No physical audio success is claimed by the emulator run.
+
+Use a separate attended DOS boot. Leave Option 1 and its files untouched.
+Requires the existing known JemmEx/HDPMI32I setup; no FERRIC.JLM, other FD0D
+module or other Sound Blaster emulator in this boot. Run from a fresh
+directory after verifying SHA256SUMS. Load one copy of the pinned FRES.JLM
+and ALIASET.JLM via JLOAD and use the existing QPIEMU/HDPMI32I startup.
+Do not load any other sound setup tool. Use the native flag explicitly:
+  VSBHDA /FALINATIVE /P330 /SF:C:\\PATH\\YOURBANK.SF2
+Substitute the exact Option 1 bank path (and /P300 only if that is what
+Option 1 uses). /DF is not allowed with /FALINATIVE. This build uses the
+known existing ED00/IRQ11 route; a cold/unrouted or busy controller
+refuses. It does not reset a cold codec or move PCI/IRQ resources.
+This candidate applies the Option 1 controller defaults only on its
+reserved, verified-idle controller: GLOBAL_CONTROL=80000001h and
+VOLUME=00000000h. On the DynaBook startup capture these had read
+00000000h and 00008080h while the playback cursor stayed at zero.
+Unexpected defaults or failed readbacks refuse playback. This build also
+matches Option 1's audio-function PCI config at 44h (only on the reserved,
+verified-idle M5451). It preserves the other fields and changes neither
+the bridge nor the IRQ route. After admission the build pulses only
+the audio function's reset bit and verifies release, then reapplies
+the local defaults. Unknown state or failed readback stops before voice 0.
+Do not retry or reboot warm after a reset refusal; power off.
+
+For a silent-output diagnostic, add /FALITRACE to the same VSBHDA
+command (leave the emulated base at 220h). Save the ALIKICK startup lines:
+they record the physical voice after START and before unmasking IRQ11.
+The final line records the voice-0 LBA and ESO/delta register readbacks.
+FFFFFFFF marks unavailable values; no voice is selected by the probe.
+'moved' can detect cursor activity even if the two endpoint values match.
+The observation is bounded and does not touch the ring, registers, or
+interrupt masks except for reads. No game is needed for this startup check.
+If ALIKICK reports moved=1 and returns to DOS normally, continue to one
+game in the same boot. If it reports moved=0, or startup refuses, save
+the startup lines and stop; do not launch a game in that boot.
+For playback diagnostics, run ALITRACE.COM at the DOS
+prompt before and after a single short game session, not inside the game.
+Save both ALITRACE v1 lines. Bytes in order: raw-CSO validity (one byte),
+raw CSO (two bytes), accepted voice-0 IRQs, PCM writes, and PCM writes
+containing nonzero bytes (four bytes each). All multibyte fields are
+little-endian. This observes the actual PCM handoff and does not inject
+a tone, change the mixer, or modify the DMA buffer.
+
+In a DOS game, test Sound Blaster digital effects and General MIDI at the
+same MPU port separately. Listen for actual audio; exit to DOS and
+relaunch once without reloading VSBHDA. Record the exact startup result
+and note any silence, distortion, hang, or regression. After opening a
+native session do not unload or reboot warm; full power-off is the clean
+exit. If the loader reports retained resources, stop and power off. Do
+not retry this build in the same boot. An emulator PASS does not verify
+speaker output, firmware startup state, or simultaneous peer IRQ traffic.
+""".replace("\n", "\r\n").encode("ascii")
+members["PROVENANCE.TXT"] = (
+    "mode=standalone-native-game-audio-candidate; not hardware-qualified\r\n"
+    f"source_head={head}\r\nbuild_commit={built}\r\n"
+    f"workflow_run={run}\r\nworkflow_attempt={attempt}\r\n"
+    "fres_source=5cc9048e5c8e6ee5d3f90f8e0d260501608cf347\r\n"
+    "vsbhda_source=d14149613d26caa5680d65748c6b8ed0283a6d12\r\n"
+).encode("ascii")
+members["SHA256SUMS"] = "".join(
+    f"{hashlib.sha256(data).hexdigest()}  {name}\n"
+    for name, data in sorted(members.items())
+).encode("ascii")
+archive = out / "ALI-NATIVE-GAME.zip"
+with ZipFile(archive, "w") as z:
+    for name, data in sorted(members.items()):
+        info = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+        info.external_attr = 0o100644 << 16
+        z.writestr(info, data, compress_type=ZIP_DEFLATED)
+digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+(out / (archive.name + ".sha256")).write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+print(f"{digest}  {archive.name}")
