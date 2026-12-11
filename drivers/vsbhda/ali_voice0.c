@@ -5,7 +5,7 @@ enum {
     START = 0x80, STOP = 0x84, AINT = 0x98, CIR = 0xa0, AINTEN = 0xa4,
     MISCINT = 0xb0, STIMER = 0xc8, CSO = 0xe0, LBA = 0xe4, ESO_DELTA = 0xe8,
     FORMAT = 0xf0, EBUF1 = 0xf4, EBUF2 = 0xf8,
-    ADDRESS_IRQ = 0x20, MISC_W1C = 0x8c00
+    ADDRESS_IRQ = 0x20, TIMER_TARGET = 0x8000, MISC_W1C = 0x8c00
 };
 
 static int complete(const struct ali_voice_adapter *a)
@@ -28,7 +28,8 @@ static int read_voice(const struct ali_voice_adapter *a, uint16_t offset, uint32
 /* START and STOP are commands on write and the same 32-voice running
  * bitmap on read (illumos audiots.c, hardware notes). Read both: neither
  * issuing STOP nor seeing AINTEN=0 proves that voices have stopped. */
-static int address_engines_quiet(int (*read32)(void *, uint16_t, uint32_t *), void *ctx)
+static int address_engines_quiet(int (*read32)(void *, uint16_t, uint32_t *), void *ctx,
+                                 int allow_timer_target)
 {
     uint32_t start, stop, pending, enabled, misc;
     const uint16_t base = 0xed00;
@@ -36,16 +37,17 @@ static int address_engines_quiet(int (*read32)(void *, uint16_t, uint32_t *), vo
         read32(ctx, base + AINT, &pending) == 1 && pending == 0 &&
         read32(ctx, base + AINTEN, &enabled) == 1 && enabled == 0 &&
         read32(ctx, base + MISCINT, &misc) == 1 && misc != UINT32_MAX &&
-        !(misc & 0x03008fffUL) &&
+        (!(misc & 0x03008fffUL) || (allow_timer_target && misc == TIMER_TARGET)) &&
         read32(ctx, base + STOP, &stop) == 1 && stop == 0;
 }
 
 /* The sample timer separates observations; this is not PCI drain proof. */
-int ali_voice0_preroute_idle(int (*read32)(void *, uint16_t, uint32_t *), void *ctx)
+static int observe_idle(int (*read32)(void *, uint16_t, uint32_t *), void *ctx,
+                        int allow_timer_target)
 {
     uint32_t first, next, step;
     unsigned poll;
-    if (!read32 || !address_engines_quiet(read32, ctx) ||
+    if (!read32 || !address_engines_quiet(read32, ctx, allow_timer_target) ||
         read32(ctx, 0xed00 + STIMER, &first) != 1 || first == UINT32_MAX)
         return 0;
     for (poll = 0; poll < 4096; ++poll) {
@@ -55,9 +57,14 @@ int ali_voice0_preroute_idle(int (*read32)(void *, uint16_t, uint32_t *), void *
         if (step >= 0x80000000UL) /* backwards, not unsigned rollover */
             return 0;
         if (step >= 2)
-            return address_engines_quiet(read32, ctx);
+            return address_engines_quiet(read32, ctx, allow_timer_target);
     }
     return 0;
+}
+
+int ali_voice0_preroute_idle(int (*read32)(void *, uint16_t, uint32_t *), void *ctx)
+{
+    return observe_idle(read32, ctx, 0);
 }
 
 static int idle_for_route(const struct ali_voice_adapter *a, int preenabled)

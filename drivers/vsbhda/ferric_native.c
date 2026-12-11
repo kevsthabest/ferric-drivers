@@ -237,7 +237,7 @@ struct native_idle_trace {
     uint32_t value, first_timer;
     uint16_t port;
     unsigned timer_reads;
-    int ok;
+    int ok, saw_target;
 };
 
 static int native_idle_read(void *opaque, uint16_t port, uint32_t *value)
@@ -247,6 +247,8 @@ static int native_idle_read(void *opaque, uint16_t port, uint32_t *value)
     trace->ok = ali_voice_pm_ops.read32(trace->pm, port, value);
     if (trace->ok == 1) {
         trace->value = *value;
+        if (port == NATIVE_BASE + MISCINT && *value == TIMER_TARGET)
+            trace->saw_target = 1;
         if (port == NATIVE_BASE + 0xc8U && trace->timer_reads++ == 0)
             trace->first_timer = *value;
     }
@@ -311,17 +313,39 @@ int ferric_native_arm(void *h)
         goto decline;
     }
     trace.pm = &c->pm;
-    if (!ali_voice0_preroute_idle(native_idle_read, &trace)) {
+    if (!observe_idle(native_idle_read, &trace, 1)) {
         if (trace.ok == 1)
-            printf("ALINATIVE: fail=idle port=%04x value=%08lx timer-first=%08lx samples=%u\n",
-                   (unsigned)trace.port, (unsigned long)trace.value,
-                   (unsigned long)trace.first_timer, trace.timer_reads);
+            printf("ALINATIVE: fail=idle port=%04x value=%04x%04x timer-first=%04x%04x samples=%u\n",
+                   (unsigned)trace.port, (unsigned)(trace.value >> 16),
+                   (unsigned)(trace.value & 0xffffU), (unsigned)(trace.first_timer >> 16),
+                   (unsigned)(trace.first_timer & 0xffffU), trace.timer_reads);
         else
             printf("ALINATIVE: fail=idle-read port=%04x rc=%d\n",
                    (unsigned)trace.port, trace.ok);
         goto decline;
     }
-    if (!native_token_op(c, 4) || !native_codec_start(c))
+    if (!native_token_op(c, 4))
+        return FERRIC_RETAIN;
+    if (trace.saw_target) {
+        /* Only the observed timer-only case qualifies for an acknowledge.
+         * Ownership is now retained, the ISR/ring are still installed, and
+         * no voice or interrupt-enable bit may be set. Never echo MISCINT. */
+        uint32_t misc;
+        if (!native_token_op(c, 2) || !native_irq_masked(c) ||
+            !address_engines_quiet(ali_voice_pm_ops.read32, &c->pm, 1) ||
+            ali_voice_pm_ops.read32(&c->pm, NATIVE_BASE + MISCINT, &misc) != 1 ||
+            (misc != 0 && misc != TIMER_TARGET)) {
+            printf("ALINATIVE: fail=timer-ack-precheck\n");
+            return FERRIC_RETAIN;
+        }
+        if (misc == TIMER_TARGET)
+            outpd(NATIVE_BASE + MISCINT, TIMER_TARGET);
+        if (!ali_voice0_preroute_idle(ali_voice_pm_ops.read32, &c->pm)) {
+            printf("ALINATIVE: fail=timer-ack-readback\n");
+            return FERRIC_RETAIN;
+        }
+    }
+    if (!native_codec_start(c))
         return FERRIC_RETAIN;
     return ali_voice0_arm(&c->adapter) == FERRIC_STARTED ? FERRIC_STARTED : FERRIC_RETAIN;
 
