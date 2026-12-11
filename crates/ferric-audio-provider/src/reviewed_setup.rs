@@ -27,6 +27,17 @@ struct Held {
 struct HeldCell(UnsafeCell<Option<Held>>);
 unsafe impl Sync for HeldCell {}
 static HELD: HeldCell = HeldCell(UnsafeCell::new(None));
+// Review-only preflight reservation; never authorizes register writes.
+#[derive(Clone, Copy)]
+struct Preflight { token: u16, route: Snapshot, plan: Irq11Plan }
+struct PreflightState { next: u16, held: Option<Preflight> }
+struct PreflightCell(UnsafeCell<PreflightState>);
+unsafe impl Sync for PreflightCell {} // Same serialized Jemm entry as GRADE.
+static PREFLIGHT: PreflightCell = PreflightCell(UnsafeCell::new(
+    PreflightState { next: 1, held: None }
+));
+fn preflight_held() -> bool { unsafe { (*PREFLIGHT.0.get()).held.is_some() } }
+
 const PCI: u32 = 1;
 const IO: u32 = 2;
 const IRQ: u32 = 3;
@@ -349,7 +360,7 @@ pub unsafe extern "C" fn aud_setup_evidence(out: *mut u32) -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn aud_setup_once() -> u32 {
-    if grade() != 0 { return 7; }
+    if grade() != 0 || preflight_held() { return 7; }
     if unsafe { aud_setup_fres_ready() } != 0x0001_0000 { return 4; }
     if cfg(AUDIO, 0) != Some(0x5451_10b9) { return 1; }
     let Some(bridge) = discover_bridge() else { return 2; };
@@ -416,5 +427,78 @@ pub extern "C" fn aud_setup_grade() -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn aud_setup_can_unload() -> u32 {
-    u32::from(grade() == 0)
+    u32::from(grade() == 0 && !preflight_held())
+}
+
+fn prerouted(s: Snapshot, plan: Irq11Plan) -> bool {
+    s.audio == AUDIO && s.bridge == (PirLocation { bus: 0, device: 7, function: 0 }) &&
+    s.audio_id == 0x5451_10b9 && s.bridge_id == 0x1533_10b9 &&
+    s.audio_class_rev == 0x0401_0001 && s.audio_subsystem == 0x0004_1179 &&
+    s.bar == 0xed01 && s.command == 7 && s.irq_pin_line == 0x010b && s.d0 &&
+    s.slave_mask & s.elcr_high & 8 != 0 &&
+    plan.router_register == 0x48 && plan.selector_shift() == 28 &&
+    s.route_register == plan.replace_route(s.route_register)
+}
+
+const PREFLIGHT_CLAIMS: [Claim; 2] = [Claim::Pci(AUDIO), Claim::Io256(0xed00)];
+
+fn preflight_rollback(count: usize) -> bool {
+    for claim in PREFLIGHT_CLAIMS[..count].iter().rev().copied() {
+        let (kind, a, b) = register_tuple(claim);
+        if unsafe { aud_setup_fres_release(OWNER, kind, a, b) } != 0 { return false; }
+    }
+    unsafe { aud_setup_fres_unregister(OWNER) == 0 }
+}
+
+// Packed AX status, BX payload on success. No foreign pointers. The token
+// is a same-boot generation, not a security boundary for arbitrary DOS code.
+// The broker excludes other participating drivers; we do not claim IRQ11
+// or the southbridge. No PCI data writes, reset, START, STOP or PIC changes.
+#[unsafe(no_mangle)]
+pub extern "C" fn aud_setup_preflight(op: u32, token: u32) -> u32 {
+    if op == 0 { return if token == 0 { 1 << 16 } else { 4 }; }
+    if grade() != 0 { return 7; }
+    if op == 1 {
+        if token != 0 || preflight_held() { return 7; }
+        if cfg(AUDIO, 0) != Some(0x5451_10b9) { return 1; }
+        if unsafe { aud_setup_fres_ready() } != 0x0001_0000 { return 4; }
+        let Some(bridge) = discover_bridge() else { return 2; };
+        let rom = unsafe { core::slice::from_raw_parts(0xf0000 as *const u8, 65536) };
+        let Ok(plan) = irq11_plan(rom, bridge, AUDIO, 1) else { return 2; };
+        let Some(route) = cold_snapshot(bridge, plan) else { return 2; };
+        if !prerouted(route, plan) { return 2; }
+        let next = unsafe { (*PREFLIGHT.0.get()).next };
+        if next == 0 { return 7; }
+        if unsafe { aud_setup_fres_register(OWNER) } != 0 { return 4; }
+        for (i, claim) in PREFLIGHT_CLAIMS.iter().copied().enumerate() {
+            let (kind, a, b) = register_tuple(claim);
+            if unsafe { aud_setup_fres_claim(OWNER, kind, a, b) } != 0 {
+                if preflight_rollback(i) { return 4; }
+                set_grade(1);
+                return 7;
+            }
+        }
+        if cold_snapshot(bridge, plan) != Some(route) {
+            if preflight_rollback(PREFLIGHT_CLAIMS.len()) { return 2; }
+            set_grade(1);
+            return 7;
+        }
+        unsafe {
+            (*PREFLIGHT.0.get()).next = next.wrapping_add(1);
+            (*PREFLIGHT.0.get()).held = Some(Preflight { token: next, route, plan });
+        }
+        return u32::from(next) << 16;
+    }
+    if !matches!(op, 2 | 3) { return 4; }
+    let Some(prior) = (unsafe { (*PREFLIGHT.0.get()).held }) else { return 4; };
+    if token != u32::from(prior.token) { return 4; }
+    if unsafe { aud_setup_fres_ready() } != 0x0001_0000 { set_grade(1); return 7; }
+    if op == 2 {
+        return if cold_snapshot(prior.route.bridge, prior.plan) == Some(prior.route) {
+            token << 16
+        } else { 2 };
+    }
+    if !preflight_rollback(PREFLIGHT_CLAIMS.len()) { set_grade(1); return 7; }
+    unsafe { (*PREFLIGHT.0.get()).held = None; }
+    token << 16
 }
