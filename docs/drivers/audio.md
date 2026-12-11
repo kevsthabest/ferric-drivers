@@ -136,3 +136,21 @@ each data read.
 This does not discover every active PIRQ/IRQ11 sharer, establish vacancy of
 an I/O range, prove an idle DMA engine, or hand out a playback lease. Use
 it to narrow those checks on the same boot, not as permission to initialize.
+
+Use a complete same-boot `PCIEVID.COM` capture as a separate cross-check,
+without modifying or probing the range. Offline, run:
+
+```sh
+python3 scripts/audit_audio_pcievid.py --io-base <candidate-base> PCIEVID.TXT
+```
+
+Supply the proposed aligned 256-byte range from the review, not a default
+derived from this command. The report lists other PCI functions that declare
+IRQ11 without the PCI disable bit, report a pending interrupt, or have a
+decoded I/O BAR base inside that range. Its result is always
+`ownership_not_established`, even with no flagged rows. The capture does not
+size BARs, cover buses beyond 04, or establish firmware/legacy reservations
+or actual IRQ ownership. A historical DynaBook inventory
+[records IRQ11 sharing](https://github.com/kevsthabest/ferric-dos/blob/main/docs/hardware/SUPPORT-MATRIX.md);
+keep network, USB and audio runs in separate boots and reconcile the live
+observations instead of assuming the old declaration means an active handler.
