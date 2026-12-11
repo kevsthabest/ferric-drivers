@@ -505,7 +505,7 @@ pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 
     }
     #[cfg(feature = "scoped-exfat-write")]
     if verb == 0x1f && state.mode == 5 {
-        if lba != 0 || !dos_buffer_safe(state, ptr, 48) { return 0; }
+        if lba != 0 || !fat_buffer(state, ptr, 48) { return 0; }
         let (buf, total) = ohci::mouse_diag_snapshot(unsafe { *DOS_FEED_BTN_OR.0.get() as u8 });
         unsafe { core::ptr::copy_nonoverlapping(buf.as_ptr(), ptr as *mut u8, buf.len()); }
         return (48u32 << 16) | (total & 0xffff);
