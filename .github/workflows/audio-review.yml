@@ -80,9 +80,8 @@ jobs:
           printf '%s\n' 'unsigned long inpd(unsigned int);' 'unsigned inpw(unsigned int);' 'int inp(unsigned int);' \
             'unsigned long outpd(unsigned int, unsigned long);' 'int outp(unsigned int,int);' >"$stubs/conio.h"
           printf '%s\n' 'void *NearPtr(unsigned long);' >"$stubs/LINEAR.H"
-          printf '%s\n' 'unsigned MDma_initbuf(struct audioout_info_s *, unsigned);' >"$stubs/DMABUFF.H"
           cc -std=c99 -Wall -Wextra -Werror -Wno-unused-function -pedantic -fsanitize=undefined \
-            -I"$stubs" -I"$RUNNER_TEMP/audio-vsbhda/include" -I"$RUNNER_TEMP/audio-vsbhda/srcdrv" \
+            -I"$stubs" -I"$RUNNER_TEMP/audio-vsbhda/include" -I"$RUNNER_TEMP/audio-vsbhda/src" \
             drivers/vsbhda/test_native.c -o /tmp/test-ferric-native
           /tmp/test-ferric-native
           mkdir -p out/vsbhda
