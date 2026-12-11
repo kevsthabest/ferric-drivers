@@ -7,11 +7,15 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "out"
-DEST = OUT / "attended-recovery-review"
+MODE = os.environ.get("RECOVERY_REVIEW_MODE", "attended")
+if MODE not in ("attended","auto"):
+    raise ValueError("unknown recovery review mode")
+DEST = OUT / (MODE + "-recovery-review")
+CLIENT = "ATHRECOV.COM" if MODE == "attended" else "ATHAUTO.COM"
 FILES = (
     "FRES.JLM", "CARDBUS.JLM", "ATH5K.JLM", "FD01CHK.COM",
     "CBSTART.COM", "ATHMEM.COM", "ATHPROBE.COM", "ATHCONN.COM", "ATHSTATE.COM",
-    "ATHINIT.COM", "ATHPKT.COM", "ATHRECOV.COM",
+    "ATHINIT.COM", "ATHPKT.COM", CLIENT,
 )
 
 def pin(name, pattern):
@@ -27,9 +31,9 @@ def main():
     members = {name: (OUT / name).read_bytes() for name in FILES}
     if any(not payload for payload in members.values()):
         raise ValueError("empty reviewed binary")
-    members["README.TXT"] = (ROOT / "docs/ath5k-attended-recovery.txt").read_text().replace("\n", "\r\n").encode("ascii")
+    members["README.TXT"] = (ROOT / f"docs/ath5k-{MODE}-recovery.txt").read_text().replace("\n", "\r\n").encode("ascii")
     lines = [
-        "scope=attended-only-no-hardware-pass",
+        "scope=attended-only-no-hardware-pass" if MODE=="attended" else "scope=automatic-foreground-bounded-no-hardware-pass",
         f"source_head={pin('SOURCE_HEAD', '[0-9a-f]{40}')}",
         f"built_commit={pin('GITHUB_SHA', '[0-9a-f]{40}')}",
         f"ci_run={pin('GITHUB_RUN_ID', '[0-9]+')}",
@@ -39,7 +43,7 @@ def main():
     members["SHA256SUMS"] = "".join(f"{digest(payload)}  {name}\n" for name, payload in
                                     sorted(members.items())).encode("ascii")
     DEST.mkdir(parents=True, exist_ok=True)
-    archive = DEST / "ATH5K-ATTENDED-RECOVERY-REVIEW.zip"
+    archive = DEST / f"ATH5K-{MODE.upper()}-RECOVERY-REVIEW.zip"
     with ZipFile(archive, "w") as z:
         for name, payload in sorted(members.items()):
             obj = ZipInfo(name, (1980,1,1,0,0,0))

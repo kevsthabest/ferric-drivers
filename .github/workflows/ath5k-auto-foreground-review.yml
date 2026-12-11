@@ -6,6 +6,8 @@ on:
       - 'crates/ferric-ath-provider/**'
       - 'crates/ferric-ath5k/**'
       - 'scripts/test_athrecov_client.py'
+      - 'scripts/seal-ath5k-attended-recovery.py'
+      - 'docs/ath5k-auto-recovery.txt'
 permissions:
   contents: read
 jobs:
@@ -38,3 +40,23 @@ jobs:
           nm out/ferric_ath_provider_jlm.o | grep -E ' [Tt] ath_dos_recover$'
           nm out/ferric_ath_provider_jlm.o | grep -E ' [Tt] ath_dos_recovery_generation$'
           test -s out/ATHAUTO.COM
+      - name: Seal automatic foreground review package
+        env:
+          SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}
+          RECOVERY_REVIEW_MODE: auto
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work \
+            -e SOURCE_HEAD -e GITHUB_SHA -e GITHUB_RUN_ID -e GITHUB_RUN_ATTEMPT -e RECOVERY_REVIEW_MODE \
+            ferric-drivers-build sh -ec '
+            sh crates/ferric-res/build.sh
+            sh crates/ferric-cb-provider/build.sh
+            nasm -f bin -o out/FD01CHK.COM crates/cbprobe/asm/fd01chk.asm
+            python3 scripts/check_asm_purity.py crates/cbprobe/asm/fd01chk.asm
+            python3 scripts/normalize_pe_timestamp.py out/FRES.JLM out/CARDBUS.JLM out/ATH5K.JLM
+            python3 scripts/seal-ath5k-attended-recovery.py
+          '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: auto-ath5k-recovery-review-${{ github.event.pull_request.head.sha }}
+          path: out/auto-recovery-review/
+          if-no-files-found: error
