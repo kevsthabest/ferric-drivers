@@ -175,7 +175,8 @@ mod prepare_tests{
         for (fail,status) in [(0,0),(1,5),(2,5),(3,7),(4,8),(5,8),(6,8),(7,8)]{
             let mut m=Mock{calls:std::vec::Vec::new(),fail_at:fail,frequency:None,failure:0};
             assert_eq!(prepare(&mut m,r,false,RadioPlan::Discover),status);
-            assert_eq!(m.frequency,Some(2412));assert_eq!(m.calls,calls[..if fail==0{8}else{fail}]);
+            assert_eq!(m.frequency,if matches!(fail,1|2){None}else{Some(2412)});
+            assert_eq!(m.calls,calls[..if fail==0{8}else{fail}]);
             assert_eq!(m.failure,fail as u8);
         }
         assert!(RadioPlan::Discover.finish(1,|mhz|mhz==2412));
