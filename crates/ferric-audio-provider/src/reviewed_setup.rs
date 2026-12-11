@@ -29,7 +29,7 @@ unsafe impl Sync for HeldCell {}
 static HELD: HeldCell = HeldCell(UnsafeCell::new(None));
 // Review-only preflight reservation; never authorizes register writes.
 #[derive(Clone, Copy)]
-struct Preflight { token: u16, route: Snapshot, plan: Irq11Plan }
+struct Preflight { token: u16, route: Snapshot, plan: Irq11Plan, playback_held: bool }
 struct PreflightState { next: u16, held: Option<Preflight> }
 struct PreflightCell(UnsafeCell<PreflightState>);
 unsafe impl Sync for PreflightCell {} // Same serialized Jemm entry as GRADE.
@@ -450,23 +450,36 @@ fn preflight_rollback(count: usize) -> bool {
     unsafe { aud_setup_fres_unregister(OWNER) == 0 }
 }
 
+fn preflight_route() -> Result<(Snapshot, Irq11Plan), u32> {
+    if cfg(AUDIO, 0) != Some(0x5451_10b9) { return Err(1); }
+    if unsafe { aud_setup_fres_ready() } != 0x0001_0000 { return Err(4); }
+    let bridge = discover_bridge().ok_or(2u32)?;
+    let rom = unsafe { core::slice::from_raw_parts(0xf0000 as *const u8, 65536) };
+    let plan = irq11_plan(rom, bridge, AUDIO, 1).map_err(|_| 2u32)?;
+    let route = cold_snapshot(bridge, plan).ok_or(2u32)?;
+    if !prerouted(route, plan) || cold_snapshot(bridge, plan) != Some(route) {
+        return Err(2);
+    }
+    Ok((route, plan))
+}
+
 // Packed AX status, BX payload on success. No foreign pointers. The token
 // is a same-boot generation, not a security boundary for arbitrary DOS code.
 // The broker excludes other participating drivers; we do not claim IRQ11
 // or the southbridge. No PCI data writes, reset, START, STOP or PIC changes.
 #[unsafe(no_mangle)]
 pub extern "C" fn aud_setup_preflight(op: u32, token: u32) -> u32 {
-    if op == 0 { return if token == 0 { 1 << 16 } else { 4 }; }
+    if op == 0 { return if token == 0 { 2 << 16 } else { 4 }; }
     if grade() != 0 { return 7; }
+    if op == 5 {
+        if token != 0 || preflight_held() { return 7; }
+        return match preflight_route() { Ok(_) => 1 << 16, Err(status) => status };
+    }
     if op == 1 {
         if token != 0 || preflight_held() { return 7; }
-        if cfg(AUDIO, 0) != Some(0x5451_10b9) { return 1; }
-        if unsafe { aud_setup_fres_ready() } != 0x0001_0000 { return 4; }
-        let Some(bridge) = discover_bridge() else { return 2; };
-        let rom = unsafe { core::slice::from_raw_parts(0xf0000 as *const u8, 65536) };
-        let Ok(plan) = irq11_plan(rom, bridge, AUDIO, 1) else { return 2; };
-        let Some(route) = cold_snapshot(bridge, plan) else { return 2; };
-        if !prerouted(route, plan) { return 2; }
+        let (route, plan) = match preflight_route() {
+            Ok(route) => route, Err(status) => return status,
+        };
         let next = unsafe { (*PREFLIGHT.0.get()).next };
         if next == 0 { return 7; }
         if unsafe { aud_setup_fres_register(OWNER) } != 0 { return 4; }
@@ -478,18 +491,18 @@ pub extern "C" fn aud_setup_preflight(op: u32, token: u32) -> u32 {
                 return 7;
             }
         }
-        if cold_snapshot(bridge, plan) != Some(route) {
+        if cold_snapshot(route.bridge, plan) != Some(route) {
             if preflight_rollback(PREFLIGHT_CLAIMS.len()) { return 2; }
             set_grade(1);
             return 7;
         }
         unsafe {
             (*PREFLIGHT.0.get()).next = next.wrapping_add(1);
-            (*PREFLIGHT.0.get()).held = Some(Preflight { token: next, route, plan });
+            (*PREFLIGHT.0.get()).held = Some(Preflight { token: next, route, plan, playback_held: false });
         }
         return u32::from(next) << 16;
     }
-    if !matches!(op, 2 | 3) { return 4; }
+    if !matches!(op, 2 | 3 | 4) { return 4; }
     let Some(prior) = (unsafe { (*PREFLIGHT.0.get()).held }) else { return 4; };
     if token != u32::from(prior.token) { return 4; }
     if unsafe { aud_setup_fres_ready() } != 0x0001_0000 { set_grade(1); return 7; }
@@ -498,6 +511,16 @@ pub extern "C" fn aud_setup_preflight(op: u32, token: u32) -> u32 {
             token << 16
         } else { 2 };
     }
+    if op == 4 {
+        // Transition before any codec or DMA write. Never allow a later
+        // ordinary release to undo this reservation, even after a fault.
+        if prior.playback_held || cold_snapshot(prior.route.bridge, prior.plan) != Some(prior.route) {
+            return 7;
+        }
+        unsafe { (*PREFLIGHT.0.get()).held = Some(Preflight { playback_held: true, ..prior }); }
+        return token << 16;
+    }
+    if prior.playback_held { return 7; }
     if !preflight_rollback(PREFLIGHT_CLAIMS.len()) { set_grade(1); return 7; }
     unsafe { (*PREFLIGHT.0.get()).held = None; }
     token << 16
