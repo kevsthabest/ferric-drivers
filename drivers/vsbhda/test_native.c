@@ -12,6 +12,8 @@ static unsigned char scratch[4], ringmem[4096];
 static uint32_t reg[64], timer;
 static uint16_t codec[128];
 static unsigned reserved, promoted, released, did_start, codec_writes, io_writes;
+static unsigned reads;
+static int stuck_timer, reserve_status, route_changed;
 static int busy, pic_masked = 1, absent, bad_codec, mismatch;
 void *NearPtr(unsigned long p) { assert(p == _linear_rmstack); return scratch; }
 int __dpmi_simulate_real_mode_procedure_retf(__dpmi_regs *r)
@@ -25,8 +27,12 @@ int __dpmi_simulate_real_mode_procedure_retf(__dpmi_regs *r)
     switch (r->x.si) {
     case 0: r->x.bx=2; return 0;
     case 5: r->x.bx=absent?0:1; r->x.ax=absent?1:0; return 0;
-    case 1: assert(!reserved && !promoted); reserved=1; r->x.bx=42; return 0;
-    case 2: assert(reserved && r->x.di==42); r->x.bx=42; return 0;
+    case 1: assert(!reserved && !promoted);
+        if (reserve_status) { r->x.ax=reserve_status; return 0; }
+        reserved=1; r->x.bx=42; return 0;
+    case 2: assert(reserved && r->x.di==42);
+        if (route_changed) { r->x.ax=2; return 0; }
+        r->x.bx=42; return 0;
     case 3: assert(reserved && !promoted && r->x.di==42); reserved=0; released++; r->x.bx=42; return 0;
     case 4: assert(reserved && !promoted && r->x.di==42); promoted=1; r->x.bx=42; return 0;
     default: assert(0); return -1;
@@ -35,7 +41,8 @@ int __dpmi_simulate_real_mode_procedure_retf(__dpmi_regs *r)
 unsigned long inpd(unsigned int p)
 {
     assert(reserved && p>=0xed00 && p<=0xedff);
-    if(p==0xedc8)return timer++;
+    reads++;
+    if(p==0xedc8)return stuck_timer ? 23 : timer++;
     if(p==0xed80 && busy)return 2;
     return reg[(p-0xed00)/4];
 }
@@ -64,7 +71,8 @@ static void init(struct audioout_info_s *a,struct native_card *c)
     memset(a,0,sizeof(*a));memset(c,0,sizeof(*c));memset(reg,0,sizeof(reg));
     memset(codec,0,sizeof(codec)); codec[0x26]=0xf; codec[0x7c]=0x4144; codec[0x7e]=0xa6;
     reserved=promoted=released=did_start=codec_writes=io_writes=0;
-    absent=busy=bad_codec=mismatch=0; pic_masked=1;
+    reads=0;
+    stuck_timer=reserve_status=route_changed=absent=busy=bad_codec=mismatch=0; pic_masked=1;
     /* AC97 ready flags are read-only, keep them set in the simulated part. */
     a->card_handler=&native_card_info;
     a->card_private_data=c;
@@ -81,6 +89,22 @@ int main(void)
     native_rate(&a); assert(a.card_dmasize==4096);
     busy=1;
     assert(ferric_native_arm(&a)==FERRIC_CLEAN_REFUSAL && released==1 && !io_writes);
+    assert(reads==1 && !promoted);
+    init(&a,&c); assert(native_detect(&a));
+    assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
+    native_rate(&a); stuck_timer=1;
+    assert(ferric_native_arm(&a)==FERRIC_CLEAN_REFUSAL && released==1 &&
+           reads==4102 && !promoted && !io_writes);
+    init(&a,&c); assert(native_detect(&a));
+    assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
+    native_rate(&a); reserve_status=4;
+    assert(ferric_native_arm(&a)==FERRIC_CLEAN_REFUSAL &&
+           !reads && !reserved && !promoted && !io_writes);
+    init(&a,&c); assert(native_detect(&a));
+    assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
+    native_rate(&a); route_changed=1;
+    assert(ferric_native_arm(&a)==FERRIC_CLEAN_REFUSAL &&
+           !reads && released==1 && !promoted && !io_writes);
     init(&a,&c); assert(native_detect(&a));
     assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
     native_rate(&a); bad_codec=1;

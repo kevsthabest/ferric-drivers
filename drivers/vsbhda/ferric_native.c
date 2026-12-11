@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only
  * Included in the pinned review build's AU_CARDS.C. Never autodetected. */
 #include <conio.h>
+#include <stdio.h>
 #include "DPMI.H"
 #include "LINEAR.H"
 #include "ali_voice0.c"
@@ -229,6 +230,29 @@ static int native_codec_start(struct native_card *c)
     return native_codec(c, 0x44, 0x26, 0, &power) && power != 0xffff && (power & 0x0f) == 0x0f;
 }
 
+/* Record only the reads the idle gate already makes. In particular, do
+ * not resample registers after a failed token or a short-circuited read. */
+struct native_idle_trace {
+    struct ali_voice_pm *pm;
+    uint32_t value, first_timer;
+    uint16_t port;
+    unsigned timer_reads;
+    int ok;
+};
+
+static int native_idle_read(void *opaque, uint16_t port, uint32_t *value)
+{
+    struct native_idle_trace *trace = opaque;
+    trace->port = port;
+    trace->ok = ali_voice_pm_ops.read32(trace->pm, port, value);
+    if (trace->ok == 1) {
+        trace->value = *value;
+        if (port == NATIVE_BASE + 0xc8U && trace->timer_reads++ == 0)
+            trace->first_timer = *value;
+    }
+    return trace->ok;
+}
+
 /* Called only by the guarded MAIN after its actual ISR + traps are
  * installed. Refusals after promotion retain the card, ring and vectors. */
 int ferric_native_arm(void *h)
@@ -236,15 +260,21 @@ int ferric_native_arm(void *h)
     struct audioout_info_s *aui = h;
     struct native_card *c;
     struct ali_ring ring = {0};
+    struct native_idle_trace trace = {0};
     int status;
     if (!ferric_native_selected(h))
         return FERRIC_CLEAN_REFUSAL;
     c = aui->card_private_data;
-    if (!c->mapped || c->token || c->rate < 4000 || c->rate > 48000)
+    if (!c->mapped || c->token || c->rate < 4000 || c->rate > 48000) {
+        printf("ALINATIVE: fail=arm-input mapped=%d rate=%u token-present=%u\n",
+               c->mapped, c->rate, (unsigned)(c->token != 0));
         return FERRIC_CLEAN_REFUSAL;
+    }
     status = native_request(c, 1, 0, &c->token);
-    if (status)
+    if (status) {
+        printf("ALINATIVE: fail=reserve status=%d\n", status);
         return status < 0 || status == 7 ? FERRIC_RETAIN : FERRIC_CLEAN_REFUSAL;
+    }
     if (!c->token)
         return FERRIC_RETAIN;
     c->grant.ticket = c->token;
@@ -260,8 +290,10 @@ int ferric_native_arm(void *h)
     ring.last_routed_byte = 0x3fffffffUL;
     ring.pinned = 1;
     ring.irq_handler_ready = 1;
-    if (!ali_bind(&c->lease, &c->grant, &ring))
+    if (!ali_bind(&c->lease, &c->grant, &ring)) {
+        printf("ALINATIVE: fail=bind\n");
         goto decline;
+    }
     c->pm.owner = c;
     c->pm.lease = &c->lease;
     c->pm.prove_current = native_current;
@@ -274,9 +306,21 @@ int ferric_native_arm(void *h)
     c->adapter.lease = &c->lease;
     c->adapter.fresh = &c->grant;
     c->adapter.rate = c->rate;
-    if (!native_token_op(c, 2) ||
-        !ali_voice0_preroute_idle(ali_voice_pm_ops.read32, &c->pm))
+    if (!native_token_op(c, 2)) {
+        printf("ALINATIVE: fail=route-recheck\n");
         goto decline;
+    }
+    trace.pm = &c->pm;
+    if (!ali_voice0_preroute_idle(native_idle_read, &trace)) {
+        if (trace.ok == 1)
+            printf("ALINATIVE: fail=idle port=%04x value=%08lx timer-first=%08lx samples=%u\n",
+                   (unsigned)trace.port, (unsigned long)trace.value,
+                   (unsigned long)trace.first_timer, trace.timer_reads);
+        else
+            printf("ALINATIVE: fail=idle-read port=%04x rc=%d\n",
+                   (unsigned)trace.port, trace.ok);
+        goto decline;
+    }
     if (!native_token_op(c, 4) || !native_codec_start(c))
         return FERRIC_RETAIN;
     return ali_voice0_arm(&c->adapter) == FERRIC_STARTED ? FERRIC_STARTED : FERRIC_RETAIN;

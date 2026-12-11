@@ -224,23 +224,48 @@ static int ferric_int31_installed;
             goto errexit;
         }
     }
-    if (ferric_selected &&
-        !ferric_irq_masked(AU_getirq(gm.hAU), PIC_GetIRQMask()))
-        goto errexit;
+    if (ferric_selected) {
+        unsigned irq = AU_getirq(gm.hAU);
+        unsigned mask = PIC_GetIRQMask();
+        if (!ferric_irq_masked(irq, mask)) {
+            printf("ALINATIVE: fail=pre-isr irq=%u pic=%04x\\n", irq, mask);
+            goto errexit;
+        }
+    }
     gm.bISR = SNDISR_Init( gm.hAU, gvars.vol * 256/9 );
-    if (ferric_selected &&
-        (!gm.bISR || !ferric_irq_masked(AU_getirq(gm.hAU), PIC_GetIRQMask())))
-        goto errexit;''')
+    if (ferric_selected) {
+        unsigned irq, mask;
+        if (!gm.bISR) {
+            printf("ALINATIVE: fail=isr-init\\n");
+            goto errexit;
+        }
+        irq = AU_getirq(gm.hAU);
+        mask = PIC_GetIRQMask();
+        if (!ferric_irq_masked(irq, mask)) {
+            printf("ALINATIVE: fail=post-isr irq=%u pic=%04x\\n", irq, mask);
+            goto errexit;
+        }
+    }''')
     text = once(text, '    VMPU_Init( gvars.freq );',
                 '''    if (!ferric_selected)
         VMPU_Init( gvars.freq );''')
+    text = once(text, '        printf("Unable to install IO port traps\\n");',
+                '''        if (ferric_selected)
+            printf("ALINATIVE: fail=trap-install rm=%u pm=%u\\n",
+                   (unsigned)gvars.rm, (unsigned)gvars.pm);
+        printf("Unable to install IO port traps\\n");''')
     text = once(text, '        _InstallInt31( &gvars );\n        PIC_UnmaskIRQ( AU_getirq( gm.hAU ) );\n        AU_start( gm.hAU );',
                 '''        if (ferric_selected) {
             unsigned ready = gm.bISR ? FERRIC_ISR_READY : 0;
             unsigned irq = AU_getirq(gm.hAU);
-            if (!ferric_irq_masked(irq, PIC_GetIRQMask()))
+            unsigned mask = PIC_GetIRQMask();
+            int arm_rc;
+            if (!ferric_irq_masked(irq, mask)) {
+                printf("ALINATIVE: fail=post-traps irq=%u pic=%04x\\n", irq, mask);
                 goto errexit;
+            }
             if (!_InstallInt31(&gvars)) {
+                printf("ALINATIVE: fail=int31-install\\n");
                 /* A failed composite vector install can be partial. Do
                    not free code or try to restore uncaptured vectors. */
                 ferric_gate.phase = FERRIC_HELD;
@@ -249,14 +274,21 @@ static int ferric_int31_installed;
             ferric_int31_installed = 1;
             if (ferric_ali_ring_ready(gm.hAU))
                 ready |= FERRIC_PINNED_ROUTE;
-            if (ferric_irq_masked(irq, PIC_GetIRQMask()))
+            mask = PIC_GetIRQMask();
+            if (ferric_irq_masked(irq, mask))
                 ready |= FERRIC_IRQ_MASKED;
-            if (ferric_start_checked(&ferric_gate, ready, ferric_native_arm, gm.hAU) != FERRIC_STARTED)
+            arm_rc = ferric_start_checked(&ferric_gate, ready, ferric_native_arm, gm.hAU);
+            if (arm_rc != FERRIC_STARTED) {
+                printf("ALINATIVE: fail=start rc=%d ready=%x pic=%04x\\n",
+                       arm_rc, ready, mask);
                 goto errexit;
+            }
             if (!ferric_finish_irq(&ferric_gate, irq, ferric_loader_pic_mask,
                                    ferric_loader_pic_unmask, ferric_loader_pic_remask,
-                                   ferric_native_playing, gm.hAU))
+                                   ferric_native_playing, gm.hAU)) {
+                printf("ALINATIVE: fail=irq-delivery\\n");
                 goto errexit;
+            }
         } else {
             _InstallInt31( &gvars );
             PIC_UnmaskIRQ( AU_getirq( gm.hAU ) );
