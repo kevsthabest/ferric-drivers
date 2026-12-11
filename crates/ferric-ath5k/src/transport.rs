@@ -195,6 +195,20 @@ pub fn set_retained_aid(io:&mut impl RegisterIo,ap:&[u8;6],aid:u16)->bool{
     io.read(AR5K_BSS_ID1)==value
 }
 
+/// Change only the peer address of an already parked slot. The caller
+/// validated the owned region, retired TX, and cleared the previous keys.
+pub fn retarget_parked_bssid(io:&mut impl RegisterIo, old:&[u8;6], new:&[u8;6], srev:u32)->bool{
+    if srev==0 || srev==u32::MAX || old==new || *new==[0;6] || new[0]&1!=0 {return false;}
+    let low=|a:&[u8;6]|u32::from_le_bytes([a[0],a[1],a[2],a[3]]);
+    let high=|a:&[u8;6]|u32::from(u16::from_le_bytes([a[4],a[5]]));
+    if io.read(AR5K_SREV)!=srev || io.read(AR5K_BSS_ID0)!=low(old)
+        || io.read(AR5K_BSS_ID1)!=high(old){return false;}
+    io.write(AR5K_BSS_ID0,low(new));
+    io.write(AR5K_BSS_ID1,high(new)); // AID remains zero until association
+    io.read(AR5K_SREV)==srev && io.read(AR5K_BSS_ID0)==low(new)
+        && io.read(AR5K_BSS_ID1)==high(new)
+}
+
 /// Prove the TX slot can be touched without assuming that idle QCU implies
 /// completion. Does not write the slot or touch RX.
 pub fn tx_slot_retired(io: &mut impl ScanIo, region: Region) -> bool {
@@ -364,6 +378,7 @@ mod tests{
     }
     impl TransportIo for Mock{fn copy_tx(&mut self,_:usize,_:&[u8])->bool{self.tx_copy+=1;true}}
     struct ParkMock {
+        bssid_low:u32,
         srev: u32,
         pending: bool,
         done: bool,
@@ -376,7 +391,7 @@ mod tests{
 
     impl ParkMock {
         fn new() -> Self {
-            Self { srev: 0x78, pending: false, done: true, fail_invalidate: false,
+            Self { bssid_low:0x0403_0202,srev: 0x78, pending: false, done: true, fail_invalidate: false,
                    bssid: 0x0123_4567, diag: 0x40, keys: [[0x99; 8]; 4], writes: 0 }
         }
     }
@@ -386,7 +401,7 @@ mod tests{
             match o {
                 AR5K_SREV => self.srev,
                 AR5K_BSS_ID1 => self.bssid,
-                AR5K_BSS_ID0 => 0x0403_0202,
+                AR5K_BSS_ID0 => self.bssid_low,
                 AR5K_DIAG_SW_5211 => self.diag,
                 0x0840 | 0x0880 => 0,
                 0x0a00 => u32::from(self.pending),
@@ -401,7 +416,8 @@ mod tests{
 
         fn write(&mut self, o: usize, v: u32) {
             self.writes += 1;
-            if o == AR5K_BSS_ID1 {
+            if o == AR5K_BSS_ID0 {self.bssid_low=v;}
+            else if o == AR5K_BSS_ID1 {
                 self.bssid = v;
             } else if o==AR5K_DIAG_SW_5211{
                 self.diag=v;
@@ -440,6 +456,21 @@ mod tests{
         assert!(set_retained_aid(&mut m,&[2,2,3,4,0x67,0x45],17));
         assert_eq!(m.bssid,0x0011_4567);
         assert_eq!(m.writes,2);
+    }
+
+    #[test]
+    fn retarget_requires_expected_parked_bssid_and_only_writes_its_two_words(){
+        let mut m=ParkMock::new();
+        let old=[2,2,3,4,0x67,0x45];
+        let new=[2,4,5,6,0x11,0x22];
+        assert!(!retarget_parked_bssid(&mut m,&old,&new,0x78)); // AID is still armed
+        m.bssid=0x4567;
+        assert!(!retarget_parked_bssid(&mut m,&old,&new,0x79));
+        assert!(!retarget_parked_bssid(&mut m,&old,&[1,0,0,0,0,1],0x78));
+        assert!(!retarget_parked_bssid(&mut m,&new,&old,0x78));
+        assert_eq!(m.writes,0);
+        assert!(retarget_parked_bssid(&mut m,&old,&new,0x78));
+        assert_eq!((m.bssid_low,m.bssid,m.writes),(0x0605_0402,0x2211,2));
     }
 
     #[test]

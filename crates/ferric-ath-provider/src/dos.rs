@@ -143,7 +143,7 @@ pub extern "C" fn ath_dos_recovery_generation(require_pending: u32) -> u64 {
             0 => true,
             1 => link.liveness.pending(),
             #[cfg(feature="foreground-auto-review")]
-            2 => link.return_gate.ready(link.liveness.pending()),
+            2 => link.return_gate.target(link.ap,link.liveness.pending()).is_some(),
             #[cfg(feature="foreground-auto-review")]
             3 => link.return_gate.baseline(),
             _ => false,
@@ -180,6 +180,11 @@ pub extern "C" fn ath_dos_recover(seg: u32, off: u32) -> u32 {
                 Status::Recovered => {
                     state().recovery_spent = true;
                     0
+                }
+                #[cfg(feature="foreground-auto-review")]
+                Status::RecoveredAlternate => {
+                    state().recovery_spent = true;
+                    0xa800_0000
                 }
             }
         };

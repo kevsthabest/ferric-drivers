@@ -141,7 +141,7 @@ class Foreground(unittest.TestCase):
                     self.assertEqual(data[160:192], SEED)
                     events.append("recover")
                     vm.mem_write(ptr, bytes(192))
-                    vm.reg_write(AX, rejoin_status)
+                    vm.reg_write(EAX, rejoin_status)
             elif no == 0x60:
                 if ax == 0x0201:
                     self.assertIsNone(callback)
@@ -272,6 +272,16 @@ class Foreground(unittest.TestCase):
         self.assertEqual(result[0], (0x4c,0))
         self.assertIn("recover", result[1])
         self.assertNotIn(b"clock-wait-failed", output)
+
+    def test_alternate_peer_is_reported_and_old_gateway_still_required(self):
+        for wrong in (False, True):
+            output = bytearray()
+            result = self.run_client(automatic=True, rejoin_status=0xa8000000,
+                                     wrong_post_gateway=wrong, captured_output=output)
+            self.assertEqual(result[0], (0x4c, 4 if wrong else 0))
+            self.assertEqual(result[1], ["claim","release","recover","claim","release"])
+            self.assertIn(b"New AP authenticated.", output)
+            self.assertEqual(b"Run DHCP before using network apps." in output, wrong)
 
     def test_checked_release_recover_reacquire_and_matching_gateway(self):
         self.assertEqual(self.run_client(), ((0x4c,0),["claim","release","recover","claim","release"],[1,4,1]))
