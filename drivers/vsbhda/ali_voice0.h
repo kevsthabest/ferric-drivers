@@ -29,9 +29,15 @@ struct ali_voice_adapter {
     const struct ali_grant *fresh;
     unsigned rate;
     uint8_t stop_attempted, quiet_readback;
+    /* Set only after successful START. Lifecycle calls and IRQ dispatch
+     * must be serialized by the loader. */
+    uint8_t preenabled_shared, started;
 };
 
 int ali_voice0_arm(void *);
 int ali_voice0_quiet_retain(void *);
+/* True only for a successfully acknowledged voice-0 event. Caller chains
+ * unhandled IRQs; this helper never writes a PIC or sends an EOI. */
+int ali_voice0_irq(void *);
 
 #endif
