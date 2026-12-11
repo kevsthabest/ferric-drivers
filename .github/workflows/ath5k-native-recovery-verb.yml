@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/ath5k-native-recovery-verb.yml'
       - 'crates/ferric-ath-provider/**'
+      - 'scripts/test_athrecov_client.py'
 permissions:
   contents: read
 jobs:
@@ -22,8 +23,26 @@ jobs:
             -e FERRIC_PACKET_BENCH=1 -e FERRIC_PACKET_TELEMETRY=1 -e FERRIC_RECONNECT_BENCH=1 \
             -e FERRIC_FOREGROUND_RECOVERY_REVIEW=1 ferric-drivers-build \
             sh crates/ferric-ath-provider/build.sh
+      - name: Exercise the assembled attended COM
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm
+          python3 -m pip install --quiet unicorn
+          python3 scripts/test_athrecov_client.py -v
       - name: Validate the native export was linked
-        run: nm out/ferric_ath_provider_jlm.o | grep -E ' [Tt] ath_dos_recover$'
+        run: |
+          nm out/ferric_ath_provider_jlm.o | grep -E ' [Tt] ath_dos_recover
+      - name: Run host buffer bounds and recovery tests with the existing toolchain
+        run: |
+          docker run --rm -v "$PWD:/work" -w /tmp ferric-drivers-build cargo test \
+            --manifest-path /work/Cargo.toml -p ferric-ath-provider --features foreground-recovery-review
+
+          nm out/ferric_ath_provider_jlm.o | grep -E ' [Tt] ath_dos_recovery_generation
+      - name: Run host buffer bounds and recovery tests with the existing toolchain
+        run: |
+          docker run --rm -v "$PWD:/work" -w /tmp ferric-drivers-build cargo test \
+            --manifest-path /work/Cargo.toml -p ferric-ath-provider --features foreground-recovery-review
+
+          test -s out/ATHRECOV.COM
       - name: Run host buffer bounds and recovery tests with the existing toolchain
         run: |
           docker run --rm -v "$PWD:/work" -w /tmp ferric-drivers-build cargo test \
