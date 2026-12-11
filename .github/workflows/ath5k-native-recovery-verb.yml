@@ -20,6 +20,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm
           python3 -m pip install --quiet unicorn
           python3 scripts/test_athrecov_client.py -v
+          python3 scripts/test_athconn_preflight.py -v
       - run: docker build -t ferric-drivers-build .
       - name: Compile and purity-check the review-only JLM (do not publish)
         run: |

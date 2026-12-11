@@ -488,16 +488,8 @@ arp_reply: times 1514 db 0
 msg_station_ip: db 'Your current leased DOS IPv4 address: $'
 msg_gateway_ip: db 'Your local gateway IPv4 address: $'
 msg_baseline: db 'Checking the local gateway before the interruption.',13,10,'$'
-msg_begin: db 'Press L when ready for a brief controlled AP interruption; Esc cancels.',13,10,'
-msg_restore: db 'Loss observed. After the same AP returns press R; Esc cancels.',13,10,'$'
-msg_post: db 'Fresh WPA2 rejoin succeeded. Checking the same local gateway.',13,10,'$'
-msg_callback_retained: db 'Packet release could not be verified. Wiped, inert callback kept; reboot before reuse.',13,10,'$'
-
-msg_interrupt: db 'Interrupt the same AP now. Waiting for bounded loss evidence.',13,10,'
-msg_restore: db 'Loss observed. After the same AP returns press R; Esc cancels.',13,10,'$'
-msg_post: db 'Fresh WPA2 rejoin succeeded. Checking the same local gateway.',13,10,'$'
-msg_callback_retained: db 'Packet release could not be verified. Wiped, inert callback kept; reboot before reuse.',13,10,'$'
-
+msg_begin: db 'Press L when ready for a brief controlled AP interruption; Esc cancels.',13,10,'$'
+msg_interrupt: db 'Interrupt the same AP now. Waiting for bounded loss evidence.',13,10,'$'
 msg_restore: db 'Loss observed. After the same AP returns press R; Esc cancels.',13,10,'$'
 msg_post: db 'Fresh WPA2 rejoin succeeded. Checking the same local gateway.',13,10,'$'
 msg_callback_retained: db 'Packet release could not be verified. Wiped, inert callback kept; reboot before reuse.',13,10,'$'

@@ -776,11 +776,7 @@ msg_query_fail: db CONNECT_NAME,'Could not read probe state.',13,10,'$'
 msg_unready: db CONNECT_NAME,'No active probe. Run ATHPROBE after CBSTART; ATHDIAG stops its probe.',13,10,'$'
 msg_policy_refused: db CONNECT_NAME,'The resident refused this connection state.',13,10,'$'
 msg_status: db CONNECT_NAME,'status=$'
-crlf: db 13,10,'
-times 512 db 0
-stack_top:
-program_end:
-
+crlf: db 13,10,'$'
 %ifdef RECOVERY_CLIENT
 %include "crates/ferric-ath-provider/asm/athrecov.inc"
 %endif
