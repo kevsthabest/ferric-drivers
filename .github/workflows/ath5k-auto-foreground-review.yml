@@ -52,24 +52,24 @@ jobs:
             -e FERRIC_PACKET_BENCH=1 -e FERRIC_PACKET_TELEMETRY=1 -e FERRIC_RECONNECT_BENCH=1 \
             -e FERRIC_FOREGROUND_RECOVERY_REVIEW=1 -e FERRIC_FOREGROUND_AUTO_REVIEW=1 \
             ferric-drivers-build sh crates/ferric-ath-provider/build.sh
-          mkdir -p out/recovery-stack-audit
+          mkdir -p "${RUNNER_TEMP}/recovery-stack-audit"
           printf 'baseline=%s\ncandidate=%s\n' "$baseline" "$(git rev-parse HEAD)" \
-            >out/recovery-stack-audit/sources.txt
+            >${RUNNER_TEMP}/recovery-stack-audit/sources.txt
           for variant in baseline candidate; do
             root=out
             if [ "$variant" = baseline ]; then root="$dir/out"; fi
             objdump -drwC -Mintel "$root/ferric_ath_provider_jlm.o" \
-              >"out/recovery-stack-audit/$variant-rust.txt"
+              >"${RUNNER_TEMP}/recovery-stack-audit/$variant-rust.txt"
             objdump -drw -Mintel "$root/ath_jlm_stub.obj" \
-              >"out/recovery-stack-audit/$variant-dispatch.txt"
+              >"${RUNNER_TEMP}/recovery-stack-audit/$variant-dispatch.txt"
             echo "=== $variant resident entry prologues (not transitive stack bounds) ==="
             grep -E -A12 '^[[:xdigit:]]+ <(ath_dos_connect|ath_dos_rejoin|ath_dos_recover|ath_upcall_next)>:' \
-              "out/recovery-stack-audit/$variant-rust.txt"
+              "${RUNNER_TEMP}/recovery-stack-audit/$variant-rust.txt"
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ath5k-recovery-stack-audit-${{ github.event.pull_request.head.sha }}
-          path: out/recovery-stack-audit/
+          path: ${{ runner.temp }}/recovery-stack-audit/
           if-no-files-found: error
       - name: Seal automatic foreground review package
         env:
