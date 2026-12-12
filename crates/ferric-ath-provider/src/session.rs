@@ -155,13 +155,15 @@ pub struct PausePoint {
 
 struct RawHandshake<'a,T:TransportIo>{
     transport:Transport<'a,T>,
+    swept:bool,
     previous:Option<GroupReplay>,
     rx:Option<ReconnectRx>,
 }
 impl<T:TransportIo> LinkIo for RawHandshake<'_,T>{
     fn send(&mut self,f:&[u8])->bool{self.transport.send(f)}
     fn receive(&mut self,dst:&mut [u8],ms:u32)->Result<Option<usize>,Error>{
-        self.transport.receive(dst,ms)
+        if self.swept { self.transport.receive_swept_handshake(dst,ms) }
+        else { self.transport.receive(dst,ms) }
     }
     fn set_aid(&mut self,aid:u16)->bool{
         transport::set_retained_aid(self.transport.io,&self.transport.ap,aid)
@@ -208,7 +210,7 @@ impl From<Error> for RejoinDetail {
 }
 pub(crate) fn resume(
     io:&mut impl TransportIo,point:PausePoint,sta:[u8;6],req:&WifiConnectReq,
-    snonce:[u8;32],srev:u32,target:([u8;6],u8),
+    snonce:[u8;32],srev:u32,target:([u8;6],u8),swept:bool,
 )->Result<Link,RejoinDetail>{
     use RejoinDetail as D;
     if !valid(req,&snonce)||!point.matches(point.region,req){return Err(D::InvalidInput);}
@@ -218,7 +220,7 @@ pub(crate) fn resume(
         && !transport::retarget_parked_bssid(io,&point.bssid,&target.0,srev){return Err(D::Endpoint);}
     if !transport::enable_raw_rx(io,srev){return Err(D::RawRxEntry);}
     let t=Transport{io,region:point.region,sta,ap:target.0,rx_index:point.rx_index};
-    let mut raw=RawHandshake{transport:t,previous:point.group_replay,rx:None};
+    let mut raw=RawHandshake{transport:t,swept,previous:point.group_replay,rx:None};
     let connected=connection::connect(&mut raw,sta,target.0,
         &req.ssid[..usize::from(req.ssid_len)],&req.passphrase[..usize::from(req.pass_len)],snonce)?;
     let rx=raw.rx.ok_or(D::KeyInstall)?;

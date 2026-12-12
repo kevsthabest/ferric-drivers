@@ -318,6 +318,18 @@ impl<T:TransportIo> Transport<'_,T>{
     pub fn receive_retained(&mut self,out:&mut [u8])->Result<Option<usize>,Error>{
         self.receive_with_rearm(out,0,false)
     }
+    /// Management receive after a passive sweep. Preserve the existing
+    /// DMA cursor even if the hardware halts; unlike ordinary receive this
+    /// must not call the generic RXDP re-arm helper.
+    pub fn receive_swept_handshake(&mut self,out:&mut [u8],ms:u32)->Result<Option<usize>,Error>{
+        let rounds=ms.clamp(1,100);
+        for round in 0..rounds {
+            if !engine::retained_rx_running(self.io,self.region){return Err(Error::Transport);}
+            if let Some(n)=self.receive_retained(out)?{return Ok(Some(n-4));}
+            if round+1<rounds&&!self.io.delay_ms(1){return Err(Error::Transport);}
+        }
+        Ok(None)
+    }
     fn receive_with_rearm(&mut self,out:&mut [u8],ms:u32,rearm:bool)->Result<Option<usize>,Error>{
         self.io.observe_rx_poll();
         let rounds=if ms==0{1}else{ms.min(100)};
@@ -372,6 +384,44 @@ impl<T:TransportIo> LinkIo for Transport<'_,T>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn swept_handshake_refuses_halt_or_invalid_cursor_without_rearming(){
+        struct Ring{cr:u32,dp:u32,delays:u32,halt_on_delay:bool}
+        impl RegisterIo for Ring{
+            fn read(&mut self,o:usize)->u32{match o{8=>self.cr,12=>self.dp,_=>panic!("unexpected read")}}
+            fn write(&mut self,_:usize,_:u32){panic!("swept handshake wrote a register")}
+            fn delay_ms(&mut self,_:u32)->bool{
+                self.delays+=1;
+                if self.halt_on_delay{self.cr=0;}
+                true
+            }
+        }
+        impl ScanIo for Ring {
+            fn dma_read(&mut self,_:usize)->u32{0}
+            fn dma_write(&mut self,_:usize,_:u32){panic!("no descriptor completed")}
+            fn copy_frame(&mut self,_:usize,_:&mut [u8])->bool{panic!("no frame completed")}
+        }
+        impl TransportIo for Ring{
+            fn copy_tx(&mut self,_:usize,_:&[u8])->bool{panic!("receive transmitted")}
+        }
+        let region=Region{linear:0x10000,physical:0x40000};
+        for (cr,dp,halt,ok,delays) in [
+            (4,region.physical,false,true,2),
+            (4,region.physical,true,false,1),
+            (0,region.physical,false,false,0),
+            (u32::MAX,region.physical,false,false,0),
+            (4,region.physical+1,false,false,0),
+            (4,region.physical-16,false,false,0),
+        ] {
+            let mut io=Ring{cr,dp,delays:0,halt_on_delay:halt};
+            let mut t=Transport{io:&mut io,region,sta:[2;6],ap:[4;6],rx_index:0};
+            let mut frame=[0;RX_BUF_SIZE];
+            let result=t.receive_swept_handshake(&mut frame,3);
+            if ok{assert!(matches!(result,Ok(None)));}else{assert!(matches!(result,Err(Error::Transport)));}
+
+            assert_eq!(io.delays,delays);
+        }
+    }
     struct Mock{dma:[u32;4096],busy:bool,pending:u32,tx_copy:u32,complete:bool,status0:u32,status0_reads:u32}
     impl RegisterIo for Mock{
         fn read(&mut self,o:usize)->u32{match o{0x0840 if self.busy=>1,0x0a00=>self.pending,_=>0}}

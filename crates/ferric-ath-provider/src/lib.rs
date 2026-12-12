@@ -361,7 +361,7 @@ fn ath_reconnect_to(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32],detai
         (target,point,nonce)
     }else{(target,point,nonce)};
     let Some(sn)=nonce else{*detail=Some(D::InvalidInput);return 7;};
-    match session::resume(&mut io,point,s.info.mac,r,sn,s.info.srev,target){
+    match session::resume(&mut io,point,s.info.mac,r,sn,s.info.srev,target,sweep){
         Ok(link)=>{
             #[cfg(feature="foreground-recovery-review")]
             let link = link.with_generation(s.nonce.generation());
