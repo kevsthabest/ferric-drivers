@@ -1,0 +1,38 @@
+name: Standalone Ethernet preview
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/standalone-ethernet-preview.yml'
+      - 'scripts/**'
+      - 'crates/**'
+      - 'Cargo*'
+      - 'Dockerfile'
+      - '.cargo/**'
+      - 'rust-toolchain.toml'
+      - 'targets/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: docker build -t ferric-drivers-build .
+      - run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh scripts/build-standalone-ethernet-preview.sh --qemu
+      - name: Record source pins and verify packaged files
+        env:
+          SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_BASE: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: |
+          cd out/standalone-ethernet-preview
+          sha256sum -c SHA256.TXT
+          printf 'head=%s\nbase=%s\nbuild=%s\nrun=%s\n' "$SOURCE_HEAD" "$SOURCE_BASE" "$GITHUB_SHA" "$GITHUB_RUN_ID" | sudo tee SOURCE.TXT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: standalone-ethernet-preview-${{ github.sha }}
+          path: out/standalone-ethernet-preview/
+          if-no-files-found: error
