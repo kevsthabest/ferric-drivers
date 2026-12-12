@@ -13,6 +13,8 @@ pub enum Status {
     #[cfg(feature="foreground-auto-review")]
     RecoveredAlternate,
     #[cfg(feature="foreground-auto-review")]
+    AdmissionRefused(u8),
+    #[cfg(feature="foreground-auto-review")]
     ScanRetained(u8),
 }
 
@@ -50,32 +52,34 @@ struct ResidentHooks<'a> {
     replacement: Option<[u8;6]>,
     sweep: bool,
     detail: Option<crate::session::RejoinDetail>,
+    refusal: u8,
 }
 
 impl Hooks for ResidentHooks<'_> {
     fn admitted(&mut self) -> bool {
         if crate::packet_api::ath_packet_callback_active() != 0
             || !crate::session::valid(self.request, self.entropy)
-        { return false; }
+        { self.refusal=3; return false; }
         let s = crate::state();
         if !crate::verified_bench_endpoint(s) || s.linear == 0 || s.slot.is_none()
             || !s.dma.image_owned() || !matches!(s.pause, crate::session::Pause::None)
-        { return false; }
-        let (Some(link), Some(region)) = (s.link.as_mut(), s.dma.region()) else { return false; };
+        { self.refusal=4; return false; }
+        let (Some(link), Some(region)) = (s.link.as_mut(), s.dma.region()) else { self.refusal=4; return false; };
         if crate::arena::owned_region()!=Some(region) || link.ap!=self.request.bssid
             || link.channel!=self.request.channel || !matches_generation(link.recovery_generation,self.request)
-        { return false; }
+        { self.refusal=5; return false; }
         #[cfg(feature="foreground-auto-review")]
         {
-            if !link.return_gate.matches_network(&self.request.ssid,self.request.ssid_len){return false;}
+            if !link.return_gate.matches_network(&self.request.ssid,self.request.ssid_len){self.refusal=6; return false;}
             let scan_requested=self.request.reserved[8]==0xa9;
-            if self.request.reserved[8]!=0&&!scan_requested{return false;}
+            if self.request.reserved[8]!=0&&!scan_requested{self.refusal=7; return false;}
             if let Some(target)=link.return_gate.target(link.ap,link.liveness.pending()){
                 if target!=link.ap{self.replacement=Some(target);}
             }else if scan_requested&&link.return_gate.can_sweep(link.liveness.pending()){
                 self.sweep=true;
-            }else{return false;}
+            }else{self.refusal=8; return false;}
         }
+        self.refusal=9; // Returned only if pending loss can no longer be consumed.
         link.liveness.take()
     }
 
@@ -105,10 +109,12 @@ impl Hooks for ResidentHooks<'_> {
 pub unsafe fn run_on_liveness_signal(
     attempt: &mut Attempt, request: &WifiConnectReq, entropy: &[u8; 32],
 ) -> Status {
-    let mut hooks=ResidentHooks { request, entropy, replacement:None, sweep:false, detail:None };
+    let mut hooks=ResidentHooks { request, entropy, replacement:None, sweep:false, detail:None, refusal:0 };
     let result=run(attempt,&mut hooks);
+    let _refusal=hooks.refusal;
     #[cfg(feature="foreground-auto-review")]
     {
+        if result==Status::NotAdmitted{return Status::AdmissionRefused(_refusal);}
         if result==Status::Recovered&&(hooks.replacement.is_some()||hooks.sweep){return Status::RecoveredAlternate;}
         if result==Status::RejoinRefused&&hooks.sweep{
             return Status::ScanRetained(match hooks.detail {

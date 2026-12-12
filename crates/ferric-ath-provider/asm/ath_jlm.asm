@@ -642,7 +642,7 @@ dispatch:
  jne .recover_busy
  call packet_owns_vector
  test eax,eax
- jz .recover_refused
+ jz .recover_vector_lost
  mov [ath_saved_esp],esp
  mov esp,ath_r0_stack_top
 %ifdef FOREGROUND_AUTO_REVIEW
@@ -674,6 +674,13 @@ dispatch:
 .recover_busy:
  mov dword [ebp+CLIENT_EAX],2
  jmp .done
+.recover_vector_lost:
+%ifdef FOREGROUND_AUTO_REVIEW
+ cmp word [ebp+CLIENT_EBX],0x5257
+ jne .recover_refused
+ mov dword [ebp+CLIENT_EAX],0xaa010005
+ jmp .done
+%endif
 .recover_refused:
  mov dword [ebp+CLIENT_EAX],5
  jmp .done

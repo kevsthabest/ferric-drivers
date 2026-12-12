@@ -306,6 +306,20 @@ class Foreground(unittest.TestCase):
         self.assertEqual(self.run_client(automatic=True), ((0x4c,0),
             ["claim","release","recover","claim","release"],[1,3,1]))
 
+    def test_automatic_client_keeps_status_5_and_prints_handoff_reason(self):
+        for code, reason in [(1, b"packet-vector-changed"),
+                             (5, b"association-or-arena-changed"),
+                             (8, b"return-evidence-not-ready"),
+                             (99, b"unclassified-refusal")]:
+            with self.subTest(code=code):
+                output = bytearray()
+                result = self.run_client(automatic=True,
+                                         rejoin_status=0xaa000005 | (code << 16),
+                                         captured_output=output)
+                self.assertEqual(result[0], (0x4c, 5))
+                self.assertEqual(result[1], ["claim", "release", "recover"])
+                self.assertIn(b"handoff=" + reason, output)
+
     def test_automatic_client_scans_once_after_no_same_channel_return(self):
         output = bytearray()
         self.assertEqual(self.run_client(automatic=True,no_return=True,

@@ -164,7 +164,9 @@ pub extern "C" fn ath_dos_recover(seg: u32, off: u32) -> u32 {
     for i in 0..RECOVERY_READ_LEN { unsafe { core::ptr::write_volatile((src + i) as *mut u8, 0) } }
 
     let status = if crate::packet_api::ath_packet_busy() != 0 { 2 }
-        else if !crate::checkpoint::eligible() { 5 }
+        else if !crate::checkpoint::eligible() {
+            if cfg!(feature="foreground-auto-review"){0xaa02_0005}else{5}
+        }
         else if state().recovery_spent { 8 }
         else {
             let mut permit = Attempt::armed();
@@ -181,6 +183,8 @@ pub extern "C" fn ath_dos_recover(seg: u32, off: u32) -> u32 {
                     state().recovery_spent = true;
                     0
                 }
+                #[cfg(feature="foreground-auto-review")]
+                Status::AdmissionRefused(code) => 0xaa00_0005|(u32::from(code)<<16),
                 #[cfg(feature="foreground-auto-review")]
                 Status::ScanRetained(code) => {
                     state().recovery_spent = true;
