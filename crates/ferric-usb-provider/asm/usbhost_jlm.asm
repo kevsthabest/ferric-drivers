@@ -53,8 +53,15 @@ extern usbstand_ehci_run_once
 %endif
 %elifdef USB_EHCI_NEC
 extern usbstand_nec_ehci_once
+%ifdef USB_NEC_COLD
+%define PREP_VERB 0x31
+%define PREP_REPLY 0x4e43
+%else
 %define PREP_VERB 0x30
-%ifdef USB_EHCI_SYNTH
+%endif
+%ifdef USB_NEC_COLD
+; distinct client marker above
+%elifdef USB_EHCI_SYNTH
 %define PREP_REPLY 0x4554
 %else
 %define PREP_REPLY 0x4e45
@@ -88,7 +95,9 @@ extern usbstand_prepare_once
 %else
 %define USB_DDB 0xfd0c
 %ifdef USB_EHCI_NEC
-%ifdef USB_EHCI_SYNTH
+%ifdef USB_NEC_COLD
+%define USB_DDB_NAME "NECCOLD "
+%elifdef USB_EHCI_SYNTH
 %define USB_DDB_NAME "NECETST "
 %else
 %define USB_DDB_NAME "NECEHCI "
@@ -346,6 +355,10 @@ dispatch:
  mov esp,edi
  pop edi
 %elifdef USB_EHCI_NEC
+%ifdef USB_NEC_COLD
+ cmp word [ebp+CLIENT_ECX],0x434d
+ jne .prepare_occupied
+%endif
  push edi
  xor edi,edi
  mov eax,0xfd0e
@@ -722,7 +735,15 @@ usbstand_ehci_commit:
  shr eax,12
  mov ecx,[esp+8]
  shr ecx,12
-%ifdef USB_NEC_BACKEND
+%ifdef USB_NEC_COLD
+ cmp ecx,0xfe000
+ jne .readonly
+ push dword 0x00120000
+ jmp .mapped_flags
+.readonly:
+ push dword 0x00100000
+.mapped_flags:
+%elifdef USB_NEC_BACKEND
  push dword 0x00120000           ; only the fixed, admitted NEC aperture
 %elifdef USB_EHCI_RUN
  push dword 0x00120000           ; PC_CACHEDIS | PC_WRITEABLE, emulator run only
@@ -750,4 +771,30 @@ usbstand_ehci_unmap:
  add esp,8
  ret
 %endif
+%endif
+
+%ifdef USB_NEC_COLD
+; Fixed PCI selectors supplied by the board adapter, never by the DOS client.
+; 16-bit COMMAND and PMCSR accesses leave the status halfword alone.
+%macro cold_write 2
+global %1
+%1:
+ pushfd
+ cli
+ mov dx,0xcf8
+ in eax,dx
+ push eax
+ mov eax,[esp+12]
+ out dx,eax
+ mov dx,0xcfc
+ mov eax,[esp+16]
+ out dx,%2
+ mov dx,0xcf8
+ pop eax
+ out dx,eax
+ popfd
+ ret
+%endmacro
+cold_write nec_pci16, ax
+cold_write nec_pci_bar, eax
 %endif
