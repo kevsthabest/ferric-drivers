@@ -114,7 +114,7 @@ fn pci_ready(p: PciSnapshot) -> bool {
         && p.command & PCI_DMA_OR_MEM == PCI_MEM_ONLY
 }
 
-fn read_valid(value: Option<u32>) -> Result<u32, Error> {
+pub(crate) fn read_valid(value: Option<u32>) -> Result<u32, Error> {
     value.filter(|&v| v != u32::MAX).ok_or(Error::RegistersUnavailable)
 }
 
@@ -167,6 +167,11 @@ fn inspect(
         return Err(Error::InvalidCapabilities);
     }
     let legacy_offset = legacy(io, slot, HccParams::from_raw(hcc).eecp())?;
+    let cmd = check_idle(io, bar, op_offset)?;
+    Ok(Controller { bar, op_offset, hcs, hcc, cmd, legacy_offset })
+}
+
+pub(crate) fn check_idle(io: &mut impl EhciPrepareIo, bar: u32, op_offset: u32) -> Result<u32, Error> {
     let cmd = read_valid(io.read_mmio(bar, op_offset + op::USBCMD))?;
     let status = read_valid(io.read_mmio(bar, op_offset + op::USBSTS))?;
     let irq = read_valid(io.read_mmio(bar, op_offset + op::USBINTR))?;
@@ -179,10 +184,10 @@ fn inspect(
     {
         return Err(Error::ControllerActive);
     }
-    Ok(Controller { bar, op_offset, hcs, hcc, cmd, legacy_offset })
+    Ok(cmd)
 }
 
-fn geometry(lin: u32, phys: u32) -> Option<DmaGeometry> {
+pub(crate) fn geometry(lin: u32, phys: u32) -> Option<DmaGeometry> {
     if phys == 0 || (lin ^ phys) & (PAGE - 1) != 0 {
         return None;
     }

@@ -73,3 +73,34 @@ all 512 bytes of sector 7; blank data must fail byte verification and no
 device must fail the operation. Each case refuses retry and provider/broker
 unload after publication. This is not a mounted DOS drive, a shipping
 EHCI driver, a drain measurement, or a physical hardware test.
+
+
+## DynaBook NEC admission (offline)
+
+The separate `ehci_nec` module targets 00:0C.0/.1 (1033:0035 rev 41)
+and .2 (1033:00E0 rev 02). The [cold scan](../hardware/dynabook-ss2000m-hwscan.txt)
+shows unassigned BARs on .1 and .2. This layout refuses before MMIO.
+The [Stage H report](../hardware/dynabook-ss2000m-ehci.txt) supplies
+the NEC 0.95 capability signature and assigned addresses. Its active
+state also refuses. The intermediate idle fixture is synthetic.
+
+Only a backend that holds exclusive group custody and independently
+proves aperture safety and firmware handoff may submit a decoded,
+non-mastering group. Require a halted EHCI, no active schedules,
+interrupts or CONFIGFLAG, and the recorded capability signature.
+Recheck all PCI functions and routing around the unpublished DMA pin.
+
+HCSPARAMS 0x2395 has bit 7 set. Under the
+[EHCI routing rules](https://www.intel.la/content/dam/www/public/us/en/documents/technical-specifications/ehci-specification-for-usb.pdf)
+(2.2.3 and 2.2.5), read five low nibbles at BAR+0x0C. Never infer
+physical routing from the QEMU fixture or the integrated log's owner
+labels. The report lacks the raw map. Validate this interpretation
+on the older NEC revision before enabling routing. Unit tests cover all
+32 binary assignments, invalid destinations, capacity, and map drift.
+
+No production NecIo implementation, JLM entry, power transition, DMA
+start or port ownership change is included. Before activation, prove
+the cold BAR pair can be reserved, assigned and restored, reconcile
+the USB branch broker with main's FD0B, and verify each actual OHCI
+destination is operational with its own pinned resources. Keep the
+emulated ICH9 path isolated. No boot edits or physical writes.
