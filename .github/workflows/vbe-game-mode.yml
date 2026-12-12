@@ -1,0 +1,76 @@
+name: DOS VBE game-mode checks
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/vbe-game-mode.yml'
+      - 'crates/abi/**'
+      - 'crates/ferric-vbe/**'
+      - 'crates/cbprobe/asm/vbe*.asm'
+      - 'crates/cbprobe/test_vbemode.py'
+      - 'docs/drivers/vbe-standalone-package.md'
+      - 'crates/cbprobe/qemu_vbe_game_path_smoke.py'
+      - 'crates/cbprobe/test_vbectl_mode_selection.py'
+      - 'crates/gate1-svc/elf32_to_coff.py'
+      - 'crates/gate1-svc/jlm_merge.ld'
+      - 'scripts/check_readonly.py'
+      - 'scripts/build-freedos-qemu-floppy.sh'
+      - 'scripts/check_*purity.py'
+      - 'Cargo*'
+      - 'Dockerfile'
+      - '.cargo/**'
+      - 'rust-toolchain.toml'
+      - 'targets/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qemu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: docker build -t ferric-vbe-check .
+      - name: Check bank independence and 16-bit framebuffer readback in FreeDOS
+        run: |
+          mkdir -p out
+          docker run --rm -v "$PWD:/work" -w /work ferric-vbe-check sh -ec '
+            sh crates/ferric-vbe/build.sh
+            for tool in vbectl vbemode vbepal vbeprobe; do
+              src="crates/cbprobe/asm/$tool.asm"
+              python3 scripts/check_asm_purity.py "$src"
+              nasm -f bin -o "out/$(echo "$tool" | tr a-z A-Z).COM" "$src"
+            done
+            python3 scripts/normalize_pe_timestamp.py out/VBE.JLM
+            sh scripts/build-freedos-qemu-floppy.sh out/vbe-freedos.img
+            rc=0
+            python3 crates/cbprobe/qemu_vbe_game_path_smoke.py out/vbe-freedos.img /opt/freedos/hdpmi/hdpmi32i.exe >out/vbe-game-mode.log 2>&1 || rc=$?
+            cat out/vbe-game-mode.log
+            exit "$rc"
+          '
+      - name: Check the same DOS executable against synthetic BIOS mode tables
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-unicorn
+          /usr/bin/python3 crates/cbprobe/test_vbectl_mode_selection.py out/VBECTL.COM
+          /usr/bin/python3 crates/cbprobe/test_vbemode.py out/VBEMODE.COM
+      - name: Pin standalone display package bytes
+        run: |
+          mkdir -p out/vbe-candidate
+          cp out/{VBE.JLM,VBEMODE.COM,VBECTL.COM,VBEPAL.COM,VBEPROBE.COM} out/vbe-candidate/
+          cp docs/drivers/vbe-standalone-package.md out/vbe-candidate/README.md
+          git rev-parse HEAD > out/vbe-candidate/SOURCE.txt
+          (cd out/vbe-candidate && sha256sum VBE.JLM VBEMODE.COM VBECTL.COM VBEPAL.COM VBEPROBE.COM README.md SOURCE.txt | tee SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vbe-dos-package-${{ github.event.pull_request.head.sha || github.sha }}
+          path: out/vbe-candidate/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: vbe-game-mode-transcript
+          path: out/vbe-game-mode.log
+          if-no-files-found: warn
