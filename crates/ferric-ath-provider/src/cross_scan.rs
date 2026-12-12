@@ -44,7 +44,16 @@ pub(crate) fn find(io:&mut impl TransportIo,region:Region,sta:[u8;6],old:[u8;6],
         let mut frame=[0u8;RX_BUF_SIZE];
         let mut first=None;
         let mut counts=Counts::default();
-        for ch in 1..=11 {
+        let mut lone=None;
+        // At most one extra listen, and only after one qualifying beacon
+        // across the full sweep. Never try another sweep or handshake.
+        for slot in 1..=12 {
+            let confirming=slot==12;
+            let (ch,mut sample)=if confirming{
+                if first.is_some()||counts.eligible!=1{break;}
+                let Some((channel,peer,seq))=lone else{break;};
+                (channel,Some((peer,seq)))
+            }else{(slot,None)};
             if io.read(0x4020)!=srev||!radio::ar2413_set_channel_2g(io,2407+5*u16::from(ch)){
                 return Err(UnsafeState);
             }
@@ -56,17 +65,20 @@ pub(crate) fn find(io:&mut impl TransportIo,region:Region,sta:[u8;6],old:[u8;6],
             }
             if !engine::resume_retained_rx(t.io,region)
                 ||!radio::ar2413_retained_pcu_rx(t.io,true){return Err(UnsafeState);}
-            let mut sample:Option<([u8;6],u16)>=None;
             for _ in 0..240 {
                 if !t.io.delay_ms(1){return Err(UnsafeState);}
                 let Some(n)=t.receive_retained(&mut frame).map_err(|_|UnsafeState)?else{continue;};
                 let Some((peer,seq))=counts.add(recovery_beacon_diagnostic(&frame[..n-4],ch,ssid))else{continue;};
                 if let Some((p,last))=sample {
                     if p==peer&&(1..0x800).contains(&(seq.wrapping_sub(last)&0xfff)){
-                        if peer==old{first=Some((peer,ch));break;}
+                        if confirming||peer==old{first=Some((peer,ch));break;}
                         if first.is_none(){first=Some((peer,ch));}
                     }
                 }
+                // A revisit must confirm the original single beacon,
+                // not substitute a different peer or duplicate sequence.
+                if confirming{continue;}
+                if counts.eligible==1{lone=Some((ch,peer,seq));}
                 sample=Some((peer,seq));
             }
             *index=t.rx_index;
@@ -100,11 +112,12 @@ mod tests{
     const NEW:[u8;6]=[2,6,7,8,9,10];
     struct Model{
         regs:BTreeMap<usize,u32>, count:u8, emits:bool, sequence:u16, pending:bool, passive_starts:u8,
+        first_limit:u16, revisit:Option<([u8;6],u16)>, revisit_emitted:bool,
     }
     impl Model{
         fn new(emits:bool,ptr:u32)->Self{
             Self{regs:BTreeMap::from([(0x4020,0x78),(0x0c,ptr),(8,4)]),
-                count:0,emits,sequence:0,pending:false,passive_starts:0}
+                count:0,emits,sequence:0,pending:false,passive_starts:0,first_limit:2,revisit:None,revisit_emitted:false}
         }
     }
     impl RegisterIo for Model{
@@ -118,7 +131,7 @@ mod tests{
                 assert_eq!(self.regs[&8],0);
                 assert_ne!(self.regs[&0x8048]&0x20,0);
                 self.count+=1;
-                assert!(self.count<=12);
+                assert!(self.count<=13);
             }
             if o==8&&v==4&&self.regs[&0x803c]==0x10{
                 assert_eq!(self.regs[&0x8048]&6,6);
@@ -127,9 +140,16 @@ mod tests{
             self.regs.insert(o,v);
         }
         fn delay_ms(&mut self,_:u32)->bool{
-            if self.emits&&self.count==6&&self.regs[&8]==4&&self.sequence<2 {
+            if self.regs[&8]!=4{return true;}
+            if self.emits&&self.count==6&&self.sequence<self.first_limit {
                 self.sequence+=1;
                 self.pending=true;
+            }else if self.count==12&&self.passive_starts==12&&!self.revisit_emitted{
+                if let Some((_,seq))=self.revisit{
+                    self.sequence=seq;
+                    self.revisit_emitted=true;
+                    self.pending=true;
+                }
             }
             true
         }
@@ -149,7 +169,8 @@ mod tests{
         }
         fn copy_frame(&mut self,_:usize,d:&mut [u8])->bool{
             d.fill(0);d[0]=0x80;d[4..10].fill(0xff);
-            d[10..16].copy_from_slice(&NEW);d[16..22].copy_from_slice(&NEW);
+            let peer=if self.revisit_emitted{self.revisit.unwrap().0}else{NEW};
+            d[10..16].copy_from_slice(&peer);d[16..22].copy_from_slice(&peer);
             d[22..24].copy_from_slice(&(self.sequence<<4).to_le_bytes());
             d[34]=0x10;
             d[36..44].copy_from_slice(&[0,3,b'L',b'a',b'b',3,1,6]);
@@ -167,6 +188,24 @@ mod tests{
         let mut m=Model::new(true,r.physical);
         assert_eq!(find(&mut m,r,OLD,OLD,&mut 0,b"Lab",0x78),Ok((NEW,6)));
         assert_eq!((m.passive_starts,m.regs[&0x0c]),(11,r.physical));
+    }
+
+    #[test]
+    fn singleton_needs_a_fresh_matching_beacon_on_one_revisit(){
+        let r=Region::new(0x20000,0x40000).unwrap();
+        for (revisit,expect) in [
+            (Some((NEW,2)),Ok((NEW,6))),
+            (Some((NEW,1)),Err(Failure::NoCandidate(0x2202))),
+            (Some((OLD,2)),Err(Failure::NoCandidate(0x2202))),
+            (None,Err(Failure::NoCandidate(0x1101))),
+        ] {
+            let mut m=Model::new(true,r.physical);
+            m.first_limit=1;
+            m.revisit=revisit;
+            assert_eq!(find(&mut m,r,OLD,OLD,&mut 0,b"Lab",0x78),expect);
+            assert_eq!((m.passive_starts,m.regs[&0x0c]),(12,r.physical));
+            assert_eq!(m.count,if expect.is_ok(){13}else{12});
+        }
     }
 
     #[test]
