@@ -98,3 +98,17 @@ Enter only the leased DOS IPv4 address and gateway from this boot. Without
 /F, the original hidden prompts remain, with an early association check.
 A precheck refusal does not call for interrupting the AP. Use the client
 and resident from the same package; the active-association query is new.
+
+Recovery reboot investigation (offline review only)
+---------------------------------------------------
+The automatic review dispatcher uses a separate 16 KiB privileged
+stack with the saved return ESP above it, and supplies 16-byte call-site
+alignment. The manual reconnect and IRQ/polling stacks are unchanged.
+The two resident-call markers are printed from DOS after the ARP handle
+is released and before it is reacquired. The return marker can be
+absent if a pending interrupt runs before control returns to DOS.
+
+CI archives the exact #169 baseline and candidate disassembly. An
+entry prologue is only a local allocation; nested calls, stack probes,
+temporary pushes and interrupt paths still need audit. More room or
+a clean CI run neither proves the cause nor qualifies this for hardware.

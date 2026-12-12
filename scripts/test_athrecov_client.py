@@ -364,6 +364,15 @@ class Foreground(unittest.TestCase):
         self.assertEqual(self.run_client(automatic=True), ((0x4c,0),
             ["claim","release","recover","claim","release"],[1,3,1]))
 
+    def test_automatic_prints_both_sides_of_resident_call(self):
+        for result in (0, 0xaa080005, 0xa9010007):
+            with self.subTest(result=result):
+                output = bytearray()
+                self.run_client(automatic=True, rejoin_status=result, captured_output=output)
+                enter = output.index(b"entering resident recovery")
+                returned = output.index(b"resident recovery returned")
+                self.assertLess(enter, returned)
+
     def test_automatic_client_keeps_status_5_and_prints_handoff_reason(self):
         for code, reason in [(1, b"packet-vector-changed"),
                              (5, b"association-or-arena-changed"),
