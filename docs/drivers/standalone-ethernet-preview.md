@@ -41,3 +41,8 @@ Stop on any failure or uncertain state. Status 5 retains DMA memory.
 No retry, forced unload, automatic reboot or hot switching.
 NTEST is the emulator exchange test. Physical network settings and transfer
 checks need separate review. This package does not qualify audio coexistence.
+
+ETHINIT checks for an incumbent INT 60h vector before the resident NIC
+probe, then rechecks before allocation and before handoff. The initial
+occupied-vector refusal does not call a resident NIC verb. The emulator
+checks ownership precedence with and without an installed NIC.

@@ -109,6 +109,19 @@ def main():
         ("occupied vector refused", "ETHINIT: status=4" in s),
         ("foreign handler preserved", "OWN60: intact" in s),
     ])
+    # Without a NIC, a premature probe would return status 1 rather
+    # than the required ownership refusal. Keep the NIC-present case too.
+    run(base, output, "occupied-no-nic", [
+        "JLOAD FRES.JLM",
+        "JLOAD I8255X.JLM",
+        "OWN60",
+        "ETHINIT > COM1",
+        "OWN60 /V > COM1",
+    ], False, lambda s: [
+        ("ownership checked ahead of PCI probe", "ETHINIT: status=4" in s
+         and "ETHINIT: status=1" not in s),
+        ("foreign handler preserved", "OWN60: intact" in s),
+    ])
     run(base, output, "negative", [
         "JLOAD I8255X.JLM",
         "ETHINIT > COM1",

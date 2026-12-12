@@ -58,6 +58,16 @@ start:
     mov word [status],2
     jmp .report
 .have_jlm:
+    ; AX=3 can claim resources, enable PCI I/O and read the NIC's MAC.
+    ; Refuse a foreign vector before calling any resident verb.
+    mov ax,0x3560
+    int 0x21
+    mov ax,es
+    or ax,bx
+    jz .probe
+    mov word [status],4
+    jmp .report
+.probe:
     mov ax, 0x0003
     call far [entry_off]
     mov [api_cx], cx
