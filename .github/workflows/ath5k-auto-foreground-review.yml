@@ -6,6 +6,7 @@ on:
       - 'crates/ferric-ath-provider/**'
       - 'crates/ferric-ath5k/**'
       - 'scripts/test_athrecov_client.py'
+      - 'scripts/test_ath_recovery_dispatch.py'
       - 'scripts/seal-ath5k-attended-recovery.py'
       - 'docs/ath5k-auto-recovery.txt'
 permissions:
@@ -24,6 +25,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm
           python3 -m pip install --quiet unicorn
           python3 scripts/test_athrecov_client.py -v
+          python3 scripts/test_ath_recovery_dispatch.py -v
           python3 scripts/test_athconn_preflight.py -v
       - name: Test beacon parser, return gate and provider host code
         run: |
