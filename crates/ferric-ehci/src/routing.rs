@@ -47,12 +47,10 @@ pub enum DeviceSpeed {
     FullOrLow,
 }
 
-/// Which companion serves a port, per HCSPARAMS. With routing rule 1
-/// the ports divide evenly: companion c takes ports
-/// [c * N_PCC, (c + 1) * N_PCC). With rule 0 the HCSP_PORTROUTE array
-/// assigns each port individually; the seam reads that array from the
-/// capability block and passes the per-port companion in directly, so
-/// this function covers the rule-1 arithmetic the uPD720100A uses.
+/// Arithmetic assignment for routing rule 0 or a separately established
+/// fixture layout. Rule 1 requires HCSP-PORTROUTE (EHCI 2.2.3, 2.2.5).
+/// This legacy helper does not read that register. Standalone NEC admission
+/// uses ferric_usb_host::ehci_nec::Routes instead.
 pub fn companion_for_port(params: &HcsParams, port: u8) -> Option<u8> {
     let per = params.n_ports_per_companion();
     if per == 0 || params.n_companions() == 0 || port >= params.n_ports() {

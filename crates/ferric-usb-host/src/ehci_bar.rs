@@ -14,14 +14,14 @@ const PAGE: u32 = 4096;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Claim {
-    // FD07 kind 1, a=BDF, b=0.
+    // FD0B kind 1, a=BDF, b=0.
     Pci(Slot),
-    // FD07 kind 6, a=base, b=length.
+    // FD0B kind 6, a=base, b=length.
     Mmio { base: u32, len: u32 },
 }
 
 impl Claim {
-    /// Existing FD07 wire arguments, not a second resource broker.
+    /// Existing FD0B wire arguments, not a second resource broker.
     pub const fn fres_args(self) -> (u32, u32, u32) {
         match self {
             Self::Pci(slot) => (1, ((slot.device() as u32) << 3) | slot.function() as u32, 0),
@@ -286,6 +286,70 @@ fn rehearse<I: BarIo>(io: &mut I, d: Device, siblings: Option<(Device, Device)>,
     Result::Retain
 }
 
+/// Cold boot rehearsal for both disabled functions. Decode remains off
+/// throughout. No adapter here can enable PCI mastering or write MMIO.
+pub fn rehearse_dynabook_pair<I: BarIo>(io: &mut I) -> Result {
+    let base = HISTORIC_BASE;
+    let len = 2 * PAGE;
+    let siblings = Some((NEC_PRIMARY, NEC_COMPANION));
+    let Some(ehci_cmd) = snapshot(io, NEC_EHCI) else { return Result::Refused; };
+    let Some(initial @ (primary_cmd, primary_bar, secondary_cmd)) =
+        sibling_snapshot(io, siblings) else { return Result::Refused; };
+    if !matches!(primary_cmd & DECODE_OR_MASTER, 0 | 2) || primary_bar != 0xf7eb_f000
+        || !io.permits_aperture(base, len) || census_clear(io, base, len) != Some(true)
+    {
+        return Result::Refused;
+    }
+    let held = [
+        Claim::Pci(PRIMARY), Claim::Pci(COMPANION), Claim::Pci(EHCI),
+        Claim::Mmio { base: primary_bar, len: PAGE }, Claim::Mmio { base, len },
+    ];
+    for (i, &claim) in held.iter().enumerate() {
+        match io.claim(claim) {
+            ClaimState::Acquired => (),
+            ClaimState::Refused => return release(io, &held[..i], Result::Refused),
+            ClaimState::Ambiguous => return Result::Retain,
+        }
+    }
+    if !io.permits_aperture(base, len) || census_clear(io, base, len) != Some(true)
+        || sibling_snapshot(io, siblings) != Some(initial) || snapshot(io, NEC_EHCI) != Some(ehci_cmd)
+    {
+        return release(io, &held, Result::Refused);
+    }
+
+    // Sample once per transition. An uncertain read is not an ignored write.
+    let state = |io: &mut I| {
+        if !exact_bar_state(io, NEC_PRIMARY, primary_cmd, primary_bar)
+            || !present(io, NEC_COMPANION) || !present(io, NEC_EHCI)
+            || io.read(COMPANION, 4)? & 0xffff != secondary_cmd
+            || io.read(EHCI, 4)? & 0xffff != ehci_cmd
+        {
+            return None;
+        }
+        Some((io.read(COMPANION, 0x10)?, io.read(EHCI, 0x10)?))
+    };
+    let one = Some((base + PAGE, 0));
+    io.write_bar0(COMPANION, base + PAGE);
+    match state(io) {
+        Some((0, 0)) => return release(io, &held, Result::WriteRefused),
+        s if s == one => (),
+        _ => return Result::Retain,
+    }
+    io.write_bar0(EHCI, base);
+    let result = match state(io) {
+        s if s == Some((base + PAGE, base)) => {
+            io.write_bar0(EHCI, 0);
+            if state(io) != one { return Result::Retain; }
+            Result::AssignedAndRestored
+        }
+        s if s == one => Result::WriteRefused,
+        _ => return Result::Retain,
+    };
+    io.write_bar0(COMPANION, 0);
+    if state(io) != Some((0, 0)) { return Result::Retain; }
+    release(io, &held, result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,6 +367,7 @@ mod tests {
         mutate_after_claim: Option<(Slot, u8, u32)>,
         write: Option<u32>,
         ignore_restore: bool,
+        ignore_second: bool,
     }
 
     const PAIR: Claim = Claim::Mmio { base: HISTORIC_BASE, len: 8192 };
@@ -311,7 +376,7 @@ mod tests {
         fn new() -> Self {
             let mut f = Self {
                 cfg: BTreeMap::new(), trace: Vec::new(), aperture: true, claim_error: None,
-                refuse_release: None, mutate_after_claim: None, write: None, ignore_restore: false,
+                refuse_release: None, mutate_after_claim: None, write: None, ignore_restore: false, ignore_second: false,
             };
             for (d, hdr) in [(NEC_PRIMARY, 0x80), (NEC_COMPANION, 0), (NEC_EHCI, 0)] {
                 f.put(d.slot, 0, d.id);
@@ -355,9 +420,75 @@ mod tests {
         }
         fn write_bar0(&mut self, s: Slot, bar: u32) {
             self.trace.push(Event::Write(s, bar));
+            if self.ignore_second && s == EHCI && bar != 0 { return; }
             if bar != 0 { self.put(s, 0x10, self.write.unwrap_or(bar)); }
             else if !self.ignore_restore { self.put(s, 0x10, bar); }
         }
+    }
+
+    #[test]
+    fn pair_rejects_prior_sd_assignment_and_alternate_firmware_layout() {
+        let mut f = cold_pair();
+        let sd = Slot::bus0(0x12, 0).unwrap();
+        f.put(sd, 0, 0x0805_1179);
+        f.put(sd, 8, 0x0880_0003);
+        f.put(sd, 0x10, HISTORIC_BASE);
+        assert_eq!(rehearse_dynabook_pair(&mut f), Result::Refused);
+        assert!(f.trace.is_empty());
+
+        let mut f = cold_pair();
+        for (slot, bar) in [(PRIMARY, 0xf7eb_f000), (COMPANION, 0xf7eb_e000), (EHCI, 0xf7eb_df00)] {
+            f.put(slot, 4, 6);
+            f.put(slot, 0x10, bar);
+        }
+        assert_eq!(rehearse_dynabook_pair(&mut f), Result::Refused);
+        assert!(f.trace.is_empty());
+    }
+
+    fn cold_pair() -> Fixture {
+        let mut f = Fixture::new();
+        f.put(PRIMARY, 4, 2);
+        f
+    }
+
+    #[test]
+    fn pair_assigns_companion_first_then_restores_in_reverse() {
+        let mut f = cold_pair();
+        assert_eq!(rehearse_dynabook_pair(&mut f), Result::AssignedAndRestored);
+        assert_eq!(f.trace[5..9], [
+            Event::Write(COMPANION, HISTORIC_BASE + PAGE), Event::Write(EHCI, HISTORIC_BASE),
+            Event::Write(EHCI, 0), Event::Write(COMPANION, 0),
+        ]);
+        assert_eq!(f.trace.len(), 14);
+        assert_eq!(f.trace.last(), Some(&Event::Release(Claim::Pci(PRIMARY))));
+        assert_eq!(f.read(COMPANION, 0x10), Some(0));
+        assert_eq!(f.read(EHCI, 0x10), Some(0));
+    }
+
+    #[test]
+    fn pair_refuses_active_primary_overlap_and_drift() {
+        let mut active = Fixture::new();
+        assert_eq!(rehearse_dynabook_pair(&mut active), Result::Refused);
+        assert!(active.trace.is_empty());
+        let mut f = cold_pair();
+        let other = f.device(0, 0x0200_0000);
+        f.mutate_after_claim = Some((other, 0x10, HISTORIC_BASE + PAGE));
+        assert_eq!(rehearse_dynabook_pair(&mut f), Result::Refused);
+        assert!(!f.trace.iter().any(|e| matches!(e, Event::Write(..))));
+    }
+
+    #[test]
+    fn pair_recovers_ignored_second_write_but_retains_on_uncertain_restore() {
+        let mut f = cold_pair();
+        f.ignore_second = true;
+        assert_eq!(rehearse_dynabook_pair(&mut f), Result::WriteRefused);
+        assert_eq!(f.read(COMPANION, 0x10), Some(0));
+        assert_eq!(f.trace.last(), Some(&Event::Release(Claim::Pci(PRIMARY))));
+        let mut f = cold_pair();
+        f.ignore_restore = true;
+        assert_eq!(rehearse_dynabook_pair(&mut f), Result::Retain);
+        assert_eq!(f.trace.last(), Some(&Event::Write(EHCI, 0)));
+        assert!(!f.trace.iter().any(|e| matches!(e, Event::Release(_))));
     }
 
     #[test]
@@ -518,7 +649,7 @@ mod qtest {
     }
 
     // All config cycles terminate at QTest in a guest with no running CPU.
-    // The MMIO and PCI claims exercise order only, not the real FD07 service.
+    // The MMIO and PCI claims exercise order only, not the real FD0B service.
     unsafe impl BarIo for Qemu {
         fn read(&mut self, slot: Slot, offset: u8) -> Option<u32> {
             self.select(slot, offset);
