@@ -17,7 +17,7 @@ bios = Path(sys.argv[2]).resolve(strict=True)
 with tempfile.TemporaryDirectory(prefix="nec-ehci-") as work:
     img = Path(work) / "case.img"
     shutil.copyfile(sys.argv[1], img)
-    for name in ["FERRIC.JLM", "NECEHCI.COM", "NECEHCI.JLM", "NECETST.JLM", "NECETST.COM", "PREPFRES.JLM"]:
+    for name in ["NECCOLD.COM", "NECCOLD.JLM", "FERRIC.JLM", "NECEHCI.COM", "NECEHCI.JLM", "NECETST.JLM", "NECETST.COM", "PREPFRES.JLM"]:
         target = "FRES.JLM" if name == "PREPFRES.JLM" else name
         subprocess.run(["mcopy", "-o", "-i", str(img), str(out / name), "::/" + target], check=True)
 
@@ -31,6 +31,16 @@ with tempfile.TemporaryDirectory(prefix="nec-ehci-") as work:
         return [f"{name} > COM1", f"IF ERRORLEVEL {status+1} GOTO BAD",
                 f"IF NOT ERRORLEVEL {status} GOTO BAD"]
 
+    run(img, logs, "cold-no-broker", [
+        *load("NECCOLD"), *expect("NECCOLD", 4), *unload("NECCOLD"),
+    ], True, ["NECCOLD: status=4"], bios=bios)
+    run(img, logs, "cold-refusal", [
+        *load("FRES"), *load("NECCOLD"), *expect("NECEHCI", 5),
+        *expect("NECCOLD", 2), *expect("NECCOLD", 2), *unload("NECCOLD"),
+        *load("NECEHCI"), *expect("NECCOLD", 5), *unload("NECEHCI"), *unload("FRES"),
+    ], True, ["NECEHCI: status=5", "NECCOLD: status=5",
+              "JLoad: 'FRES.JLM' unloaded successfully."], bios=bios,
+        counts={"NECCOLD: status=2": 2})
     run(img, logs, "nec-no-broker", [
         *load("NECEHCI"), *expect("NECEHCI", 4), *unload("NECEHCI"),
     ], True, ["NECEHCI: status=4"], bios=bios)

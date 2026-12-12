@@ -353,19 +353,19 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
     }
 }
 
-#[cfg(any(feature = "emulated-ohci", feature = "emulated-ehci-run"))]
+#[cfg(any(feature = "emulated-ohci", feature = "emulated-ehci-run", feature = "nec-cold"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn usb_host_port_read8(port: u16) -> u8 {
     let val: u8;
     unsafe { core::arch::asm!("in al,dx", in("dx") port, out("al") val, options(nomem, nostack)); }
     val
 }
-#[cfg(any(feature = "emulated-ohci", feature = "emulated-ehci-run"))]
+#[cfg(any(feature = "emulated-ohci", feature = "emulated-ehci-run", feature = "nec-cold"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn usb_host_port_write8(port: u16, val: u8) {
     unsafe { core::arch::asm!("out dx,al", in("dx") port, in("al") val, options(nomem, nostack)); }
 }
-#[cfg(any(feature = "emulated-ohci", feature = "emulated-ehci-run"))]
+#[cfg(any(feature = "emulated-ohci", feature = "emulated-ehci-run", feature = "nec-cold"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn usb_host_delay_ms(ms: u32) {
     unsafe fn pit0_read() -> u16 {

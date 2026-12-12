@@ -98,6 +98,20 @@ fn census_clear(io: &mut impl BarIo, base: u32, len: u32) -> Option<bool> {
     scan(|s, off| io.read(s, off), base, len)
 }
 
+/// Cold companions must have no assigned BAR. Omit only the known
+/// primary OHCI page and keep all foreign ranges in both scans.
+pub fn cold_windows_clear(mut read: impl FnMut(Slot, u8) -> Option<u32>) -> bool {
+    let mut foreign = |s, off| {
+        let value = read(s, off)?;
+        if off == 0x10 && s == PRIMARY {
+            return (value == 0xf7eb_f000).then_some(0);
+        }
+        Some(value)
+    };
+    scan(&mut foreign, HISTORIC_BASE, 2 * PAGE) == Some(true)
+        && scan(&mut foreign, 0xf7eb_f000, PAGE) == Some(true)
+}
+
 /// Only the three *exact* decoded BAR0s already verified by the caller
 /// are omitted from the foreign-window census. Never use this to allocate.
 pub fn decoded_windows_clear(mut read: impl FnMut(Slot, u8) -> Option<u32>) -> bool {
@@ -483,6 +497,17 @@ mod tests {
         f.put(other, 0x10, 0);
         f.put(COMPANION, 0x10, 0);
         assert!(!decoded_windows_clear(|s, o| f.read(s, o)));
+    }
+
+    #[test]
+    fn cold_rechecks_both_foreign_windows_including_sd() {
+        let mut f = cold_pair();
+        assert!(cold_windows_clear(|s, o| f.read(s, o)));
+        let sd = f.device(0, 0x0880_0003);
+        for b in [HISTORIC_BASE, HISTORIC_BASE + PAGE, 0xf7eb_f000] {
+            f.put(sd, 0x10, b);
+            assert!(!cold_windows_clear(|s, o| f.read(s, o)));
+        }
     }
 
     fn cold_pair() -> Fixture {

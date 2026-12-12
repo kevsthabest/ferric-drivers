@@ -9,7 +9,7 @@ variant=${FERRIC_NEC_EHCI:-off}
 stub=-DUSB_EHCI=1
 case "$variant:$mode:${FERRIC_EHCI_TEST_RETENTION:-0}" in
     off:*) ;;
-    native:0:0|fixture:0:0) stub=-DUSB_EHCI_NEC=1 ;;
+    native:0:0|fixture:0:0|cold:0:0) stub=-DUSB_EHCI_NEC=1 ;;
     *) echo 'conflicting NEC build options' >&2; exit 1 ;;
 esac
 case "$mode" in
@@ -25,6 +25,7 @@ case "$mode" in
     *) echo 'invalid EHCI emulator mode'  >&2; exit 1 ;;
 esac
 case "$variant" in
+    cold) feature=nec-cold; symbol=usbstand_nec_ehci_once; image=NECCOLD ;;
     native) feature=ss2000m-ehci; symbol=usbstand_nec_ehci_once; image=NECEHCI ;;
     fixture) feature=nec-ehci-fixture; symbol=usbstand_nec_ehci_once; image=NECETST ;;
 esac
@@ -37,8 +38,9 @@ python3 scripts/check_386_purity.py --require-code out/ehcprep_core.o
 for symbol in $(nm --undefined-only out/ehcprep_core.o | awk '{print $2}'); do
     case "$symbol" in
         usbstand_pci_read|usbstand_fres_ready|usbstand_fres_register|usbstand_fres_unregister|usbstand_fres_claim|usbstand_fres_release|usbstand_ehci_reserve|usbstand_ehci_commit|usbstand_ehci_unmap) ;;
-        usbstand_fw_cfg) test "$variant" != native ;;
-        usbstand_set_command|usb_host_port_read8|usb_host_port_write8|usb_host_delay_ms) test "$mode" != 0 ;;
+        usbstand_fw_cfg) test "$variant" != native && test "$variant" != cold ;;
+        nec_pci16|nec_pci_bar) test "$variant" = cold ;;
+        usbstand_set_command|usb_host_port_read8|usb_host_port_write8|usb_host_delay_ms) test "$mode" != 0 || test "$variant" = cold ;;
         *) echo "Unexpected EHCI prepare dependency: $symbol" >&2; exit 1 ;;
     esac
 done
@@ -73,7 +75,10 @@ PYFIX
     python3 scripts/check_readonly.py --disasm "out/$fixture.DLL"
     sha256sum "out/$fixture.JLM"
 }
-if [ "$variant" = native ]; then
+if [ "$variant" = cold ]; then
+    nasm "$stub" -DUSB_NEC_COLD=1 -f bin -o out/NECCOLD.COM "$crate/asm/usbprep.asm"
+    build_fixture NECCOLD -DUSB_NEC_COLD=1
+elif [ "$variant" = native ]; then
     nasm "$stub" -f bin -o out/NECEHCI.COM "$crate/asm/usbprep.asm"
     build_fixture NECEHCI
 elif [ "$variant" = fixture ]; then

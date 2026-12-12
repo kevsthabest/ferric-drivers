@@ -50,8 +50,15 @@ org 0x100
 %endif
 %endif
 %elifdef USB_EHCI_NEC
+%ifdef USB_NEC_COLD
+%define VERB 0x31
+%define MARKER 0x4e43
+%else
 %define VERB 0x30
-%ifdef USB_EHCI_SYNTH
+%endif
+%ifdef USB_NEC_COLD
+; marker selected above
+%elifdef USB_EHCI_SYNTH
 %define MARKER 0x4554
 %else
 %define MARKER 0x4e45
@@ -113,6 +120,11 @@ start:
  jne .refuse
 .int33_available:
 %endif
+%ifdef USB_NEC_COLD
+ call check_memory
+ jc .refuse
+ mov cx,0x434d
+%endif
  mov bx,cs
  add bx,((arena-$$)+0x100)/16
  jc .refuse
@@ -144,6 +156,10 @@ start:
  cmp al,5
  ja .retain
 %else
+%ifdef USB_NEC_COLD
+ test ax,ax
+ jz .activated
+%endif
  cmp ax,5
  ja .retain
 %endif
@@ -209,7 +225,16 @@ start:
 
 %endif
 .retain:
-%ifdef USB_EMU
+%ifdef USB_NEC_COLD
+ mov ax,7
+.activated:
+ push ax
+ call report
+ mov dx,((program_end-$)+0x100+15)/16
+ pop ax
+ mov ah,0x31
+ int 0x21
+%elifdef USB_EMU
  mov ax,7
 .keep_success:
  push ax
@@ -629,7 +654,9 @@ msg: db 'USBRUN: status=','$'
 %endif
 %endif
 %elifdef USB_EHCI_NEC
-%ifdef USB_EHCI_SYNTH
+%ifdef USB_NEC_COLD
+msg: db 'NECCOLD: status=','$'
+%elifdef USB_EHCI_SYNTH
 msg: db 'NECETST: status=','$'
 %else
 msg: db 'NECEHCI: status=','$'
@@ -640,6 +667,66 @@ msg: db 'EHCPREP: status=','$'
 msg: db 'USBPREP: status=','$'
 %endif
 crlf: db 13,10,'$'
+%ifdef USB_NEC_COLD
+; Extra veto only. E820 cannot certify chipset reservations by itself.
+; Reject overlap with ANY reported extent (RAM, firmware, ROM or reserved).
+check_memory:
+ xor ebx,ebx
+ mov byte [left],64
+ mov byte [ram_seen],0
+.next:
+ push cs
+ pop es
+ mov di,record
+ mov eax,0xe820
+ mov edx,0x534d4150
+ mov ecx,20
+ push ds
+ int 0x15
+ pop ds
+ jc .bad
+ cmp eax,0x534d4150
+ jne .bad
+ cmp ecx,20
+ jb .bad
+ cmp dword [record+4],0
+ jne .more
+ mov eax,[record]
+ cmp eax,0xfe002000
+ jae .more
+ cmp dword [record+12],0
+ jne .bad
+ mov edx,[record+8]
+ test edx,edx
+ jz .more
+ add edx,eax
+ jc .bad
+ cmp dword [record+16],1
+ jne .ranges
+ mov byte [ram_seen],1
+.ranges:
+ cmp eax,0xf7ec0000
+ jae .pair
+ cmp edx,0xf7ebf000
+ ja .bad
+.pair:
+ cmp edx,0xfe000000
+ ja .bad
+.more:
+ test ebx,ebx
+ jz .done
+ dec byte [left]
+ jnz .next
+.bad:
+ stc
+ ret
+.done:
+ cmp byte [ram_seen],1
+ ret
+left: db 0
+ram_seen: db 0
+record: times 24 db 0
+%endif
 align 16, db 0
 %ifdef USB_EHCI_SHARED
 arena: times (3 * 16384) db 0

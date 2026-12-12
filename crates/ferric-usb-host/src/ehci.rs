@@ -1781,6 +1781,70 @@ pub unsafe extern "C" fn gate1_ehci_bringup(dma_seg: u32, dst_lin: u32, cap: u32
     (w.pos as u32) | if fresh { 0x0001_0000 } else { 0 }
 }
 
+#[cfg(any(feature = "nec-cold", feature = "emulated-ehci-run"))]
+unsafe fn start_idle_ring(
+    g: crate::ehci_admission::DmaGeometry,
+    enable_master: impl FnOnce() -> bool,
+) -> bool {
+    // No legacy calls to assign a BAR, wake the device, or obtain SMM
+    // ownership. The verified arena is laid out before we publish a QH.
+    unsafe { ehci_init_dma_at(g.linear(), g.physical()) };
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+    let mut report = EhciOut::new(&mut []);
+    if !unsafe {
+        ehci_reset_and_run(&mut report, false, |r| {
+            let status = r.op_read(regs::op::USBSTS);
+            let command = r.op_read(regs::op::USBCMD);
+            let bad = regs::usbcmd::HCRESET | regs::usbcmd::LIGHT_RESET
+                | regs::usbcmd::RUN | regs::usbcmd::PSE | regs::usbcmd::ASE;
+            status != u32::MAX && command != u32::MAX
+                && status & (regs::usbsts::HCHALTED | regs::usbsts::HOST_ERROR
+                    | regs::usbsts::ASYNC_STATUS | regs::usbsts::PERIODIC_STATUS)
+                    == regs::usbsts::HCHALTED
+                && command & bad == 0
+                && r.op_read(regs::op::USBINTR) == 0
+                && r.op_read(regs::op::CONFIGFLAG) == 0
+                && r.op_read(regs::op::CTRLDSSEGMENT) == 0
+                && r.op_read(regs::op::ASYNCLISTADDR) == g.physical()
+                && enable_master()
+        })
+    } {
+        return false;
+    }
+    true
+}
+
+/// Start a pinned idle asynchronous ring without taking port ownership.
+///
+/// # Safety
+/// Requires retained group custody, a writable uncached EHCI page and a
+/// boot-lifetime VDMAD pin. Never release resources after entering here.
+#[cfg(feature = "nec-cold")]
+pub unsafe fn start_nec<G, P>(
+    prepared: &crate::ehci_nec::Prepared<G, P>,
+    base: u32,
+    enable_master: impl FnOnce() -> bool,
+) -> bool {
+    let g = prepared.geometry();
+    let op_base = base + 0x20;
+    *ehci_state() = EhciState {
+        dev: 12, func: 2, hcsparams: 0x2395, hccparams: 2,
+        op_base, ..EhciState::new()
+    };
+    if !unsafe { start_idle_ring(g, enable_master) } { return false; }
+    let mut r = EhciMmio { op_base };
+    let cmd = r.op_read(regs::op::USBCMD);
+    let sts = r.op_read(regs::op::USBSTS);
+    let running = regs::usbcmd::RUN | regs::usbcmd::ASE;
+    let observed = regs::usbsts::HCHALTED | regs::usbsts::HOST_ERROR
+        | regs::usbsts::PERIODIC_STATUS | regs::usbsts::ASYNC_STATUS;
+    cmd & (running | regs::usbcmd::PSE | regs::usbcmd::HCRESET) == running
+        && sts & observed == regs::usbsts::ASYNC_STATUS
+        && r.op_read(regs::op::USBINTR) == 0
+        && r.op_read(regs::op::CONFIGFLAG) == 0
+        && r.op_read(regs::op::ASYNCLISTADDR) == g.physical()
+}
+
 /// Start the disposable emulator fixture using the
 /// integrated async transfer stack, but not the legacy PCI/BIOS setup.
 ///
@@ -1809,31 +1873,7 @@ pub unsafe fn emulated_start<Claim, Pin>(
         dev: slot.device(), func: slot.function(), hcsparams, hccparams,
         op_base, ..EhciState::new()
     };
-    // No legacy calls to assign a BAR, wake the device, or obtain SMM
-    // ownership. The verified arena is laid out before we publish a QH.
-    unsafe { ehci_init_dma_at(g.linear(), g.physical()) };
-    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
-    let mut report = EhciOut::new(&mut []);
-    if !unsafe {
-        ehci_reset_and_run(&mut report, false, |r| {
-            let status = r.op_read(regs::op::USBSTS);
-            let command = r.op_read(regs::op::USBCMD);
-            let bad = regs::usbcmd::HCRESET | regs::usbcmd::LIGHT_RESET
-                | regs::usbcmd::RUN | regs::usbcmd::PSE | regs::usbcmd::ASE;
-            status != u32::MAX && command != u32::MAX
-                && status & (regs::usbsts::HCHALTED | regs::usbsts::HOST_ERROR
-                    | regs::usbsts::ASYNC_STATUS | regs::usbsts::PERIODIC_STATUS)
-                    == regs::usbsts::HCHALTED
-                && command & bad == 0
-                && r.op_read(regs::op::USBINTR) == 0
-                && r.op_read(regs::op::CONFIGFLAG) == 0
-                && r.op_read(regs::op::CTRLDSSEGMENT) == 0
-                && r.op_read(regs::op::ASYNCLISTADDR) == g.physical()
-                && enable_master()
-        })
-    } {
-        return false;
-    }
+    if !unsafe { start_idle_ring(g, enable_master) } { return false; }
     let mut r = EhciMmio { op_base };
     r.op_write(regs::op::CONFIGFLAG, regs::CONFIGFLAG_EHCI_ROUTES);
     if r.op_read(regs::op::CONFIGFLAG) != regs::CONFIGFLAG_EHCI_ROUTES {
@@ -1841,7 +1881,7 @@ pub unsafe fn emulated_start<Claim, Pin>(
     }
     unsafe { ehci_port_pass() };
     ehci_state().brought_up = true;
-    unsafe { ehci_enumerate_msc(&mut report) };
+    unsafe { ehci_enumerate_msc(&mut EhciOut::new(&mut [])) };
     true
 }
 
@@ -1866,31 +1906,7 @@ pub unsafe fn emulated_shared_start<Claim, Pin>(
         dev: slot.device(), func: slot.function(), hcsparams, hccparams,
         op_base, ..EhciState::new()
     };
-    // No legacy calls to assign a BAR, wake the device, or obtain SMM
-    // ownership. The verified arena is laid out before we publish a QH.
-    unsafe { ehci_init_dma_at(g.linear(), g.physical()) };
-    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
-    let mut report = EhciOut::new(&mut []);
-    if !unsafe {
-        ehci_reset_and_run(&mut report, false, |r| {
-            let status = r.op_read(regs::op::USBSTS);
-            let command = r.op_read(regs::op::USBCMD);
-            let bad = regs::usbcmd::HCRESET | regs::usbcmd::LIGHT_RESET
-                | regs::usbcmd::RUN | regs::usbcmd::PSE | regs::usbcmd::ASE;
-            status != u32::MAX && command != u32::MAX
-                && status & (regs::usbsts::HCHALTED | regs::usbsts::HOST_ERROR
-                    | regs::usbsts::ASYNC_STATUS | regs::usbsts::PERIODIC_STATUS)
-                    == regs::usbsts::HCHALTED
-                && command & bad == 0
-                && r.op_read(regs::op::USBINTR) == 0
-                && r.op_read(regs::op::CONFIGFLAG) == 0
-                && r.op_read(regs::op::CTRLDSSEGMENT) == 0
-                && r.op_read(regs::op::ASYNCLISTADDR) == g.physical()
-                && enable_master()
-        })
-    } {
-        return false;
-    }
+    if !unsafe { start_idle_ring(g, enable_master) } { return false; }
     let mut r = EhciMmio { op_base };
     if !ferric_ehci::routing::configflag_safe(&params, &ready()) {
         return false;
@@ -1938,7 +1954,7 @@ pub unsafe fn emulated_shared_start<Claim, Pin>(
         }
     }
     ehci_state().brought_up = true;
-    unsafe { ehci_enumerate_msc(&mut report) };
+    unsafe { ehci_enumerate_msc(&mut EhciOut::new(&mut [])) };
     true
 }
 

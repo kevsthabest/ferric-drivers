@@ -81,6 +81,7 @@ jobs:
         run: |
           docker run --rm -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '
             FERRIC_USB_BASE_IMAGE_OUT=out/nec-base.img sh scripts/test-usbhost-probe-qemu.sh
+            FERRIC_NEC_EHCI=cold sh scripts/build-ehci-emulated-prepare.sh
             FERRIC_NEC_EHCI=native sh scripts/build-ehci-emulated-prepare.sh
             FERRIC_NEC_EHCI=fixture sh scripts/build-ehci-emulated-prepare.sh
             python3 scripts/test-nec-ehci-prepare.py out/nec-base.img /usb-idle-bios.bin
@@ -93,6 +94,13 @@ jobs:
           cd "$bundle"
           printf 'head=%s\ncheckout=%s\nbroker=%s\nrun=%s\n' "${{ github.event.pull_request.head.sha || github.sha }}" "$GITHUB_SHA" "$(git -C "$RUNNER_TEMP/usb-fres" rev-parse HEAD)" "$GITHUB_RUN_ID" > SOURCE.TXT
           sha256sum NECEHCI.JLM NECEHCI.COM FRES.JLM | tee SHA256SUMS
+          sha256sum --strict --check SHA256SUMS
+          cold="$RUNNER_TEMP/nec-cold-review"
+          mkdir "$cold"
+          install -m 0644 "$GITHUB_WORKSPACE/out/NECCOLD.JLM" "$GITHUB_WORKSPACE/out/NECCOLD.COM" FRES.JLM SOURCE.TXT "$cold/"
+          install -m 0644 "$GITHUB_WORKSPACE/docs/drivers/nec-cold.md" "$cold/README.TXT"
+          cd "$cold"
+          sha256sum NECCOLD.JLM NECCOLD.COM FRES.JLM | tee SHA256SUMS
           sha256sum --strict --check SHA256SUMS
       - run: docker run --rm -e FERRIC_USB_PREP=1 -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
       - run: docker run --rm -e FERRIC_USB_PREP=2 -e FERRIC_USB_IDLE_BIOS=/usb-idle-bios.bin -v "$RUNNER_TEMP/usb-idle-bios.bin:/usb-idle-bios.bin:ro" -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
@@ -354,6 +362,12 @@ jobs:
             FERRIC_EHCI_EMULATOR_READ=4 sh scripts/build-ehci-emulated-prepare.sh
             python3 scripts/test-ehci-emulated-fat.py out/ehci-freedos-base.img /usb-idle-bios.bin out/PREPFRES.JLM --shared-companions --out out/ehci-shared-qemu
           '
+      - name: Publish isolated NEC cold-start review
+        uses: actions/upload-artifact@v4
+        with:
+          name: nec-cold-review-${{ github.sha }}
+          path: ${{ runner.temp }}/nec-cold-review/
+          if-no-files-found: error
       - name: Publish prepare-only NEC EHCI review package
         uses: actions/upload-artifact@v4
         with:
