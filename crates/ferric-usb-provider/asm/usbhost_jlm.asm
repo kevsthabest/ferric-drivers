@@ -743,6 +743,8 @@ usbstand_ehci_commit:
 .readonly:
  push dword 0x00100000
 .mapped_flags:
+%elifdef USB_EHCI_NEC
+ push dword 0x00100000           ; NECEHCI / NECETST prepare is always read-only
 %elifdef USB_NEC_BACKEND
  push dword 0x00120000           ; only the fixed, admitted NEC aperture
 %elifdef USB_EHCI_RUN

@@ -231,6 +231,8 @@ pub extern "C" fn usbstand_nec_ehci_once(arena: u32) -> u32 {
     #[cfg(feature = "nec-ehci-fixture")]
     if unsafe { usbstand_fw_cfg() } != u32::from_le_bytes(*b"QEMU") { return 5; }
     if unsafe { usbstand_fres_ready() } != FRES_READY { return 4; }
+    #[cfg(feature = "nec-cold")]
+    if !native_apertures_certified() { return 2; }
     match unsafe { usbstand_fres_register(OWNER) } {
         0 => (),
         1..=3 => return 4,
@@ -276,6 +278,13 @@ pub extern "C" fn usbstand_nec_ehci_once(arena: u32) -> u32 {
         RETAINED
     } else { result }
 }
+
+// No runtime reservation witness exists for this board yet. Keep the
+// writer unreachable even if E820, IDs, and the PCI census all pass.
+// This is not a DOS flag or an override; only a reviewed platform evidence
+// provider should replace this refusal. Host transaction tests are separate.
+#[cfg(feature = "nec-cold")]
+fn native_apertures_certified() -> bool { false }
 
 #[cfg(feature = "nec-cold")]
 unsafe extern "C" {

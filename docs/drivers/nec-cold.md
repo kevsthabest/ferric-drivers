@@ -15,14 +15,21 @@ owner. NECEHCI remains the separate prepare-only entry.
 
 The matched client checks E820 for overlap and supplies a private 16 KiB
 arena. The cookie distinguishes the checked client, not a security boundary.
-Use only after independent review of the ALi chipset decodes and reservation
-of the fixed 4 KiB pages F7EBF000, FE001000 and FE000000 for these functions.
-E820, historical BAR values and a quiet PCI census alone cannot establish
-that reservation. The hardware lab must independently verify this platform
-condition before considering any run. The supplied review ZIP is not a boot
-package or an authorization to run.
+**Native activation is disabled in this build.** The provider returns status
+2 after checking broker availability but before registering a client, reading
+PCI, claiming resources, or entering the cold transaction. No DOS input,
+E820 result, or PCI census can enable writes.
 
-## Transaction
+To implement the missing proof, independently establish the ALi chipset
+decodes and explicit reservation and size of all three 4 KiB MMIO pages on
+this exact board. E820, historical BAR values and a quiet PCI census alone
+cannot establish the reservation. The older primary OHCI capture also showed
+memory decode and bus mastering already enabled, with firmware interrupt
+routing. That starting state requires separately verified firmware handoff and
+quiescence before it can use this transaction. Do not weaken the cold
+classifier or treat the review ZIP as a boot package.
+
+## Modeled transaction (not reachable in the native build)
 
 1. Register FD0C and acquire all three PCI functions and both MMIO claims.
    Refuse other hardware, active bus masters, assigned secondary BARs,
@@ -42,7 +49,7 @@ package or an authorization to run.
    USBINTR, periodic scheduling and CONFIGFLAG stay clear. There is no
    port takeover, device enumeration, filesystem mount or storage command.
 
-Status 0 means running and resident. Status 1 identifies an arena failure,
+In a future qualified build, status 0 means running and resident. Status 1 identifies an arena failure,
 2 a platform or controller refusal, 4 a resource refusal, 5 an incompatible
 client or failed memory check and 9 a missing provider. Status 7 means
 retained state. Both 0 and 7 keep the DOS arena resident and veto unload.
@@ -52,6 +59,6 @@ Stop on any unexpected return. Never retry or force unload a retained session.
 
 Host tests exercise D0 and D3hot, command and BAR readback, reverse rollback,
 conflicts, drift and the EHCI-only master transition using synthetic devices.
-FreeDOS CI checks wrong-hardware refusal, missing broker, client separation,
+FreeDOS CI checks the native platform-proof refusal, missing broker, client separation,
 unload, existing FD0B/VDMAD fixtures and the same idle-ring starter on
 emulated EHCI. The emulator does not reproduce this NEC silicon.
