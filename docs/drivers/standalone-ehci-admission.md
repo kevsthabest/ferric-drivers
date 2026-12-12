@@ -78,7 +78,7 @@ EHCI driver, a drain measurement, or a physical hardware test.
 ## DynaBook NEC admission (offline)
 
 The separate `ehci_nec` module targets 00:0C.0/.1 (1033:0035 rev 41)
-and .2 (1033:00E0 rev 02). The [cold scan](../hardware/dynabook-ss2000m-hwscan.txt)
+and .2 (1033:00E0 rev 02). The [cold scan](https://github.com/kevsthabest/ferric-dos/blob/main/docs/hardware/dynabook-ss2000m-hwscan.txt)
 shows unassigned BARs on .1 and .2. This layout refuses before MMIO.
 The [Stage H report](../hardware/dynabook-ss2000m-ehci.txt) supplies
 the NEC 0.95 capability signature and assigned addresses. Its active
@@ -104,3 +104,9 @@ the platform aperture is reserved, bind the group transaction to the
 existing FD0B broker, and verify each actual OHCI
 destination is operational with its own pinned resources. Keep the
 emulated ICH9 path isolated. No boot edits or physical writes.
+
+The [SD capture](https://github.com/kevsthabest/ferric-dos/blob/main/docs/hardware/dynabook-ss2000m-m7101-sd.txt)
+also used 0xFE000000 in a separate run. Reject that occupied window.
+The [alternate firmware layout](../hardware/BIOS-HARDWARE-REFERENCE.md)
+has three bus-master-enabled functions and different BARs, so it must
+also refuse before any assignment. Both cases have offline regressions.

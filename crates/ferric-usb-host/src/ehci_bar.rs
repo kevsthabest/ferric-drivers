@@ -426,6 +426,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn pair_rejects_prior_sd_assignment_and_alternate_firmware_layout() {
+        let mut f = cold_pair();
+        let sd = Slot::bus0(0x12, 0).unwrap();
+        f.put(sd, 0, 0x0805_1179);
+        f.put(sd, 8, 0x0880_0003);
+        f.put(sd, 0x10, HISTORIC_BASE);
+        assert_eq!(rehearse_dynabook_pair(&mut f), Result::Refused);
+        assert!(f.trace.is_empty());
+
+        let mut f = cold_pair();
+        for (slot, bar) in [(PRIMARY, 0xf7eb_f000), (COMPANION, 0xf7eb_e000), (EHCI, 0xf7eb_df00)] {
+            f.put(slot, 4, 6);
+            f.put(slot, 0x10, bar);
+        }
+        assert_eq!(rehearse_dynabook_pair(&mut f), Result::Refused);
+        assert!(f.trace.is_empty());
+    }
+
     fn cold_pair() -> Fixture {
         let mut f = Fixture::new();
         f.put(PRIMARY, 4, 2);
