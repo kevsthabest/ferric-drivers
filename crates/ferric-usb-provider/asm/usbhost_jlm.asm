@@ -722,7 +722,9 @@ usbstand_ehci_commit:
  shr eax,12
  mov ecx,[esp+8]
  shr ecx,12
-%ifdef USB_NEC_BACKEND
+%ifdef USB_EHCI_NEC
+ push dword 0x00100000           ; NECEHCI / NECETST prepare is always read-only
+%elifdef USB_NEC_BACKEND
  push dword 0x00120000           ; only the fixed, admitted NEC aperture
 %elifdef USB_EHCI_RUN
  push dword 0x00120000           ; PC_CACHEDIS | PC_WRITEABLE, emulator run only
