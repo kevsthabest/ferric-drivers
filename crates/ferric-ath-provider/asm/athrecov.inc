@@ -124,7 +124,7 @@ recovery_client:
     mov bx,2
     call check_cookie
     jnc .handoff
-    cmp bp,24            ; 40 x 8 BIOS ticks on the original channel first
+    cmp bp,8             ; 56 x 8 BIOS ticks (~25 s), inside the pending-loss window
     jne .pace_return
     mov byte [request+120],0xa9
     mov dx,msg_cross_scan
@@ -225,6 +225,11 @@ recovery_client:
     mov dx,[refusal_messages+bx-2]
     jmp .report_refusal
 .scan_status:
+    mov ecx,eax
+    and eax,0xff0000ff
+    cmp eax,0xac000007
+    mov eax,ecx
+    je .scan_counts
     cmp eax,0xa9010007
     jne .scan_not_empty
     mov dx,msg_cross_no_peer
@@ -238,6 +243,33 @@ recovery_client:
     cmp eax,0xa9030007
     jne .driver_return
     mov dx,msg_cross_auth
+    jmp .scan_report
+.scan_counts:
+    shr eax,8
+    mov bx,ax
+    mov dx,msg_cross_no_peer
+    call bios_puts
+    mov si,scan_count_labels
+    mov cx,4
+.count_field:
+    mov dx,[si]
+    add si,2
+    call bios_puts
+    rol bx,4
+    mov al,bl
+    and al,15
+    add al,'0'
+    cmp al,'9'
+    jbe .count_digit
+    add al,7
+.count_digit:
+    pusha
+    mov ah,0x0e
+    mov bx,7
+    int 0x10
+    popa
+    loop .count_field
+    mov dx,crlf
 .scan_report:
     call bios_puts
     mov ax,7
@@ -745,6 +777,11 @@ msg_resident_enter: db 'ATHAUTO: entering resident recovery.',13,10,'$'
 msg_resident_return: db 'ATHAUTO: resident recovery returned.',13,10,'$'
 msg_cross_scan: db 'No return on the original channel. Trying one passive scan.',13,10,'$'
 msg_cross_no_peer: db 'Cross-channel scan: saved WPA2 network not confirmed.',13,10,'$'
+scan_count_labels: dw msg_count_rx,msg_count_ssid,msg_count_channel,msg_count_eligible
+msg_count_rx: db 'ATHAUTO: scan rx=$'
+msg_count_ssid: db ' ssid=$'
+msg_count_channel: db ' channel-reject=$'
+msg_count_eligible: db ' eligible=$'
 msg_cross_unsafe: db 'Cross-channel scan: retained RX checks refused.',13,10,'$'
 msg_cross_auth: db 'Cross-channel scan finished, but the fresh connection failed.',13,10,'$'
 alternate_join: db 0

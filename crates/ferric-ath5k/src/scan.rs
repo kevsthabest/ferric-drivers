@@ -152,12 +152,26 @@ pub fn recovery_beacon_sequence(frame:&[u8], ap:&[u8;6], channel:u8, ssid:&[u8])
 /// A beacon-only candidate for a fresh WPA2 handshake on the current channel.
 /// It carries no authority to retune the radio or to use previous link keys.
 pub fn recovery_network_beacon(frame:&[u8], channel:u8, ssid:&[u8])->Option<([u8;6],u16)>{
-    if frame.get(..2)!=Some(&[0x80,0]){return None;}
-    let (hdr,_)=wifi_core::frame::parse_header(frame)?;
-    if hdr.addr1!=[0xff;6]||hdr.addr2!=hdr.addr3||hdr.seq&15!=0{return None;}
-    let beacon=wifi_core::frame::parse_beacon(frame)?;
-    if beacon.channel!=Some(channel)||eligible(&beacon,channel,0,ssid)?.bssid!=hdr.addr3{return None;}
-    Some((hdr.addr3,hdr.seq>>4))
+    match recovery_beacon_diagnostic(frame,channel,ssid){
+        RecoveryBeacon::Eligible(ap,seq)=>Some((ap,seq)),
+        _=>None,
+    }
+}
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum RecoveryBeacon { Other, SsidRejected, ChannelRejected, Eligible([u8;6],u16) }
+
+/// Same strict test as the return hint, with non-secret rejection classes.
+pub fn recovery_beacon_diagnostic(frame:&[u8],channel:u8,ssid:&[u8])->RecoveryBeacon{
+    use RecoveryBeacon::*;
+    if frame.get(..2)!=Some(&[0x80,0]){return Other;}
+    let Some((hdr,_))=wifi_core::frame::parse_header(frame)else{return Other;};
+    if hdr.addr1!=[0xff;6]||hdr.addr2!=hdr.addr3||hdr.seq&15!=0{return Other;}
+    let Some(beacon)=wifi_core::frame::parse_beacon(frame)else{return Other;};
+    if ssid.is_empty()||ssid!=beacon.ssid{return Other;}
+    if beacon.channel!=Some(channel){return ChannelRejected;}
+    if !eligible(&beacon,channel,0,ssid).is_some_and(|p|p.bssid==hdr.addr3){return SsidRejected;}
+    Eligible(hdr.addr3,hdr.seq>>4)
 }
 
 fn prefer(old:Option<Target>,candidate:Target)->Option<Target>{

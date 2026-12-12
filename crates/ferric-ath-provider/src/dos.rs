@@ -220,6 +220,11 @@ pub extern "C" fn ath_dos_recover(seg: u32, off: u32) -> u32 {
                 #[cfg(feature="foreground-auto-review")]
                 Status::AdmissionRefused(code) => 0xaa00_0005|(u32::from(code)<<16),
                 #[cfg(feature="foreground-auto-review")]
+                Status::ScanMiss(counts) => {
+                    state().recovery_spent = true;
+                    0xac00_0007|(u32::from(counts)<<8)
+                }
+                #[cfg(feature="foreground-auto-review")]
                 Status::ScanRetained(code) => {
                     state().recovery_spent = true;
                     0xa900_0007|(u32::from(code)<<16)

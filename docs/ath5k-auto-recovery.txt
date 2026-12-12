@@ -35,7 +35,7 @@ No private seed, credentials, mTCP client, or boot edits are distributed.
    It prefers the original BSSID. After a brief original-peer grace
    window, three clean beacons from one new BSSID on the same channel
    can schedule one fresh WPA2 handshake for the exact saved SSID.
-   After roughly 18 seconds with no qualifying return on the original
+   After roughly 25 seconds with no qualifying return on the original
    channel, request one passive sweep of channels 1-11, after verified
    park. This stops PCU receive and RX DMA for each retune, keeps the
    same verified RX pointer and ring, disables hardware ACK/CTS while
@@ -129,3 +129,11 @@ through ath_upcall_next, receive and its response transmit. The figures
 are static path estimates, not measured runtime high-water or a complete
 bound. They exclude wrapper overhead and do not prove which path, if
 any, occurred during the hardware reboot. Old capacity: 8,192 bytes.
+
+A sweep miss prints counts across the whole sweep: clean received frames
+(rx), exact saved-SSID beacons (ssid), matching beacons with a missing
+or mismatched advertised channel (channel-reject), and individual
+beacons passing all checks (eligible). F means 15 or more. The miss
+means no qualifying pair; counts do not change admission. The original
+channel wait is 56 eight-tick intervals (448 ticks), inside the existing
+540-tick permit. The number and dwell of sweep channels do not change.

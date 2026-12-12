@@ -41,7 +41,7 @@ class Foreground(unittest.TestCase):
 
     def run_client(self, *, refuse_release=False, new_generation=False, rejoin_status=0,
                    wrong_post_gateway=False, cancel=False, automatic=False, no_return=False,
-                   precheck=None, captured_output=None, slow_clock=False,
+                   precheck=None, captured_output=None, slow_clock=False, return_after=2,
                    file_mode=False, profile_mismatch=False, config=None):
         image = self.auto_image if automatic else self.image
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
@@ -128,10 +128,10 @@ class Foreground(unittest.TestCase):
                     if op == 2:
                         self.assertTrue(automatic)
                         return_queries += 1
-                        if not no_return and return_queries >= 2:
+                        if not no_return and return_queries >= return_after:
                             phase = 2
                     cookie = COOKIE + (new_generation and phase == 2)
-                    denied = (op == 3 and precheck == "no-beacon") or (op == 1 and misses < 3) or (op == 2 and (no_return or return_queries < 2))
+                    denied = (op == 3 and precheck == "no-beacon") or (op == 1 and misses < 3) or (op == 2 and (no_return or return_queries < return_after))
                     vm.reg_write(AX, 5 if denied else 0)
                     vm.reg_write(ECX, cookie & 0xffffffff)
                     vm.reg_write(EDX, cookie >> 32)
@@ -390,10 +390,17 @@ class Foreground(unittest.TestCase):
     def test_automatic_client_scans_once_after_no_same_channel_return(self):
         output = bytearray()
         self.assertEqual(self.run_client(automatic=True,no_return=True,
-                                        rejoin_status=0xa9010007,captured_output=output),
+                                        rejoin_status=0xacf31107,captured_output=output),
             ((0x4c,7),["claim","release","recover"],[1,3,0]))
         self.assertIn(b"Trying one passive scan", output)
         self.assertIn(b"saved WPA2 network not confirmed", output)
+        self.assertIn(b"scan rx=F ssid=3 channel-reject=1 eligible=1", output)
+
+    def test_automatic_allows_late_original_channel_return_without_sweep(self):
+        output = bytearray()
+        result = self.run_client(automatic=True, return_after=50, captured_output=output)
+        self.assertEqual(result[0], (0x4c, 0))
+        self.assertNotIn(b"Trying one passive scan", output)
 
 
 if __name__ == "__main__":
