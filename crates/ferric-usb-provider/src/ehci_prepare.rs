@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! Disposable QEMU-only EHCI prepare/release. Uses the existing FD07 broker
+//! Disposable QEMU-only EHCI prepare/release. Uses the existing FD0B broker
 //! and VDMAD adapter; no PCI command write or controller activation is linked.
 
 use super::{

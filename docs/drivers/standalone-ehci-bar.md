@@ -18,7 +18,7 @@ census isn't enough, and no native backend is provided here.
 
 The transaction checks the bus-0 BARs, ROMs and PCI/CardBus forwarding
 windows without sizing writes; it uses the existing integrated collision
-rules where their bounds apply. It takes exclusive FD07 PCI claims
+rules where their bounds apply. It takes exclusive FD0B PCI claims
 (kind 1) for .2 and .1 and one kind-6 MMIO claim for the pair, then
 rechecks both the aperture evidence and the census while those claims
 are held. Only then may BAR0 of .2 be written. Its exact readback is
@@ -31,8 +31,24 @@ touches PCI COMMAND, maps MMIO, resets, wakes, enables DMA, or routes ports.
 Run normal host tests with `sh scripts/run-host-tests.sh ehci_bar`.
 `sh scripts/test-ehci-bar-qtest.sh` runs the same transaction on the
 unassigned BAR of a disposable paused QEMU Intel EHCI device with a
-synthetic address. Its claim callbacks model FD07 ordering, not a DOS
+synthetic address. Its claim callbacks model FD0B ordering, not a DOS
 broker. The only configuration-data writes are the emulator's BAR0
 assignment and rollback, and PCI COMMAND stays unchanged. A separately
 reviewed read-only aperture proof, actual broker binding, and activation
 integration would be needed before any live use on the NEC.
+
+
+## Paired cold-start rehearsal
+
+`rehearse_dynabook_pair` extends the single-device rehearsal above.
+It requires primary OHCI bus mastering off, claims all three functions
+and the primary and paired MMIO windows, then repeats the PCI census.
+In the simulated backend it assigns .1 before .2 and restores .2 before
+.1 with both decodes off. If the second write is ignored, the first
+is restored. Unexpected identity, command or address readback retains
+custody. Only the single-device transaction has a QEMU adapter.
+The paired operation has no native backend and does not bridge the
+decode-off state to the memory-enabled admission fixture.
+
+The USB workflow builds the FD0B broker from 5cc9048e5c8e6ee5d3f90f8e0d260501608cf347.
+The provider's FD07 lookup checks for a conflicting legacy broker.
