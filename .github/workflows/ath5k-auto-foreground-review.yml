@@ -6,6 +6,7 @@ on:
       - 'crates/ferric-ath-provider/**'
       - 'crates/ferric-ath5k/**'
       - 'scripts/test_athrecov_client.py'
+      - 'scripts/test_ath_recovery_dispatch.py'
       - 'scripts/seal-ath5k-attended-recovery.py'
       - 'docs/ath5k-auto-recovery.txt'
 permissions:
@@ -18,11 +19,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Exercise the assembled attended and automatic clients
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm
           python3 -m pip install --quiet unicorn
           python3 scripts/test_athrecov_client.py -v
+          python3 scripts/test_ath_recovery_dispatch.py -v
           python3 scripts/test_athconn_preflight.py -v
       - name: Test beacon parser, return gate and provider host code
         run: |
@@ -40,6 +43,36 @@ jobs:
           nm out/ferric_ath_provider_jlm.o | grep -E ' [Tt] ath_dos_recover$'
           nm out/ferric_ath_provider_jlm.o | grep -E ' [Tt] ath_dos_recovery_generation$'
           test -s out/ATHAUTO.COM
+      - name: Capture compiled stack evidence for tested baseline and candidate
+        run: |
+          set -eu
+          baseline=289c7bd40343dff2539d51bb1593b5ddc37b261d
+          dir="$(mktemp -d)"
+          git archive "$baseline" | tar -x -C "$dir"
+          docker run --rm -v "$dir:/work" -w /work \
+            -e FERRIC_RETAINED_BENCH=1 -e FERRIC_CONNECT_CHECKPOINTS=1 -e FERRIC_AUTO_BEACON=1 \
+            -e FERRIC_PACKET_BENCH=1 -e FERRIC_PACKET_TELEMETRY=1 -e FERRIC_RECONNECT_BENCH=1 \
+            -e FERRIC_FOREGROUND_RECOVERY_REVIEW=1 -e FERRIC_FOREGROUND_AUTO_REVIEW=1 \
+            ferric-drivers-build sh crates/ferric-ath-provider/build.sh
+          mkdir -p "${RUNNER_TEMP}/recovery-stack-audit"
+          printf 'baseline=%s\ncandidate=%s\n' "$baseline" "$(git rev-parse HEAD)" \
+            >${RUNNER_TEMP}/recovery-stack-audit/sources.txt
+          for variant in baseline candidate; do
+            root=out
+            if [ "$variant" = baseline ]; then root="$dir/out"; fi
+            objdump -drwC -Mintel "$root/ferric_ath_provider_jlm.o" \
+              >"${RUNNER_TEMP}/recovery-stack-audit/$variant-rust.txt"
+            objdump -drw -Mintel "$root/ath_jlm_stub.obj" \
+              >"${RUNNER_TEMP}/recovery-stack-audit/$variant-dispatch.txt"
+            echo "=== $variant resident entry prologues (not transitive stack bounds) ==="
+            grep -E -A12 '^[[:xdigit:]]+ <(ath_dos_connect|ath_dos_rejoin|ath_dos_recover|ath_upcall_next)>:' \
+              "${RUNNER_TEMP}/recovery-stack-audit/$variant-rust.txt"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ath5k-recovery-stack-audit-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/recovery-stack-audit/
+          if-no-files-found: error
       - name: Seal automatic foreground review package
         env:
           SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}

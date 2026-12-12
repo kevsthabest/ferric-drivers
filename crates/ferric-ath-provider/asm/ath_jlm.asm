@@ -97,7 +97,12 @@ owned_arena_end:
 ; stack there (ferric-dos d985ce8); this mirrors that fix.
 ath_saved_esp: resd 1
 alignb 16
+%ifdef FOREGROUND_AUTO_REVIEW
+; #169 disassembly also exceeds 8 KiB on a manual rejoin call chain.
+ath_r0_stack: resb 16384
+%else
 ath_r0_stack: resb 8192
+%endif
 ath_r0_stack_top:
 ; Always keep Rust off Jemm's small monitor stack. F1 may run in a
 ; reflected real-mode receiver; never share it with receive polling.
@@ -106,8 +111,22 @@ alignb 16
 pkt_r0_stack: resb 8192
 pkt_r0_stack_top:
 alignb 16
+%ifdef FOREGROUND_AUTO_REVIEW
+; #169 receive -> response transmit can exceed the old 8 KiB stack.
+poll_r0_stack: resb 16384
+%else
 poll_r0_stack: resb 8192
+%endif
 poll_r0_stack_top:
+%ifdef FOREGROUND_AUTO_REVIEW
+; Isolate the automatic-review dispatcher from the older foreground
+; stack. The ESP needed to return to Jemm is above the downward-growing
+; stack. This adds headroom, not a proof of maximum stack use.
+alignb 16
+recover_r0_stack: resb 16384
+recover_r0_stack_top:
+recover_saved_esp: resd 1
+%endif
 section .text align=4
 global ath_arena_bounds
 ath_arena_bounds:
@@ -646,14 +665,22 @@ dispatch:
  call packet_owns_vector
  test eax,eax
  jz .recover_vector_lost
+%ifdef FOREGROUND_AUTO_REVIEW
+ mov [recover_saved_esp],esp
+ mov esp,recover_r0_stack_top
+%else
  mov [ath_saved_esp],esp
  mov esp,ath_r0_stack_top
+%endif
 %ifdef FOREGROUND_AUTO_REVIEW
  cmp word [ebp+CLIENT_EBX],3
 %else
  cmp word [ebp+CLIENT_EBX],1
 %endif
  jbe .recover_generation
+%ifdef FOREGROUND_AUTO_REVIEW
+ sub esp,8               ; two dword arguments, aligned ESP before CALL
+%endif
  movzx eax,word [ebp+CLIENT_EDI]
  push eax
  movzx eax,word [ebp+CLIENT_ES]
@@ -669,14 +696,25 @@ dispatch:
 %ifdef FOREGROUND_AUTO_REVIEW
 .recover_result:
 %endif
+%ifdef FOREGROUND_AUTO_REVIEW
+ mov esp,[recover_saved_esp]
+%else
  mov esp,[ath_saved_esp]
+%endif
  mov [ebp+CLIENT_EAX],eax
  jmp .done
 .recover_generation:
+%ifdef FOREGROUND_AUTO_REVIEW
+ sub esp,12              ; one dword argument, aligned ESP before CALL
+%endif
  movzx eax,word [ebp+CLIENT_EBX]
  push eax
  call ath_dos_recovery_generation  ; EDX:EAX = high:low
+%ifdef FOREGROUND_AUTO_REVIEW
+ mov esp,[recover_saved_esp]
+%else
  mov esp,[ath_saved_esp]
+%endif
  mov ecx,eax
  or ecx,edx
  jz .recover_refused
@@ -941,6 +979,9 @@ _pkt_hookproc:
     mov dword [pkt_r0_active],1
     mov eax,esp
     mov esp,pkt_r0_stack_top
+%ifdef FOREGROUND_AUTO_REVIEW
+    sub esp,8       ; align Rust call; saved ESP stays just above arguments
+%endif
     push eax
     push ebp
     call ath_packet_api
@@ -983,6 +1024,9 @@ _irq11_hookproc:
     jne .irq11_chain
     mov eax,esp
     mov esp,poll_r0_stack_top
+%ifdef FOREGROUND_AUTO_REVIEW
+    sub esp,12       ; align Rust call; saved ESP stays just above arguments
+%endif
     push eax
     call ath_irq_ack
     pop esp
@@ -1020,6 +1064,9 @@ timer_hook:
     jne .done
     mov eax,esp
     mov esp,poll_r0_stack_top
+%ifdef FOREGROUND_AUTO_REVIEW
+    sub esp,12       ; align Rust call; saved ESP stays just above arguments
+%endif
     push eax
     call ath_timer_tick
     pop esp
@@ -1041,6 +1088,9 @@ _net_drain_upcalls:
     dec dword [net_budget]
     mov eax,esp
     mov esp,poll_r0_stack_top
+%ifdef FOREGROUND_AUTO_REVIEW
+    sub esp,8       ; align Rust call; saved ESP stays just above arguments
+%endif
     push eax
     push net_upcall_buf
     call ath_upcall_next
@@ -1108,6 +1158,9 @@ _net_drain_upcalls:
     pop esi
     mov eax,esp
     mov esp,poll_r0_stack_top
+%ifdef FOREGROUND_AUTO_REVIEW
+    sub esp,8       ; align Rust call; saved ESP stays just above arguments
+%endif
     push eax
     push net_upcall_buf
     call ath_upcall_after

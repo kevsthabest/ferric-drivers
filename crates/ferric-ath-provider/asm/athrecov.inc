@@ -151,6 +151,10 @@ recovery_client:
     jc .traffic_fail_live
     call release_packet
     jc .pin_callback
+%ifdef AUTO_RECOVERY_CLIENT
+    mov dx,msg_resident_enter
+    call bios_puts
+%endif
     push cs
     pop es
     mov di,request
@@ -158,6 +162,12 @@ recovery_client:
     mov bx,0x5257
     call far [entry]
 %ifdef AUTO_RECOVERY_CLIENT
+    pushf
+    push eax
+    mov dx,msg_resident_return
+    call bios_puts
+    pop eax
+    popf
     jc .dispatch_refused
 %else
     jc .refused
@@ -731,6 +741,8 @@ msg_rf9: db 'ATHAUTO: handoff=loss-evidence-not-pending',13,10,'$'
 msg_refusal_dispatch: db 'ATHAUTO: handoff=dispatch-refused',13,10,'$'
 msg_refusal_unknown: db 'ATHAUTO: handoff=unclassified-refusal',13,10,'$'
 msg_cancelled: db 'ATHAUTO: watch-cancelled',13,10,'$'
+msg_resident_enter: db 'ATHAUTO: entering resident recovery.',13,10,'$'
+msg_resident_return: db 'ATHAUTO: resident recovery returned.',13,10,'$'
 msg_cross_scan: db 'No return on the original channel. Trying one passive scan.',13,10,'$'
 msg_cross_no_peer: db 'Cross-channel scan: saved WPA2 network not confirmed.',13,10,'$'
 msg_cross_unsafe: db 'Cross-channel scan: retained RX checks refused.',13,10,'$'
