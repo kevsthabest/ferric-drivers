@@ -969,6 +969,9 @@ _pkt_hookproc:
     mov dword [pkt_r0_active],1
     mov eax,esp
     mov esp,pkt_r0_stack_top
+%ifdef FOREGROUND_AUTO_REVIEW
+    sub esp,8       ; align Rust call; saved ESP stays just above arguments
+%endif
     push eax
     push ebp
     call ath_packet_api
@@ -1011,6 +1014,9 @@ _irq11_hookproc:
     jne .irq11_chain
     mov eax,esp
     mov esp,poll_r0_stack_top
+%ifdef FOREGROUND_AUTO_REVIEW
+    sub esp,12       ; align Rust call; saved ESP stays just above arguments
+%endif
     push eax
     call ath_irq_ack
     pop esp
@@ -1048,6 +1054,9 @@ timer_hook:
     jne .done
     mov eax,esp
     mov esp,poll_r0_stack_top
+%ifdef FOREGROUND_AUTO_REVIEW
+    sub esp,12       ; align Rust call; saved ESP stays just above arguments
+%endif
     push eax
     call ath_timer_tick
     pop esp
@@ -1069,6 +1078,9 @@ _net_drain_upcalls:
     dec dword [net_budget]
     mov eax,esp
     mov esp,poll_r0_stack_top
+%ifdef FOREGROUND_AUTO_REVIEW
+    sub esp,8       ; align Rust call; saved ESP stays just above arguments
+%endif
     push eax
     push net_upcall_buf
     call ath_upcall_next
@@ -1136,6 +1148,9 @@ _net_drain_upcalls:
     pop esi
     mov eax,esp
     mov esp,poll_r0_stack_top
+%ifdef FOREGROUND_AUTO_REVIEW
+    sub esp,8       ; align Rust call; saved ESP stays just above arguments
+%endif
     push eax
     push net_upcall_buf
     call ath_upcall_after
