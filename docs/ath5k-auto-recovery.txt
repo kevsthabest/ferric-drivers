@@ -136,4 +136,18 @@ or mismatched advertised channel (channel-reject), and individual
 beacons passing all checks (eligible). F means 15 or more. The miss
 means no qualifying pair; counts do not change admission. The original
 channel wait is 56 eight-tick intervals (448 ticks), inside the existing
-540-tick permit. The number and dwell of sweep channels do not change.
+540-tick permit. If the first sweep sees exactly one qualifying beacon, allow one extra
+240 ms confirmation listen on that channel. Only a forward sequence from
+the same BSSID can complete the pair. Counts include that listen if
+taken; no extra sweep, reset, RXDP write, or handshake retry is allowed.
+
+DynaBook hardware evidence for #172:
+- One foreground recovery reauthenticated after a phone-hotspot outage.
+  The previous-gateway check requested DHCP; DHCP succeeded on attempt 1.
+  No reboot or packet-driver reinstall was needed. The exact scan route
+  was not captured for that run.
+- A separate boot completed the passive sweep and returned to DOS with
+  status 7. Six beacons matched the SSID, five failed the channel rule,
+  and one qualified. No handshake ran on that attempt.
+This proves recovery is possible on hardware, not unattended operation
+or repeatable return from every hotspot/channel change.
