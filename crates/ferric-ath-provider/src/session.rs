@@ -192,8 +192,6 @@ pub(crate) enum RejoinDetail {
     #[cfg(feature="reconnect-bench")] ConnectedFilter = 11,
     InvalidInput = 12,
     #[cfg(feature="foreground-auto-review")]
-    ScanNoPeer = 13,
-    #[cfg(feature="foreground-auto-review")]
     ScanUnsafe = 14,
 }
 impl From<Error> for RejoinDetail {

@@ -354,7 +354,7 @@ fn ath_reconnect_to(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32],detai
         let target=match crate::cross_scan::find(&mut io,region,s.info.mac,point.bssid,
             &mut point.rx_index,&r.ssid[..usize::from(r.ssid_len)],s.info.srev){
             Ok(v)=>v,
-            Err(Failure::NoCandidate)=>{*detail=Some(D::ScanNoPeer);return 7;},
+            Err(Failure::NoCandidate(counts))=>return 0xac00_0007|(u32::from(counts)<<8),
             Err(Failure::UnsafeState)=>{*detail=Some(D::ScanUnsafe);return 7;},
         };
         let nonce=s.nonce.issue(&sn,&s.info.mac,&target.0);

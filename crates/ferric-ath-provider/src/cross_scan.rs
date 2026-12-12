@@ -1,10 +1,31 @@
 //! Foreground passive scan on an owned, parked AR2413 lease.
 //! Do not reset hardware, rewrite RXDP, initialize the ring, or release DMA.
 use ferric_ath5k::{dma::{Region,RX_BUF_SIZE,RX_DESC_COUNT},engine,radio,
-    scan::recovery_network_beacon,transport::{self,Transport,TransportIo}};
+    scan::{recovery_beacon_diagnostic,RecoveryBeacon},transport::{self,Transport,TransportIo}};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(crate) enum Failure { UnsafeState, NoCandidate }
+pub(crate) enum Failure { UnsafeState, NoCandidate(u16) }
+
+#[derive(Default)]
+struct Counts{rx:u8,ssid:u8,channel:u8,eligible:u8}
+impl Counts{
+    fn add(&mut self,b:RecoveryBeacon)->Option<([u8;6],u16)>{
+        fn inc(n:&mut u8){*n=(*n+1).min(15);}
+        inc(&mut self.rx);
+        match b{
+            RecoveryBeacon::Other=>None,
+            RecoveryBeacon::SsidRejected=>{inc(&mut self.ssid);None},
+            RecoveryBeacon::ChannelRejected=>{inc(&mut self.ssid);inc(&mut self.channel);None},
+            RecoveryBeacon::Eligible(ap,seq)=>{
+                inc(&mut self.ssid);inc(&mut self.eligible);Some((ap,seq))
+            }
+        }
+    }
+    fn packed(&self)->u16{
+        (u16::from(self.rx)<<12)|(u16::from(self.ssid)<<8)
+            |(u16::from(self.channel)<<4)|u16::from(self.eligible)
+    }
+}
 
 fn pause_rx(io:&mut impl TransportIo)->bool{
     // Even if the PCU readback fails, request the DMA stop and retain the arena.
@@ -22,6 +43,7 @@ pub(crate) fn find(io:&mut impl TransportIo,region:Region,sta:[u8;6],old:[u8;6],
     let scan=(||{
         let mut frame=[0u8;RX_BUF_SIZE];
         let mut first=None;
+        let mut counts=Counts::default();
         for ch in 1..=11 {
             if io.read(0x4020)!=srev||!radio::ar2413_set_channel_2g(io,2407+5*u16::from(ch)){
                 return Err(UnsafeState);
@@ -38,7 +60,7 @@ pub(crate) fn find(io:&mut impl TransportIo,region:Region,sta:[u8;6],old:[u8;6],
             for _ in 0..240 {
                 if !t.io.delay_ms(1){return Err(UnsafeState);}
                 let Some(n)=t.receive_retained(&mut frame).map_err(|_|UnsafeState)?else{continue;};
-                let Some((peer,seq))=recovery_network_beacon(&frame[..n-4],ch,ssid)else{continue;};
+                let Some((peer,seq))=counts.add(recovery_beacon_diagnostic(&frame[..n-4],ch,ssid))else{continue;};
                 if let Some((p,last))=sample {
                     if p==peer&&(1..0x800).contains(&(seq.wrapping_sub(last)&0xfff)){
                         if peer==old{first=Some((peer,ch));break;}
@@ -51,7 +73,7 @@ pub(crate) fn find(io:&mut impl TransportIo,region:Region,sta:[u8;6],old:[u8;6],
             if !pause_rx(io){return Err(UnsafeState);}
             if first.is_some_and(|(peer,_)|peer==old){break;}
         }
-        first.ok_or(NoCandidate)
+        first.ok_or_else(||NoCandidate(counts.packed()))
     })();
     let (ap,ch)=match scan{
         Ok(v)=>v,
@@ -148,9 +170,20 @@ mod tests{
     }
 
     #[test]
+    fn scan_counts_saturate_and_keep_matching_classes_separate(){
+        use RecoveryBeacon::*;
+        let mut c=Counts::default();
+        for _ in 0..20{assert_eq!(c.add(Other),None);}
+        assert_eq!(c.add(SsidRejected),None);
+        assert_eq!(c.add(ChannelRejected),None);
+        assert_eq!(c.add(Eligible(NEW,3)),Some((NEW,3)));
+        assert_eq!(c.packed(),0xf311);
+    }
+
+    #[test]
     fn empty_sweep_or_invalid_rxdp_refuses_and_keeps_rx_stopped(){
         let r=Region::new(0x20000,0x40000).unwrap();
-        for (ptr,expected) in [(r.physical,Failure::NoCandidate),(0,Failure::UnsafeState)]{
+        for (ptr,expected) in [(r.physical,Failure::NoCandidate(0)),(0,Failure::UnsafeState)]{
             let mut m=Model::new(false,ptr);
             assert_eq!(find(&mut m,r,OLD,OLD,&mut 0,b"Lab",0x78),Err(expected));
             assert_eq!((m.regs[&8],m.regs[&0x0c]),(0,ptr));

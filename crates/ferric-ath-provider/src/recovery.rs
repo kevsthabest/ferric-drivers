@@ -16,6 +16,8 @@ pub enum Status {
     AdmissionRefused(u8),
     #[cfg(feature="foreground-auto-review")]
     ScanRetained(u8),
+    #[cfg(feature="foreground-auto-review")]
+    ScanMiss(u16),
 }
 
 /// A one-shot permit owned by the foreground caller for one association.
@@ -53,6 +55,7 @@ struct ResidentHooks<'a> {
     sweep: bool,
     detail: Option<crate::session::RejoinDetail>,
     refusal: u8,
+    rejoin_status: u32,
 }
 
 impl Hooks for ResidentHooks<'_> {
@@ -91,7 +94,8 @@ impl Hooks for ResidentHooks<'_> {
         // The existing rejoin validates the retained endpoint and arena again,
         // calls the resident nonce guard and performs a new WPA2 handshake.
         // Never bypass its terminal fault or recycle a failing attempt.
-        crate::ath_reconnect_to(self.request, *self.entropy, &mut self.detail,self.replacement,self.sweep) == 0
+        self.rejoin_status=crate::ath_reconnect_to(self.request, *self.entropy, &mut self.detail,self.replacement,self.sweep);
+        self.rejoin_status==0
     }
 }
 
@@ -109,7 +113,7 @@ impl Hooks for ResidentHooks<'_> {
 pub unsafe fn run_on_liveness_signal(
     attempt: &mut Attempt, request: &WifiConnectReq, entropy: &[u8; 32],
 ) -> Status {
-    let mut hooks=ResidentHooks { request, entropy, replacement:None, sweep:false, detail:None, refusal:0 };
+    let mut hooks=ResidentHooks { request, entropy, replacement:None, sweep:false, detail:None, refusal:0, rejoin_status:0 };
     let result=run(attempt,&mut hooks);
     let _refusal=hooks.refusal;
     #[cfg(feature="foreground-auto-review")]
@@ -117,8 +121,10 @@ pub unsafe fn run_on_liveness_signal(
         if result==Status::NotAdmitted{return Status::AdmissionRefused(_refusal);}
         if result==Status::Recovered&&(hooks.replacement.is_some()||hooks.sweep){return Status::RecoveredAlternate;}
         if result==Status::RejoinRefused&&hooks.sweep{
+            if hooks.rejoin_status&0xff00_00ff==0xac00_0007{
+                return Status::ScanMiss((hooks.rejoin_status>>8) as u16);
+            }
             return Status::ScanRetained(match hooks.detail {
-                Some(crate::session::RejoinDetail::ScanNoPeer)=>1,
                 Some(crate::session::RejoinDetail::ScanUnsafe)=>2,
                 _=>3,
             });
