@@ -1,0 +1,27 @@
+FERRIC SS2000M ISOLATED REJOIN v3 DETAIL
+Offline review artifact, not a production driver or permission to boot.
+
+Diagnostic successor to PR #77: two initial leases and parks passed,
+but both rejoins returned 7. No change to the order of hardware steps.
+ATHCONN is byte-identical to that build's client. The resident has new
+code, but its normal first-connect handler, DOS routine, and state
+layouts are unchanged. Do not mix packages or replace Option 1.
+
+For a separately reviewed local bench session only: first use ATHCONN
+normally and establish working packet traffic. Close AGENTD and every
+packet client. ATHDISC must return 0 and ATHSTATE must show parked.
+ATHJOIN asks for the same SSID, exact BSSID and channel from the first
+ATHCONN result, and the passphrase. The explicit target avoids scanning
+or modifying first-connect state; a different BSSID/channel is refused.
+It uses a fresh association/key exchange on the retained lease, not a
+reload. Do not run ATHINIT a second time. Verify DHCP and traffic again.
+
+On status 7 keep the full ATHJOIN line: endpoint, pending TX, raw RX
+entry or restore, auth, association, WPA2, transport, key install, or
+connected filter are distinct labels. Unreported means no valid detail,
+not a known failure stage. The DOS exit code stays 7.
+
+Stop after the first unexpected result. No warm retries after a retained
+fault, DMA release, forced unload, or automatic reboot. No production
+qualification claim. Successful QEMU refusals do not prove wireless
+rejoin or live raw encrypted receive support.

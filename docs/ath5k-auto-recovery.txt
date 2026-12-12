@@ -1,0 +1,139 @@
+FERRIC STANDALONE ATH5K - AUTOMATIC FOREGROUND RECOVERY REVIEW
+Target: DynaBook SS 2000M / AR2413 / FreeDOS.
+Test package, not a deployment, background service, or hardware pass.
+
+Only use a fresh separate standalone bench boot as in the tested preview
+(JemmEx NOEMS, JLOAD, no integrated FERRIC.JLM or other resident Wi-Fi or
+INT 60h owner). Keep the working boot menus unchanged. Verify SHA256SUMS.
+No private seed, credentials, mTCP client, or boot edits are distributed.
+
+1. Verify FD01CHK reports no integrated owner. Load the matched FRES.JLM,
+   CARDBUS.JLM and ATH5K.JLM. Use the existing ATHMEM, CBSTART, ATHPROBE and
+   ATHCONN first-connect flow on your own compatible local WPA2 AP. Use
+   a new private 32-byte seed file for this driver load per preview.
+   Optional: create WIFI.CFG locally in the current DOS directory (two
+   plain lines: SSID, then WPA2 passphrase) and run ATHCONN /F. This
+   uses the same beacon-based selection and first-connect checks.
+   The file is plaintext: never include it in an archive, Git, or logs.
+   Without /F, the existing hidden prompts still work. This does not
+   change ATHAUTO.COM's prompts or repair a first-connect failure.
+   If ATHCONN returns nonzero, stop before ATHINIT or ATHAUTO. For
+   status 7, cold boot before another attempt; no warm retry.
+2. ATHINIT once, confirm ATHPKT status, and complete DHCP. Note your
+   station and gateway IPv4 addresses. Exit DHCP and all other packet
+   clients (including AGENTD).
+3. Start ATHAUTO.COM. Supply the exact connected SSID, passphrase,
+   channel and unpunctuated BSSID, then current station/gateway IPv4.
+   It uses one local ARP-only handle and no other destination. It must
+   establish the baseline gateway and fresh beacons of the exact AP.
+4. When it says it is watching, briefly interrupt only that privately
+   controlled AP. It watches about 40 seconds for loss, then allows up to
+   about 30 seconds for a matching network beacon on the current channel. There is no L
+   or R key in this build. On a qualifying return the program attempts
+   one fresh WPA2 rejoin, verifies a reply from the same gateway, and
+   releases its own handle again. Press Esc to stop the watch.
+   It prefers the original BSSID. After a brief original-peer grace
+   window, three clean beacons from one new BSSID on the same channel
+   can schedule one fresh WPA2 handshake for the exact saved SSID.
+   After roughly 25 seconds with no qualifying return on the original
+   channel, request one passive sweep of channels 1-11, after verified
+   park. This stops PCU receive and RX DMA for each retune, keeps the
+   same verified RX pointer and ring, disables hardware ACK/CTS while
+   listening, and never resets, rebuilds or frees the arena. A pair of
+   clean matching beacons earns a fresh WPA2 attempt, not trust.
+   No target, unsafe RX state, or failed join retains the lease and
+   ends the test. Do not retry in that boot. A new BSSID/channel does
+   not imply a usable old IP lease: if the old gateway check fails after
+   authentication, run DHCP before using network apps.
+5. Status 0 is the complete foreground pass; preserve the console log.
+   Status 4 is traffic/evidence/time-window refusal (not a hardware
+   crash). 5 means not admitted. 7 means retained: stop and cold boot
+   before further experiments. Never run the candidate twice per boot.
+
+Passive beacon signals are not authentication. Environments where the
+AP omits its SSID/channel, continues its beacons through the disruption,
+or takes too long to return can intentionally refuse. This test does not
+restore an existing TCP connection, run with AGENTD, cover unattended
+idle recovery outside this foreground tool, or handle retained faults.
+
+First-connect startup diagnostics
+---------------------------------
+If status=7 stage=start-retained includes start-check=NN, capture that
+line and stop. The number is hexadecimal and describes the first check
+that refused; it does not authorize retry or release of the DMA arena.
+01 initial interrupt mask     02 initial engine stop
+03 radio initialization       04 post-radio bus master off
+05 post-radio IRQ mask        06 post-radio engine stop
+07 beacon-only RX filter      08 master-enable endpoint recheck
+09 CardBus rejected master enable
+For 03, radio=04 means reset, 05 ADC, 06 AGC, 09 delay, and 00 no
+existing radio subcode. The diagnostic makes no extra hardware accesses.
+
+If ATHAUTO returns status 4 before it starts watching, look for its
+precheck= line. arp-send-refused means its packet send did not return
+success. no-matching-gateway-reply means the completed baseline probes
+did not yield an accepted ARP reply. clock-wait-failed means its bounded
+BIOS tick wait failed. no-matching-current-ap-beacon means gateway ARP
+passed but the current-peer beacon check never admitted the watcher.
+None of these is an attempted rejoin. Leave the AP up in all four cases.
+
+Automatic client pacing on the DynaBook: each probe still requires
+eight forward BIOS ticks. A CPU timestamp counter (TSC) is required
+and only aborts a wait after 1.5 billion cycles, about two seconds
+on the 750 MHz target. No TSC sample can declare a BIOS wait complete.
+A backwards BIOS clock, backwards/over-budget TSC, or the emergency
+spin ceiling refuses. No IRQ, timer configuration, or recovery
+admission changes. This is a watchdog, not clock qualification.
+
+For status 5 after Loss observed, capture the handoff= line, or
+watch-cancelled if Esc was observed. The diagnostic prints only fixed
+reason labels. It does not change or retry recovery admission.
+
+Saved profile: ATHAUTO /F reads the same local, plaintext WIFI.CFG used
+by ATHCONN /F (SSID on line one, passphrase on line two). No credentials
+are printed or bundled. The paired resident validates the SSID against
+the active association and supplies its BSSID and channel before the test
+opens a packet handle. Use the same file for first connection and recovery.
+Enter only the leased DOS IPv4 address and gateway from this boot. Without
+/F, the original hidden prompts remain, with an early association check.
+A precheck refusal does not call for interrupting the AP. Use the client
+and resident from the same package; the active-association query is new.
+
+Recovery reboot investigation (offline review only)
+---------------------------------------------------
+The automatic review dispatcher uses a separate 16 KiB privileged
+stack with the saved return ESP above it, and supplies 16-byte call-site
+alignment. The automatic-review image also gives the foreground\nconnect/manual rejoin and IRQ/polling stacks 16 KiB; other images\nretain their prior layouts.
+The two resident-call markers are printed from DOS after the ARP handle
+is released and before it is reacquired. The return marker can be
+absent if a pending interrupt runs before control returns to DOS.
+
+CI archives the exact #169 baseline and candidate disassembly. An
+entry prologue is only a local allocation; nested calls, stack probes,
+temporary pushes and interrupt paths still need audit. More room or
+a clean CI run neither proves the cause nor qualifies this for hardware.
+
+After a passive channel sweep, management-frame receive keeps the
+retained RX pointer through the fresh handshake. Halted RX or an invalid
+cursor fails with retention instead of rewriting RXDP. This restriction
+does not change original-channel/manual rejoin or ordinary traffic after
+a successful handshake. Neither the check nor the offline test proves a
+bridge drain or locates the reported reboot.
+
+Compiled baseline audit (run 48928609490, exact #169 Rust ELF disassembly):
+tracing direct i386 calls, pushes and fixed ESP allocation exposed call
+paths of roughly 8.3 KiB decimal in recovery/manual rejoin (8,336 and
+8,288 bytes respectively) and roughly 9,324 bytes in receive polling.
+The first goes through fresh WPA2 and group-key processing; the second
+through ath_upcall_next, receive and its response transmit. The figures
+are static path estimates, not measured runtime high-water or a complete
+bound. They exclude wrapper overhead and do not prove which path, if
+any, occurred during the hardware reboot. Old capacity: 8,192 bytes.
+
+A sweep miss prints counts across the whole sweep: clean received frames
+(rx), exact saved-SSID beacons (ssid), matching beacons with a missing
+or mismatched advertised channel (channel-reject), and individual
+beacons passing all checks (eligible). F means 15 or more. The miss
+means no qualifying pair; counts do not change admission. The original
+channel wait is 56 eight-tick intervals (448 ticks), inside the existing
+540-tick permit. The number and dwell of sweep channels do not change.
