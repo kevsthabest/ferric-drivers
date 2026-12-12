@@ -151,6 +151,40 @@ pub extern "C" fn ath_dos_recovery_generation(require_pending: u32) -> u64 {
         .map_or(0, |link| link.recovery_generation)
 }
 
+/// Validate the exact active SSID before starting the foreground watch.
+/// A file-mode request has no BSSID/channel yet. Fill only those seven
+/// bytes, using live association metadata and never a newly seen beacon.
+/// No request credentials, hardware, or recovery state are changed.
+#[cfg(feature="foreground-auto-review")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ath_dos_recovery_profile(seg: u32, off: u32) -> u32 {
+    let s = state();
+    let arenas = [crate::arena::owned_region(), s.dma.region()].map(|r| r.map(|r| r.linear));
+    let Some(src) = recovery_buffer(seg, off, arenas, crate::packet_api::stub_linear()) else {
+        return 5;
+    };
+    if s.recovery_spent || !crate::verified_bench_endpoint(s) || !s.dma.image_owned()
+        || !matches!(s.pause, crate::session::Pause::None) || !crate::checkpoint::eligible()
+    { return 5; }
+    let Some(link) = s.link.as_ref() else { return 5; };
+    let byte = |n: u32| unsafe { core::ptr::read_volatile((src + n) as *const u8) };
+    let generation: [u8; 8] = core::array::from_fn(|i| byte(112 + i as u32));
+    if link.recovery_generation == 0 || generation != link.recovery_generation.to_le_bytes()
+        || !(1..=11).contains(&link.channel) || link.ap == [0; 6] || link.ap[0] & 1 != 0
+    { return 5; }
+    let ssid = core::array::from_fn(|i| byte(16 + i as u32));
+    if !link.return_gate.matches_network(&ssid, byte(0)) { return 6; }
+    let channel = byte(3);
+    let ap: [u8; 6] = core::array::from_fn(|i| byte(4 + i as u32));
+    if channel != 0 || ap != [0; 6] {
+        return if channel == link.channel && ap == link.ap { 0 } else { 5 };
+    }
+    for (i, value) in core::iter::once(link.channel).chain(link.ap).enumerate() {
+        unsafe { core::ptr::write_volatile((src + 3 + i as u32) as *mut u8, value) };
+    }
+    0
+}
+
 /// Private-stack, CLI-held foreground DDB adapter. ASM rejects vector loss
 /// and active callbacks before entry; recheck registered clients here.
 #[cfg(feature="foreground-recovery-review")]

@@ -77,10 +77,12 @@ case "${FERRIC_FOREGROUND_RECOVERY_REVIEW:-0}" in
        python3 scripts/check_asm_purity.py crates/ferric-ath-provider/asm/athrecov.inc ;;
     *) echo "Invalid foreground recovery review mode" >&2; exit 2 ;;
 esac
+RECOVERY_PROFILE_EXPORT=
 case "${FERRIC_FOREGROUND_AUTO_REVIEW:-0}" in
     0) ;;
     1) test "${FERRIC_FOREGROUND_RECOVERY_REVIEW:-0}" = 1
        set -- "$@" --features foreground-auto-review
+       RECOVERY_PROFILE_EXPORT=ath_dos_recovery_profile
        nasm -DRECOVERY_CLIENT=1 -DAUTO_RECOVERY_CLIENT=1 -f bin -o out/ATHAUTO.COM crates/ferric-ath-provider/asm/athconn.asm
        python3 scripts/check_asm_purity.py --athauto-tsc crates/ferric-ath-provider/asm/athauto_tsc.inc ;;
     *) echo "Invalid automatic foreground review mode" >&2; exit 2 ;;
@@ -95,7 +97,7 @@ JLM_DLL="${OUT_DIR}/ATH5K.DLL"
 JLM_PX="${OUT_DIR}/ATH5K.JLM"
 
 echo "[ferric-ath-provider] 2/5 Partial-linking Rust object and verifying 386 purity..."
-ld -m elf_i386 -r --gc-sections -T crates/gate1-svc/jlm_merge.ld     -u ath_version -u ath_probe -u ath_shutdown -u ath_query -u ath_trace -u ath_map_trace -u ath_positive_control -u ath_localize -u ath_dma_start -u ath_scan -u ath_connect_internal -u ath_send_internal -u ath_receive_internal -u ath_irq_ack -u ath_irq_enable -u ath_timer_tick -u ath_packet_api -u ath_upcall_next -u ath_upcall_after -u ath_packet_busy -u ath_packet_ready -u ath_stub_validate -u ath_dos_scan -u ath_dos_connect -u ath_connect_policy -u ath_disconnect -u ath_connection_state -u ath_arena_check -u ath_image_retained -u ath_prepare_only ${NET_DIAG_EXPORT:+-u "$NET_DIAG_EXPORT"} ${REJOIN_EXPORT:+-u "$REJOIN_EXPORT"} ${RECOVERY_EXPORT:+-u "$RECOVERY_EXPORT"} ${RECOVERY_GENERATION_EXPORT:+-u "$RECOVERY_GENERATION_EXPORT"} "${LIB_A}" -o "${JLM_RUST_OBJ}"
+ld -m elf_i386 -r --gc-sections -T crates/gate1-svc/jlm_merge.ld     -u ath_version -u ath_probe -u ath_shutdown -u ath_query -u ath_trace -u ath_map_trace -u ath_positive_control -u ath_localize -u ath_dma_start -u ath_scan -u ath_connect_internal -u ath_send_internal -u ath_receive_internal -u ath_irq_ack -u ath_irq_enable -u ath_timer_tick -u ath_packet_api -u ath_upcall_next -u ath_upcall_after -u ath_packet_busy -u ath_packet_ready -u ath_stub_validate -u ath_dos_scan -u ath_dos_connect -u ath_connect_policy -u ath_disconnect -u ath_connection_state -u ath_arena_check -u ath_image_retained -u ath_prepare_only ${NET_DIAG_EXPORT:+-u "$NET_DIAG_EXPORT"} ${REJOIN_EXPORT:+-u "$REJOIN_EXPORT"} ${RECOVERY_EXPORT:+-u "$RECOVERY_EXPORT"} ${RECOVERY_GENERATION_EXPORT:+-u "$RECOVERY_GENERATION_EXPORT"} ${RECOVERY_PROFILE_EXPORT:+-u "$RECOVERY_PROFILE_EXPORT"} "${LIB_A}" -o "${JLM_RUST_OBJ}"
 python3 scripts/check_386_purity.py --require-code "${JLM_RUST_OBJ}"
 
 echo "[ferric-ath-provider] 3/5 Converting ELF32->COFF and assembling ath_jlm.asm..."

@@ -88,3 +88,13 @@ admission changes. This is a watchdog, not clock qualification.
 For status 5 after Loss observed, capture the handoff= line, or
 watch-cancelled if Esc was observed. The diagnostic prints only fixed
 reason labels. It does not change or retry recovery admission.
+
+Saved profile: ATHAUTO /F reads the same local, plaintext WIFI.CFG used
+by ATHCONN /F (SSID on line one, passphrase on line two). No credentials
+are printed or bundled. The paired resident validates the SSID against
+the active association and supplies its BSSID and channel before the test
+opens a packet handle. Use the same file for first connection and recovery.
+Enter only the leased DOS IPv4 address and gateway from this boot. Without
+/F, the original hidden prompts remain, with an early association check.
+A precheck refusal does not call for interrupting the AP. Use the client
+and resident from the same package; the active-association query is new.

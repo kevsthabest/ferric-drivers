@@ -3,6 +3,11 @@
 cpu 386
 bits 16
 org 0x100
+%ifdef AUTO_BEACON
+ %define FILE_CREDENTIALS 1
+%elifdef AUTO_RECOVERY_CLIENT
+ %define FILE_CREDENTIALS 1
+%endif
 %ifdef RECOVERY_CLIENT
   %ifdef AUTO_RECOVERY_CLIENT
    %define CONNECT_NAME 'ATHAUTO: '
@@ -51,8 +56,33 @@ start:
  jne .unready
  ; Ask before opening the nonce file, accepting credentials or allocating DMA.
 %ifdef RECOVERY_CLIENT
+%ifdef AUTO_RECOVERY_CLIENT
+ xor cx,cx
+ mov cl,[0x80]
+ cmp cx,127
+ ja .invalid
+ mov si,0x81
+ call tail_spaces
+ jcxz .recovery_tail_ok
+ cmp cx,2
+ jb .invalid
+ cmp byte [si],'/'
+ jne .invalid
+ mov al,[si+1]
+ and al,0xdf
+ cmp al,'F'
+ jne .invalid
+ add si,2
+ sub cx,2
+ call tail_spaces
+ test cx,cx
+ jnz .invalid
+ mov byte [from_file],1
+.recovery_tail_ok:
+%else
  cmp byte [0x80],0
  jne .invalid
+%endif
  mov ax,0x002f
  xor bx,bx
  call far [entry]
@@ -142,7 +172,7 @@ start:
  jc .invalid
  cmp ax,32
  jne .invalid
-%ifdef AUTO_BEACON
+%ifdef FILE_CREDENTIALS
  cmp byte [from_file],1
  jne .prompt
  call load_creds
@@ -226,13 +256,37 @@ start:
  cmp ax,8
  jb .invalid
  mov [request+1],al
-%ifdef AUTO_BEACON
+%ifdef FILE_CREDENTIALS
 .credentials_ready:
 %endif
 %ifdef RECOVERY_CLIENT
+%ifdef AUTO_RECOVERY_CLIENT
+ push cs
+ pop es
+ mov di,request
+ mov ax,0x002f
+ mov bx,4
+ call far [entry]
+ jc .recovery_profile_refused
+ test ax,ax
+ jnz .recovery_profile_status
+%endif
  call recovery_client
  mov [status],ax
  jmp .exit
+%ifdef AUTO_RECOVERY_CLIENT
+.recovery_profile_status:
+ cmp ax,6
+ jne .recovery_profile_refused
+ mov dx,msg_profile_ssid
+ jmp .recovery_profile_report
+.recovery_profile_refused:
+ mov dx,msg_profile_refused
+.recovery_profile_report:
+ call puts
+ mov word [status],5
+ jmp .exit
+%endif
 %endif
 %ifdef REJOIN_ONLY
  jmp .reuse
@@ -516,7 +570,7 @@ line:
  pop dx
  pop bx
  ret
-%ifdef AUTO_BEACON
+%ifdef FILE_CREDENTIALS
 ; The file is read-only and opt-in. A short/malformed file must never
 ; reach the resident; neither contents nor the passphrase are printed.
 load_creds:
@@ -617,6 +671,10 @@ credential_line:
  stc
  ret
 
+%ifdef AUTO_RECOVERY_CLIENT
+msg_profile_ssid: db CONNECT_NAME,'precheck=ssid-mismatch (use the same profile as ATHCONN).',13,10,'$'
+msg_profile_refused: db CONNECT_NAME,'precheck=active-association-refused.',13,10,'$'
+%endif
 from_file: db 0
 credentials_file: db 'WIFI.CFG',0
 credentials_buf: times 100 db 0
