@@ -84,3 +84,7 @@ on the 750 MHz target. No TSC sample can declare a BIOS wait complete.
 A backwards BIOS clock, backwards/over-budget TSC, or the emergency
 spin ceiling refuses. No IRQ, timer configuration, or recovery
 admission changes. This is a watchdog, not clock qualification.
+
+For status 5 after Loss observed, capture the handoff= line, or
+watch-cancelled if Esc was observed. The diagnostic prints only fixed
+reason labels. It does not change or retry recovery admission.

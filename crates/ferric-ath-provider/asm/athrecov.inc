@@ -157,7 +157,11 @@ recovery_client:
     mov ax,0x002f
     mov bx,0x5257
     call far [entry]
+%ifdef AUTO_RECOVERY_CLIENT
+    jc .dispatch_refused
+%else
     jc .refused
+%endif
     test ax,ax
     jnz .driver_status
 %ifdef AUTO_RECOVERY_CLIENT
@@ -195,6 +199,22 @@ recovery_client:
     ret
 .driver_status:
 %ifdef AUTO_RECOVERY_CLIENT
+    cmp ax,5
+    jne .scan_status
+    shr eax,16
+    mov dx,msg_refusal_unknown
+    cmp ah,0xaa
+    jne .report_refusal
+    and ax,0x00ff
+    cmp ax,1
+    jb .report_refusal
+    cmp ax,9
+    ja .report_refusal
+    mov bx,ax
+    shl bx,1
+    mov dx,[refusal_messages+bx-2]
+    jmp .report_refusal
+.scan_status:
     cmp eax,0xa9010007
     jne .scan_not_empty
     mov dx,msg_cross_no_peer
@@ -214,9 +234,21 @@ recovery_client:
 .driver_return:
 %endif
     ret
+%ifdef AUTO_RECOVERY_CLIENT
+.dispatch_refused:
+    mov dx,msg_refusal_dispatch
+.report_refusal:
+    call bios_puts
+    mov ax,5
+    ret
+%endif
 .cancel_live:
     call release_packet
     jc .pin_callback
+%ifdef AUTO_RECOVERY_CLIENT
+    mov dx,msg_cancelled
+    jmp .report_refusal
+%endif
 .refused:
     mov ax,5
     ret
@@ -686,6 +718,19 @@ msg_wait_return: db 'Loss observed. Looking for the saved network on this channe
 
 %ifdef AUTO_RECOVERY_CLIENT
 msg_tsc_unavailable: db 'ATHAUTO: precheck=cpu-timestamp-counter-unavailable',13,10,'$'
+refusal_messages: dw msg_rf1,msg_rf2,msg_rf3,msg_rf4,msg_rf5,msg_rf6,msg_rf7,msg_rf8,msg_rf9
+msg_rf1: db 'ATHAUTO: handoff=packet-vector-changed',13,10,'$'
+msg_rf2: db 'ATHAUTO: handoff=checkpoint-ineligible',13,10,'$'
+msg_rf3: db 'ATHAUTO: handoff=request-or-callback',13,10,'$'
+msg_rf4: db 'ATHAUTO: handoff=resident-state',13,10,'$'
+msg_rf5: db 'ATHAUTO: handoff=association-or-arena-changed',13,10,'$'
+msg_rf6: db 'ATHAUTO: handoff=ssid-mismatch',13,10,'$'
+msg_rf7: db 'ATHAUTO: handoff=scan-selector-invalid',13,10,'$'
+msg_rf8: db 'ATHAUTO: handoff=return-evidence-not-ready',13,10,'$'
+msg_rf9: db 'ATHAUTO: handoff=loss-evidence-not-pending',13,10,'$'
+msg_refusal_dispatch: db 'ATHAUTO: handoff=dispatch-refused',13,10,'$'
+msg_refusal_unknown: db 'ATHAUTO: handoff=unclassified-refusal',13,10,'$'
+msg_cancelled: db 'ATHAUTO: watch-cancelled',13,10,'$'
 msg_cross_scan: db 'No return on the original channel. Trying one passive scan.',13,10,'$'
 msg_cross_no_peer: db 'Cross-channel scan: saved WPA2 network not confirmed.',13,10,'$'
 msg_cross_unsafe: db 'Cross-channel scan: retained RX checks refused.',13,10,'$'
