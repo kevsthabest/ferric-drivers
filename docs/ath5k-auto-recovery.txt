@@ -112,3 +112,10 @@ CI archives the exact #169 baseline and candidate disassembly. An
 entry prologue is only a local allocation; nested calls, stack probes,
 temporary pushes and interrupt paths still need audit. More room or
 a clean CI run neither proves the cause nor qualifies this for hardware.
+
+After a passive channel sweep, management-frame receive keeps the
+retained RX pointer through the fresh handshake. Halted RX or an invalid
+cursor fails with retention instead of rewriting RXDP. This restriction
+does not change original-channel/manual rejoin or ordinary traffic after
+a successful handshake. Neither the check nor the offline test proves a
+bridge drain or locates the reported reboot.

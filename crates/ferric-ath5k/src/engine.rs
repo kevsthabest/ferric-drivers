@@ -382,14 +382,22 @@ pub fn rearm_rx_if_halted(io:&mut impl RegisterIo,physical:u32)->bool{
 /// Resume RX at the existing hardware pointer inside a retained ring.
 /// This is not a DMA drain witness; neither RXDP nor the ring is rewritten.
 pub fn resume_retained_rx(io:&mut impl RegisterIo, region:crate::dma::Region)->bool {
-    use crate::dma::{RX_DESC_COUNT,RX_DESC_STRIDE};
-    let in_ring=|ptr:u32|ptr.checked_sub(region.physical).is_some_and(|offset|
-        (offset as usize)<RX_DESC_COUNT*RX_DESC_STRIDE && (offset as usize)%RX_DESC_STRIDE==0);
     let cr=io.read(AR5K_CR);
-    if cr==u32::MAX||cr&AR5K_CR_RXE!=0||!in_ring(io.read(0x0c)){return false;}
+    if cr==u32::MAX||cr&AR5K_CR_RXE!=0||!retained_rx_pointer(io,region){return false;}
     io.write(AR5K_CR,AR5K_CR_RXE);
+    retained_rx_running(io,region)
+}
+
+fn retained_rx_pointer(io:&mut impl RegisterIo,region:crate::dma::Region)->bool{
+    use crate::dma::{RX_DESC_COUNT,RX_DESC_STRIDE};
+    io.read(0x0c).checked_sub(region.physical).is_some_and(|offset|
+        (offset as usize)<RX_DESC_COUNT*RX_DESC_STRIDE && (offset as usize)%RX_DESC_STRIDE==0)
+}
+
+/// Read-only check for scan-to-handshake receive. It does not establish drain.
+pub fn retained_rx_running(io:&mut impl RegisterIo,region:crate::dma::Region)->bool{
     let live=io.read(AR5K_CR);
-    live!=u32::MAX&&live&AR5K_CR_RXE!=0&&in_ring(io.read(0x0c))
+    live!=u32::MAX&&live&AR5K_CR_RXE!=0&&retained_rx_pointer(io,region)
 }
 
 /// Start RX only with a prepared ring and an active DMA lease.
