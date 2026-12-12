@@ -95,28 +95,52 @@ fn snapshot(io: &mut impl BarIo, d: Device) -> Option<u32> {
 /// rules for observed BAR and Type-1 bridge collisions, but fail closed on
 /// uncertain layouts rather than falling back to a different address.
 fn census_clear(io: &mut impl BarIo, base: u32, len: u32) -> Option<bool> {
+    scan(|s, off| io.read(s, off), base, len)
+}
+
+/// Only the three *exact* decoded BAR0s already verified by the caller
+/// are omitted from the foreign-window census. Never use this to allocate.
+pub fn decoded_windows_clear(mut read: impl FnMut(Slot, u8) -> Option<u32>) -> bool {
+    let mut foreign = |s, off| {
+        let value = read(s, off)?;
+        if off == 0x10 {
+            let expected = match s {
+                PRIMARY => Some(0xf7eb_f000),
+                COMPANION => Some(HISTORIC_BASE + PAGE),
+                EHCI => Some(HISTORIC_BASE),
+                _ => None,
+            };
+            if let Some(bar) = expected { return (value == bar).then_some(0); }
+        }
+        Some(value)
+    };
+    scan(&mut foreign, HISTORIC_BASE, 2 * PAGE) == Some(true)
+        && scan(&mut foreign, 0xf7eb_f000, PAGE) == Some(true)
+}
+
+fn scan(mut read: impl FnMut(Slot, u8) -> Option<u32>, base: u32, len: u32) -> Option<bool> {
     let intersects = |a: u32, b: u32| u64::from(base) <= u64::from(b)
         && u64::from(a) < u64::from(base) + u64::from(len);
     for dev in 0..32 {
         let first = Slot::bus0(dev, 0)?;
-        match io.read(first, 0)? as u16 {
+        match read(first, 0)? as u16 {
             0xffff => continue,
             0 => return None,
             _ => (),
         }
-        let header = io.read(first, 0x0c)?;
+        let header = read(first, 0x0c)?;
         if header == u32::MAX { return None; }
         let functions = if header & 0x0080_0000 != 0 { 8 } else { 1 };
         for f in 0..functions {
             let slot = Slot::bus0(dev, f)?;
-            let id = io.read(slot, 0)?;
+            let id = read(slot, 0)?;
             match id as u16 {
                 0xffff => continue,
                 0 => return None,
                 _ => (),
             }
-            let class = io.read(slot, 8)?;
-            let header = io.read(slot, 0x0c)?;
+            let class = read(slot, 8)?;
+            let header = read(slot, 0x0c)?;
             if class == u32::MAX || header == u32::MAX { return None; }
             if is_host_bridge(class) {
                 // As in the integrated census: chipset registers, not
@@ -127,8 +151,8 @@ fn census_clear(io: &mut impl BarIo, base: u32, len: u32) -> Option<bool> {
             let (bar_count, rom) = match layout {
                 0 => (6, Some(0x30)),
                 1 => {
-                    let mem = io.read(slot, 0x20)?;
-                    let pref = io.read(slot, 0x24)?;
+                    let mem = read(slot, 0x20)?;
+                    let pref = read(slot, 0x24)?;
                     if mem == u32::MAX || pref == u32::MAX { return None; }
                     if pci_bridge_window_blocks(mem, base, len) { return Some(false); }
                     let pref_enabled = (pref & 0xfff0) << 16
@@ -138,15 +162,15 @@ fn census_clear(io: &mut impl BarIo, base: u32, len: u32) -> Option<bool> {
                     // A split below/above-4G window cannot be checked by the
                     // integrated 32-bit comparator; conservatively refuse it.
                     if pref_enabled && ty != 0
-                        && (io.read(slot, 0x28)? != 0 || io.read(slot, 0x2c)? != 0)
+                        && (read(slot, 0x28)? != 0 || read(slot, 0x2c)? != 0)
                     { return None; }
                     if pci_bridge_window_blocks(pref, base, len) { return Some(false); }
                     (2, Some(0x38))
                 }
                 2 => {
                     for (bo, lo) in [(0x1c, 0x20), (0x24, 0x28)] {
-                        let a = io.read(slot, bo)?;
-                        let b = io.read(slot, lo)?;
+                        let a = read(slot, bo)?;
+                        let b = read(slot, lo)?;
                         if a == u32::MAX || b == u32::MAX { return None; }
                         let (a, b) = (a & !0xfff, b | 0xfff);
                         if a <= b && intersects(a, b) { return Some(false); }
@@ -156,7 +180,7 @@ fn census_clear(io: &mut impl BarIo, base: u32, len: u32) -> Option<bool> {
                 _ => return None,
             };
             if let Some(rom) = rom {
-                let val = io.read(slot, rom)?;
+                let val = read(slot, rom)?;
                 if val == u32::MAX { return None; }
                 // Bit 0 enables decode; use the common conservative extent.
                 if val & 1 != 0 && bar_blocks_window(0, val & !0x7ff, base, len) {
@@ -165,7 +189,7 @@ fn census_clear(io: &mut impl BarIo, base: u32, len: u32) -> Option<bool> {
             }
             let mut i = 0;
             while i < bar_count {
-                let raw = io.read(slot, 0x10 + i * 4)?;
+                let raw = read(slot, 0x10 + i * 4)?;
                 i += 1;
                 if raw == u32::MAX { return None; }
                 if raw & 1 != 0 { continue; }
@@ -174,7 +198,7 @@ fn census_clear(io: &mut impl BarIo, base: u32, len: u32) -> Option<bool> {
                     0 => (),
                     4 => {
                         if i >= bar_count { return None; }
-                        let hi = io.read(slot, 0x10 + i * 4)?;
+                        let hi = read(slot, 0x10 + i * 4)?;
                         i += 1;
                         if hi != 0 {
                             // A valid power-of-two BAR is aligned to its
@@ -443,6 +467,22 @@ mod tests {
         }
         assert_eq!(rehearse_dynabook_pair(&mut f), Result::Refused);
         assert!(f.trace.is_empty());
+    }
+
+    #[test]
+    fn decoded_census_omits_only_the_three_exact_pages() {
+        let mut f = cold_pair();
+        f.put(COMPANION, 0x10, HISTORIC_BASE + PAGE);
+        f.put(EHCI, 0x10, HISTORIC_BASE);
+        assert!(decoded_windows_clear(|s, o| f.read(s, o)));
+        let other = f.device(0, 0x0200_0000);
+        for bar in [0xf7eb_f000, HISTORIC_BASE, HISTORIC_BASE + PAGE] {
+            f.put(other, 0x10, bar);
+            assert!(!decoded_windows_clear(|s, o| f.read(s, o)));
+        }
+        f.put(other, 0x10, 0);
+        f.put(COMPANION, 0x10, 0);
+        assert!(!decoded_windows_clear(|s, o| f.read(s, o)));
     }
 
     fn cold_pair() -> Fixture {

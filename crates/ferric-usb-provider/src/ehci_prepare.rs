@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! Disposable QEMU-only EHCI prepare/release. Uses the existing FD0B broker
+//! Shared EHCI mapping, with separate native and QEMU entries. Uses the existing FD0B broker
 //! and VDMAD adapter; no PCI command write or controller activation is linked.
 
+#[cfg(feature = "emulated-ehci-prepare")]
+use ferric_usb_host::ehci_admission;
+#[cfg(any(feature = "emulated-ehci-prepare", not(feature = "nec-ehci-fixture")))]
+use super::pci;
 use super::{
-    FRES_READY, JemmPrepare, OWNER, RETAIN, RETAINED, pci,
+    FRES_READY, JemmPrepare, OWNER, RETAIN, RETAINED,
     usbstand_can_unload, usbstand_fres_ready, usbstand_fres_register,
     usbstand_fres_unregister,
 };
 use ferric_usb_host::{
-    ehci_admission::{self, EhciPrepareIo, Error},
+    ehci_admission::{EhciPrepareIo, Error},
     ohci_admission::{PciSnapshot, PrepareIo, Slot},
 };
 
 unsafe extern "C" {
+    #[cfg(any(feature = "emulated-ehci-prepare", feature = "nec-ehci-fixture"))]
     fn usbstand_fw_cfg() -> u32;
     fn usbstand_ehci_reserve() -> u32;
     fn usbstand_ehci_commit(linear: u32, phys: u32) -> u32;
@@ -82,12 +87,13 @@ impl EhciPrepareIo for EhciIo {
     }
 
     fn read_extended_pci(&mut self, slot: Slot, offset: u8) -> Option<u32> {
-        (offset >= 0x40 && offset & 3 == 0).then(|| pci(slot, offset))
+        (offset >= 0x40 && offset & 3 == 0).then(|| super::pci(slot, offset))
     }
 }
 
 // This is a uniquely addressed, already configured bus-0 alternative to
 // the OHCI fixture. Leave ordinary USBHOST's enumeration binary untouched.
+#[cfg(feature = "emulated-ehci-prepare")]
 fn unique_ehci() -> Option<Slot> {
     const EHCI_CLASS: u32 = 0x0c0320;
     let mut selected = None;
@@ -111,6 +117,11 @@ fn unique_ehci() -> Option<Slot> {
     selected
 }
 
+#[cfg(feature = "ss2000m-ehci")]
+#[path = "nec_ehci.rs"]
+mod nec;
+
+#[cfg(feature = "emulated-ehci-prepare")]
 #[unsafe(no_mangle)]
 pub extern "C" fn usbstand_ehci_prepare_once(arena_linear: u32) -> u32 {
     if usbstand_can_unload() == 0 { return RETAINED; }
