@@ -630,33 +630,9 @@ msg: db 'USBRUN: status=','$'
 %endif
 %elifdef USB_EHCI_NEC
 %ifdef USB_EHCI_SYNTH
-msg: db 'NECETST: status=',' db 'EHCPREP: status=','$'
+msg: db 'NECETST: status=','$'
 %else
-msg: db 'USBPREP: status=','$'
-%endif
-crlf: db 13,10,'$'
-align 16, db 0
-%ifdef USB_EHCI_SHARED
-arena: times (3 * 16384) db 0
-%else
-arena: times 16384 db 0
-%endif
-program_end:
-
-%else
-msg: db 'NECEHCI: status=',' db 'EHCPREP: status=','$'
-%else
-msg: db 'USBPREP: status=','$'
-%endif
-crlf: db 13,10,'$'
-align 16, db 0
-%ifdef USB_EHCI_SHARED
-arena: times (3 * 16384) db 0
-%else
-arena: times 16384 db 0
-%endif
-program_end:
-
+msg: db 'NECEHCI: status=','$'
 %endif
 %elifdef USB_EHCI
 msg: db 'EHCPREP: status=','$'
