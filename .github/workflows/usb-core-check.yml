@@ -28,6 +28,8 @@ on:
       - 'crates/ferric-ntfs/**'
       - 'crates/abi/src/gpt.rs'
       - 'crates/abi/src/dos_create_name.rs'
+      - 'scripts/test-ehci-bar-qtest.sh'
+      - 'scripts/test-ehci-companion-qtest.sh'
       - 'scripts/build-ehci-emulated-prepare.sh'
       - 'scripts/test-ehci-emulated-prepare.py'
       - 'scripts/test-ehci-emulated-read.py'
@@ -57,6 +59,12 @@ jobs:
           persist-credentials: false
       - run: docker build -t ferric-drivers-build .
       - run: docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh -c 'sh scripts/run-host-tests.sh && sh scripts/run-host-tests.sh --features ferric-usb-host/scoped-msc scoped_msc_tests && sh crates/gate1-svc/build.sh && sh crates/ferric-usb-provider/build.sh && sh scripts/test-usbhost-probe-qemu.sh'
+      - name: Check EHCI BAR rollback and shared companion routing in paused QEMU
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work ferric-drivers-build sh -ec '
+            sh scripts/test-ehci-bar-qtest.sh
+            sh scripts/test-ehci-companion-qtest.sh
+          '
       - name: Build the pinned FD0B broker fixture
         run: |
           git fetch --depth=1 origin 5cc9048e5c8e6ee5d3f90f8e0d260501608cf347
