@@ -141,6 +141,39 @@ fn wpa2_psk_ccmp(rsn:&[u8])->bool{
     match after_akm{[]=>true,[lo,_,..]=>lo&0x40==0,_=>false}
 }
 
+/// Strict scheduling hint for an already-associated peer. Callers pass a
+/// clean RX frame excluding FCS. No probe response, missing channel or
+/// alternate BSSID is evidence of return; WPA2 still must succeed later.
+pub fn recovery_beacon_sequence(frame:&[u8], ap:&[u8;6], channel:u8, ssid:&[u8])->Option<u16>{
+    let (bssid,seq)=recovery_network_beacon(frame,channel,ssid)?;
+    (bssid==*ap).then_some(seq)
+}
+
+/// A beacon-only candidate for a fresh WPA2 handshake on the current channel.
+/// It carries no authority to retune the radio or to use previous link keys.
+pub fn recovery_network_beacon(frame:&[u8], channel:u8, ssid:&[u8])->Option<([u8;6],u16)>{
+    match recovery_beacon_diagnostic(frame,channel,ssid){
+        RecoveryBeacon::Eligible(ap,seq)=>Some((ap,seq)),
+        _=>None,
+    }
+}
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum RecoveryBeacon { Other, SsidRejected, ChannelRejected, Eligible([u8;6],u16) }
+
+/// Same strict test as the return hint, with non-secret rejection classes.
+pub fn recovery_beacon_diagnostic(frame:&[u8],channel:u8,ssid:&[u8])->RecoveryBeacon{
+    use RecoveryBeacon::*;
+    if frame.get(..2)!=Some(&[0x80,0]){return Other;}
+    let Some((hdr,_))=wifi_core::frame::parse_header(frame)else{return Other;};
+    if hdr.addr1!=[0xff;6]||hdr.addr2!=hdr.addr3||hdr.seq&15!=0{return Other;}
+    let Some(beacon)=wifi_core::frame::parse_beacon(frame)else{return Other;};
+    if ssid.is_empty()||ssid!=beacon.ssid{return Other;}
+    if beacon.channel!=Some(channel){return ChannelRejected;}
+    if !eligible(&beacon,channel,0,ssid).is_some_and(|p|p.bssid==hdr.addr3){return SsidRejected;}
+    Eligible(hdr.addr3,hdr.seq>>4)
+}
+
 fn prefer(old:Option<Target>,candidate:Target)->Option<Target>{
     // An explicit LE tie key avoids LLVM's lexicographic byte-array
     // comparator emitting BSWAP (not supported by the 386 build target).
@@ -205,13 +238,44 @@ fn walk_beacons(io:&mut impl ScanIo,r:Region,beacons_only:bool,
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn recovery_beacon_requires_exact_broadcast_peer_and_channel() {
+        let ap=[2,3,4,5,6,7];
+        let mut raw=[0u8;64];
+        raw[0]=0x80;
+        raw[4..10].fill(0xff);
+        raw[10..16].copy_from_slice(&ap);
+        raw[16..22].copy_from_slice(&ap);
+        raw[22..24].copy_from_slice(&0x1230u16.to_le_bytes());
+        raw[34]=0x10;
+        let ies=[0,3,b'f',b'o',b'o',3,1,6,48,18,
+            1,0,0,15,172,4,1,0,0,15,172,4,1,0,0,15,172,2];
+        raw[36..].copy_from_slice(&ies);
+        assert_eq!(recovery_beacon_sequence(&raw,&ap,6,b"foo"),Some(0x123));
+        let newer=[2,9,4,5,6,7];
+        raw[10..16].copy_from_slice(&newer);
+        raw[16..22].copy_from_slice(&newer);
+        assert_eq!(recovery_network_beacon(&raw,6,b"foo"),Some((newer,0x123)));
+        assert_eq!(recovery_network_beacon(&raw,1,b"foo"),None);
+        assert_eq!(recovery_network_beacon(&raw,6,b"bar"),None);
+        assert_eq!(recovery_beacon_sequence(&raw,&ap,6,b"foo"),None);
+        raw[10..16].copy_from_slice(&ap);
+        raw[16..22].copy_from_slice(&ap);
+        assert_eq!(recovery_beacon_sequence(&raw,&ap,1,b"foo"),None);
+        assert_eq!(recovery_beacon_sequence(&raw,&ap,6,b"bar"),None);
+        raw[10] ^= 2;
+        assert_eq!(recovery_beacon_sequence(&raw,&ap,6,b"foo"),None);
+        raw[10] ^= 2;
+        raw[0]=0x50; // probe response isn't passive return evidence
+        assert_eq!(recovery_beacon_sequence(&raw,&ap,6,b"foo"),None);
+    }
     struct Mock{regs:[u32;4],dma:[u32;4096],starts:u32,delay_ok:bool,
         sample:Option<u8>,frame:[u8;66],retunes:u32}
     impl RegisterIo for Mock{
         fn read(&mut self,o:usize)->u32{match o{8=>self.regs[0],12=>self.regs[1],_=>0}}
         fn write(&mut self,o:usize,v:u32){match o{8=>{self.regs[0]=if v==4{self.starts+=1;4}else{0};},12=>self.regs[1]=v,
             0x989c=>{assert_eq!(self.regs[0],0);self.retunes+=1;},
-            0x98d8|0x9860=>assert_eq!(self.regs[0],0),
+            0x9814|0x98d8|0x9860=>assert_eq!(self.regs[0],0),
             _=>panic!("unexpected radio access {o:#x}")}}
         fn delay_ms(&mut self,_:u32)->bool{
             if self.starts==6&&self.regs[0]==4&&let Some(subtype)=self.sample.take(){

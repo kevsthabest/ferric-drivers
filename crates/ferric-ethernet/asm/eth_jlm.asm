@@ -2,7 +2,7 @@
 cpu 386
 bits 32
 %define ETH_ID 0xFD08
-%define FRES_ID 0xFD07
+%define FRES_ID 0xFD0B
 %define PKT_BRIDGE_VECTOR 0xF1
 %define TIMER_VECTOR 0x1C
 %define VMM_SIMULATE_FAR_RET 13

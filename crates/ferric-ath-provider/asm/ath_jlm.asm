@@ -6,13 +6,21 @@ extern ath_version,ath_probe,ath_shutdown,ath_query,ath_trace,ath_map_trace,ath_
 extern ath_dos_netdiag
 %endif
 extern ath_packet_api,ath_packet_ready,ath_packet_busy,ath_upcall_next,ath_upcall_after
+extern ath_irq_ack,ath_irq_enable,ath_timer_tick
 extern ath_arena_check,ath_image_retained,ath_prepare_only
 extern ath_stub_validate,ath_dos_scan,ath_dos_connect,ath_connect_policy,ath_disconnect,ath_connection_state
 %ifdef RECONNECT_BENCH
 extern ath_dos_rejoin
 %endif
+%ifdef FOREGROUND_RECOVERY_REVIEW
+extern ath_dos_recover,ath_dos_recovery_generation
+%ifdef FOREGROUND_AUTO_REVIEW
+extern ath_dos_recovery_profile
+%endif
+%endif
 %define PKT_BRIDGE_VECTOR 0xF1
 %define TIMER_VECTOR 0x1C
+%define IRQ11_VECTOR 0x73
 %define VMM_SIMULATE_FAR_RET 13
 %define VMM_SIMULATE_FAR_CALL 11
 %define VMM_BEGIN_NEST_EXEC 23
@@ -24,6 +32,7 @@ extern ath_dos_rejoin
 %define CLIENT_EDI 0
 %define CLIENT_ESI 4
 %define CLIENT_EBX 16
+%define CLIENT_EDX 20
 %define CLIENT_ECX 24
 %define CLIENT_EAX 28
 %define CLIENT_EFLAGS 48
@@ -41,7 +50,7 @@ extern ath_dos_rejoin
 %endmacro
 %macro FRESCall 1
  int 0x20
- dw %1,0xFD07
+ dw %1,0xFD0B
 %endmacro
 %macro CBCall 1
  int 0x20
@@ -51,8 +60,10 @@ section .data align=4
 services: dd ath_version
 _pkt_oldvec: dd 0
 timer_oldvec: dd 0
+irq11_oldvec: dd 0
 bridge_hooked: dd 0
 timer_hooked: dd 0
+irq11_hooked: dd 0
 claim60: dd 0
 claimf1: dd 0
 net_in_upcall: dd 0
@@ -86,18 +97,35 @@ owned_arena_end:
 ; stack there (ferric-dos d985ce8); this mirrors that fix.
 ath_saved_esp: resd 1
 alignb 16
+%ifdef FOREGROUND_AUTO_REVIEW
+; #169 disassembly also exceeds 8 KiB on a manual rejoin call chain.
+ath_r0_stack: resb 16384
+%else
 ath_r0_stack: resb 8192
+%endif
 ath_r0_stack_top:
-%ifdef PACKET_BENCH
-; Keep Rust away from Jemm's small monitor stack. F1 may run in a
+; Always keep Rust off Jemm's small monitor stack. F1 may run in a
 ; reflected real-mode receiver; never share it with receive polling.
 pkt_r0_active: resd 1
 alignb 16
 pkt_r0_stack: resb 8192
 pkt_r0_stack_top:
 alignb 16
+%ifdef FOREGROUND_AUTO_REVIEW
+; #169 receive -> response transmit can exceed the old 8 KiB stack.
+poll_r0_stack: resb 16384
+%else
 poll_r0_stack: resb 8192
+%endif
 poll_r0_stack_top:
+%ifdef FOREGROUND_AUTO_REVIEW
+; Isolate the automatic-review dispatcher from the older foreground
+; stack. The ESP needed to return to Jemm is above the downward-growing
+; stack. This adds headroom, not a proof of maximum stack use.
+alignb 16
+recover_r0_stack: resb 16384
+recover_r0_stack_top:
+recover_saved_esp: resd 1
 %endif
 section .text align=4
 global ath_arena_bounds
@@ -348,6 +376,10 @@ dispatch:
 %ifdef RECONNECT_BENCH
  cmp eax,0x2e
  je .rejoin
+%endif
+%ifdef FOREGROUND_RECOVERY_REVIEW
+ cmp eax,0x2f
+ je .recover
 %endif
  jmp .bad
 .ping:
@@ -614,6 +646,96 @@ dispatch:
  mov dword [ebp+CLIENT_EAX],5
  jmp .done
 %endif
+%ifdef FOREGROUND_RECOVERY_REVIEW
+.recover:
+ ; Opt-in serialized foreground recovery only, with the existing vector.
+%ifdef FOREGROUND_AUTO_REVIEW
+ cmp word [ebp+CLIENT_EBX],4
+%else
+ cmp word [ebp+CLIENT_EBX],1
+%endif
+ jbe .recover_context
+ cmp word [ebp+CLIENT_EBX],0x5257
+ jne .recover_refused
+.recover_context:
+ cmp dword [net_in_upcall],0
+ jne .recover_busy
+ cmp dword [pkt_r0_active],0
+ jne .recover_busy
+ call packet_owns_vector
+ test eax,eax
+ jz .recover_vector_lost
+%ifdef FOREGROUND_AUTO_REVIEW
+ mov [recover_saved_esp],esp
+ mov esp,recover_r0_stack_top
+%else
+ mov [ath_saved_esp],esp
+ mov esp,ath_r0_stack_top
+%endif
+%ifdef FOREGROUND_AUTO_REVIEW
+ cmp word [ebp+CLIENT_EBX],3
+%else
+ cmp word [ebp+CLIENT_EBX],1
+%endif
+ jbe .recover_generation
+%ifdef FOREGROUND_AUTO_REVIEW
+ sub esp,8               ; two dword arguments, aligned ESP before CALL
+%endif
+ movzx eax,word [ebp+CLIENT_EDI]
+ push eax
+ movzx eax,word [ebp+CLIENT_ES]
+ push eax
+%ifdef FOREGROUND_AUTO_REVIEW
+ cmp word [ebp+CLIENT_EBX],4
+ jne .recover_execute
+ call ath_dos_recovery_profile
+ jmp .recover_result
+.recover_execute:
+%endif
+ call ath_dos_recover
+%ifdef FOREGROUND_AUTO_REVIEW
+.recover_result:
+%endif
+%ifdef FOREGROUND_AUTO_REVIEW
+ mov esp,[recover_saved_esp]
+%else
+ mov esp,[ath_saved_esp]
+%endif
+ mov [ebp+CLIENT_EAX],eax
+ jmp .done
+.recover_generation:
+%ifdef FOREGROUND_AUTO_REVIEW
+ sub esp,12              ; one dword argument, aligned ESP before CALL
+%endif
+ movzx eax,word [ebp+CLIENT_EBX]
+ push eax
+ call ath_dos_recovery_generation  ; EDX:EAX = high:low
+%ifdef FOREGROUND_AUTO_REVIEW
+ mov esp,[recover_saved_esp]
+%else
+ mov esp,[ath_saved_esp]
+%endif
+ mov ecx,eax
+ or ecx,edx
+ jz .recover_refused
+ mov [ebp+CLIENT_ECX],eax
+ mov [ebp+CLIENT_EDX],edx
+ mov dword [ebp+CLIENT_EAX],0
+ jmp .done
+.recover_busy:
+ mov dword [ebp+CLIENT_EAX],2
+ jmp .done
+.recover_vector_lost:
+%ifdef FOREGROUND_AUTO_REVIEW
+ cmp word [ebp+CLIENT_EBX],0x5257
+ jne .recover_refused
+ mov dword [ebp+CLIENT_EAX],0xaa010005
+ jmp .done
+%endif
+.recover_refused:
+ mov dword [ebp+CLIENT_EAX],5
+ jmp .done
+%endif
 .stop:
  call ath_image_retained
  test eax,eax
@@ -723,6 +845,11 @@ packet_install:
     VMMCall VMM_HOOK_V86_INT_CHAIN
     jc .rollback
     mov dword [timer_hooked],1
+    mov eax,IRQ11_VECTOR
+    mov esi,_irq11_hookproc
+    VMMCall VMM_HOOK_V86_INT_CHAIN
+    jc .rollback
+    mov dword [irq11_hooked],1
 %ifdef PACKET_BENCH
     ; Do not publish over an incumbent that changed during admission.
     mov eax,[old_vector]
@@ -733,6 +860,9 @@ packet_install:
     mov [stub_segment],eax
     shl eax,16
     mov [0x180],eax
+    push dword 1
+    call ath_irq_enable
+    add esp,4
     xor eax,eax
     ret
 .rollback:
@@ -759,7 +889,7 @@ packet_remove:
     jnz .fail
     mov eax,[stub_segment]
     test eax,eax
-    jz .timer
+    jz .irq11
     shl eax,16
     ; Refuse if another owner replaced our vector.
     cmp [0x180],eax
@@ -772,6 +902,17 @@ packet_remove:
     mov dword [eax+4],0x064E83E5
     mov dword [eax+8],0x90CF5D01
     mov dword [stub_segment],0
+.irq11:
+    push dword 0
+    call ath_irq_enable
+    add esp,4
+    cmp dword [irq11_hooked],0
+    je .timer
+    mov eax,IRQ11_VECTOR
+    mov esi,_irq11_hookproc
+    VMMCall VMM_UNHOOK_V86_INT_CHAIN
+    jc .fail
+    mov dword [irq11_hooked],0
 .timer:
     cmp dword [timer_hooked],0
     je .bridge
@@ -830,6 +971,7 @@ _pkt_hookproc:
     call packet_owns_vector
     test eax,eax
     jz .not_owner
+%endif
     ; A public client may call from an RX callback, when Rust polling
     ; has already returned. Do not reset the F1 stack if F1 itself nests.
     cmp dword [pkt_r0_active],0
@@ -837,6 +979,9 @@ _pkt_hookproc:
     mov dword [pkt_r0_active],1
     mov eax,esp
     mov esp,pkt_r0_stack_top
+%ifdef FOREGROUND_AUTO_REVIEW
+    sub esp,8       ; align Rust call; saved ESP stays just above arguments
+%endif
     push eax
     push ebp
     call ath_packet_api
@@ -849,11 +994,6 @@ _pkt_hookproc:
     or dword [ebp+20],0x0d00
     or dword [ebp+CLIENT_EFLAGS],1
 .handled:
-%else
-    push ebp
-    call ath_packet_api
-    add esp,4
-%endif
     popad
     popfd
     clc
@@ -866,6 +1006,46 @@ _pkt_hookproc:
 .chain:
     stc
     ret
+ dd irq11_oldvec
+_irq11_hookproc:
+    pushfd
+    cli
+    cld
+    pushad
+%ifdef PACKET_BENCH
+    call packet_owns_vector
+    test eax,eax
+    jz .irq11_chain
+%else
+    cmp dword [stub_segment],0
+    je .irq11_chain
+%endif
+    cmp dword [pkt_r0_active],0
+    jne .irq11_chain
+    mov eax,esp
+    mov esp,poll_r0_stack_top
+%ifdef FOREGROUND_AUTO_REVIEW
+    sub esp,12       ; align Rust call; saved ESP stays just above arguments
+%endif
+    push eax
+    call ath_irq_ack
+    pop esp
+    test eax,eax
+    jz .irq11_chain
+    call _net_drain_upcalls
+    ; AR2413 owned and acknowledged this level-triggered PCI IRQ 11.
+    mov al,0x20
+    out 0xA0,al
+    out 0x20,al
+    popad
+    popfd
+    clc
+    ret
+.irq11_chain:
+    popad
+    popfd
+    stc
+    ret
  dd timer_oldvec
 timer_hook:
     pushfd
@@ -876,12 +1056,20 @@ timer_hook:
     call packet_owns_vector
     test eax,eax
     jz .done
-    cmp dword [pkt_r0_active],0
-    jne .done
 %else
     cmp dword [stub_segment],0
     je .done
 %endif
+    cmp dword [pkt_r0_active],0
+    jne .done
+    mov eax,esp
+    mov esp,poll_r0_stack_top
+%ifdef FOREGROUND_AUTO_REVIEW
+    sub esp,12       ; align Rust call; saved ESP stays just above arguments
+%endif
+    push eax
+    call ath_timer_tick
+    pop esp
     call _net_drain_upcalls
 .done:
     popad
@@ -893,22 +1081,21 @@ _net_drain_upcalls:
     cmp dword [net_in_upcall], 0
     jne .net_upcalls_reentered
     mov dword [net_in_upcall], 1
-    mov dword [net_budget], 16
+    mov dword [net_budget], 48
 .net_upcall_loop:
     cmp dword [net_budget],0
     je .net_upcalls_done
     dec dword [net_budget]
-%ifdef PACKET_BENCH
     mov eax,esp
     mov esp,poll_r0_stack_top
-    push eax
+%ifdef FOREGROUND_AUTO_REVIEW
+    sub esp,8       ; align Rust call; saved ESP stays just above arguments
 %endif
+    push eax
     push net_upcall_buf
     call ath_upcall_next
     add esp,4
-%ifdef PACKET_BENCH
     pop esp
-%endif
     or eax, eax
     jz .net_upcalls_done
     push esi
@@ -969,17 +1156,16 @@ _net_drain_upcalls:
     rep movsd
     pop edi
     pop esi
-%ifdef PACKET_BENCH
     mov eax,esp
     mov esp,poll_r0_stack_top
-    push eax
+%ifdef FOREGROUND_AUTO_REVIEW
+    sub esp,8       ; align Rust call; saved ESP stays just above arguments
 %endif
+    push eax
     push net_upcall_buf
     call ath_upcall_after
     add esp,4
-%ifdef PACKET_BENCH
     pop esp
-%endif
     jmp .net_upcall_loop
 .net_upcalls_done:
     mov dword [net_in_upcall], 0
@@ -1017,10 +1203,14 @@ DllMain:
  cmp eax,0x10000
  jne .fail
  xor edi,edi
- mov eax,0xFD07
+ mov eax,0xFD0B
  VMMCall 48
  test ecx,ecx
  jz .fail
+ cmp dword [ecx+12],'FRES'
+ jne .fail
+ cmp dword [ecx+16],'    '
+ jne .fail
  cmp dword [ecx+48],0
  je .fail
  cmp dword [ecx+52],5

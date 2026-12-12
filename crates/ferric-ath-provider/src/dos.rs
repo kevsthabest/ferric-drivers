@@ -116,13 +116,143 @@ pub extern "C" fn ath_dos_rejoin(seg:u32,off:u32)->u32{
     }
     status
 }
+#[cfg(feature="foreground-recovery-review")]
+const RECOVERY_READ_LEN: u32 = 192;
+
+#[cfg(feature="foreground-recovery-review")]
+fn recovery_buffer(seg: u32, off: u32, arenas: [Option<u32>;2], stub: Option<u32>) -> Option<u32> {
+    let src = buffer(seg, off, RECOVERY_READ_LEN)?;
+    if arenas.into_iter().flatten().any(|linear| overlap(src, RECOVERY_READ_LEN, linear, WIFI_DMA_SIZE as u32))
+        || stub.is_some_and(|linear| overlap(src, RECOVERY_READ_LEN, linear, 512))
+    {
+        return None;
+    }
+    Some(src)
+}
+
+/// Query the current association generation, not a liveness result.
+#[cfg(feature="foreground-recovery-review")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ath_dos_recovery_generation(require_pending: u32) -> u64 {
+    let s = state();
+    if s.recovery_spent || !crate::verified_bench_endpoint(s) || !s.dma.image_owned()
+        || !matches!(s.pause, crate::session::Pause::None) || !crate::checkpoint::eligible()
+    { return 0; }
+    s.link.as_ref()
+        .filter(|link| match require_pending {
+            0 => true,
+            1 => link.liveness.pending(),
+            #[cfg(feature="foreground-auto-review")]
+            2 => link.return_gate.target(link.ap,link.liveness.pending()).is_some(),
+            #[cfg(feature="foreground-auto-review")]
+            3 => link.return_gate.baseline(),
+            _ => false,
+        })
+        .map_or(0, |link| link.recovery_generation)
+}
+
+/// Validate the exact active SSID before starting the foreground watch.
+/// A file-mode request has no BSSID/channel yet. Fill only those seven
+/// bytes, using live association metadata and never a newly seen beacon.
+/// No request credentials, hardware, or recovery state are changed.
+#[cfg(feature="foreground-auto-review")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ath_dos_recovery_profile(seg: u32, off: u32) -> u32 {
+    let s = state();
+    let arenas = [crate::arena::owned_region(), s.dma.region()].map(|r| r.map(|r| r.linear));
+    let Some(src) = recovery_buffer(seg, off, arenas, crate::packet_api::stub_linear()) else {
+        return 5;
+    };
+    if s.recovery_spent || !crate::verified_bench_endpoint(s) || !s.dma.image_owned()
+        || !matches!(s.pause, crate::session::Pause::None) || !crate::checkpoint::eligible()
+    { return 5; }
+    let Some(link) = s.link.as_ref() else { return 5; };
+    let byte = |n: u32| unsafe { core::ptr::read_volatile((src + n) as *const u8) };
+    let generation: [u8; 8] = core::array::from_fn(|i| byte(112 + i as u32));
+    if link.recovery_generation == 0 || generation != link.recovery_generation.to_le_bytes()
+        || !(1..=11).contains(&link.channel) || link.ap == [0; 6] || link.ap[0] & 1 != 0
+    { return 5; }
+    let ssid = core::array::from_fn(|i| byte(16 + i as u32));
+    if !link.return_gate.matches_network(&ssid, byte(0)) { return 6; }
+    let channel = byte(3);
+    let ap: [u8; 6] = core::array::from_fn(|i| byte(4 + i as u32));
+    if channel != 0 || ap != [0; 6] {
+        return if channel == link.channel && ap == link.ap { 0 } else { 5 };
+    }
+    for (i, value) in core::iter::once(link.channel).chain(link.ap).enumerate() {
+        unsafe { core::ptr::write_volatile((src + 3 + i as u32) as *mut u8, value) };
+    }
+    0
+}
+
+/// Private-stack, CLI-held foreground DDB adapter. ASM rejects vector loss
+/// and active callbacks before entry; recheck registered clients here.
+#[cfg(feature="foreground-recovery-review")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ath_dos_recover(seg: u32, off: u32) -> u32 {
+    use crate::recovery::{Attempt, Status, run_on_liveness_signal};
+    let arenas = [crate::arena::owned_region(), state().dma.region()].map(|r| r.map(|r| r.linear));
+    let Some(src) = recovery_buffer(seg, off, arenas, crate::packet_api::stub_linear()) else { return 1; };
+    let mut req = unsafe { core::ptr::read_unaligned(src as *const WifiConnectReq) };
+    let mut nonce = unsafe { core::ptr::read_unaligned((src + 160) as *const [u8;32]) };
+    for i in 0..RECOVERY_READ_LEN { unsafe { core::ptr::write_volatile((src + i) as *mut u8, 0) } }
+
+    let status = if crate::packet_api::ath_packet_busy() != 0 { 2 }
+        else if !crate::checkpoint::eligible() {
+            if cfg!(feature="foreground-auto-review"){0xaa02_0005}else{5}
+        }
+        else if state().recovery_spent { 8 }
+        else {
+            let mut permit = Attempt::armed();
+            // DDB caller is serialized with IRQs disabled on ath_r0_stack.
+            let outcome = unsafe { run_on_liveness_signal(&mut permit, &req, &nonce) };
+            match outcome {
+                Status::NotAdmitted => 5,
+                Status::AlreadyAttempted => 8,
+                Status::ParkRefused | Status::RejoinRefused => {
+                    state().recovery_spent = true;
+                    7
+                }
+                Status::Recovered => {
+                    state().recovery_spent = true;
+                    0
+                }
+                #[cfg(feature="foreground-auto-review")]
+                Status::AdmissionRefused(code) => 0xaa00_0005|(u32::from(code)<<16),
+                #[cfg(feature="foreground-auto-review")]
+                Status::ScanMiss(counts) => {
+                    state().recovery_spent = true;
+                    0xac00_0007|(u32::from(counts)<<8)
+                }
+                #[cfg(feature="foreground-auto-review")]
+                Status::ScanRetained(code) => {
+                    state().recovery_spent = true;
+                    0xa900_0007|(u32::from(code)<<16)
+                }
+                #[cfg(feature="foreground-auto-review")]
+                Status::RecoveredAlternate => {
+                    state().recovery_spent = true;
+                    0xa800_0000
+                }
+            }
+        };
+    for b in &mut req.passphrase { unsafe { core::ptr::write_volatile(b, 0) } }
+    for b in &mut nonce { unsafe { core::ptr::write_volatile(b, 0) } }
+    status
+}
+
 const RETAIN_RESPONSE_LEN:usize=14;
 fn retain_response(reason:RetainReason)->Option<[u8;RETAIN_RESPONSE_LEN]>{
     // Byte 3 was the channel (1..11) in the incoming request.
     use crate::session::SessionFailure;
     let (class,detail,tx,rx,tag,status0)=match reason{
         RetainReason::Unknown=>return None,
-        RetainReason::Start=>(1,0,0,0,0,None),
+        RetainReason::Start(check) => {
+            let step=(check&0xff) as u8;
+            if cfg!(feature="foreground-auto-review")&&(1..=9).contains(&step) {
+                (1,step,if step==3{(check>>8) as u8}else{0},0,0xd6,None)
+            }else{(1,0,0,0,0,None)}
+        },
         RetainReason::SessionCleanup(SessionFailure::Auth,t)=>(2,6,t.tx,t.rx,0xd4,t.last_failed_status0),
         RetainReason::SessionCleanup(failure,_)=>(2,failure as u8,0,0,0,None),
         RetainReason::State=>(3,0,0,0,0,None),
@@ -139,9 +269,23 @@ fn retain_response(reason:RetainReason)->Option<[u8;RETAIN_RESPONSE_LEN]>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[cfg(feature="foreground-recovery-review")]
+    #[test]
+    fn recovery_request_bounds_and_arena_overlap() {
+        assert_eq!(recovery_buffer(0x100,0,[None;2],None), Some(0x1000));
+        assert_eq!(recovery_buffer(0x20,0,[None;2],None), None);
+        assert_eq!(recovery_buffer(0x100,0xff80,[None;2],None), None);
+        assert_eq!(recovery_buffer(0x9ff0,0,[None;2],None), Some(0x9ff00));
+        assert_eq!(recovery_buffer(0x9ff8,0,[None;2],None), None);
+        assert_eq!(recovery_buffer(0x100,0,[Some(0x1080),None],None), None);
+        assert_eq!(recovery_buffer(0x100,0,[Some(0x2000),None],None), Some(0x1000));
+        assert_eq!(recovery_buffer(0x100,0,[None,Some(0x1080)],None), None);
+        assert_eq!(recovery_buffer(0x100,0,[None;2],Some(0x1080)), None);
+        assert_eq!(recovery_buffer(0x100,0,[None;2],Some(0x2000)), Some(0x1000));
+    }
     #[test]fn retained_reply_has_distinct_nonsecret_codes(){
         assert_eq!(retain_response(RetainReason::Unknown),None);
-        assert_eq!(retain_response(RetainReason::Start),Some([1,0x4b,0x52,0xa7,0,0xd3,0,0,0,0,0,0,0,0]));
+        assert_eq!(retain_response(RetainReason::Start(0)),Some([1,0x4b,0x52,0xa7,0,0xd3,0,0,0,0,0,0,0,0]));
         use crate::session::SessionFailure::*;
         for (i,failure) in [Check,Quiesce,Tune,TxSetup,RxStart,Auth,Association,Handshake,
                             KeyInstall,LinkTransport,LinkInput].into_iter().enumerate(){
@@ -152,6 +296,15 @@ mod tests{
                            if i==5{0x34}else{0},if i==5{0x12}else{0}]));
         }
         assert_eq!(retain_response(RetainReason::State),Some([3,0x4b,0x52,0xa7,0,0xd3,0,0,0,0,0,0,0,0]));
+    }
+    #[cfg(feature="foreground-auto-review")]
+    #[test]fn start_detail_reply_keeps_class_status_and_existing_response_bounds(){
+        for step in 1..=9{
+            let r=retain_response(RetainReason::Start((9<<8)|step)).unwrap();
+            assert_eq!(r,[1,0x4b,0x52,0xa7,step as u8,0xd3,if step==3{9}else{0},
+                          0,0xd6,0,0,0,0,0]);
+        }
+        assert_eq!(retain_response(RetainReason::Start(10)),retain_response(RetainReason::Start(0)));
     }
     #[cfg(feature="auto-beacon")]
     #[test]fn distinguish_scan_miss_and_failure_without_claiming_release(){

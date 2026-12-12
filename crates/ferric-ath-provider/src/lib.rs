@@ -15,6 +15,14 @@ mod checkpoint;
 #[cfg(all(feature="retained-bench",feature="prepare-only"))]
 compile_error!("prepare-only and retained-bench are mutually exclusive");
 mod session;
+#[cfg(feature="foreground-recovery-review")]
+pub mod recovery;
+#[cfg(feature="foreground-recovery-review")]
+mod liveness;
+#[cfg(feature="foreground-auto-review")]
+mod return_gate;
+#[cfg(feature="foreground-auto-review")]
+mod cross_scan;
 mod nonce;
 mod packet_api;
 #[cfg(feature="packet-telemetry")]
@@ -50,10 +58,14 @@ unsafe fn ath_map(_:u32,_:u32)->u32{0}
 unsafe fn ath_unmap(_:u32)->u32{0}
 #[cfg(test)]
 unsafe fn ath_ohci_cfg(_:u32)->u32{u32::MAX}
-struct Resident{slot:Option<u32>,linear:u32,diag_linear:u32,control_linear:u32,map_trace:trace::MapTrace,dma:Lease,info:WifiProbeInfo,trace:trace::Trace,scan:WifiScanResult,link:Option<session::Link>,pause:session::Pause,nonce:nonce::Guard}
+struct Resident{slot:Option<u32>,linear:u32,diag_linear:u32,control_linear:u32,map_trace:trace::MapTrace,dma:Lease,info:WifiProbeInfo,trace:trace::Trace,scan:WifiScanResult,link:Option<session::Link>,pause:session::Pause,nonce:nonce::Guard,nf_ticks:u32,
+    #[cfg(feature="foreground-recovery-review")] recovery_spent:bool,
+}
 struct Cell(UnsafeCell<Resident>);
 unsafe impl Sync for Cell{}
-static STATE:Cell=Cell(UnsafeCell::new(Resident{slot:None,linear:0,diag_linear:0,control_linear:0,map_trace:trace::MapTrace::ZERO,dma:Lease::new(),info:WifiProbeInfo::ZERO,trace:trace::Trace::ZERO,scan:WifiScanResult::ZERO,link:None,pause:session::Pause::None,nonce:nonce::Guard::new()}));
+static STATE:Cell=Cell(UnsafeCell::new(Resident{slot:None,linear:0,diag_linear:0,control_linear:0,map_trace:trace::MapTrace::ZERO,dma:Lease::new(),info:WifiProbeInfo::ZERO,trace:trace::Trace::ZERO,scan:WifiScanResult::ZERO,link:None,pause:session::Pause::None,nonce:nonce::Guard::new(),nf_ticks:0,
+    #[cfg(feature="foreground-recovery-review")] recovery_spent:false,
+}));
 fn state()->&'static mut Resident{unsafe{&mut *STATE.0.get()}}
 fn eligible(info:&CardBusSlotInfo)->bool{
     info.present!=0&&info.stage==5&&info.card_present!=0&&info.is_cardbus!=0&&info.powered_3v3!=0&&
@@ -148,7 +160,7 @@ pub extern "C" fn ath_prepare_only()->u32{
     }
 }
 
-fn ath_dma_start_image(radio_plan:dma_platform::RadioPlan)->u32{
+fn ath_dma_start_image(radio_plan:dma_platform::RadioPlan, detail:&mut u32)->u32{
     if !RETAINED_BENCH{return 6;}
     let s=state();
     let Some(slot)=s.slot else{return 5;};
@@ -156,7 +168,9 @@ fn ath_dma_start_image(radio_plan:dma_platform::RadioPlan)->u32{
     if !verified_bench_endpoint(s){return 5;}
     let Some(region)=arena::owned_region()else{return 5;};
     let mut io=dma_platform::Platform{slot,mmio:registers::Mmio(s.linear),fail:0,radio_plan};
-    match s.dma.start_image(&mut io,region){Ok(_)=>0,Err(_)=>if s.dma.can_unload(){9}else{7}}
+    let result=s.dma.start_image(&mut io,region);
+    *detail=io.fail;
+    match result{Ok(_)=>0,Err(_)=>if s.dma.can_unload(){9}else{7}}
 }
 
 /// Check before ATHSTOP or DLL detach can remove hooks or CardBus state.
@@ -181,7 +195,7 @@ pub extern "C" fn ath_scan(seg:u32)->u32{
     if result.is_ok(){0}else{8}
 }
 #[derive(Clone, Copy)]
-enum RetainReason { Unknown, Start, SessionCleanup(session::SessionFailure, ferric_ath5k::connection::AuthTrace), State,
+enum RetainReason { Unknown, Start(u32), SessionCleanup(session::SessionFailure, ferric_ath5k::connection::AuthTrace), State,
     #[cfg(feature="auto-beacon")] NoAp,
     #[cfg(feature="auto-beacon")] ScanIo,
 }
@@ -204,9 +218,10 @@ fn connect_internal(seg:u32,r:&ferric_ath5k::connection::WifiConnectReq,sn:&[u8;
     let s=state();
     let Some(sn)=s.nonce.issue(sn,&s.info.mac,&r.bssid)else{return 1;};
     let radio_plan=dma_platform::RadioPlan::for_connect(seg==IMAGE_ARENA_TAG,r.channel);
-    let status=if seg==IMAGE_ARENA_TAG{ath_dma_start_image(radio_plan)}else{ath_dma_start(seg)};
+    let mut detail=0;
+    let status=if seg==IMAGE_ARENA_TAG{ath_dma_start_image(radio_plan,&mut detail)}else{ath_dma_start(seg)};
     if status!=0{
-        if status==7{*reason=RetainReason::Start;}
+        if status==7{*reason=RetainReason::Start(detail);}
         return status;
     }
     complete_session(r,sn,reason,radio_plan)
@@ -220,9 +235,10 @@ fn connect_auto(r:&mut ferric_ath5k::connection::WifiConnectReq,seed:&[u8;32],re
     if s.info.aes_hw==0{return 5;}
     if !matches!(s.pause,session::Pause::None){return 2;}
     let plan=dma_platform::RadioPlan::Discover;
-    let status=ath_dma_start_image(plan);
+    let mut detail=0;
+    let status=ath_dma_start_image(plan,&mut detail);
     if status!=0{
-        if status==7{*reason=RetainReason::Start;}
+        if status==7{*reason=RetainReason::Start(detail);}
         return status;
     }
     let s=state();
@@ -264,7 +280,11 @@ fn complete_session(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32],reaso
     };
     checkpoint::mark(checkpoint::Stage::SessionReturned);
     match result{
-        Ok(link)=>{s.link=Some(link);0}
+        Ok(link)=>{
+            #[cfg(feature="foreground-recovery-review")]
+            let link = link.with_generation(s.nonce.generation());
+            s.link=Some(link);0
+        }
         Err(failure)=>{
             checkpoint::mark(checkpoint::Stage::Cleanup);
             if s.dma.shutdown(&mut io).is_err(){*reason=RetainReason::SessionCleanup(failure,trace);7}else{8}
@@ -301,6 +321,9 @@ pub extern "C" fn ath_connection_state()->u32{
 }
 
 fn ath_reconnect(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32],detail:&mut Option<session::RejoinDetail>)->u32{
+    ath_reconnect_to(r,sn,detail,None,false)
+}
+fn ath_reconnect_to(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32],detail:&mut Option<session::RejoinDetail>,replacement:Option<[u8;6]>,sweep:bool)->u32{
     use session::RejoinDetail as D;
     *detail=None;
     if packet_api::ath_packet_callback_active()!=0{return 2;}
@@ -312,13 +335,40 @@ fn ath_reconnect(r:&ferric_ath5k::connection::WifiConnectReq,sn:[u8;32],detail:&
     if s.dma.image_owned()&&arena::owned_region()!=Some(region){
         s.pause=session::Pause::Fault;*detail=Some(D::RetainedState);return 7;
     }
-    let Some(sn)=s.nonce.issue(&sn,&s.info.mac,&r.bssid)else{return 1;};
+    if sweep&&!cfg!(feature="foreground-auto-review"){return 5;}
+    let target=(replacement.unwrap_or(r.bssid),r.channel);
+    if target.0==[0;6]||target.0[0]&1!=0{return 5;}
+    let nonce=if sweep{None}else{
+        let Some(nonce)=s.nonce.issue(&sn,&s.info.mac,&target.0)else{return 1;};
+        Some(nonce)
+    };
     let session::Pause::Parked(point)=core::mem::replace(&mut s.pause,session::Pause::Fault)
         else{*detail=Some(D::RetainedState);return 7;};
     let mut mmio=registers::Mmio(s.linear);
+    ferric_ath5k::engine::set_irq_rx(&mut mmio,false);
     let mut io=dma_platform::ScanAdapter{mmio:&mut mmio,region};
-    match session::resume(&mut io,point,s.info.mac,r,sn,s.info.srev){
-        Ok(link)=>{s.link=Some(link);s.pause=session::Pause::None;0}
+    #[cfg(feature="foreground-auto-review")]
+    let (target,point,nonce)=if sweep{
+        use crate::cross_scan::Failure;
+        let mut point=point;
+        let target=match crate::cross_scan::find(&mut io,region,s.info.mac,point.bssid,
+            &mut point.rx_index,&r.ssid[..usize::from(r.ssid_len)],s.info.srev){
+            Ok(v)=>v,
+            Err(Failure::NoCandidate(counts))=>return 0xac00_0007|(u32::from(counts)<<8),
+            Err(Failure::UnsafeState)=>{*detail=Some(D::ScanUnsafe);return 7;},
+        };
+        let nonce=s.nonce.issue(&sn,&s.info.mac,&target.0);
+        (target,point,nonce)
+    }else{(target,point,nonce)};
+    let Some(sn)=nonce else{*detail=Some(D::InvalidInput);return 7;};
+    match session::resume(&mut io,point,s.info.mac,r,sn,s.info.srev,target,sweep){
+        Ok(link)=>{
+            #[cfg(feature="foreground-recovery-review")]
+            let link = link.with_generation(s.nonce.generation());
+            s.link=Some(link);s.pause=session::Pause::None;
+            if packet_api::ath_packet_ready()!=0 { ath_irq_enable(1); }
+            0
+        }
         // No release/reinitialization on a failed attempt. The old packet
         // handles stay offline and full teardown retains its original gates.
         Err(reason)=>{*detail=Some(reason);7},
@@ -332,6 +382,48 @@ pub unsafe extern "C" fn ath_send_internal(src:*const u8,len:u32)->u32{
     let mut mmio=registers::Mmio(s.linear);
     let mut io=dma_platform::ScanAdapter{mmio:&mut mmio,region};
     if link.send(&mut io,region,unsafe{core::slice::from_raw_parts(src,len as usize)}){0}else{8}
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn ath_irq_ack()->u32{
+    let s=state();
+    if s.linear==0||s.link.is_none(){return 0;}
+    let mut mmio=registers::Mmio(s.linear);
+    ferric_ath5k::engine::ack_irq(&mut mmio)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn ath_irq_enable(enable:u32){
+    let s=state();
+    if s.linear==0{return;}
+    let mut mmio=registers::Mmio(s.linear);
+    ferric_ath5k::engine::set_irq_rx(&mut mmio,enable!=0);
+    #[cfg(target_arch="x86")]
+    if enable!=0 {
+        // Unmask IRQ 11 on slave PIC (0xA1 bit 3) and cascade IRQ 2 on master PIC (0x21 bit 2).
+        unsafe {
+            let mut m: u8;
+            core::arch::asm!("in al, 0xa1", out("al") m, options(nomem, nostack));
+            core::arch::asm!("out 0xa1, al", in("al") m & !0x08, options(nomem, nostack));
+            core::arch::asm!("in al, 0x21", out("al") m, options(nomem, nostack));
+            core::arch::asm!("out 0x21, al", in("al") m & !0x04, options(nomem, nostack));
+        }
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn ath_timer_tick(){
+    let s=state();
+    if s.linear==0||s.link.is_none(){return;}
+    #[cfg(feature="foreground-recovery-review")]
+    if let Some(link) = s.link.as_mut() {
+        link.liveness.tick();
+        #[cfg(feature="foreground-auto-review")]
+        link.return_gate.tick(link.liveness.pending());
+    }
+    s.nf_ticks=s.nf_ticks.wrapping_add(1);
+    if s.nf_ticks>=182 {
+        s.nf_ticks=0;
+        let mut mmio=registers::Mmio(s.linear);
+        ferric_ath5k::radio::trigger_nf_cal(&mut mmio);
+    }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ath_receive_internal(dst:*mut u8,capacity:u32)->u32{
@@ -414,6 +506,7 @@ pub extern "C" fn ath_disconnect()->u32{
     };
     drop(link);
     let mut mmio=registers::Mmio(s.linear);
+    ferric_ath5k::engine::set_irq_rx(&mut mmio,false);
     let mut io=dma_platform::ScanAdapter{mmio:&mut mmio,region};
     if !ferric_ath5k::transport::park_association(&mut io,region,s.info.srev){return 7;}
     s.pause=session::Pause::Parked(point);

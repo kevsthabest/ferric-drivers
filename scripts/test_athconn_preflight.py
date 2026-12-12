@@ -38,6 +38,11 @@ class ConnectPreflight(unittest.TestCase):
             subprocess.run(["nasm", "-DCONNECT_RESULT=1", "-DAUTO_BEACON=1", "-f", "bin",
                             "-o", str(auto), str(ROOT / "crates/ferric-ath-provider/asm/athconn.asm")],check=True)
             cls.binaries["auto"] = auto.read_bytes()
+            auto_diag = Path(out) / "auto_diag.com"
+            subprocess.run(["nasm", "-DCONNECT_RESULT=1", "-DAUTO_BEACON=1", "-DSTART_DETAIL=1",
+                            "-f", "bin", "-o", str(auto_diag),
+                            str(ROOT / "crates/ferric-ath-provider/asm/athconn.asm")], check=True)
+            cls.binaries["auto_diag"] = auto_diag.read_bytes()
             join = Path(out) / "join.com"
             subprocess.run(["nasm", "-DREJOIN_ONLY=1", "-f", "bin", "-o", str(join),
                             str(ROOT / "crates/ferric-ath-provider/asm/athconn.asm")],check=True)
@@ -47,8 +52,8 @@ class ConnectPreflight(unittest.TestCase):
                    resident=True, program="athconn", reconnect_status=None, reconnect_carry=False, probe_status=0, query_ok=True,
                    diagnostic=False, response=b"", mac=b"\x00\x13\x46\xd7\x84\x8a", mac_ok=1,
                    input_keys=b"TestAP\r6\r02060708090A\rtestpassphrase\r", pre_connect=None,
-                   auto=False, tail=b"", requests=None):
-        binary = self.binaries["auto" if auto else "diagnostic" if diagnostic else program]
+                   auto=False, tail=b"", requests=None, credentials=None, file_error=None, start_detail=False):
+        binary = self.binaries["auto_diag" if start_detail else "auto" if auto else "diagnostic" if diagnostic else program]
         program_segment, resident_segment = 0x2000, 0x3000
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
         vm.mem_map(0, 0x100000)
@@ -60,12 +65,15 @@ class ConnectPreflight(unittest.TestCase):
         vm.reg_write(UC_X86_REG_SS, program_segment)
         calls, output, exit_codes = [], [], []
         keys = iter(input_keys)
+        credential_buffers = []
+        request_ptr = None
 
         def carry(on):
             flags = vm.reg_read(UC_X86_REG_EFLAGS)
             vm.reg_write(UC_X86_REG_EFLAGS, (flags & ~1) | int(on))
 
         def interrupt(_, intno, _data):
+            nonlocal request_ptr
             ax = vm.reg_read(UC_X86_REG_AX)
             ah = ax >> 8
             if intno == 0x2F:
@@ -99,6 +107,9 @@ class ConnectPreflight(unittest.TestCase):
                         pre_connect.append(b"".join(output))
                     self.assertEqual(vm.reg_read(UC_X86_REG_BX), 0xffff if policy==8 else 0)
                     ptr = (vm.reg_read(UC_X86_REG_ES) << 4) + vm.reg_read(UC_X86_REG_DI)
+                    request_ptr = ptr
+                    for scratch in credential_buffers:
+                        self.assertEqual(bytes(vm.mem_read(scratch, 100)), bytes(100))
                     if requests is not None:
                         requests.append(bytes(vm.mem_read(ptr,192)))
                     if response:
@@ -117,6 +128,18 @@ class ConnectPreflight(unittest.TestCase):
                 elif ah == 0x02:
                     output.append(bytes([vm.reg_read(UC_X86_REG_DX) & 0xFF]))
                 elif ah == 0x3D and program in ("athconn", "athjoin"):
+                    ptr = (vm.reg_read(UC_X86_REG_DS) << 4) + vm.reg_read(UC_X86_REG_DX)
+                    filename = bytes(vm.mem_read(ptr, 12)).split(b"\0", 1)[0]
+                    if filename == b"WIFI.CFG":
+                        calls.append("credentials")
+                        self.assertEqual(ax, 0x3D00)
+                        if credentials is None:
+                            carry(True)
+                        else:
+                            vm.reg_write(UC_X86_REG_AX, 6)
+                            carry(False)
+                        return
+                    self.assertEqual(filename, b"NONCE.BIN")
                     calls.append("open")
                     if reconnect_status is None:
                         carry(True)  # ordinary eligible path stops before input
@@ -125,15 +148,27 @@ class ConnectPreflight(unittest.TestCase):
                         carry(False)
                 elif ah == 0x3F and reconnect_status is not None:
                     ptr = (vm.reg_read(UC_X86_REG_DS) << 4) + vm.reg_read(UC_X86_REG_DX)
+                    if vm.reg_read(UC_X86_REG_BX) == 6:
+                        self.assertEqual(vm.reg_read(UC_X86_REG_CX), 100)
+                        raw = credentials[:100]
+                        vm.mem_write(ptr, raw)
+                        credential_buffers.append(ptr)
+                        vm.reg_write(UC_X86_REG_AX, len(raw))
+                        carry(file_error == "read")
+                        return
                     self.assertEqual(vm.reg_read(UC_X86_REG_CX), 33)
                     vm.mem_write(ptr, bytes(range(32)))
                     vm.reg_write(UC_X86_REG_AX, 32)
                     carry(False)
                 elif ah == 0x3E and reconnect_status is not None:
-                    carry(False)
+                    carry(vm.reg_read(UC_X86_REG_BX) == 6 and file_error == "close")
                 elif ah == 8 and reconnect_status is not None:
                     vm.reg_write(UC_X86_REG_AX, next(keys))
                 elif ah == 0x4C:
+                    for ptr in credential_buffers:
+                        self.assertEqual(bytes(vm.mem_read(ptr, 100)), bytes(100))
+                    if request_ptr is not None and credential_buffers:
+                        self.assertEqual(bytes(vm.mem_read(request_ptr, 193)), bytes(193))
                     exit_codes.append(ax & 0xFF)
                     vm.emu_stop()
                 else:
@@ -142,6 +177,83 @@ class ConnectPreflight(unittest.TestCase):
         vm.emu_start(start, start + len(binary), count=10000)
         self.assertEqual(len(exit_codes), 1)
         return exit_codes[0], calls, b"".join(output)
+
+    def test_start_detail_is_bounded_and_preserves_retained_status(self):
+        for check in range(1, 10):
+            for tag, carry in ((0xd6, False), (0, False), (0xd6, True)):
+                with self.subTest(check=check, tag=tag, carry=carry):
+                    status, _, output = self.run_client(
+                        policy=8, auto=True, start_detail=True, tail=b" /F",
+                        reconnect_status=7, reconnect_carry=carry,
+                        credentials=b"TestAP\nTestSecret", input_keys=b"",
+                        response=bytes([1,0x4b,0x52,0xa7,check,0xd3,9,0,tag]),
+                    )
+                    self.assertEqual(status, 7)
+                    self.assertNotIn(b"TestSecret", output)
+                    if tag == 0xd6 and not carry:
+                        self.assertIn(f"stage=start-retained start-check={check:02X}".encode(), output)
+                        self.assertEqual(b" radio=09" in output, check == 3)
+                    else:
+                        self.assertNotIn(b"start-check=", output)
+
+    def test_out_of_range_start_detail_is_not_displayed(self):
+        status, _, output = self.run_client(
+            policy=8, auto=True, start_detail=True, reconnect_status=7,
+            input_keys=b"TestAP\rTestSecret\r",
+            response=bytes([1,0x4b,0x52,0xa7,10,0xd3,9,0,0xd6]),
+        )
+        self.assertEqual(status, 7)
+        self.assertIn(b"stage=start-retained", output)
+        self.assertNotIn(b"start-check=", output)
+
+    def test_saved_credentials_use_existing_auto_request(self):
+        for ssid, secret, eol, ending in (
+            (b"My Network", b" keep spaces ", b"\r\n", b"\r\n"),
+            (b"A" * 32, b"b" * 63, b"\r\n", b"\r\n"),
+            (b"DOS\x82", b"test$passphrase", b"\n", b""),
+        ):
+            with self.subTest(ssid=ssid):
+                captured = []
+                status, calls, output = self.run_client(
+                    policy=8, auto=True, tail=b" /f", reconnect_status=0,
+                    credentials=ssid + eol + secret + ending, input_keys=b"", requests=captured,
+                )
+                self.assertEqual((status, calls), (0, [0x0E, 0x26, "open", "credentials", 0x25]))
+                req = captured[0]
+                self.assertEqual(req[:2], bytes([len(ssid), len(secret)]))
+                self.assertEqual(req[3:10], bytes(7))
+                self.assertEqual(req[16:16+len(ssid)], ssid)
+                self.assertEqual(req[48:48+len(secret)], secret)
+                self.assertEqual(req[160:192], bytes(range(32)))
+                self.assertNotIn(secret, output)
+                self.assertNotIn(b"hidden", output)
+
+    def test_bad_saved_credentials_never_call_connect_or_prompt(self):
+        for raw, io_error in (
+            (None, None), (b"", None), (b"AP", None), (b"\npassword", None),
+            (b"AP\nshort", None), (b"A"*33+b"\npassword", None),
+            (b"AP\n"+b"b"*64, None), (b"AP\npassword\nextra", None),
+            (b"AP\rpassword", None), (b"AP\npass\0word", None),
+            (b"AP\npass\xffword", None), (b"X"*100, None),
+            (b"AP\npassword", "read"), (b"AP\npassword", "close"),
+        ):
+            with self.subTest(raw=raw, io_error=io_error):
+                status, calls, output = self.run_client(
+                    policy=8, auto=True, tail=b" /F", reconnect_status=0,
+                    credentials=raw, input_keys=b"", file_error=io_error,
+                )
+                self.assertEqual((status, calls), (1, [0x0E, 0x26, "open", "credentials"]))
+                self.assertIn(b"Cannot read valid WIFI.CFG", output)
+                self.assertNotIn(b"password", output)
+
+    def test_file_switch_respects_policy_and_cannot_combine_with_manual(self):
+        for policy, tail, expected in ((6,b" /F",6), (4,b" /F",1), (8,b" /F /M",1)):
+            with self.subTest(policy=policy, tail=tail):
+                status, calls, _ = self.run_client(
+                    policy=policy, auto=True, tail=tail, reconnect_status=0,
+                    credentials=b"AP\npassword", input_keys=b"",
+                )
+                self.assertEqual((status, calls), (expected, [0x0E, 0x26]))
 
     def test_join_only_opens_seed_in_parked_mode(self):
         for policy in (0, 5, 6, 8):

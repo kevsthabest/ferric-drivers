@@ -35,7 +35,7 @@ installed files and EEPROM untouched. Logs and this note stay off the laptop.
 
 Prerequisites for later review are clean FreeDOS/JemmEx NOEMS, trusted JLOAD,
 no network TSR or Wi-Fi stack, no prior broker and an empty INT 60h.
-Expected order is FD01CHK (resident=0), JLOAD FRES.JLM once from this set,
+Expected order is FD01CHK (resident=0), JLOAD FRES.JLM once from this set (FD0B, ABI 1.0),
 JLOAD I8255X.JLM, ETHINIT (status=0). Status 4 means occupied or installed.
 Stop on any failure or uncertain state. Status 5 retains DMA memory.
 No retry, forced unload, automatic reboot or hot switching.

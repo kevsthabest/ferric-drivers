@@ -1,4 +1,4 @@
-; Resident resource broker, Jemm DDB FD07.
+; Resident resource broker, Jemm DDB FD0B.
 cpu 386
 bits 32
 extern res_version, res_register, res_unregister, res_claim, res_release, res_can_unload
@@ -9,7 +9,7 @@ services:
 global _ddb
 _ddb:
     dd 0
-    dw 0x0100, 0xFD07
+    dw 0x0100, 0xFD0B
     db 1, 0
     dw 0
     db "FRES    "
@@ -27,6 +27,7 @@ control:
 %1:
     pushfd
     cli
+    cld
     push dword [esp+8]
     call %2
     add esp, 4
@@ -37,6 +38,7 @@ control:
 %1:
     pushfd
     cli
+    cld
     times 4 push dword [esp+20]
     call %2
     add esp, 16
@@ -53,6 +55,7 @@ DllMain:
     jne .attach
     pushfd
     cli
+    cld
     call res_can_unload
     popfd
     ret 12

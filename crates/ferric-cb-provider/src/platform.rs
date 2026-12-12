@@ -63,6 +63,17 @@ impl Hardware {
         let sibling_ok=sibling==u32::MAX || (sibling==0xff96168c && sibling_cmd!=u32::MAX && sibling_cmd&7==0);
         bridge&7==6 && id==0x001a168c && child&7==2 && sibling_ok
     }
+    /// Active stage-5 check for status queries: accepts both memory-only (2)
+    /// and memory+bus-master (6) once the consumer enables DMA.
+    pub fn child_active(&self)->bool{
+        let bridge=unsafe{read32(0,TOPIC95_PCI_DEV,self.slot,4)};
+        let id=unsafe{read32(self.resources.sec_bus,0,0,0)};
+        let child=unsafe{read32(self.resources.sec_bus,0,0,4)};
+        let sibling=unsafe{read32(self.resources.sec_bus,0,1,0)};
+        let sibling_cmd=unsafe{read32(self.resources.sec_bus,0,1,4)};
+        let sibling_ok=sibling==u32::MAX || (sibling==0xff96168c && sibling_cmd!=u32::MAX && sibling_cmd&7==0);
+        bridge&7==6 && id==0x001a168c && (child&7==2 || child&7==6) && sibling_ok
+    }
     pub fn reassert_stage5(&mut self)->bool{
         let r=self.resources;
         let d=ferric_cardbus::decode_socket_state(self.socket_state());
@@ -175,11 +186,11 @@ impl Platform for Hardware {
         child_idle_regs(bridge,cmd,self.child.is_held())
     }
 }
-fn child_idle_regs(bridge:u32,child_cmd:u32,child_held:bool)->bool{
+fn child_idle_regs(bridge:u32,child_cmd:u32,_child_held:bool)->bool{
     if bridge==u32::MAX||bridge&1!=0{return false;}
-    // If no child lease was acquired, absence is expected during
-    // power-on failure. A held child may not disappear silently.
-    (child_cmd==u32::MAX&&!child_held)||(child_cmd!=u32::MAX&&child_cmd&4==0)
+    // Absent child (0xFFFFFFFF, e.g. hot-ejected) cannot master DMA; allow
+    // teardown to proceed and cut 3.3 V socket power.
+    child_cmd==u32::MAX || child_cmd&4==0
 }
 #[cfg(test)]
 mod tests{
@@ -192,8 +203,8 @@ mod tests{
         assert!(child_idle_regs(0x0490_0002, u32::MAX, false));
         // Child still mastering must be refused.
         assert!(!child_idle_regs(0x0490_0006, 0x0290_0006, true));
-        // Held child disappearing silently must be refused.
-        assert!(!child_idle_regs(0x0490_0006, u32::MAX, true));
+        // Hot-ejected held child (0xFFFFFFFF) must allow shutdown to cut 3.3 V power.
+        assert!(child_idle_regs(0x0490_0006, u32::MAX, true));
         // Bridge absent or I/O decode enabled must be refused.
         assert!(!child_idle_regs(u32::MAX, 0x0290_0002, true));
         assert!(!child_idle_regs(0x0490_0007, 0x0290_0002, true));

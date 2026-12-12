@@ -195,10 +195,33 @@ pub fn set_retained_aid(io:&mut impl RegisterIo,ap:&[u8;6],aid:u16)->bool{
     io.read(AR5K_BSS_ID1)==value
 }
 
+/// Change only the peer address of an already parked slot. The caller
+/// validated the owned region, retired TX, and cleared the previous keys.
+pub fn retarget_parked_bssid(io:&mut impl RegisterIo, old:&[u8;6], new:&[u8;6], srev:u32)->bool{
+    if srev==0 || srev==u32::MAX || old==new || *new==[0;6] || new[0]&1!=0 {return false;}
+    let low=|a:&[u8;6]|u32::from_le_bytes([a[0],a[1],a[2],a[3]]);
+    let high=|a:&[u8;6]|u32::from(u16::from_le_bytes([a[4],a[5]]));
+    if io.read(AR5K_SREV)!=srev || io.read(AR5K_BSS_ID0)!=low(old)
+        || io.read(AR5K_BSS_ID1)!=high(old){return false;}
+    io.write(AR5K_BSS_ID0,low(new));
+    io.write(AR5K_BSS_ID1,high(new)); // AID remains zero until association
+    io.read(AR5K_SREV)==srev && io.read(AR5K_BSS_ID0)==low(new)
+        && io.read(AR5K_BSS_ID1)==high(new)
+}
+
 /// Prove the TX slot can be touched without assuming that idle QCU implies
 /// completion. Does not write the slot or touch RX.
 pub fn tx_slot_retired(io: &mut impl ScanIo, region: Region) -> bool {
     if engine::wait_tx_idle(io).is_err() {
+        return false;
+    }
+    let previous = io.dma_read(TX_DATA);
+    previous == 0 || (previous == region.physical + TX_BUF_OFF as u32
+        && tx_completed(io.dma_read(TX_STATUS1)))
+}
+
+fn tx_slot_retired_fast(io: &mut impl ScanIo, region: Region) -> bool {
+    if engine::wait_tx_q0_idle(io).is_err() {
         return false;
     }
     let previous = io.dma_read(TX_DATA);
@@ -247,6 +270,11 @@ impl<T:TransportIo> Transport<'_,T>{
     pub fn transmit(&mut self,frame:&[u8],rate:u8)->bool{
         self.transmit_result(frame,rate).0==AuthTx::DoneOk
     }
+    /// Same TX path and observation callback; retain the classified result
+    /// for a provider that needs it instead of collapsing it to a boolean.
+    pub fn transmit_report(&mut self, frame: &[u8], rate: u8) -> (AuthTx, Option<u32>) {
+        self.transmit_result(frame, rate)
+    }
     fn transmit_result(&mut self,frame:&[u8],rate:u8)->(AuthTx,Option<u32>){
         let result=self.transmit_inner(frame,rate);
         self.io.observe_tx(result.0,result.1);
@@ -254,7 +282,7 @@ impl<T:TransportIo> Transport<'_,T>{
     }
     fn transmit_inner(&mut self,frame:&[u8],rate:u8)->(AuthTx,Option<u32>){
         if frame.is_empty()||frame.len()>WIFI_DMA_SIZE-TX_BUF_OFF||rate&31==0{return (AuthTx::NotSubmitted,None);}
-        if !tx_slot_retired(self.io, self.region) { return (AuthTx::NotSubmitted,None); }
+        if !tx_slot_retired_fast(self.io, self.region) { return (AuthTx::NotSubmitted,None); }
         let data = self.region.physical + TX_BUF_OFF as u32;
         if !self.io.copy_tx(TX_BUF_OFF,frame){return (AuthTx::NotSubmitted,None);}
         let ctl=build_5212_tx_ctl(frame.len(),rate,None,false);
@@ -263,36 +291,71 @@ impl<T:TransportIo> Transport<'_,T>{
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         self.io.write(AR5K_QUEUE_TXDP_0,self.region.physical+TX_DESC_OFF as u32);
         self.io.write(0x0840,1);
-        for _ in 0..100{
+        let _=self.io.read(0x0840);
+        // Spin briefly (~500 us) so fast 36M/18M OFDM frames return without sleeping 1 ms,
+        // then fall back to 1 ms polling up to 100 ms for 1M fallback retries.
+        for iter in 0..600u32{
             if tx_completed(self.io.dma_read(TX_STATUS1)) {
                 let status = self.io.dma_read(TX_STATUS0);
                 return if status==u32::MAX{(AuthTx::BadStatus,None)}
                     else if status&TX_OK!=0{(AuthTx::DoneOk,None)}
                     else{(AuthTx::DoneNotOk,Some(status))};
             }
-            if !self.io.delay_ms(1){break;}
+            if iter<500{self.io.spin_us_hint();}
+            else if !self.io.delay_ms(1){break;}
         }
-        let _=engine::stop_tx(self.io);
+        if engine::stop_tx(self.io).is_ok(){
+            // QCU 0 is confirmed idle and TXDP_0 is zeroed; retire the timed-out
+            // slot so later transmissions and disconnect recover cleanly.
+            self.io.dma_write(TX_DATA,0);
+        }
         (AuthTx::NoDone,None)
     }
     pub fn receive_raw(&mut self,out:&mut [u8],ms:u32)->Result<Option<usize>,Error>{
+        self.receive_with_rearm(out,ms,true)
+    }
+    /// Poll and recycle completed descriptors, without rewriting RXDP.
+    pub fn receive_retained(&mut self,out:&mut [u8])->Result<Option<usize>,Error>{
+        self.receive_with_rearm(out,0,false)
+    }
+    /// Management receive after a passive sweep. Preserve the existing
+    /// DMA cursor even if the hardware halts; unlike ordinary receive this
+    /// must not call the generic RXDP re-arm helper.
+    pub fn receive_swept_handshake(&mut self,out:&mut [u8],ms:u32)->Result<Option<usize>,Error>{
+        let rounds=ms.clamp(1,100);
+        for round in 0..rounds {
+            if !engine::retained_rx_running(self.io,self.region){return Err(Error::Transport);}
+            if let Some(n)=self.receive_retained(out)?{return Ok(Some(n-4));}
+            if round+1<rounds&&!self.io.delay_ms(1){return Err(Error::Transport);}
+        }
+        Ok(None)
+    }
+    fn receive_with_rearm(&mut self,out:&mut [u8],ms:u32,rearm:bool)->Result<Option<usize>,Error>{
         self.io.observe_rx_poll();
-        for _ in 0..ms.max(1).min(100){
+        let rounds=if ms==0{1}else{ms.min(100)};
+        for round in 0..rounds{
             let start=self.rx_index;
+            let mut found_any=false;
             for step in 0..RX_DESC_COUNT{
                 let idx=(start+step)%RX_DESC_COUNT;let o=idx*RX_DESC_STRIDE;
                 let s=self.io.dma_read(o+20);if s&1==0{continue;}
+                found_any=true;
                 self.io.observe_rx(s);
                 let d=decode_5212_rx_status(self.io.dma_read(o+16),s);
                 let len=usize::from(d.len);
                 let valid=d.ok&&len>=4&&len<=RX_BUF_SIZE&&len<=out.len();
                 let copied=valid&&self.io.copy_frame(RX_BUF_BASE+idx*RX_BUF_SIZE,&mut out[..len]);
+                core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
                 self.io.dma_write(o+12,RX_BUF_SIZE as u32);self.io.dma_write(o+16,0);self.io.dma_write(o+20,0);
                 self.rx_index=(idx+1)%RX_DESC_COUNT;
                 if valid&&!copied{return Err(Error::Transport);}
                 if copied{return Ok(Some(len));}
             }
-            if !self.io.delay_ms(1){return Err(Error::Transport);}
+            if rearm&&!found_any{
+                let cur_phys=self.region.physical+(self.rx_index*RX_DESC_STRIDE) as u32;
+                let _=engine::rearm_rx_if_halted(self.io,cur_phys);
+            }
+            if ms>0&&round+1<rounds&&!self.io.delay_ms(1){return Err(Error::Transport);}
         }
         Ok(None)
     }
@@ -321,6 +384,44 @@ impl<T:TransportIo> LinkIo for Transport<'_,T>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn swept_handshake_refuses_halt_or_invalid_cursor_without_rearming(){
+        struct Ring{cr:u32,dp:u32,delays:u32,halt_on_delay:bool}
+        impl RegisterIo for Ring{
+            fn read(&mut self,o:usize)->u32{match o{8=>self.cr,12=>self.dp,_=>panic!("unexpected read")}}
+            fn write(&mut self,_:usize,_:u32){panic!("swept handshake wrote a register")}
+            fn delay_ms(&mut self,_:u32)->bool{
+                self.delays+=1;
+                if self.halt_on_delay{self.cr=0;}
+                true
+            }
+        }
+        impl ScanIo for Ring {
+            fn dma_read(&mut self,_:usize)->u32{0}
+            fn dma_write(&mut self,_:usize,_:u32){panic!("no descriptor completed")}
+            fn copy_frame(&mut self,_:usize,_:&mut [u8])->bool{panic!("no frame completed")}
+        }
+        impl TransportIo for Ring{
+            fn copy_tx(&mut self,_:usize,_:&[u8])->bool{panic!("receive transmitted")}
+        }
+        let region=Region{linear:0x10000,physical:0x40000};
+        for (cr,dp,halt,ok,delays) in [
+            (4,region.physical,false,true,2),
+            (4,region.physical,true,false,1),
+            (0,region.physical,false,false,0),
+            (u32::MAX,region.physical,false,false,0),
+            (4,region.physical+1,false,false,0),
+            (4,region.physical-16,false,false,0),
+        ] {
+            let mut io=Ring{cr,dp,delays:0,halt_on_delay:halt};
+            let mut t=Transport{io:&mut io,region,sta:[2;6],ap:[4;6],rx_index:0};
+            let mut frame=[0;RX_BUF_SIZE];
+            let result=t.receive_swept_handshake(&mut frame,3);
+            if ok{assert!(matches!(result,Ok(None)));}else{assert!(matches!(result,Err(Error::Transport)));}
+
+            assert_eq!(io.delays,delays);
+        }
+    }
     struct Mock{dma:[u32;4096],busy:bool,pending:u32,tx_copy:u32,complete:bool,status0:u32,status0_reads:u32}
     impl RegisterIo for Mock{
         fn read(&mut self,o:usize)->u32{match o{0x0840 if self.busy=>1,0x0a00=>self.pending,_=>0}}
@@ -334,6 +435,7 @@ mod tests{
     }
     impl TransportIo for Mock{fn copy_tx(&mut self,_:usize,_:&[u8])->bool{self.tx_copy+=1;true}}
     struct ParkMock {
+        bssid_low:u32,
         srev: u32,
         pending: bool,
         done: bool,
@@ -346,7 +448,7 @@ mod tests{
 
     impl ParkMock {
         fn new() -> Self {
-            Self { srev: 0x78, pending: false, done: true, fail_invalidate: false,
+            Self { bssid_low:0x0403_0202,srev: 0x78, pending: false, done: true, fail_invalidate: false,
                    bssid: 0x0123_4567, diag: 0x40, keys: [[0x99; 8]; 4], writes: 0 }
         }
     }
@@ -356,7 +458,7 @@ mod tests{
             match o {
                 AR5K_SREV => self.srev,
                 AR5K_BSS_ID1 => self.bssid,
-                AR5K_BSS_ID0 => 0x0403_0202,
+                AR5K_BSS_ID0 => self.bssid_low,
                 AR5K_DIAG_SW_5211 => self.diag,
                 0x0840 | 0x0880 => 0,
                 0x0a00 => u32::from(self.pending),
@@ -371,7 +473,8 @@ mod tests{
 
         fn write(&mut self, o: usize, v: u32) {
             self.writes += 1;
-            if o == AR5K_BSS_ID1 {
+            if o == AR5K_BSS_ID0 {self.bssid_low=v;}
+            else if o == AR5K_BSS_ID1 {
                 self.bssid = v;
             } else if o==AR5K_DIAG_SW_5211{
                 self.diag=v;
@@ -410,6 +513,21 @@ mod tests{
         assert!(set_retained_aid(&mut m,&[2,2,3,4,0x67,0x45],17));
         assert_eq!(m.bssid,0x0011_4567);
         assert_eq!(m.writes,2);
+    }
+
+    #[test]
+    fn retarget_requires_expected_parked_bssid_and_only_writes_its_two_words(){
+        let mut m=ParkMock::new();
+        let old=[2,2,3,4,0x67,0x45];
+        let new=[2,4,5,6,0x11,0x22];
+        assert!(!retarget_parked_bssid(&mut m,&old,&new,0x78)); // AID is still armed
+        m.bssid=0x4567;
+        assert!(!retarget_parked_bssid(&mut m,&old,&new,0x79));
+        assert!(!retarget_parked_bssid(&mut m,&old,&[1,0,0,0,0,1],0x78));
+        assert!(!retarget_parked_bssid(&mut m,&new,&old,0x78));
+        assert_eq!(m.writes,0);
+        assert!(retarget_parked_bssid(&mut m,&old,&new,0x78));
+        assert_eq!((m.bssid_low,m.bssid,m.writes),(0x0605_0402,0x2211,2));
     }
 
     #[test]
@@ -457,27 +575,23 @@ mod tests{
         assert_eq!(m.dma[(TX_DESC_OFF+4)/4],0xfeed);
     }
     #[test]
-    fn timeout_remains_owned_across_sessions_until_a_valid_done() {
+    fn timeout_recovers_after_verified_stop_and_pins_if_stop_fails() {
         let region = Region::new(0x20000, 0x40000).unwrap();
         let mut m = Mock { dma: [0; 4096], busy: false, pending: 0, tx_copy: 0, complete: false,status0:1,status0_reads:0 };
         let mut t = Transport { io: &mut m, region, sta: [2; 6], ap: [4; 6], rx_index: 0 };
+        // When stop_tx succeeds, TX_DATA is cleared so subsequent TX recovers.
         assert!(!t.transmit(&[1; 60], 0x1b));
         assert_eq!(m.tx_copy, 1);
-        let original = m.dma;
-        // A fresh Transport for another association borrows the same arena.
-        for status in [0, u32::MAX] {
-            m.dma[TX_STATUS1 / 4] = status;
-            let mut t = Transport { io: &mut m, region, sta: [2; 6], ap: [6; 6], rx_index: 0 };
-            assert!(!t.transmit(&[2; 60], 0x1b));
-            assert_eq!(m.tx_copy, 1);
-            assert_eq!(m.dma[TX_DATA / 4], original[TX_DATA / 4]);
-            assert_eq!(m.dma[TX_DESC_OFF / 4..TX_STATUS1 / 4],
-                       original[TX_DESC_OFF / 4..TX_STATUS1 / 4]);
-        }
-        m.dma[TX_STATUS1 / 4] = TX_DONE;
+        assert_eq!(m.dma[TX_DATA / 4], 0);
         m.complete = true;
-        let mut t = Transport { io: &mut m, region, sta: [2; 6], ap: [6; 6], rx_index: 0 };
+        let mut t = Transport { io: &mut m, region, sta: [2; 6], ap: [4; 6], rx_index: 0 };
         assert!(t.transmit(&[2; 60], 0x1b));
+        assert_eq!(m.tx_copy, 2);
+        // When stop_tx fails (QCU stuck busy), TX_DATA remains pinned fail-closed.
+        m.complete = false;
+        m.pending = 1;
+        let mut t = Transport { io: &mut m, region, sta: [2; 6], ap: [6; 6], rx_index: 0 };
+        assert!(!t.transmit(&[3; 60], 0x1b));
         assert_eq!(m.tx_copy, 2);
     }
 

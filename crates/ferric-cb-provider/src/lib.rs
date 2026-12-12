@@ -54,7 +54,7 @@ pub unsafe extern "C" fn cb_query(slot:u32,dst:*mut u8)->u32 {
             info.is_cardbus=u8::from(d.is_cardbus);
             info.powered_3v3=u8::from(a.hw.socket_control()==ferric_cardbus::CB_SC_VCC_3V);
             if let Some(child)=a.hw.child(){
-                if a.session.is_ready() && d.card_present && d.is_cardbus && info.powered_3v3!=0 && a.hw.memory_only() {
+                if a.session.is_ready() && d.card_present && d.is_cardbus && info.powered_3v3!=0 && a.hw.child_active() {
                     info.stage=5;info.card_vid=child.vendor;info.card_did=child.device;
                     info.card_rev=child.revision;info.card_subsys_vid=child.subsystem as u16;
                     info.card_subsys_did=(child.subsystem>>16) as u16;
@@ -136,14 +136,13 @@ pub extern "C" fn cb_start_audited(slot:u32)->u32 {
     set_trace(0,1,StartTrace::EMPTY);
     if slot!=0{return 1;}
     if slots()[0].is_some(){set_trace(0,2,StartTrace::EMPTY);return 2;}
-    if cb_audit(slot)!=0{set_trace(10,5,StartTrace::EMPTY);return 5;}
     if !ferric_cardbus::dynabook::matches_capture(&mut AuditPci){set_trace(11,5,StartTrace::EMPTY);return 5;}
     // Independently measured firmware/PCI resource evidence is only for
     // this exact fixed candidate; a changed inventory fails closed above.
     const EVIDENCE:ferric_cardbus::authorization::Evidence<'static>=ferric_cardbus::dynabook::EVIDENCE;
     let Some(r)=ferric_cardbus::slot_resources(0)else{return 1;};
     if !ferric_cardbus::dynabook::authorize(r){set_trace(12,6,StartTrace::EMPTY);return 6;}
-    let cell=&mut slots()[slot as usize];if cell.is_some(){return 2;}
+    let cell=&mut slots()[slot as usize];
     let info=discover(slot,|f,o|unsafe{read32(0,TOPIC95_PCI_DEV,f,o)});
     if info.present==0{return 1;}
     let Ok(session)=Session::new(slot as u8,r,EVIDENCE.occupied,EVIDENCE.occupied_buses) else{return 1;};

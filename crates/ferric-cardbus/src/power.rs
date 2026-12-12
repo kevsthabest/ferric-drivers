@@ -87,10 +87,8 @@ fn start(io: &mut impl SocketIo) -> Result<u32, Error> {
     if !stable { return Err(Error::Timeout); }
     delay(io, 100)?;
     if !io.set_reset(false) { return Err(Error::Reset); }
-    // C4.8b: isolate additional post-reset settling before child PCI setup.
-    // The reference integrated path used 100 ms nominally, but its PIT
-    // arithmetic differs; this conservative experiment changes only the
-    // post-reset interval. All voltage, power-good and rollback gates stay.
+    // C4.8b: hardware-proven 500 ms post-reset settle required on ToPIC95/AR2413
+    // (100 ms failed phase 5 on both warm and cold boots in PR #87 bench runs).
     delay(io, 500)?;
     let s = io.state();
     if s == u32::MAX { return Err(Error::Absent); }

@@ -24,7 +24,7 @@ impl Broker {
         Self { clients: [0; CLIENTS], claims: ClaimTable::new() }
     }
     fn register(&mut self, owner: u16) -> u32 {
-        if owner == 0 || owner == 0xFD07 { return INVALID; }
+        if owner == 0 || owner == 0xFD0B { return INVALID; }
         if self.clients.contains(&owner) { return BUSY; }
         let Some(slot) = self.clients.iter_mut().find(|s| **s == 0) else { return FULL; };
         *slot = owner;

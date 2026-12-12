@@ -83,6 +83,23 @@ fn wait_tx_empty(io: &mut impl RegisterIo, limit: u32) -> Result<(), StopError> 
     Err(StopError::Timeout)
 }
 
+/// Fast hot-path check for QCU 0 only (avoids polling all 10 QCU status regs per TX).
+pub fn wait_tx_q0_idle(io: &mut impl RegisterIo) -> Result<(), StopError> {
+    for _ in 0..10 {
+        let enabled = read_valid(io, AR5K_QCU_TXE)?;
+        if enabled & TX_QUEUE_0 == 0 {
+            let pending = read_valid(io, AR5K_QCU_STS_BASE)? & AR5K_QCU_STS_FRMPENDCNT;
+            if pending == 0 {
+                return Ok(());
+            }
+        }
+        if !io.delay_ms(1) {
+            return Err(StopError::Timer);
+        }
+    }
+    Err(StopError::Timeout)
+}
+
 /// Before replacing a descriptor or reusing its buffer, also refuse a
 /// disable request retained by an earlier failed stop. Retry stop explicitly.
 pub fn wait_tx_idle(io: &mut impl RegisterIo) -> Result<(), StopError> {
@@ -121,6 +138,7 @@ mod tests {
         tx: u32,
         statuses: [u32; TX_QUEUE_COUNT],
         ptr: u32,
+        rx_ptr: u32,
         disabled: u32,
         stuck_rx: bool,
         stuck_tx: bool,
@@ -135,6 +153,7 @@ mod tests {
         fn read(&mut self, o: usize) -> u32 {
             match o {
                 AR5K_CR => self.rx,
+                0x0c => self.rx_ptr,
                 AR5K_QCU_TXE => self.tx,
                 AR5K_QCU_TXD => self.disabled,
                 o if (AR5K_QCU_STS_BASE..AR5K_QCU_STS_BASE + TX_QUEUE_COUNT * 4).contains(&o) => {
@@ -151,9 +170,10 @@ mod tests {
         fn write(&mut self, o: usize, v: u32) {
             match o {
                 AR5K_CR => {
-                    assert_eq!(v, AR5K_CR_RXD);
-                    if !self.stuck_rx {
-                        self.rx = 0;
+                    if v == AR5K_CR_RXE {self.rx=v;}
+                    else {
+                        assert_eq!(v, AR5K_CR_RXD);
+                        if !self.stuck_rx {self.rx=0;}
                     }
                 }
                 AR5K_QCU_TXD => {
@@ -192,6 +212,7 @@ mod tests {
             tx: TX_QUEUE_0,
             statuses: [0; TX_QUEUE_COUNT],
             ptr: ORIGINAL_PTR,
+            rx_ptr: 0,
             disabled: 0,
             stuck_rx: false,
             stuck_tx: false,
@@ -201,6 +222,22 @@ mod tests {
             elapsed: 0,
             tx_writes: 0,
         }
+    }
+
+    #[test]
+    fn retained_rx_resume_accepts_only_an_aligned_owned_rx_pointer(){
+        let r=crate::dma::Region::new(0x20000,0x40000).unwrap();
+        let mut m=fixture();
+        m.rx=0;
+        for ptr in [0,0x3ffc0,0x40004,0x40200,u32::MAX]{
+            m.rx_ptr=ptr;
+            assert!(!resume_retained_rx(&mut m,r));
+            assert_eq!((m.rx,m.rx_ptr),(0,ptr));
+        }
+        m.rx_ptr=0x40040;
+        assert!(resume_retained_rx(&mut m,r));
+        assert_eq!((m.rx,m.rx_ptr),(AR5K_CR_RXE,0x40040));
+        assert!(!resume_retained_rx(&mut m,r));
     }
 
     #[test]
@@ -303,6 +340,66 @@ pub fn mask_irqs(io:&mut impl RegisterIo)->bool{
     io.write(0x24,0);io.write(0xa0,0);
     io.read(0x24)==0 && io.read(0xa0)==0
 }
+/// Enable or disable AR2413 RXOK hardware interrupts (matches gate1-svc).
+pub fn set_irq_rx(io:&mut impl RegisterIo,enable:bool){
+    io.write(0x24,0);
+    let _=io.read(0x24);
+    let _=io.read(0xc0);
+    io.write(0x80,u32::MAX);
+    let _=io.read(0x80);
+    if enable {
+        io.write(0xa0,1);
+        io.write(0x24,1);
+        let _=io.read(0x24);
+    } else {
+        io.write(0xa0,0);
+        let _=io.read(0xa0);
+    }
+}
+/// Acknowledge AR2413 interrupts on shared level-triggered PCI IRQ 11.
+/// Returns non-zero PISR bits if the card owned the interrupt, 0 otherwise.
+pub fn ack_irq(io:&mut impl RegisterIo)->u32{
+    let pend=io.read(0x4008);
+    if pend==u32::MAX||(pend&1)==0{return 0;}
+    let pisr=io.read(0xc0);
+    if pisr==u32::MAX{return 0;}
+    if pisr!=0{
+        io.write(0x80,pisr);
+        let _=io.read(0x80);
+    }
+    pisr
+}
+/// If RX DMA halted (e.g. RXORN/RXEOL), re-arm RXDP + RXE cleanly.
+pub fn rearm_rx_if_halted(io:&mut impl RegisterIo,physical:u32)->bool{
+    let cr=io.read(AR5K_CR);
+    if cr==u32::MAX||(cr&AR5K_CR_RXE)!=0{return false;}
+    if physical==0||physical&15!=0{return false;}
+    io.write(0x0c,physical);
+    io.write(AR5K_CR,AR5K_CR_RXE);
+    let _=io.read(AR5K_CR);
+    true
+}
+/// Resume RX at the existing hardware pointer inside a retained ring.
+/// This is not a DMA drain witness; neither RXDP nor the ring is rewritten.
+pub fn resume_retained_rx(io:&mut impl RegisterIo, region:crate::dma::Region)->bool {
+    let cr=io.read(AR5K_CR);
+    if cr==u32::MAX||cr&AR5K_CR_RXE!=0||!retained_rx_pointer(io,region){return false;}
+    io.write(AR5K_CR,AR5K_CR_RXE);
+    retained_rx_running(io,region)
+}
+
+fn retained_rx_pointer(io:&mut impl RegisterIo,region:crate::dma::Region)->bool{
+    use crate::dma::{RX_DESC_COUNT,RX_DESC_STRIDE};
+    io.read(0x0c).checked_sub(region.physical).is_some_and(|offset|
+        (offset as usize)<RX_DESC_COUNT*RX_DESC_STRIDE && (offset as usize)%RX_DESC_STRIDE==0)
+}
+
+/// Read-only check for scan-to-handshake receive. It does not establish drain.
+pub fn retained_rx_running(io:&mut impl RegisterIo,region:crate::dma::Region)->bool{
+    let live=io.read(AR5K_CR);
+    live!=u32::MAX&&live&AR5K_CR_RXE!=0&&retained_rx_pointer(io,region)
+}
+
 /// Start RX only with a prepared ring and an active DMA lease.
 pub fn start_rx(io:&mut impl RegisterIo,physical:u32)->bool{
     if physical==0||physical&15!=0||io.read(AR5K_CR)==u32::MAX{return false;}

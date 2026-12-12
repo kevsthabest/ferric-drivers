@@ -1,0 +1,40 @@
+FERRIC STANDALONE ATH5K - ATTENDED FOREGROUND RECOVERY REVIEW
+Target: DynaBook SS 2000M / AR2413 / FreeDOS.
+This is NOT a deployment, auto-reconnect service, or proof of hardware success.
+
+Use only in a fresh, separate standalone bench boot with the hardware-tested
+preview configuration (JemmEx NOEMS, JLOAD, no integrated FERRIC.JLM or
+other CardBus/ATH5K/INT 60h driver). Keep working boot profiles unchanged.
+Do not install in AUTOEXEC.BAT or replace the standard release preview.
+Verify SHA256SUMS and the exact CI provenance; keep these members together.
+No NONCE.BIN, credentials or TCP/IP tools are distributed in the package.
+
+1. In the fresh test directory, confirm FD01CHK reports no integrated owner.
+   Load FRES.JLM, CARDBUS.JLM, and ATH5K.JLM. Use the existing reviewed
+   ATHMEM, CBSTART, ATHPROBE and ATHCONN startup on the owned WPA2 AP.
+   Use a fresh private 32-byte NONCE.BIN for this driver load, as with the
+   standard preview. Do not share the file. Run ATHINIT once. Confirm the
+   expected packet vector with ATHPKT.
+2. Use the known IP from the existing DHCP client and note the gateway.
+   Exit the DHCP client and every other packet client before ATHRECOV.COM.
+   Enter the exact SSID, WPA2 passphrase, channel and BSSID used by the
+   connected session (BSSID is 12 hex digits without punctuation), and
+   the station and gateway IPv4 values. The tool's only traffic is
+   bounded local ARP to your configured on-link gateway. No external IPs.
+3. Follow the console messages. Take the already-established private test
+   AP briefly unavailable only after the initial gateway check passes;
+   do not use an AP shared with others. The tool must see descriptor loss
+   evidence. It will stop transmissions when evidence qualifies. After
+   that exact AP is back, press R during the bounded window. Esc cancels.
+   It will try one checked rejoin, prove a fresh gateway ARP reply matching
+   the baseline, then release its handle. Do not run it again in that boot.
+   This is an attended test: it does NOT detect idle drops or AP return.
+4. 0 = same-peer WPA2 rejoin, matched gateway reply, handle released.
+   4 = baseline/recovery traffic or bounded evidence not established.
+   5 = not admitted. 7 = retained state: stop, preserve the console
+   result, and power-cycle before further driver experiments. 8 = attempt
+   already spent. Do not rerun or try to unload to force cleanup.
+
+The ARP proof establishes local packet traffic, not restoration of old TCP
+connections or general unattended recovery. Keep the standard preview and
+Option 1 untouched. The first physical test is still required.

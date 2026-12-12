@@ -3,7 +3,19 @@
 cpu 386
 bits 16
 org 0x100
-%ifdef REJOIN_ONLY
+%ifdef AUTO_BEACON
+ %define FILE_CREDENTIALS 1
+%elifdef AUTO_RECOVERY_CLIENT
+ %define FILE_CREDENTIALS 1
+%endif
+%ifdef RECOVERY_CLIENT
+  %ifdef AUTO_RECOVERY_CLIENT
+   %define CONNECT_NAME 'ATHAUTO: '
+  %else
+   %define CONNECT_NAME 'ATHRECOV: '
+  %endif
+ %define CONNECT_CALL 0x2f
+%elifdef REJOIN_ONLY
  %define CONNECT_NAME 'ATHJOIN: '
  %define CONNECT_CALL 0x2e
 %else
@@ -43,6 +55,44 @@ start:
  cmp byte [probe+1],4
  jne .unready
  ; Ask before opening the nonce file, accepting credentials or allocating DMA.
+%ifdef RECOVERY_CLIENT
+%ifdef AUTO_RECOVERY_CLIENT
+ xor cx,cx
+ mov cl,[0x80]
+ cmp cx,127
+ ja .invalid
+ mov si,0x81
+ call tail_spaces
+ jcxz .recovery_tail_ok
+ cmp cx,2
+ jb .invalid
+ cmp byte [si],'/'
+ jne .invalid
+ mov al,[si+1]
+ and al,0xdf
+ cmp al,'F'
+ jne .invalid
+ add si,2
+ sub cx,2
+ call tail_spaces
+ test cx,cx
+ jnz .invalid
+ mov byte [from_file],1
+.recovery_tail_ok:
+%else
+ cmp byte [0x80],0
+ jne .invalid
+%endif
+ mov ax,0x002f
+ xor bx,bx
+ call far [entry]
+ jc .policy_unknown
+ test ax,ax
+ jnz .policy_refused
+ mov [request+112],ecx
+ mov [request+116],edx
+ jmp .read_seed
+%endif
  mov ax,0x26
  call far [entry]
  jc .policy_unknown
@@ -68,34 +118,42 @@ start:
 .save_mode:
  mov [mode],al
 %ifdef AUTO_BEACON
- cmp al,8
- jne .read_seed
- ; No switches selects discovery. /M is an explicit manual override.
+ ; No switches selects discovery in image mode. /M and /F
+ ; are explicit standalone first-connect options.
  xor cx,cx
  mov cl,[0x80]
  cmp cx,127
  ja .invalid
  mov si,0x81
  call tail_spaces
- jcxz .auto_select
+ jcxz .default_mode
+ cmp byte [mode],8
+ jne .invalid
  cmp cx,2
  jb .invalid
  cmp byte [si],'/'
  jne .invalid
  mov al,[si+1]
  and al,0xdf
- cmp al,'M'
- jne .invalid
+ mov bl,al
  add si,2
  sub cx,2
  call tail_spaces
  test cx,cx
  jnz .invalid
- jmp .read_seed
+ cmp bl,'M'
+ je .read_seed
+ cmp bl,'F'
+ jne .invalid
+ mov byte [from_file],1
+ jmp .auto_select
+.default_mode:
+ cmp byte [mode],8
+ jne .read_seed
 .auto_select:
  mov byte [auto],1
-.read_seed:
 %endif
+.read_seed:
  mov ax,0x3d00
  mov dx,nonce_file
  int 0x21
@@ -114,6 +172,16 @@ start:
  jc .invalid
  cmp ax,32
  jne .invalid
+%ifdef FILE_CREDENTIALS
+ cmp byte [from_file],1
+ jne .prompt
+ call load_creds
+ jnc .credentials_ready
+ mov dx,msg_credentials
+ call puts
+ jmp .invalid
+.prompt:
+%endif
  ; SSID, channel and BSSID input. Password is never echoed.
  mov dx,msg_ssid
  call puts
@@ -188,6 +256,38 @@ start:
  cmp ax,8
  jb .invalid
  mov [request+1],al
+%ifdef FILE_CREDENTIALS
+.credentials_ready:
+%endif
+%ifdef RECOVERY_CLIENT
+%ifdef AUTO_RECOVERY_CLIENT
+ push cs
+ pop es
+ mov di,request
+ mov ax,0x002f
+ mov bx,4
+ call far [entry]
+ jc .recovery_profile_refused
+ test ax,ax
+ jnz .recovery_profile_status
+%endif
+ call recovery_client
+ mov [status],ax
+ jmp .exit
+%ifdef AUTO_RECOVERY_CLIENT
+.recovery_profile_status:
+ cmp ax,6
+ jne .recovery_profile_refused
+ mov dx,msg_profile_ssid
+ jmp .recovery_profile_report
+.recovery_profile_refused:
+ mov dx,msg_profile_refused
+.recovery_profile_report:
+ call puts
+ mov word [status],5
+ jmp .exit
+%endif
+%endif
 %ifdef REJOIN_ONLY
  jmp .reuse
 %else
@@ -309,6 +409,26 @@ start:
 %endif
  ja .store_result
  mov [retain_stage],dl
+%ifdef START_DETAIL
+ cmp dl,1
+ jne .session_reply
+ cmp byte [request+5],0xd3
+ jne .store_result
+ cmp byte [request+8],0xd6
+ jne .store_result
+ mov dl,[request+4]
+ cmp dl,1
+ jb .store_result
+ cmp dl,9
+ ja .store_result
+ mov [start_check],dl
+ cmp dl,3
+ jne .store_result
+ mov dl,[request+6]
+ mov [start_radio],dl
+ jmp .store_result
+.session_reply:
+%endif
  cmp dl,2
  jne .store_result
  cmp byte [request+5],0xd3
@@ -450,7 +570,116 @@ line:
  pop dx
  pop bx
  ret
-%ifdef AUTO_BEACON
+%ifdef FILE_CREDENTIALS
+; The file is read-only and opt-in. A short/malformed file must never
+; reach the resident; neither contents nor the passphrase are printed.
+load_creds:
+ mov ax,0x3d00
+ mov dx,credentials_file
+ int 0x21
+ jc .bad
+ mov bx,ax
+ mov dx,credentials_buf
+ mov cx,100
+ mov ah,0x3f
+ int 0x21
+ pushf
+ push ax
+ mov ah,0x3e
+ int 0x21
+ pop cx
+ jc .close_bad
+ popf
+ jc .bad
+ cmp cx,100
+ jae .bad
+ push ds
+ pop es
+ mov si,credentials_buf
+ mov di,request+16
+ mov bx,32
+ call credential_line
+ jc .bad
+ test ax,ax
+ jz .bad
+ mov [request],al
+ mov di,request+48
+ mov bx,63
+ call credential_line
+ jc .bad
+ cmp ax,8
+ jb .bad
+ test cx,cx
+ jnz .bad
+ mov [request+1],al
+ clc
+ jmp .clean
+.close_bad:
+ popf
+.bad:
+ stc
+.clean:
+ pushf
+ push ds
+ pop es
+ mov di,credentials_buf
+ mov cx,100
+ xor ax,ax
+ cld
+ rep stosb
+ popf
+ ret
+
+; DS:SI source, CX bytes left, ES:DI destination and BX max length.
+; Preserve spaces and DOS code-page bytes in SSIDs, reject control bytes.
+; A WPA2 passphrase is printable ASCII (7-bit).
+credential_line:
+ xor dx,dx
+.next:
+ jcxz .done
+ lodsb
+ dec cx
+ cmp al,10
+ je .done
+ cmp al,13
+ je .cr
+ cmp al,32
+ jb .bad
+ cmp al,127
+ je .bad
+ cmp bx,63
+ jne .copy
+ cmp al,126
+ ja .bad
+.copy:
+ cmp dx,bx
+ jae .bad
+ stosb
+ inc dx
+ jmp .next
+.cr:
+ jcxz .bad
+ lodsb
+ dec cx
+ cmp al,10
+ jne .bad
+.done:
+ mov ax,dx
+ clc
+ ret
+.bad:
+ stc
+ ret
+
+%ifdef AUTO_RECOVERY_CLIENT
+msg_profile_ssid: db CONNECT_NAME,'precheck=ssid-mismatch (use the same profile as ATHCONN).',13,10,'$'
+msg_profile_refused: db CONNECT_NAME,'precheck=active-association-refused.',13,10,'$'
+%endif
+from_file: db 0
+credentials_file: db 'WIFI.CFG',0
+credentials_buf: times 100 db 0
+msg_credentials: db CONNECT_NAME,'Cannot read valid WIFI.CFG (two lines: SSID and WPA2 passphrase).',13,10,'$'
+
 tail_spaces:
  jcxz .done
  cmp byte [si],' '
@@ -543,6 +772,24 @@ report:
 .not_scan_io:
 %endif
  call puts
+%ifdef START_DETAIL
+ cmp byte [retain_stage],1
+ jne .session_report
+ cmp byte [start_check],0
+ je .newline
+ mov dx,msg_start_check
+ call puts
+ mov al,[start_check]
+ call hex_byte
+ cmp byte [start_check],3
+ jne .newline
+ mov dx,msg_start_radio
+ call puts
+ mov al,[start_radio]
+ call hex_byte
+ jmp .newline
+.session_report:
+%endif
  cmp byte [retain_stage],2
  jne .newline
  xor bx,bx
@@ -690,6 +937,12 @@ dma: dw 0
 status: dw 0
 %ifdef CONNECT_RESULT
 retain_stage: db 0
+%ifdef START_DETAIL
+start_check: db 0
+start_radio: db 0
+msg_start_check: db ' start-check=$'
+msg_start_radio: db ' radio=$'
+%endif
 session_detail: db 0
 auth_valid: db 0
 auth_tx: db 0
@@ -756,6 +1009,9 @@ msg_unready: db CONNECT_NAME,'No active probe. Run ATHPROBE after CBSTART; ATHDI
 msg_policy_refused: db CONNECT_NAME,'The resident refused this connection state.',13,10,'$'
 msg_status: db CONNECT_NAME,'status=$'
 crlf: db 13,10,'$'
+%ifdef RECOVERY_CLIENT
+%include "crates/ferric-ath-provider/asm/athrecov.inc"
+%endif
 align 2
 times 512 db 0
 stack_top:

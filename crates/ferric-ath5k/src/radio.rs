@@ -415,6 +415,26 @@ pub fn ar2413_set_connected_rx_filter(io: &mut impl RegisterIo) -> bool {
         && io.read(AR5K_MCAST_FILTER1_5211) == 0
 }
 
+/// Opt-in bench only. Add passive beacons without widening the broadcast/
+/// unicast policy or changing association, DMA, interrupts, RF or keys.
+pub fn ar2413_allow_recovery_beacons(io: &mut impl RegisterIo) -> bool {
+    let ordinary = AR5K_RX_FILTER_UCAST | AR5K_RX_FILTER_BCAST;
+    if io.read(AR5K_RX_FILTER_5211) != ordinary { return false; }
+    let filter = ordinary | AR5K_RX_FILTER_BEACON;
+    io.write(AR5K_RX_FILTER_5211, filter);
+    io.read(AR5K_RX_FILTER_5211) == filter
+}
+
+/// Mask/unmask the AR5211+ PCU receiver while preserving ACK/decrypt policy.
+pub fn ar2413_retained_pcu_rx(io:&mut impl RegisterIo, enabled:bool)->bool{
+    const DIS_RX:u32=0x20;
+    let diag=io.read(AR5K_DIAG_SW_5211);
+    if diag==u32::MAX{return false;}
+    let want=if enabled{diag&!DIS_RX}else{diag|DIS_RX};
+    io.write(AR5K_DIAG_SW_5211,want);
+    io.read(AR5K_DIAG_SW_5211)==want
+}
+
 /// Configure only beacon reception, with hardware-generated ACK and CTS
 /// disabled, before authorizing the auto-scan's master enable.
 pub fn ar2413_beacon_only(io:&mut impl RegisterIo)->bool{
@@ -445,6 +465,16 @@ pub fn ar2413_set_channel_2g(io: &mut impl RegisterIo, freq_mhz: u16) -> bool {
         return false;
     };
     {
+        if let Some((dsc_man, dsc_exp)) = compute_ofdm_timings(freq_mhz) {
+            let t3 = io.read(AR5K_PHY_TIMING_3);
+            if t3 != u32::MAX {
+                io.write(AR5K_PHY_TIMING_3,
+                    (t3 & !(AR5K_PHY_TIMING_3_DSC_MAN | AR5K_PHY_TIMING_3_DSC_EXP))
+                        | ((dsc_man << AR5K_PHY_TIMING_3_DSC_MAN_S) & AR5K_PHY_TIMING_3_DSC_MAN)
+                        | ((dsc_exp << AR5K_PHY_TIMING_3_DSC_EXP_S) & AR5K_PHY_TIMING_3_DSC_EXP),
+                );
+            }
+        }
         io.write(AR5K_RF_BUFFER, rf_lo);
         io.write(AR5K_RF_BUFFER_CONTROL_5, rf_hi);
         if !io.delay_ms(3){return false;}
@@ -460,6 +490,14 @@ pub fn ar2413_set_channel_2g(io: &mut impl RegisterIo, freq_mhz: u16) -> bool {
         }
     }
     false
+}
+
+/// Trigger non-blocking noise-floor calibration (called periodically while connected).
+pub fn trigger_nf_cal(io: &mut impl RegisterIo) {
+    let agc = io.read(AR5K_PHY_AGCCTL);
+    if agc != u32::MAX && (agc & AR5K_PHY_AGCCTL_NF) == 0 {
+        io.write(AR5K_PHY_AGCCTL, agc | AR5K_PHY_AGCCTL_NF);
+    }
 }
 
 #[cfg(test)]

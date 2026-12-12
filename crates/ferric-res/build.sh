@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-# Build standalone resource broker JLM (out/FRES.JLM, DDB 0xFD07).
+# Build standalone resource broker JLM (out/FRES.JLM, DDB 0xFD0B).
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "${ROOT_DIR}"
 

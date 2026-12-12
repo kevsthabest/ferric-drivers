@@ -53,6 +53,7 @@ drv_name:                       ; +0x20 driver_info returns DS:SI here
     times (0x50 - ($ - $$)) db 0
 
 dispatch:
+    cli                         ; protect transit cells if invoked via CALL FAR
     mov [cs:saved_ss], ss
     mov [cs:saved_sp], sp
     mov ss, [cs:stub_seg]       ; MOV SS inhibits interrupts one insn,
@@ -63,7 +64,9 @@ dispatch:
                                 ; of the dispatch it nests inside.
     push word [cs:saved_ss]     ; caller's stack address now lives on
     push word [cs:saved_sp]     ; our stack across the bridge call
+    mov [cs:stub_sp], sp        ; publish updated SP so nested INT 60h stacks below
     int BRIDGE_INT              ; JLM implements the API; results in regs + CF
+    cli
     pushf                       ; park the result FLAGS on our stack too
     pop word [cs:result_cf]
     pop word [cs:saved_sp]
