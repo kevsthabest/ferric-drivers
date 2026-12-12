@@ -14,6 +14,9 @@ extern ath_dos_rejoin
 %endif
 %ifdef FOREGROUND_RECOVERY_REVIEW
 extern ath_dos_recover,ath_dos_recovery_generation
+%ifdef FOREGROUND_AUTO_REVIEW
+extern ath_dos_recovery_profile
+%endif
 %endif
 %define PKT_BRIDGE_VECTOR 0xF1
 %define TIMER_VECTOR 0x1C
@@ -628,7 +631,7 @@ dispatch:
 .recover:
  ; Opt-in serialized foreground recovery only, with the existing vector.
 %ifdef FOREGROUND_AUTO_REVIEW
- cmp word [ebp+CLIENT_EBX],3
+ cmp word [ebp+CLIENT_EBX],4
 %else
  cmp word [ebp+CLIENT_EBX],1
 %endif
@@ -655,7 +658,17 @@ dispatch:
  push eax
  movzx eax,word [ebp+CLIENT_ES]
  push eax
+%ifdef FOREGROUND_AUTO_REVIEW
+ cmp word [ebp+CLIENT_EBX],4
+ jne .recover_execute
+ call ath_dos_recovery_profile
+ jmp .recover_result
+.recover_execute:
+%endif
  call ath_dos_recover
+%ifdef FOREGROUND_AUTO_REVIEW
+.recover_result:
+%endif
  mov esp,[ath_saved_esp]
  mov [ebp+CLIENT_EAX],eax
  jmp .done

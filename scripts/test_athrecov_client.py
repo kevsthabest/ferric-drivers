@@ -41,7 +41,8 @@ class Foreground(unittest.TestCase):
 
     def run_client(self, *, refuse_release=False, new_generation=False, rejoin_status=0,
                    wrong_post_gateway=False, cancel=False, automatic=False, no_return=False,
-                   precheck=None, captured_output=None, slow_clock=False):
+                   precheck=None, captured_output=None, slow_clock=False,
+                   file_mode=False, profile_mismatch=False, config=None):
         image = self.auto_image if automatic else self.image
         vm = Uc(UC_ARCH_X86, UC_MODE_16)
         vm.mem_map(0, 0x100000)
@@ -50,7 +51,11 @@ class Foreground(unittest.TestCase):
         vm.mem_write(0x180, VECTOR.to_bytes(4, "little"))
         for reg in (CS, SS, DS, ES):
             vm.reg_write(reg, SEG)
-        keys = iter(b"TestAP\r6\r02060708090A\r" + KEY + b"\r192.0.2.10\r192.0.2.1\r")
+        if file_mode:
+            vm.mem_write(BASE + 0x80, b"\x03 /f")
+        keys = iter((b"" if file_mode else b"TestAP\r6\r02060708090A\r" + KEY + b"\r")
+                    + b"192.0.2.10\r192.0.2.1\r")
+        opened = None
         console = iter(b"L\x1b" if cancel else b"LR")
         output = bytearray()
         events = []
@@ -89,7 +94,7 @@ class Foreground(unittest.TestCase):
             vm.mem_write(BASE + 0x100, bytes(cpu.mem_read(BASE + 0x100, len(image))))
 
         def interrupt(_, no, _data):
-            nonlocal callback, request, phase, misses, return_queries, cycles
+            nonlocal callback, request, phase, misses, return_queries, cycles, opened
             tick = int.from_bytes(vm.mem_read(0x46c, 4), "little")
             if no != 0xfd:
                 vm.mem_write(0x46c, (tick + 8).to_bytes(4, "little"))
@@ -130,6 +135,24 @@ class Foreground(unittest.TestCase):
                     vm.reg_write(AX, 5 if denied else 0)
                     vm.reg_write(ECX, cookie & 0xffffffff)
                     vm.reg_write(EDX, cookie >> 32)
+                elif op == 4:
+                    self.assertTrue(automatic)
+                    self.assertIsNone(callback)
+                    ptr = (vm.reg_read(ES) << 4) + vm.reg_read(DI)
+                    self.assertEqual(ptr, request)
+                    data = bytes(vm.mem_read(ptr, 120))
+                    self.assertEqual(data[112:120], COOKIE.to_bytes(8, "little"))
+                    if file_mode:
+                        self.assertEqual(data[3:10], bytes(7))
+                    else:
+                        self.assertEqual(data[3:10], bytes.fromhex("0602060708090a"))
+                    if profile_mismatch:
+                        vm.reg_write(AX, 6)
+                    else:
+                        self.assertEqual(data[0], 6)
+                        self.assertEqual(data[16:22], b"TestAP")
+                        vm.mem_write(ptr + 3, bytes.fromhex("0602060708090a"))
+                        vm.reg_write(AX, 0)
                 else:
                     self.assertEqual(op, 0x5257)
                     self.assertIsNone(callback)
@@ -200,12 +223,20 @@ class Foreground(unittest.TestCase):
                 if ah == 0x4a or ah == 0x3e:
                     pass
                 elif ah == 0x3d:
+                    ptr = (vm.reg_read(DS) << 4) + vm.reg_read(DX)
+                    opened = bytes(vm.mem_read(ptr, 16)).split(b"\0", 1)[0]
+                    self.assertIn(opened, (b"NONCE.BIN", b"WIFI.CFG"))
                     vm.reg_write(AX, 5)
                 elif ah == 0x3f:
                     ptr = (vm.reg_read(DS) << 4) + vm.reg_read(DX)
-                    request = ptr - 160
-                    vm.mem_write(ptr, SEED)
-                    vm.reg_write(AX, len(SEED))
+                    if opened == b"NONCE.BIN":
+                        request = ptr - 160
+                        data = SEED
+                    else:
+                        self.assertTrue(file_mode)
+                        data = config if config is not None else b"TestAP\r\n" + KEY + b"\r\n"
+                    vm.mem_write(ptr, data)
+                    vm.reg_write(AX, len(data))
                 elif ah == 0x08:
                     vm.reg_write(AX, next(keys))
                 elif ah == 0x35:
@@ -251,6 +282,33 @@ class Foreground(unittest.TestCase):
         if captured_output is not None:
             captured_output.extend(output)
         return exits[0], events, frame_counts
+
+    def test_saved_profile_uses_config_and_live_channel_without_prompts(self):
+        output = bytearray()
+        result = self.run_client(automatic=True, file_mode=True, captured_output=output)
+        self.assertEqual(result[0], (0x4c, 0))
+        self.assertEqual(result[1], ["claim", "release", "recover", "claim", "release"])
+        for label in (b"SSID (hidden input)", b"Channel 1-11", b"BSSID (12", b"passphrase (hidden)"):
+            self.assertNotIn(label, output)
+
+    def test_wrong_ssid_refuses_before_any_packet_driver_call(self):
+        for file_mode in (False, True):
+            with self.subTest(file_mode=file_mode):
+                output = bytearray()
+                result = self.run_client(automatic=True, file_mode=file_mode,
+                                         profile_mismatch=True, captured_output=output)
+                self.assertEqual(result[0], (0x4c, 5))
+                self.assertEqual(result[1], [])
+                self.assertIn(b"precheck=ssid-mismatch", output)
+                self.assertNotIn(b"Watching this association", output)
+
+    def test_bad_config_never_starts_recovery(self):
+        output = bytearray()
+        result = self.run_client(automatic=True, file_mode=True, config=b"TestAP\nshort",
+                                 captured_output=output)
+        self.assertEqual(result[0], (0x4c, 1))
+        self.assertEqual(result[1], [])
+        self.assertIn(b"Cannot read valid WIFI.CFG", output)
 
     def test_automatic_precheck_reports_distinct_failures_and_does_not_recover(self):
         for cause, label, sends in (
