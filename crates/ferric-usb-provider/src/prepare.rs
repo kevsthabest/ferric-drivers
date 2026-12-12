@@ -4,7 +4,7 @@
 use core::cell::UnsafeCell;
 use ferric_usb_host::ohci_admission::{self, PciSnapshot, PrepareError, PrepareIo, Slot};
 
-#[cfg(feature = "emulated-ehci-prepare")]
+#[cfg(any(feature = "emulated-ehci-prepare", feature = "ss2000m-ehci"))]
 #[path = "ehci_prepare.rs"]
 mod ehci;
 

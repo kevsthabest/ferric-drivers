@@ -98,11 +98,12 @@ labels. The report lacks the raw map. Validate this interpretation
 on the older NEC revision before enabling routing. Unit tests cover all
 32 binary assignments, invalid destinations, capacity, and map drift.
 
-No production NecIo implementation, JLM entry, power transition, DMA
-start or port ownership change is included. Before activation, prove
-the platform aperture is reserved, bind the group transaction to the
-existing FD0B broker, and verify each actual OHCI
-destination is operational with its own pinned resources. Keep the
+The [native Jemm adapter](nec-ehci-jemm.md) now implements NecIo and
+the FD0B group transaction for already decoded controllers. Cold BAR
+provisioning, power transitions, DMA start and port ownership changes
+remain outside this package. Before activation, prove platform aperture
+reservation and verify each OHCI destination is operational with its
+own pinned resources. Keep the
 emulated ICH9 path isolated. No boot edits or physical writes.
 
 The [SD capture](https://github.com/kevsthabest/ferric-dos/blob/main/docs/hardware/dynabook-ss2000m-m7101-sd.txt)

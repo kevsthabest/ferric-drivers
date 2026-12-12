@@ -49,6 +49,13 @@ org 0x100
 %define MARKER 0x4549
 %endif
 %endif
+%elifdef USB_EHCI_NEC
+%define VERB 0x30
+%ifdef USB_EHCI_SYNTH
+%define MARKER 0x4554
+%else
+%define MARKER 0x4e45
+%endif
 %elifdef USB_EHCI
 %define VERB 7
 %define MARKER 0x4548
@@ -84,7 +91,10 @@ start:
  jne .refuse
  cmp bx,USB_DDB
  jne .refuse
-%ifdef USB_NEC_MIX
+%ifdef USB_EHCI_NEC
+ cmp dx,MARKER
+ jne .refuse
+%elifdef USB_NEC_MIX
  cmp dx,MARKER
  jne .refuse
 %endif
@@ -617,6 +627,12 @@ msg: db 'USBRUN: status=','$'
 %endif
 %endif
 %endif
+%endif
+%elifdef USB_EHCI_NEC
+%ifdef USB_EHCI_SYNTH
+msg: db 'NECETST: status=','$'
+%else
+msg: db 'NECEHCI: status=','$'
 %endif
 %elifdef USB_EHCI
 msg: db 'EHCPREP: status=','$'

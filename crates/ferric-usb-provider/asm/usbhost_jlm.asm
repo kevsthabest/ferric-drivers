@@ -51,6 +51,14 @@ extern usbstand_ehci_run_once
 %define PREP_VERB 8
 %define PREP_REPLY 0x4549
 %endif
+%elifdef USB_EHCI_NEC
+extern usbstand_nec_ehci_once
+%define PREP_VERB 0x30
+%ifdef USB_EHCI_SYNTH
+%define PREP_REPLY 0x4554
+%else
+%define PREP_REPLY 0x4e45
+%endif
 %elifdef USB_EHCI
 extern usbstand_ehci_prepare_once
 %define PREP_VERB 7
@@ -79,7 +87,13 @@ extern usbstand_prepare_once
 %define USB_DDB_NAME "USBMIX  "
 %else
 %define USB_DDB 0xfd0c
-%ifdef USB_NATIVE_EXFAT_WRITER
+%ifdef USB_EHCI_NEC
+%ifdef USB_EHCI_SYNTH
+%define USB_DDB_NAME "NECETST "
+%else
+%define USB_DDB_NAME "NECEHCI "
+%endif
+%elifdef USB_NATIVE_EXFAT_WRITER
 %define USB_DDB_NAME "NXW16K  "
 %elifdef USB_EXFAT_DOS_FIXTURE
 %define USB_DDB_NAME "XWR16K  "
@@ -331,6 +345,24 @@ dispatch:
 %endif
  mov esp,edi
  pop edi
+%elifdef USB_EHCI_NEC
+ push edi
+ xor edi,edi
+ mov eax,0xfd0e
+ VMMCall 48
+ pop edi
+ test ecx,ecx
+ jnz .prepare_occupied
+ movzx eax,word [ebp+CLIENT_EBX]
+ shl eax,4
+ push edi
+ mov edi,esp
+ mov esp,nec_ehci_stack_end
+ sub esp,12
+ push eax
+ call usbstand_nec_ehci_once
+ mov esp,edi
+ pop edi
 %elifdef USB_EHCI
  push eax
  call usbstand_ehci_prepare_once
@@ -418,7 +450,9 @@ dispatch:
 %ifdef USB_FAT_UNITS
  mov dword [ebp+CLIENT_ECX],0x4641
 %endif
-%ifdef USB_NEC_MIX
+%ifdef USB_EHCI_NEC
+ mov dword [ebp+CLIENT_EDX],PREP_REPLY
+%elifdef USB_NEC_MIX
  mov dword [ebp+CLIENT_EDX],PREP_REPLY
 %elifdef USB_NEC_OBSERVE
  mov dword [ebp+CLIENT_EDX],OBS_REPLY
@@ -572,6 +606,8 @@ section .text align=4
 %ifndef USB_NEC_START
 %define USB_QEMU_FWCFG 1
 %endif
+%elifdef USB_EHCI_SYNTH
+%define USB_QEMU_FWCFG 1
 %elifdef USB_EHCI
 %define USB_QEMU_FWCFG 1
 %endif
@@ -659,7 +695,13 @@ nec_observe_stack_end:
 section .text align=4
 %endif
 
-%ifdef USB_EHCI
+%ifdef USB_EHCI_NEC
+section .bss align=16
+ resb 16384
+nec_ehci_stack_end:
+section .text align=4
+%define USB_READONLY_MAP 1
+%elifdef USB_EHCI
 %define USB_READONLY_MAP 1
 %endif
 %ifdef USB_READONLY_MAP
@@ -680,7 +722,9 @@ usbstand_ehci_commit:
  shr eax,12
  mov ecx,[esp+8]
  shr ecx,12
-%ifdef USB_NEC_BACKEND
+%ifdef USB_EHCI_NEC
+ push dword 0x00100000           ; NECEHCI / NECETST prepare is always read-only
+%elifdef USB_NEC_BACKEND
  push dword 0x00120000           ; only the fixed, admitted NEC aperture
 %elifdef USB_EHCI_RUN
  push dword 0x00120000           ; PC_CACHEDIS | PC_WRITEABLE, emulator run only

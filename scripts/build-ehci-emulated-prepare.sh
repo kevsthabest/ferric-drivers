@@ -1,10 +1,17 @@
 #!/bin/sh
-# Build an alternative FD0C prepare-only fixture, not a physical USB driver.
+# Default to the QEMU fixture. Native NEC admission is separately selected.
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p out
 crate=crates/ferric-usb-provider
 mode=${FERRIC_EHCI_EMULATOR_READ:-0}
+variant=${FERRIC_NEC_EHCI:-off}
+stub=-DUSB_EHCI=1
+case "$variant:$mode:${FERRIC_EHCI_TEST_RETENTION:-0}" in
+    off:*) ;;
+    native:0:0|fixture:0:0) stub=-DUSB_EHCI_NEC=1 ;;
+    *) echo 'conflicting NEC build options' >&2; exit 1 ;;
+esac
 case "$mode" in
     0) feature=emulated-ehci-prepare; symbol=usbstand_ehci_prepare_once; image=EHCPREP ;;
     1) feature=emulated-ehci-run; symbol=usbstand_ehci_run_once; image=EHCSECT
@@ -17,6 +24,10 @@ case "$mode" in
        test "${FERRIC_EHCI_TEST_RETENTION:-0}" = 0 ;;
     *) echo 'invalid EHCI emulator mode'  >&2; exit 1 ;;
 esac
+case "$variant" in
+    native) feature=ss2000m-ehci; symbol=usbstand_nec_ehci_once; image=NECEHCI ;;
+    fixture) feature=nec-ehci-fixture; symbol=usbstand_nec_ehci_once; image=NECETST ;;
+esac
 block_symbols=''
 if [ "$mode" -ge 2 ]; then block_symbols=usbstand_ehci_block; fi
 cargo build --release -p ferric-usb-provider --target targets/i386-unknown-none.json     --features "$feature"
@@ -25,7 +36,8 @@ objcopy --strip-unneeded --keep-symbol=usbstand_inventory --keep-symbol="$symbol
 python3 scripts/check_386_purity.py --require-code out/ehcprep_core.o
 for symbol in $(nm --undefined-only out/ehcprep_core.o | awk '{print $2}'); do
     case "$symbol" in
-        usbstand_pci_read|usbstand_fres_ready|usbstand_fres_register|usbstand_fres_unregister|usbstand_fres_claim|usbstand_fres_release|usbstand_fw_cfg|usbstand_ehci_reserve|usbstand_ehci_commit|usbstand_ehci_unmap) ;;
+        usbstand_pci_read|usbstand_fres_ready|usbstand_fres_register|usbstand_fres_unregister|usbstand_fres_claim|usbstand_fres_release|usbstand_ehci_reserve|usbstand_ehci_commit|usbstand_ehci_unmap) ;;
+        usbstand_fw_cfg) test "$variant" != native ;;
         usbstand_set_command|usb_host_port_read8|usb_host_port_write8|usb_host_delay_ms) test "$mode" != 0 ;;
         *) echo "Unexpected EHCI prepare dependency: $symbol" >&2; exit 1 ;;
     esac
@@ -41,7 +53,7 @@ python3 scripts/check_asm_purity.py "$crate/asm/usbhost_jlm.asm" "$crate/asm/usb
 build_fixture() {
     fixture="$1"
     shift
-    nasm -DUSB_PREP=1 -DUSB_EHCI=1 "$@" -f win32 -o out/ehcprep_stub.obj "$crate/asm/usbhost_jlm.asm"
+    nasm -DUSB_PREP=1 "$stub" "$@" -f win32 -o out/ehcprep_stub.obj "$crate/asm/usbhost_jlm.asm"
     wlink format windows nt dll runtime native file out/ehcprep_stub.obj,out/ehcprep_core.obj \
         name "out/$fixture.DLL" option start=DllMain,quiet export _ddb.1
     python3 - "$fixture" <<'PYFIX'
@@ -61,7 +73,13 @@ PYFIX
     python3 scripts/check_readonly.py --disasm "out/$fixture.DLL"
     sha256sum "out/$fixture.JLM"
 }
-if [ "$mode" = 4 ]; then
+if [ "$variant" = native ]; then
+    nasm "$stub" -f bin -o out/NECEHCI.COM "$crate/asm/usbprep.asm"
+    build_fixture NECEHCI
+elif [ "$variant" = fixture ]; then
+    nasm "$stub" -DUSB_EHCI_SYNTH=1 -f bin -o out/NECETST.COM "$crate/asm/usbprep.asm"
+    build_fixture NECETST -DUSB_EHCI_SYNTH=1
+elif [ "$mode" = 4 ]; then
     nasm -DUSB_EHCI_RUN=1 -DUSB_EHCI_MOUNT=1 -DUSB_EHCI_COEXIST=1 -DUSB_EHCI_SHARED=1 -f bin -o out/SHRFAT.COM "$crate/asm/usbprep.asm"
     nasm -DUSB_RO_FIXTURE=1 -DUSB_RO_FIXTURE_DDB=0xFD0E -f bin -o out/USBSHR.SYS crates/cbprobe/asm/usbdrv.asm
     nasm -f bin -o out/SHRMSE.COM "$crate/asm/usbshared_mouse.asm"
