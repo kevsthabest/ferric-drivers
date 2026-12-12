@@ -99,6 +99,16 @@ def main():
         ("removed signature", "NTEST: found=0" in s),
         ("emulated MAC", s.count("NTEST: mac=52-54-00") == 2),
     ])
+    run(base, output, "occupied", [
+        "JLOAD FRES.JLM",
+        "JLOAD I8255X.JLM",
+        "OWN60",
+        "ETHINIT > COM1",
+        "OWN60 /V > COM1",
+    ], True, lambda s: [
+        ("occupied vector refused", "ETHINIT: status=4" in s),
+        ("foreign handler preserved", "OWN60: intact" in s),
+    ])
     run(base, output, "negative", [
         "JLOAD I8255X.JLM",
         "ETHINIT > COM1",

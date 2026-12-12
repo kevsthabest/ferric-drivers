@@ -1,4 +1,4 @@
-; NETINIT.COM - install the Ferric packet driver (Gate 2 step 2.3).
+; ETHINIT.COM - install the Ferric packet driver (Gate 2 step 2.3).
 ;
 ; The DOS-facing half of the install lives here, in plain V86 DOS
 ; code: arena allocations, the INT 60h vector write, and staying
@@ -18,7 +18,7 @@
 ; The two allocated blocks and this loader all stay resident: the
 ; exit is INT 21h AH=31h, under which DOS frees none of the blocks
 ; owned by this PSP. Status: 0 installed, 1 no NIC, 2 alloc failed,
-; 3 bring-up failed, 4 already installed, 9 no JLM.
+; 3 bring-up failed, 4 already installed or vector occupied, 9 no JLM.
 
 cpu 386
 bits 16
@@ -74,12 +74,10 @@ start:
 .alloc_dma:
     mov ax,0x3560
     int 0x21
-    cmp bx,0xFFF4
-    ja .allocate
-    cmp dword [es:bx+3],0x20544B50
-    jne .allocate
-    cmp dword [es:bx+7],0x52565244
-    jne .allocate
+    ; Only an empty vector is safe. Never inspect a foreign handler.
+    mov ax,es
+    or ax,bx
+    jz .allocate
     mov word [status],4
     jmp .report
 .allocate:
@@ -124,6 +122,12 @@ start:
     mov ah, 0x35
     mov al, 0x60
     int 0x21
+    mov ax,es
+    or ax,bx
+    jz .still_free
+    mov word [status],4
+    jmp .free_report
+.still_free:
     mov [old_off], bx
     mov ax, es
     mov [old_seg], ax

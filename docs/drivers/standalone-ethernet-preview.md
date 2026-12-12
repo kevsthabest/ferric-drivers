@@ -24,3 +24,20 @@ boot configuration were not touched. This is not an EEPROM tool or a
 repair for NIC faults. Do not load it over an existing INT 60h packet
 driver or mix it into Option 1. Real-hardware transfer reliability and
 unload/reload remain outside this preview's evidence.
+
+## Luna staging note — wired only, pending physical review
+
+Hold for a reviewed private adapter and owner authorization. Pin the successful
+run, head and merge commits, artifact ID and archive digest. Check SHA256.TXT
+against the CI log. Only the five listed binaries belong in a new isolated
+8.3 directory. Verify each remote hash. Leave both boot options, default,
+installed files and EEPROM untouched. Logs and this note stay off the laptop.
+
+Prerequisites for later review are clean FreeDOS/JemmEx NOEMS, trusted JLOAD,
+no network TSR or Wi-Fi stack, no prior broker and an empty INT 60h.
+Expected order is FD01CHK (resident=0), JLOAD FRES.JLM once from this set,
+JLOAD I8255X.JLM, ETHINIT (status=0). Status 4 means occupied or installed.
+Stop on any failure or uncertain state. Status 5 retains DMA memory.
+No retry, forced unload, automatic reboot or hot switching.
+NTEST is the emulator exchange test. Physical network settings and transfer
+checks need separate review. This package does not qualify audio coexistence.

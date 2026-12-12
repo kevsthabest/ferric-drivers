@@ -32,12 +32,13 @@ case "${1:-}" in
     *) echo "Usage: $0 [--qemu]" >&2; exit 2 ;;
 esac
 dest="$root/out/standalone-ethernet-preview"
-mkdir -p "$dest"
+mkdir "$dest"
+cp docs/drivers/standalone-ethernet-preview.md "$dest/LUNA.TXT"
 for f in FRES.JLM I8255X.JLM ETHINIT.COM NTEST.COM FD01CHK.COM; do
     test -s "out/$f"
     cp "out/$f" "$dest/$f"
 done
-(cd "$dest"; sha256sum FRES.JLM I8255X.JLM ETHINIT.COM NTEST.COM FD01CHK.COM >SHA256.TXT)
+(cd "$dest"; sha256sum FRES.JLM I8255X.JLM ETHINIT.COM NTEST.COM FD01CHK.COM >SHA256.TXT; cat SHA256.TXT)
 if [ "${1:-}" = --qemu ]; then
     mkdir -p "$dest/qemu"
     cp out/ethernet-qemu/*.log "$dest/qemu/"
