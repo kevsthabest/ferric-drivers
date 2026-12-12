@@ -12,9 +12,9 @@ from unicorn.x86_const import (
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = 0x1000
-CLIENT = 0x8000
-ORIGINAL = 0xf000
-RETURN = 0x8500
+CLIENT = 0x18000
+ORIGINAL = 0x1f000
+RETURN = 0x18500
 
 
 class Boundary(unittest.TestCase):
@@ -24,7 +24,7 @@ class Boundary(unittest.TestCase):
         cmd = "\n".join(re.findall(r"^%define CLIENT_.*$", source, re.M))
         recover = source.split("\n.recover:\n", 1)[1].split("\n%endif\n.stop:", 1)[0]
         irq = source.split("\n_irq11_hookproc:\n", 1)[1].split("\n dd timer_oldvec", 1)[0]
-        stack = source.split("\npoll_r0_stack_top:\n", 1)[1].split("\nsection .text", 1)[0]
+        stack = source.split("\nowned_arena_end:\n", 1)[1].split("\nsection .text", 1)[0]
         asm = f"""bits 32
 cpu 386
 org {BASE}
@@ -33,6 +33,7 @@ org {BASE}
 {cmd}
 dd dispatch, irq, vector_ok, net_in_upcall, pkt_r0_active, pending, called, drained
 dd saved_esp, entry_esp, entry_flags, returned_generation, recover_r0_stack_top, irq_esp
+dd ath_r0_stack, ath_r0_stack_top, poll_r0_stack, poll_r0_stack_top, recover_r0_stack
 dispatch:
  pushfd
  cli
@@ -70,7 +71,6 @@ _net_drain_upcalls:
  ret
 vector_ok: dd 1
 net_in_upcall: dd 0
-pkt_r0_active: dd 0
 pending: dd 0
 called: dd 0
 drained: dd 0
@@ -79,22 +79,19 @@ entry_flags: dd 0
 irq_esp: dd 0
 returned_generation: dd 0x9abcdef0
 saved_esp equ recover_saved_esp
-align 16
-times 8192 db 0
-poll_r0_stack_top:
 {stack}
 """
         with tempfile.TemporaryDirectory() as d:
             src, img = Path(d, "test.asm"), Path(d, "test.bin")
-            src.write_text(asm.replace("alignb", "align").replace("resb 16384", "times 16384 db 0").replace("resd 1", "dd 0"))
+            src.write_text(re.sub(r"resb (\d+)", r"times \1 db 0", asm.replace("alignb", "align").replace("resd 1", "dd 0")))
             subprocess.run(["nasm", "-f", "bin", "-o", str(img), str(src)], check=True)
             cls.image = img.read_bytes()
-        keys = "dispatch irq vector busy packet pending called drained saved entry flags generation top irq_esp".split()
-        cls.address = dict(zip(keys, struct.unpack_from("<14I", cls.image), strict=True))
+        keys = "dispatch irq vector busy packet pending called drained saved entry flags generation top irq_esp ath ath_top poll poll_top recover".split()
+        cls.address = dict(zip(keys, struct.unpack_from("<19I", cls.image), strict=True))
 
     def setUp(self):
         self.vm = Uc(UC_ARCH_X86, UC_MODE_32)
-        self.vm.mem_map(0, 0x10000)
+        self.vm.mem_map(0, 0x20000)
         self.vm.mem_write(BASE, self.image)
         self.vm.reg_write(UC_X86_REG_EBP, CLIENT)
         self.out = []
@@ -114,6 +111,14 @@ poll_r0_stack_top:
         self.vm.emu_start(self.address[label], RETURN, count=300)
         self.assertEqual(self.vm.reg_read(UC_X86_REG_ESP), ORIGINAL + 4)
         self.assertEqual(self.vm.reg_read(UC_X86_REG_EFLAGS) & 0x200, 0x200)
+
+    def test_review_stack_headroom_and_saved_pointer_position(self):
+        addr = self.address
+        for lower, upper in (("ath", "ath_top"), ("poll", "poll_top"), ("recover", "top")):
+            self.assertEqual(addr[upper] - addr[lower], 16 * 1024)
+            self.assertEqual(addr[upper] % 16, 0)
+        self.assertEqual(addr["top"], addr["saved"])
+        self.assertLessEqual(addr["poll_top"], addr["recover"])
 
     def test_pending_irq_after_return_and_unowned_irq_chain(self):
         self.setword(CLIENT+16, 0x5257)

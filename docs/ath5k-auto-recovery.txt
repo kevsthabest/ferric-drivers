@@ -103,7 +103,7 @@ Recovery reboot investigation (offline review only)
 ---------------------------------------------------
 The automatic review dispatcher uses a separate 16 KiB privileged
 stack with the saved return ESP above it, and supplies 16-byte call-site
-alignment. The manual reconnect and IRQ/polling stacks are unchanged.
+alignment. The automatic-review image also gives the foreground\nconnect/manual rejoin and IRQ/polling stacks 16 KiB; other images\nretain their prior layouts.
 The two resident-call markers are printed from DOS after the ARP handle
 is released and before it is reacquired. The return marker can be
 absent if a pending interrupt runs before control returns to DOS.
@@ -112,3 +112,13 @@ CI archives the exact #169 baseline and candidate disassembly. An
 entry prologue is only a local allocation; nested calls, stack probes,
 temporary pushes and interrupt paths still need audit. More room or
 a clean CI run neither proves the cause nor qualifies this for hardware.
+
+Compiled baseline audit (run 48928609490, exact #169 Rust ELF disassembly):
+tracing direct i386 calls, pushes and fixed ESP allocation exposed call
+paths of roughly 8.3 KiB decimal in recovery/manual rejoin (8,336 and
+8,288 bytes respectively) and roughly 9,324 bytes in receive polling.
+The first goes through fresh WPA2 and group-key processing; the second
+through ath_upcall_next, receive and its response transmit. The figures
+are static path estimates, not measured runtime high-water or a complete
+bound. They exclude wrapper overhead and do not prove which path, if
+any, occurred during the hardware reboot. Old capacity: 8,192 bytes.

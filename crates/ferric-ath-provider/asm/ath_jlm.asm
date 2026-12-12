@@ -97,7 +97,12 @@ owned_arena_end:
 ; stack there (ferric-dos d985ce8); this mirrors that fix.
 ath_saved_esp: resd 1
 alignb 16
+%ifdef FOREGROUND_AUTO_REVIEW
+; #169 disassembly also exceeds 8 KiB on a manual rejoin call chain.
+ath_r0_stack: resb 16384
+%else
 ath_r0_stack: resb 8192
+%endif
 ath_r0_stack_top:
 ; Always keep Rust off Jemm's small monitor stack. F1 may run in a
 ; reflected real-mode receiver; never share it with receive polling.
@@ -106,7 +111,12 @@ alignb 16
 pkt_r0_stack: resb 8192
 pkt_r0_stack_top:
 alignb 16
+%ifdef FOREGROUND_AUTO_REVIEW
+; #169 receive -> response transmit can exceed the old 8 KiB stack.
+poll_r0_stack: resb 16384
+%else
 poll_r0_stack: resb 8192
+%endif
 poll_r0_stack_top:
 %ifdef FOREGROUND_AUTO_REVIEW
 ; Isolate the automatic-review dispatcher from the older foreground
