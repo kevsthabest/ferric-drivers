@@ -32,6 +32,7 @@ case "${1:-}" in
     *) echo "Usage: $0 [--qemu]" >&2; exit 2 ;;
 esac
 dest="$root/out/standalone-ethernet-preview"
+mkdir -p "$root/out"
 mkdir "$dest"
 cp docs/drivers/standalone-ethernet-preview.md "$dest/LUNA.TXT"
 for f in FRES.JLM I8255X.JLM ETHINIT.COM NTEST.COM FD01CHK.COM; do
