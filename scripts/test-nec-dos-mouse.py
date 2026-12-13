@@ -84,6 +84,49 @@ class Mouse(unittest.TestCase):
     def feed(self, buttons, dx=0, dy=0):
         self.queue.append(0x1000000 | (buttons << 16) | ((dy & 255) << 8) | (dx & 255))
 
+    def test_text_geometry_reset_and_last_cell(self):
+        for cols, rows in [(80, 25), (80, 50), (40, 25), (132, 43)]:
+            self.u.mem_write(0x44a, struct.pack("<H", cols))
+            self.u.mem_write(0x484, bytes([rows-1]))
+            self.call(0)
+            right = (80 if cols == 40 else cols)*8-1
+            bottom = rows*8-1
+            self.assertEqual(self.call(0x31), (0, 0, right, bottom))
+            self.call(4, cx=right, dx=bottom)
+            cell = 0xb8000 + (cols*rows-1)*2
+            self.u.mem_write(cell, b'Z\x07')
+            self.call(1)
+            self.assertEqual(self.u.mem_read(cell, 2), b'Z\x70')
+            self.call(2)
+            self.assertEqual(self.u.mem_read(cell, 2), b'Z\x07')
+
+    def test_changed_layout_never_restores_stale_text(self):
+        for addr, value in [(0x449, 2), (0x44a, 40), (0x484, 49), (0x462, 1)]:
+            self.u.mem_write(0x449, bytes([3, 80, 0]))
+            self.u.mem_write(0x484, bytes([24]))
+            self.u.mem_write(0x462, bytes([0]))
+            self.call(0)
+            cell = 0xb8000 + 2*(12*80+40)
+            self.u.mem_write(cell, b'X\x07')
+            self.call(1)
+            self.u.mem_write(addr, bytes([value]))
+            self.call(2)
+            self.assertEqual(self.u.mem_read(cell, 2), b'X\x70')
+
+    def test_game_bounds_and_no_graphics_overlay(self):
+        self.u.mem_write(0x449, bytes([0xff]))
+        for width, height in [(640,480),(800,600),(1024,768),(1280,1024)]:
+            self.call(0)
+            self.call(7, cx=0, dx=width-1)
+            self.call(8, cx=0, dx=height-1)
+            self.call(4, cx=width-2, dx=height-2)
+            self.call(1)
+            self.feed(1, 7, 8)
+            self.assertEqual(self.call(3)[1:], (1,width-1,height-1))
+            self.assertEqual(self.call(5)[2:], (width-1,height-1))
+            self.call(2)
+        self.assertFalse(any(self.u.mem_read(0xa0000, 0x20000)))
+
     def test_complete_click_between_polls(self):
         self.assertEqual(self.call(0x21)[:2], (0xFFFF, 3))
         self.calls.clear()
