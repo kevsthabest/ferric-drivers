@@ -44,7 +44,7 @@ def exercise(tail, *, vectors=None, seq=None, signature=b'FA\x01', tick=1,
             put(BX, offset)
             addr = segment*16+offset
             if 0x500 <= addr < 0x100000:
-                u.mem_write(addr, bytes([byte]))
+                u.mem_write(addr, byte if isinstance(byte, bytes) else bytes([byte]))
         elif ax == 0x5800:
             put(AX, strategy)
             carry(False)
@@ -101,6 +101,27 @@ class Checks(unittest.TestCase):
                 self.assertEqual(rc,want)
                 if want:
                     self.assertIn(f'{v:02X}h'.encode(),output)
+
+    def test_dynabook_f1(self):
+        data = bytes.fromhex('40 FF 64 FB A0 02 A4 F5 F0 FB')
+        target = (0xc0, 0x6e64, data)
+        rc, out = exercise(b' /V', vectors={0xf1: target})
+        self.assertEqual(rc, 0)
+        self.assertIn(b'F1h matches DynaBook baseline', out)
+        # Same linear address via a different far pointer is not the receipt.
+        for seg, off in [(0xc1, 0x6e54), (0xc1, 0x6e64), (0xc0, 0x6e65)]:
+            self.assertEqual(exercise(b' /V', vectors={0xf1: (seg, off, data)})[0], 2)
+        for i in range(len(data)):
+            changed = bytearray(data)
+            changed[i] ^= 1
+            self.assertEqual(exercise(b' /V', vectors={
+                0xf1: (0xc0, 0x6e64, bytes(changed))})[0], 2, i)
+        self.assertEqual(exercise(b' /V', vectors={
+            0xf1: (0xc0, 0x6e64, b'\\xcf' + data[1:])})[0], 2)
+        for busy in [target, (0x2000, 0, 0xeb)]:
+            rc, out = exercise(b' /V', vectors={0x60: busy, 0xf1: target})
+            self.assertEqual(rc, 2)
+            self.assertIn(b'60h busy', out)
 
     def test_audio(self):
         for seq, want in [([1,1,2,3],0), ([0xffffffff,0,1],0), ([9,0],4),
