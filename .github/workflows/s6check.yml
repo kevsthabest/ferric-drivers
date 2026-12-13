@@ -1,0 +1,31 @@
+name: Option 6 resident checks
+on:
+  pull_request:
+    paths:
+      - 'crates/cbprobe/asm/s6check.asm'
+      - 'scripts/test_s6check.py'
+      - '.github/workflows/s6check.yml'
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y nasm
+      - run: python3 -m pip install unicorn==2.1.4
+      - run: |
+          mkdir -p out
+          nasm -f bin crates/cbprobe/asm/s6check.asm -o out/S6CHECK.COM
+          python3 scripts/test_s6check.py out/S6CHECK.COM -v
+          cd out
+          sha256sum S6CHECK.COM | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s6check-review
+          path: |
+            out/S6CHECK.COM
+            out/SHA256SUMS
+          if-no-files-found: error
