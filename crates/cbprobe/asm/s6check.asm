@@ -64,7 +64,9 @@ spaces:
     ret
 
 ; Observe DOS-visible vectors without invoking any incumbent handler.
-; Reject non-null handlers other than a single IRET in RAM or system ROM.
+; Keep INT 60h strict. F1h is a JemmEx V86 hook, not an IVT write.
+; Only recognize the observed DynaBook base image (#189) at its exact
+; far address. A mismatch there is drift, even if byte zero is now IRET.
 vectors:
     mov ax,0x3560
     int 0x21
@@ -73,6 +75,21 @@ vectors:
     jc refuse
     mov ax,0x35f1
     int 0x21
+    mov ax,es
+    cmp ax,0x00c0
+    jne .generic
+    cmp bx,0x6e64
+    jne .generic
+    mov si,f1_baseline
+    mov di,bx
+    mov cx,f1_baseline_len
+    cld
+    repe cmpsb
+    mov dx,ownerf1
+    jne refuse
+    mov dx,baseline_ok
+    jmp success
+.generic:
     call vacant
     mov dx,ownerf1
     jc refuse
@@ -256,6 +273,27 @@ finish:
 syntax db 'S6CHECK /V | /A | /M [minimum KiB]',13,10,'$'
 owner60 db 'S6CHECK: INT 60h busy or unknown. Stop before ATHINIT.',13,10,'$'
 ownerf1 db 'S6CHECK: INT F1h busy or unknown. Stop before ATHINIT.',13,10,'$'
+f1_baseline db 0x40,0xff,0x64,0xfb,0xa0,0x02,0xa4,0xf5,0xf0,0xfb
+f1_baseline_len equ $-f1_baseline
+baseline_ok db 'S6CHECK: INT 60h available. F1h matches DynaBook baseline.',13,10,' 'S6CHECK: DOS vectors 60h and F1h available.',13,10,'$'
+audio_ok db 'S6CHECK: native audio IRQ count advancing.',13,10,'$'
+stall db 'S6CHECK: native audio IRQ progress unconfirmed.',13,10,'$'
+invalid db 'S6CHECK: ALITRACE v1 missing or changed.',13,10,'$'
+mem_line db 'S6CHECK: largest free DOS block during check = '
+number db '000 KiB',13,10,'$'
+low db 'S6CHECK: below requested game threshold.',13,10,'$'
+unknown db 'S6CHECK: conventional memory measurement unavailable.',13,10,'$'
+command db 0
+report times 10 db 0
+baseline dd 0
+budget dd 0
+start_tick dw 0
+minimum dw 0
+largest dw 0
+align 2
+times 512 db 0
+stack_top:
+
 vectors_ok db 'S6CHECK: DOS vectors 60h and F1h available.',13,10,'$'
 audio_ok db 'S6CHECK: native audio IRQ count advancing.',13,10,'$'
 stall db 'S6CHECK: native audio IRQ progress unconfirmed.',13,10,'$'
