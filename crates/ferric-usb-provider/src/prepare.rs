@@ -213,7 +213,9 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
     #[cfg(all(feature = "ss2000m-mixed", not(feature = "ss2000m-block")))]
     if client_mode != 4 { return start_exit(5, 0x05); }
     #[cfg(feature = "ss2000m-block")]
-    if client_mode != 5 { return start_exit(5, 0x05); }
+    if client_mode != 5 && !(cfg!(feature = "ss2000m-exfat-write") && client_mode == 3) {
+        return start_exit(5, 0x05);
+    }
     #[cfg(not(feature = "ss2000m-start"))]
     if client_mode > 4 + u32::from(cfg!(feature = "block-readonly")) { return 5; }
     if usbstand_can_unload() == 0 { return start_exit(7, 0x07); }
@@ -480,6 +482,8 @@ pub unsafe extern "C" fn usbstand_blk_read(lba: u32, out_lin: u32) -> u32 {
 pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 {
     use ferric_usb_host::ohci;
     let Some(state) = live_emu_block() else { return 0; };
+    // The HID-only session may poll and report, never expose storage.
+    if state.mode == 3 && !matches!(verb, 0x1c..=0x1f) { return 0; }
     #[cfg(feature = "scoped-fat-write")]
     if (0x6b..=0x70).contains(&verb) {
         return if state.mode == 5 { native_fat_write::dispatch(state, verb, lba, ptr) } else { 0 };
@@ -497,11 +501,18 @@ pub extern "C" fn usbstand_emulated_block(verb: u32, lba: u32, ptr: u32) -> u32 
         return if state.mode == 5 { fat_unit_dispatch(state, verb, lba, ptr) } else { 0 };
     }
     #[cfg(feature = "scoped-exfat-write")]
-    if verb == 0x1e && state.mode == 5 {
+    if verb == 0x1e && matches!(state.mode, 3 | 5) {
         // One real OHCI poll, then consume the queued reports individually.
         if lba == 1 { unsafe { ohci::gate1_usb_poll(); } }
         else if lba != 0 { return 0; }
         return unsafe { (&mut *DOS_REPORTS.0.get()).take() };
+    }
+    #[cfg(feature = "scoped-exfat-write")]
+    if verb == 0x1f && matches!(state.mode, 3 | 5) {
+        if lba != 0 || !fat_buffer(state, ptr, 48) { return 0; }
+        let (buf, total) = ohci::mouse_diag_snapshot(unsafe { *DOS_FEED_BTN_OR.0.get() as u8 });
+        unsafe { core::ptr::copy_nonoverlapping(buf.as_ptr(), ptr as *mut u8, buf.len()); }
+        return (48u32 << 16) | (total & 0xffff);
     }
     if matches!(verb, 0x1c | 0x1d) && matches!(state.mode, 3 | 4 | 5) {
         unsafe { ohci::gate1_usb_poll(); }
@@ -712,6 +723,8 @@ struct DosReports(UnsafeCell<ferric_usb_host::dos_mouse::Reports>);
 unsafe impl Sync for DosReports {}
 #[cfg(feature = "scoped-exfat-write")]
 static DOS_REPORTS: DosReports = DosReports(UnsafeCell::new(ferric_usb_host::dos_mouse::Reports::new()));
+#[cfg(feature = "scoped-exfat-write")]
+static DOS_FEED_BTN_OR: MouseSample = MouseSample(UnsafeCell::new(0));
 
 #[cfg(feature = "emulated-ohci")]
 #[unsafe(no_mangle)]
@@ -724,7 +737,10 @@ pub extern "C" fn usb_host_mouse_feed(dx: i32, dy: i32, buttons: u8) {
     let sample = 0x0100_0000 | (u32::from(buttons) << 16)
         | (u32::from(y) << 8) | u32::from(x);
     #[cfg(feature = "scoped-exfat-write")]
-    unsafe { (&mut *DOS_REPORTS.0.get()).feed(sample); }
+    unsafe {
+        *DOS_FEED_BTN_OR.0.get() |= u32::from(buttons);
+        (&mut *DOS_REPORTS.0.get()).feed(sample);
+    }
 
     // Keep the last non-idle report through the DOS poll.
     let previous = unsafe { *EMU_EVENT.0.get() };

@@ -1,0 +1,25 @@
+name: NECXWR mouse-only dispatch
+on:
+  pull_request:
+    paths:
+      - 'crates/ferric-usb-provider/**'
+      - 'scripts/test_necxwr_mouse_only.py'
+      - '.github/workflows/necxwr-mouse-only.yml'
+permissions:
+  contents: read
+jobs:
+  activation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y nasm
+      - run: python3 -m pip install unicorn==2.1.4
+      - run: |
+          nasm -f bin -DUSB_PREP=1 -DUSB_EMU=1 -DUSB_NEC_MIX=1 -DUSB_BLOCK_RO=1 \
+            -DUSB_NEC_START=1 -DUSB_NEC_TAKEOVER=1 -DUSB_FAT_UNITS=1 -DUSB_WRITE_FIXTURE=1 \
+            -DUSB_EXFAT_DOS_FIXTURE=1 -DUSB_NATIVE_EXFAT_WRITER=1 -DUSB_DOS_MOUSE_V2=1 \
+            -DUSB_EMU_MOUSE=1 -DUSB_EMU_INT33=1 -DUSB_EMU_MIX=1 \
+            -o /tmp/nec.com crates/ferric-usb-provider/asm/usbprep.asm
+          python3 scripts/test_necxwr_mouse_only.py /tmp/nec.com

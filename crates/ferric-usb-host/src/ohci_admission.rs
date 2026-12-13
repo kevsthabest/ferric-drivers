@@ -4,7 +4,7 @@
 
 const OHCI_CLASS: u32 = 0x0c0310;
 pub const ARENA_BYTES: u32 = 16 * 1024;
-const DESCRIPTOR_BYTES: u32 = 3072;
+const DESCRIPTOR_BYTES: u32 = 0x0c20;
 const PCI_MASTER: u16 = 1 << 2;
 const MEMORY_BAR_LOW_MASK: u32 = 0x0fff;
 

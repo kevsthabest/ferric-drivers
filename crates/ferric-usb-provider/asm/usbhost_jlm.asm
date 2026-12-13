@@ -272,6 +272,8 @@ dispatch:
 %ifdef USB_DOS_MOUSE_V2
  cmp word [ebp+CLIENT_EAX],0x1e
  je .emu_block
+ cmp word [ebp+CLIENT_EAX],0x1f
+ je .emu_block
 %endif
 %elifdef USB_EHCI_SHARED
  cmp word [ebp+CLIENT_EAX],0x1b

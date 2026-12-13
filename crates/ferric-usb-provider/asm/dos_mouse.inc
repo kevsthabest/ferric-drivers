@@ -83,6 +83,25 @@
  mov es,ax
  pop ax
  iret
+.diag_bytes:
+ push ds
+ push cs
+ pop ds
+ push ax
+ push di
+ push dx
+ mov di,dx
+ xor bx,bx
+ xor dx,dx
+ mov ax,0x1f
+ call far [entry]
+ mov bx,dx
+ mov cx,ax
+ pop dx
+ pop di
+ pop ax
+ pop ds
+ iret
 
 mouse_reset:
  call cursor_erase
@@ -199,6 +218,8 @@ cursor_erase:
  jne .done
  cmp dx,[cursor_page]
  jne .done
+ call cursor_layout_matches
+ jne .done
  mov es,ax
  mov di,[cursor_pos]
  mov ax,[es:di]
@@ -211,11 +232,51 @@ cursor_erase:
  popad
  ret
 
+; BX/CX are text dimensions and BP contains the BIOS mode and page.
+cursor_layout_matches:
+ cmp bp,[cursor_mode_page]
+ jne .return
+ cmp bx,[cursor_cols]
+ jne .return
+ cmp cx,[cursor_rows]
+.return:
+ ret
+
+; Called only on INT 33h reset. Graphics clients set ranges via 07h/08h.
+; 40-column DOS applications still use a 640-unit horizontal axis.
+cursor_text_bounds:
+ pushad
+ push es
+ call cursor_geometry
+ jc .done
+ cmp bx,40
+ jne .width
+ mov bx,80
+.width:
+ shl bx,3
+ shl cx,3
+ dec bx
+ dec cx
+ mov [max_x],bx
+ mov [max_y],cx
+ inc bx
+ inc cx
+ shr bx,1
+ shr cx,1
+ mov [mouse_x],bx
+ mov [mouse_y],cx
+.done:
+ pop es
+ popad
+ ret
+
 ; AX=VRAM segment, BX=columns, CX=rows, DX=active page offset.
 cursor_geometry:
  xor ax,ax
  mov es,ax
+ mov ah,[es:0x462]
  mov al,[es:0x449]
+ mov bp,ax
  cmp al,7
  mov ax,0xb000
  je .text
@@ -270,6 +331,10 @@ cursor_refresh:
  test ax,ax
  js .done
  shr ax,3
+ cmp bx,40
+ jne .column
+ shr ax,1
+.column:
  cmp ax,bx
  jb .col_ok
  mov ax,bx
@@ -289,11 +354,16 @@ cursor_refresh:
  jne .paint
  cmp dx,[cursor_page]
  jne .paint
+ call cursor_layout_matches
+ jne .paint
  mov ax,[es:di]
  cmp ax,[cursor_painted]
  je .unchanged
 .paint:
  call cursor_erase
+ mov [cursor_mode_page],bp
+ mov [cursor_cols],bx
+ mov [cursor_rows],cx
  mov [cursor_pos],di
  mov [cursor_seg],si
  mov [cursor_page],dx
@@ -320,6 +390,9 @@ cursor_drawn: db 0
 cursor_depth: dw -1
 cursor_and: dw 0xffff
 cursor_xor: dw 0x7700
+cursor_mode_page: dw 0
+cursor_cols: dw 0
+cursor_rows: dw 0
 cursor_pos: dw 0
 cursor_page: dw 0
 cursor_seg: dw 0
