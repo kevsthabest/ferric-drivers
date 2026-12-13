@@ -400,6 +400,9 @@ int33_handler:
  mov word [max_y],199
  mov word [mouse_x],320
  mov word [mouse_y],100
+%ifdef USB_DOS_MOUSE_V2
+ call cursor_text_bounds
+%endif
  pop ds
  mov ax,0xffff
  mov bx,3
