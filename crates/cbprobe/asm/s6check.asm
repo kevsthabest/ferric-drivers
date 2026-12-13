@@ -275,25 +275,7 @@ owner60 db 'S6CHECK: INT 60h busy or unknown. Stop before ATHINIT.',13,10,'$'
 ownerf1 db 'S6CHECK: INT F1h busy or unknown. Stop before ATHINIT.',13,10,'$'
 f1_baseline db 0x40,0xff,0x64,0xfb,0xa0,0x02,0xa4,0xf5,0xf0,0xfb
 f1_baseline_len equ $-f1_baseline
-baseline_ok db 'S6CHECK: INT 60h available. F1h matches DynaBook baseline.',13,10,' 'S6CHECK: DOS vectors 60h and F1h available.',13,10,'$'
-audio_ok db 'S6CHECK: native audio IRQ count advancing.',13,10,'$'
-stall db 'S6CHECK: native audio IRQ progress unconfirmed.',13,10,'$'
-invalid db 'S6CHECK: ALITRACE v1 missing or changed.',13,10,'$'
-mem_line db 'S6CHECK: largest free DOS block during check = '
-number db '000 KiB',13,10,'$'
-low db 'S6CHECK: below requested game threshold.',13,10,'$'
-unknown db 'S6CHECK: conventional memory measurement unavailable.',13,10,'$'
-command db 0
-report times 10 db 0
-baseline dd 0
-budget dd 0
-start_tick dw 0
-minimum dw 0
-largest dw 0
-align 2
-times 512 db 0
-stack_top:
-
+baseline_ok db 'S6CHECK: INT 60h available. F1h matches DynaBook baseline.',13,10,'$'
 vectors_ok db 'S6CHECK: DOS vectors 60h and F1h available.',13,10,'$'
 audio_ok db 'S6CHECK: native audio IRQ count advancing.',13,10,'$'
 stall db 'S6CHECK: native audio IRQ progress unconfirmed.',13,10,'$'
