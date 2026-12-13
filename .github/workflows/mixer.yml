@@ -1,0 +1,28 @@
+name: Universal mixer build
+on:
+  pull_request:
+    paths:
+      - 'crates/cbprobe/asm/mixer.asm'
+      - '.github/workflows/mixer.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y nasm
+      - run: |
+          mkdir -p out
+          nasm -f bin crates/cbprobe/asm/mixer.asm -o out/MIXER.COM
+          cd out
+          sha256sum MIXER.COM | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mixer-review
+          path: |
+            out/MIXER.COM
+            out/SHA256SUMS
+          if-no-files-found: error
