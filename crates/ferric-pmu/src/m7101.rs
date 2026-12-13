@@ -515,6 +515,12 @@ pub extern "C" fn gate1_m7101_info(out_ptr: u32, out_cap: u32) -> u32 {
     // CPU Throttle state via ACPI P_CNTRL (pm_base + 0x10)
     if loc.pm_base != 0 {
         let p_cntrl = unsafe { inl(loc.pm_base + PM_P_CNTRL_OFF) };
+        if !valid_throttle_state(p_cntrl) {
+            o.str("CPU Throttle: invalid P_CNTRL=0x");
+            o.hex32(p_cntrl);
+            o.crlf();
+            return report_result(o.pos, false);
+        }
         let lvl = decode_p_cntrl_throttle(p_cntrl);
         o.str("CPU Throttle: ");
         if lvl == 0 {
@@ -659,9 +665,18 @@ pub extern "C" fn gate1_m7101_set_throttle(level: u32, out_ptr: u32, out_cap: u3
         o.crlf();
         return report_result(o.pos, false);
     }
-    let lvl = if level > 7 { 7 } else { level as u8 };
+    if level > 7 {
+        o.str("M7101: invalid throttle level");
+        o.crlf();
+        return report_result(o.pos, false);
+    }
+    let lvl = level as u8;
     let prev = unsafe { inl(loc.pm_base + PM_P_CNTRL_OFF) };
-    let next = encode_p_cntrl_throttle(prev, lvl);
+    let Some(next) = throttle_request(prev, lvl) else {
+        o.str("M7101: invalid P_CNTRL, throttle unchanged");
+        o.crlf();
+        return report_result(o.pos, false);
+    };
     unsafe { outl(loc.pm_base + PM_P_CNTRL_OFF, next) };
     let readback = unsafe { inl(loc.pm_base + PM_P_CNTRL_OFF) };
 
@@ -713,6 +728,19 @@ fn report_result(len: usize, ok: bool) -> u32 {
     (len as u32) | if ok { 0 } else { 1 << 31 }
 }
 
+fn valid_throttle_state(raw: u32) -> bool {
+    raw != u32::MAX && (raw & PCNTRL_THRO_EN == 0 || raw & PCNTRL_THRO_DTY_MASK != 0)
+}
+
+fn throttle_request(prev: u32, level: u8) -> Option<u32> {
+    // Never propagate a failed port read. Allow explicit OFF to clear a
+    // readable but ambiguous enable-with-zero-duty state.
+    if prev == u32::MAX || level > 7 || (level != 0 && !valid_throttle_state(prev)) {
+        return None;
+    }
+    Some(encode_p_cntrl_throttle(prev, level))
+}
+
 fn throttle_applied(expected: u32, actual: u32) -> bool {
     let mask = PCNTRL_THRO_EN | PCNTRL_THRO_DTY_MASK | PCNTRL_CLK_EN;
     actual != u32::MAX && (expected ^ actual) & mask == 0
@@ -721,6 +749,22 @@ fn throttle_applied(expected: u32, actual: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reject_bad_pre_reads_before_writing() {
+        assert!(!valid_throttle_state(u32::MAX));
+        assert!(!valid_throttle_state(PCNTRL_THRO_EN));
+        for level in 0..=7 {
+            assert_eq!(throttle_request(u32::MAX, level), None);
+            let next = throttle_request(0x400, level).unwrap();
+            assert!(valid_throttle_state(next));
+            assert_eq!(decode_p_cntrl_throttle(next), level);
+            assert_eq!(next & 0x400, 0x400);
+        }
+        assert_eq!(throttle_request(PCNTRL_THRO_EN, 1), None);
+        assert_eq!(throttle_request(PCNTRL_THRO_EN, 0), Some(0));
+        assert_eq!(throttle_request(0, 8), None);
+    }
 
     #[test]
     fn checked_report_preserves_ax_and_flags_refusals() {
