@@ -117,7 +117,7 @@ class Checks(unittest.TestCase):
             self.assertEqual(exercise(b' /V', vectors={
                 0xf1: (0xc0, 0x6e64, bytes(changed))})[0], 2, i)
         self.assertEqual(exercise(b' /V', vectors={
-            0xf1: (0xc0, 0x6e64, b'\\xcf' + data[1:])})[0], 2)
+            0xf1: (0xc0, 0x6e64, bytes([0xcf]) + data[1:])})[0], 2)
         for busy in [target, (0x2000, 0, 0xeb)]:
             rc, out = exercise(b' /V', vectors={0x60: busy, 0xf1: target})
             self.assertEqual(rc, 2)
