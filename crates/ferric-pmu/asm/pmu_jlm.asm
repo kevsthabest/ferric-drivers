@@ -6,6 +6,8 @@
 ;   AX=0x0039  Query M7101 battery, throttle, and backlight -> ES:DI (CX cap)
 ;   AX=0x003A  Set CPU clock throttle (BX=0 off, 1..7 duty/8) -> ES:DI
 ;   AX=0x003B  Set LCD CCFT backlight (BX=0 off, 1..7 PWM, 8 max) -> ES:DI
+;   AX=0x003C/3D  Checked info/throttle. CF set on failure, AX remains
+;   the diagnostic length. Old providers reject these verbs with CF set.
 ; Strictly 386 baseline (`cpu 386`), read-only with respect to storage.
 ; =============================================================================
 
@@ -79,6 +81,10 @@ _v86_dispatch:
     movzx eax, word [ebp + CLIENT_EAX]
     test eax, eax
     jz .ping
+    cmp eax, 0x3C
+    je .m7101_info
+    cmp eax, 0x3D
+    je .m7101_throttle
     cmp eax, 0x39
     je .m7101_info
     cmp eax, 0x3A
@@ -107,8 +113,7 @@ _v86_dispatch:
     call gate1_m7101_info
     add esp, 8
     pop esp
-    mov word [ebp + CLIENT_EAX], ax
-    ret
+    jmp .report
 
 .m7101_throttle:
     movzx eax, word [ebp + CLIENT_ES]
@@ -126,6 +131,13 @@ _v86_dispatch:
     call gate1_m7101_set_throttle
     add esp, 12
     pop esp
+.report:
+    cmp word [ebp + CLIENT_EAX], 0x3C
+    jb .length
+    test eax, eax
+    jg .length
+    or dword [ebp + CLIENT_EFLAGS], 1
+.length:
     mov word [ebp + CLIENT_EAX], ax
     ret
 
