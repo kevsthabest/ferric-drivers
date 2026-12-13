@@ -4,7 +4,7 @@ import struct
 import sys
 import unittest
 
-from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_INTR, UC_HOOK_INSN
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_INTR, UC_HOOK_INSN, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 from unicorn.x86_const import (
     UC_X86_REG_AX as AX, UC_X86_REG_BX as BX, UC_X86_REG_CS as CS,
     UC_X86_REG_DS as DS, UC_X86_REG_ES as ES, UC_X86_REG_DX as DX,
@@ -77,6 +77,15 @@ def exercise(tail, *, vectors=None, seq=None, signature=b'FA\x01', tick=1,
         snap = signature + bytes(3) + struct.pack('<I', seq[min(count,len(seq))-1])
         return snap[ports[-1]-0xe0]
 
+    # Reject even a speculative read of the supplied F1h target.
+    def touched(u, access, addr, size, value, user_data):
+        raise AssertionError(f'F1h target accessed at {addr:x}')
+
+    if vectors and 0xf1 in vectors:
+        seg, off, data = vectors[0xf1]
+        start = seg*16 + off
+        end = start + (len(data) if isinstance(data, bytes) else 1) - 1
+        vm.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, touched, None, start, end)
     vm.hook_add(UC_HOOK_INTR, dos)
     vm.hook_add(UC_HOOK_INSN, select, None, 1, 0, UC_X86_INS_OUT)
     vm.hook_add(UC_HOOK_INSN, read, None, 1, 0, UC_X86_INS_IN)
@@ -90,36 +99,33 @@ def exercise(tail, *, vectors=None, seq=None, signature=b'FA\x01', tick=1,
 class Checks(unittest.TestCase):
     def test_vectors(self):
         self.assertEqual(exercise(b' /V')[0], 0)
-        for v in [0x60, 0xf1]:
-            for seg, off, byte, want in [
-                (0xf000,0x100,0xcf,0), (0x2000,0,0xcf,0),
-                (0x2000,0,0xeb,2), (0x3000,0,0x00,2),
-                (0x0000,1,0xcf,2), (0xffff,0xffff,0xcf,2),
-                (0xb800,0,0xcf,2), (0xe000,0,0xcf,2)
-            ]:
-                rc, output = exercise(b' /v', vectors={v:(seg,off,byte)})
-                self.assertEqual(rc,want)
-                if want:
-                    self.assertIn(f'{v:02X}h'.encode(),output)
+        for seg, off, byte, want in [
+            (0xf000,0x100,0xcf,0), (0x2000,0,0xcf,0),
+            (0x2000,0,0xeb,2), (0x3000,0,0x00,2),
+            (0x0000,1,0xcf,2), (0xffff,0xffff,0xcf,2),
+            (0xb800,0,0xcf,2), (0xe000,0,0xcf,2)
+        ]:
+            rc, output = exercise(b' /v', vectors={0x60: (seg,off,byte)})
+            self.assertEqual(rc, want)
+            if want:
+                self.assertIn(b'60h busy', output)
 
-    def test_dynabook_f1(self):
-        data = bytes.fromhex('40 FF 64 FB A0 02 A4 F5 F0 FB')
-        target = (0xc0, 0x6e64, data)
-        rc, out = exercise(b' /V', vectors={0xf1: target})
-        self.assertEqual(rc, 0)
-        self.assertIn(b'F1h matches DynaBook baseline', out)
-        # Same linear address via a different far pointer is not the receipt.
-        for seg, off in [(0xc1, 0x6e54), (0xc1, 0x6e64), (0xc0, 0x6e65)]:
-            self.assertEqual(exercise(b' /V', vectors={0xf1: (seg, off, data)})[0], 2)
-        for i in range(len(data)):
-            changed = bytearray(data)
-            changed[i] ^= 1
-            self.assertEqual(exercise(b' /V', vectors={
-                0xf1: (0xc0, 0x6e64, bytes(changed))})[0], 2, i)
-        self.assertEqual(exercise(b' /V', vectors={
-            0xf1: (0xc0, 0x6e64, bytes([0xcf]) + data[1:])})[0], 2)
-        for busy in [target, (0x2000, 0, 0xeb)]:
-            rc, out = exercise(b' /V', vectors={0x60: busy, 0xf1: target})
+    def test_f1_report_only(self):
+        # Both owner dumps start here at 6E64, four bytes into the DEBUG row.
+        agent = bytes.fromhex('0A FD 7A 04 40 FF 64 FB A0 02 A4 F5 F0 FB')
+        boot = bytes.fromhex('07 80 E9 08 F6 D9 B8 20 0E CD 10 E2 F9 5A 59 EB E0 BF')
+        for seg, off, data in [
+            (0xc0, 0x6e64, agent), (0xc0, 0x6e64, boot),
+            (0xc1, 0x6e54, boot), (0, 0, 0), (0xffff, 0xffff, 0),
+            (0xb800, 0, 0xeb), (0xf000, 0xabcd, 0xcf), (0x2000, 0x12, 0x90)
+        ]:
+            with self.subTest(seg=seg, off=off, data=data):
+                rc, out = exercise(b' /V', vectors={0xf1: (seg, off, data)})
+                self.assertEqual(rc, 0)
+                self.assertIn(f'INT F1h = {seg:04X}:{off:04X} (report only)'.encode(), out)
+        for data in [agent, boot]:
+            rc, out = exercise(b' /V', vectors={
+                0x60: (0x2000, 0, 0xeb), 0xf1: (0xc0, 0x6e64, data)})
             self.assertEqual(rc, 2)
             self.assertIn(b'60h busy', out)
 
