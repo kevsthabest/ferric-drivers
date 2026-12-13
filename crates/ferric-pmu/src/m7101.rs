@@ -494,7 +494,7 @@ pub extern "C" fn gate1_m7101_info(out_ptr: u32, out_cap: u32) -> u32 {
     let Some(loc) = (unsafe { locate_m7101() }) else {
         o.str("M7101: not present on PCI bus 0");
         o.crlf();
-        return o.pos as u32;
+        return report_result(o.pos, false);
     };
 
     o.str("M7101: bdf=00:");
@@ -637,7 +637,7 @@ pub extern "C" fn gate1_m7101_info(out_ptr: u32, out_cap: u32) -> u32 {
         o.crlf();
     }
 
-    o.pos as u32
+    report_result(o.pos, loc.pm_base != 0 && batt.present)
 }
 
 /// Verb `0x003A`: Set M7101 CPU clock throttle level (`0` = OFF/100%, `1..=7` = duty/8).
@@ -652,12 +652,12 @@ pub extern "C" fn gate1_m7101_set_throttle(level: u32, out_ptr: u32, out_cap: u3
     let Some(loc) = (unsafe { locate_m7101() }) else {
         o.str("M7101: not present");
         o.crlf();
-        return o.pos as u32;
+        return report_result(o.pos, false);
     };
     if loc.pm_base == 0 {
         o.str("M7101: PM I/O base unassigned; cannot set throttle");
         o.crlf();
-        return o.pos as u32;
+        return report_result(o.pos, false);
     }
     let lvl = if level > 7 { 7 } else { level as u8 };
     let prev = unsafe { inl(loc.pm_base + PM_P_CNTRL_OFF) };
@@ -665,7 +665,8 @@ pub extern "C" fn gate1_m7101_set_throttle(level: u32, out_ptr: u32, out_cap: u3
     unsafe { outl(loc.pm_base + PM_P_CNTRL_OFF, next) };
     let readback = unsafe { inl(loc.pm_base + PM_P_CNTRL_OFF) };
 
-    o.str("M7101 CPU Throttle set: ");
+    let applied = throttle_applied(next, readback);
+    o.str(if applied { "M7101 CPU Throttle set: " } else { "M7101 CPU Throttle mismatch, requested: " });
     if lvl == 0 {
         o.str("OFF (100%)");
     } else {
@@ -677,7 +678,7 @@ pub extern "C" fn gate1_m7101_set_throttle(level: u32, out_ptr: u32, out_cap: u3
     o.str("  P_CNTRL=0x");
     o.hex32(readback);
     o.crlf();
-    o.pos as u32
+    report_result(o.pos, applied)
 }
 
 /// Verb `0x003B`: Set M7101 LCD CCFT backlight level (`0` = off, `1..=7` = PWM, `8` = max).
@@ -707,9 +708,33 @@ pub extern "C" fn gate1_m7101_set_backlight(level: u32, out_ptr: u32, out_cap: u
     o.pos as u32
 }
 
+// Private Rust-to-stub result. Only AX is exposed as the DOS report length.
+fn report_result(len: usize, ok: bool) -> u32 {
+    (len as u32) | if ok { 0 } else { 1 << 31 }
+}
+
+fn throttle_applied(expected: u32, actual: u32) -> bool {
+    let mask = PCNTRL_THRO_EN | PCNTRL_THRO_DTY_MASK | PCNTRL_CLK_EN;
+    actual != u32::MAX && (expected ^ actual) & mask == 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checked_report_preserves_ax_and_flags_refusals() {
+        assert_eq!(report_result(123, false), 0x8000_007b);
+        assert_eq!(report_result(123, true), 123);
+        for level in 0..=7 {
+            let want = encode_p_cntrl_throttle(0, level);
+            assert!(throttle_applied(want, want ^ PCNTRL_THRO_STS));
+            for bit in [PCNTRL_THRO_EN, PCNTRL_CLK_EN, 2, 4, 8] {
+                assert!(!throttle_applied(want, want ^ bit));
+            }
+            assert!(!throttle_applied(want, u32::MAX));
+        }
+    }
 
     #[test]
     fn sbs_temp_and_power_conversion() {

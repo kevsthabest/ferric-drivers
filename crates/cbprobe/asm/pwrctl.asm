@@ -1199,6 +1199,7 @@ print_crlf:
 ; =============================================================================
 find_ferric_jlm:
         push es
+        mov byte [standalone_pmu], 1
         ; Prefer standalone PMU.JLM (0xFD05); fall back to FERRIC.JLM (0xFD01).
         xor di, di
         mov es, di
@@ -1208,6 +1209,7 @@ find_ferric_jlm:
         mov ax, es
         or ax, di
         jnz .ffj_found
+        mov byte [standalone_pmu], 0
         xor di, di
         mov es, di
         mov ax, 0x1684
@@ -1240,6 +1242,29 @@ print_jlm_buf:
 .pjb_done:
         ret
 
+; Preserve CF across DOS output. A legacy FD05 refuses checked verbs
+; with AX still equal to the verb, so never print an unfilled buffer.
+finish_power_report:
+        push cs
+        pop es
+        pushf
+        test ax, ax
+        jz .invalid
+        cmp ax, 1024
+        ja .invalid
+        cmp byte [jlm_io_buf], 0
+        je .invalid
+        call print_jlm_buf
+        popf
+        jc .failed
+        mov ax, 0x4C00
+        int 0x21
+.invalid:
+        popf
+.failed:
+        mov ax, 0x4C01
+        int 0x21
+
 cmd_do_battery:
         call find_ferric_jlm
         jc .err
@@ -1248,12 +1273,12 @@ cmd_do_battery:
         mov di, jlm_io_buf
         mov cx, 1024
         mov ax, 0x0039
+        cmp byte [standalone_pmu], 0
+        je .invoke
+        mov ax, 0x003C
+.invoke:
         call far [jlm_off]
-        push cs
-        pop es
-        call print_jlm_buf
-        mov ax, 0x4C00
-        int 0x21
+        jmp finish_power_report
 .err:
         mov ax, 0x4C01
         int 0x21
@@ -1288,12 +1313,12 @@ cmd_do_throttle:
         mov di, jlm_io_buf
         mov cx, 1024
         mov ax, 0x003A
+        cmp byte [standalone_pmu], 0
+        je .invoke
+        mov ax, 0x003D
+.invoke:
         call far [jlm_off]
-        push cs
-        pop es
-        call print_jlm_buf
-        mov ax, 0x4C00
-        int 0x21
+        jmp finish_power_report
 .bad_arg:
         mov si, msg_bad_thro
         call print_str
@@ -1395,6 +1420,7 @@ msg_usage:        db 'Usage: PWRCTL <command>', 0x0D, 0x0A
 msg_no_jlm:       db 'PWRCTL: FERRIC.JLM (0xFD01) not loaded.', 0x0D, 0x0A, '$'
 msg_bad_thro:     db 'Usage: PWRCTL THROTTLE [OFF|0..8]', 0x0D, 0x0A, '$'
 msg_bad_bright:   db 'Usage: PWRCTL BRIGHT [0..8]', 0x0D, 0x0A, '$'
+standalone_pmu:   db 0
 jlm_off:          dw 0
 jlm_seg:          dw 0
 msg_bad_cmd:      db 'Unknown command.', 0x0D, 0x0A, '$'
