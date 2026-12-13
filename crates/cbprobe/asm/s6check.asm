@@ -63,10 +63,8 @@ spaces:
 .done:
     ret
 
-; Observe DOS-visible vectors without invoking any incumbent handler.
-; Keep INT 60h strict. F1h is a JemmEx V86 hook, not an IVT write.
-; Only recognize the observed DynaBook base image (#189) at its exact
-; far address. A mismatch there is drift, even if byte zero is now IRET.
+; ATH5K publishes INT 60h in the IVT. F1h is a JemmEx V86 chain
+; hook. Its DOS pointer cannot establish ownership. Never follow it.
 vectors:
     mov ax,0x3560
     int 0x21
@@ -76,25 +74,31 @@ vectors:
     mov ax,0x35f1
     int 0x21
     mov ax,es
-    cmp ax,0x00c0
-    jne .generic
-    cmp bx,0x6e64
-    jne .generic
-    mov si,f1_baseline
-    mov di,bx
-    mov cx,f1_baseline_len
-    cld
-    repe cmpsb
-    mov dx,ownerf1
-    jne refuse
-    mov dx,baseline_ok
-    jmp success
-.generic:
-    call vacant
-    mov dx,ownerf1
-    jc refuse
+    mov di,f1_segment
+    call hex_word
+    mov ax,bx
+    mov di,f1_offset
+    call hex_word
     mov dx,vectors_ok
     jmp success
+
+; Write four digits via DS. ES:BX still contains the observed vector.
+hex_word:
+    mov cx,4
+.digit:
+    rol ax,4
+    mov dl,al
+    and dl,0x0f
+    cmp dl,10
+    jb .decimal
+    add dl,'A'-10-'0'
+.decimal:
+    add dl,'0'
+    mov [di],dl
+    inc di
+    loop .digit
+    ret
+
 vacant:
     mov ax,es
     movzx eax,ax
@@ -272,11 +276,9 @@ finish:
 
 syntax db 'S6CHECK /V | /A | /M [minimum KiB]',13,10,'$'
 owner60 db 'S6CHECK: INT 60h busy or unknown. Stop before ATHINIT.',13,10,'$'
-ownerf1 db 'S6CHECK: INT F1h busy or unknown. Stop before ATHINIT.',13,10,'$'
-f1_baseline db 0x40,0xff,0x64,0xfb,0xa0,0x02,0xa4,0xf5,0xf0,0xfb
-f1_baseline_len equ $-f1_baseline
-baseline_ok db 'S6CHECK: INT 60h available. F1h matches DynaBook baseline.',13,10,'$'
-vectors_ok db 'S6CHECK: DOS vectors 60h and F1h available.',13,10,'$'
+vectors_ok db 'S6CHECK: INT 60h available. INT F1h = '
+f1_segment db '0000:'
+f1_offset db '0000 (report only).',13,10,'$'
 audio_ok db 'S6CHECK: native audio IRQ count advancing.',13,10,'$'
 stall db 'S6CHECK: native audio IRQ progress unconfirmed.',13,10,'$'
 invalid db 'S6CHECK: ALITRACE v1 missing or changed.',13,10,'$'
