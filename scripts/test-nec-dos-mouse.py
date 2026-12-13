@@ -124,6 +124,8 @@ class Mouse(unittest.TestCase):
             self.feed(1, 7, 8)
             self.assertEqual(self.call(3)[1:], (1,width-1,height-1))
             self.assertEqual(self.call(5)[2:], (width-1,height-1))
+            self.feed(0)
+            self.assertEqual(self.call(3)[1], 0)
             self.call(2)
         self.assertFalse(any(self.u.mem_read(0xa0000, 0x20000)))
 
