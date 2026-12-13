@@ -107,6 +107,50 @@ start:
  add bx,((arena-$$)+0x100)/16
  jc .refuse
  mov ax,VERB
+%ifdef USB_DOS_MOUSE_V2
+%ifdef USB_NEC_TAKEOVER
+ ; NECXWR /M requests the existing mouse-only OHCI mode (verb 6).
+ ; No arguments preserves the mixed client. Never fall back after refusal.
+ movzx cx,byte [0x80]
+ cmp cx,126
+ ja .refuse
+ mov si,0x81
+.skip_space:
+ test cx,cx
+ jz .activate
+ lodsb
+ dec cx
+ cmp al,' '
+ je .skip_space
+ cmp al,9
+ je .skip_space
+ cmp al,'/'
+ jne .refuse
+ test cx,cx
+ jz .refuse
+ lodsb
+ dec cx
+ and al,0xdf
+ cmp al,'M'
+ jne .refuse
+.trailing:
+ test cx,cx
+ jz .mouse_only
+ lodsb
+ dec cx
+ cmp al,' '
+ je .trailing
+ cmp al,9
+ je .trailing
+ jmp .refuse
+.mouse_only:
+ mov ax,6
+ jmp .dispatch_start
+.activate:
+ mov ax,VERB
+.dispatch_start:
+%endif
+%endif
  call far [entry]
  pushf
  push cs
