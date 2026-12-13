@@ -122,6 +122,8 @@ start:
         je .dispatch
         mov di, arg2_buf
         call read_upper_token
+        call skip_ws
+        mov [extra_tail], cx
 
 .dispatch:
         mov si, arg1_buf
@@ -1284,6 +1286,8 @@ cmd_do_battery:
         int 0x21
 
 cmd_do_throttle:
+        cmp word [extra_tail], 0
+        jne .bad_arg
         call find_ferric_jlm
         jc .err
         ; No arg -> show M7101 info
@@ -1295,6 +1299,8 @@ cmd_do_throttle:
         call str_eq
         jc .set_zero
         ; Single digit '0'..'8' ('0' or '8' = OFF / 100% speed)
+        cmp byte [arg2_buf+1], 0
+        jne .bad_arg
         mov al, [arg2_buf]
         cmp al, '0'
         jb .bad_arg
@@ -1388,6 +1394,7 @@ idle_tsr_hlts:    dw 0
 
 arg1_buf:         times 16 db 0
 arg2_buf:         times 16 db 0
+extra_tail:       dw 0
 
 cmd_status:       db 'STATUS', 0
 cmd_blank:        db 'BLANK', 0
@@ -1415,7 +1422,7 @@ msg_usage:        db 'Usage: PWRCTL <command>', 0x0D, 0x0A
                   db '  POWEROFF                APM 1.2 system power-off', 0x0D, 0x0A
                   db '  IDLE [ON|OFF|STATUS]    CPU idle HLT TSR (INT 28h + INT 2Fh 1680h)', 0x0D, 0x0A
                   db '  BATTERY                 ALi M7101 Smart Battery + throttle + backlight', 0x0D, 0x0A
-                  db '  THROTTLE [OFF|1..8]     ALi M7101 CPU clock throttle (1..7=duty/8, 8/OFF=100%)', 0x0D, 0x0A
+                  db '  THROTTLE [OFF|0..8]     ALi M7101 CPU clock throttle (1..7=duty/8, 8/OFF=100%)', 0x0D, 0x0A
                   db '  BRIGHT [0..8]           ALi M7101 LCD CCFT backlight (0=off, 8=max)', 0x0D, 0x0A, '$'
 msg_no_jlm:       db 'PWRCTL: FERRIC.JLM (0xFD01) not loaded.', 0x0D, 0x0A, '$'
 msg_bad_thro:     db 'Usage: PWRCTL THROTTLE [OFF|0..8]', 0x0D, 0x0A, '$'
