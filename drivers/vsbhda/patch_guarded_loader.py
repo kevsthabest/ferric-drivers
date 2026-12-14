@@ -166,9 +166,12 @@ static int ferric_mix_bench(char *path, unsigned voices)
             largest = span;
     }
     printf("ALIMIXBENCH: cap=%u peak=%u min=%u pcm_blocks=%u "
-           "frames=65536 rate=48000 ticks=%lu max16_ticks=%lu tick_hz=%lu\\n",
-           voices, peak, lowest, audible, (unsigned long)work,
-           (unsigned long)largest, (unsigned long)CLOCKS_PER_SEC);
+           "frames=65536 rate=48000\\n", voices, peak, lowest, audible);
+    /* The DOS build's formatter consumes two words for %lu. The benchmark's tick counters
+     * fit the 32-bit DOS target's unsigned int. */
+    printf("ALIMIXTIME: ticks=%u max16_ticks=%u tick_hz=%u\\n",
+           (unsigned int)work, (unsigned int)largest,
+           (unsigned int)CLOCKS_PER_SEC);
     rc = audible ? 0 : 2;
 done:
     VMPU_Exit();
