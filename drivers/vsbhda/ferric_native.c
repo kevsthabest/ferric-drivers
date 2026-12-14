@@ -114,6 +114,30 @@ static unsigned native_position(struct audioout_info_s *aui)
     return samples * 4;
 }
 
+/* A modulo cursor cannot establish how many laps elapsed. Recheck only
+ * the current write window, and refuse ambiguous equality or invalid CSO.
+ * Do not advance the producer on refusal: the next IRQ may have room. */
+static int native_refill_fits(struct audioout_info_s *aui, unsigned samples)
+{
+    struct native_card *c = aui->card_private_data;
+    unsigned cursor, put = aui->card_dmalastput, room;
+    if (!c->adapter.started || aui->card_dmasize != NATIVE_BYTES ||
+        aui->sampleshift_card != 1 || !samples || samples > NATIVE_BYTES / 2 ||
+        (samples & 1) || put >= NATIVE_BYTES || (put & 3) ||
+        (inpd(NATIVE_BASE + 0xa0) & 0x1f) != 0)
+        return 0;
+    cursor = inpw(NATIVE_BASE + 0xe2);
+    if (cursor >= NATIVE_BYTES / 4 ||
+        (inpd(NATIVE_BASE + 0xa0) & 0x1f) != 0)
+        return 0;
+    cursor *= 4;
+    if (cursor == put)
+        return 0;
+    room = cursor > put ? cursor - put : NATIVE_BYTES - put + cursor;
+    return room > aui->card_buffer_protection &&
+        samples * 2 <= room - aui->card_buffer_protection;
+}
+
 static int native_interrupt(void *opaque)
 {
     struct native_card *c = opaque;
