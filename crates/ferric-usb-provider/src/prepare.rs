@@ -243,7 +243,7 @@ pub extern "C" fn usbstand_emulated_once(arena_linear: u32, client_mode: u32) ->
         if arena_linear < 0x500 || arena_linear & 15 != 0
             || arena_linear.checked_add(bytes).is_none_or(|end| end > 0xa0000)
         { return start_exit(5, 0x05); }
-        match nec_release::reach_off(slot, initial) {
+        match nec_release::reach_off(slot, initial, client_mode == 3) {
             Ok(pair) => {
                 io.adopted = Some((u32::from(slot.device()) << 3) | u32::from(slot.function()));
                 io.retained = true;

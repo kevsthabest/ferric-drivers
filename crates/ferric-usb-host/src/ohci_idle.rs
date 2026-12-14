@@ -105,6 +105,74 @@ pub fn observe(read: &mut impl FnMut(u32) -> u32) -> Result<(), IdleError> {
     if first != second { Err(IdleError::StateChanged) } else { Ok(()) }
 }
 
+/// A cold root-hub observation, not a USB class probe or authority to start.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RootAttachment { Present, Empty, Unknown }
+
+pub fn root_attachment(read: &mut impl FnMut(u32) -> u32) -> RootAttachment {
+    const RH_DESCRIPTOR_A: u32 = 0x48;
+    const RH_PORT_STATUS: u32 = 0x54;
+    const NO_POWER_SWITCHING: u32 = 1 << 9;
+    const PORT_POWER: u32 = 1 << 8;
+    const PORT_CONNECTED: u32 = 1;
+    fn sample(read: &mut impl FnMut(u32) -> u32) -> Option<(u32, u16)> {
+        let revision = read(0);
+        if revision & !0x100 != 0x10 { return None; }
+        let desc = read(RH_DESCRIPTOR_A);
+        let count = desc & 0xff;
+        if desc == u32::MAX || !(1..=15).contains(&count) { return None; }
+        let mut mask = 0;
+        for port in 0..count {
+            let status = read(RH_PORT_STATUS + 4 * port);
+            if status == u32::MAX || (desc & NO_POWER_SWITCHING == 0 && status & PORT_POWER == 0) {
+                return None;
+            }
+            if status & PORT_CONNECTED != 0 { mask |= 1 << port; }
+        }
+        Some((desc, mask))
+    }
+
+    match (sample(read), sample(read)) {
+        (Some(a), Some(b)) if a == b => {
+            if a.1 == 0 { RootAttachment::Empty } else { RootAttachment::Present }
+        }
+        _ => RootAttachment::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod root_attachment_tests {
+    use super::*;
+    use RootAttachment::*;
+
+    #[test]
+    fn scans_every_port_and_accepts_stable_connections() {
+        assert_eq!(root_attachment(&mut |off| match off {
+            0 => 0x110, 0x48 => 2, 0x54 => 0x100, 0x58 => 0x101,
+            _ => panic!("unexpected register"),
+        }), Present);
+        assert_eq!(root_attachment(&mut |off| match off {
+            0 => 0x10, 0x48 => 0x202, 0x54 | 0x58 => 0,
+            _ => panic!("unexpected register"),
+        }), Empty);
+    }
+
+    #[test]
+    fn refuses_unknown_and_changing_ports() {
+        for (desc, port) in [(0, 0x100), (16, 0x100), (2, u32::MAX), (2, 0)] {
+            assert_eq!(root_attachment(&mut |off| match off {
+                0 => 0x10, 0x48 => desc, _ => port,
+            }), Unknown);
+        }
+        let mut samples = 0;
+        assert_eq!(root_attachment(&mut |off| match off {
+            0 => 0x10, 0x48 => 1,
+            0x54 => { samples += 1; 0x100 | u32::from(samples == 1) }
+            _ => panic!("unexpected register"),
+        }), Unknown);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
