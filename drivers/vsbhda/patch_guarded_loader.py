@@ -57,6 +57,33 @@ def patch_vmpu(path):
     path.write_bytes(source.encode("ascii"))
 
 
+def specialize_tsf(raw):
+    if hashlib.sha256(raw).hexdigest() != "6470cb8cc83c42c854fef9dcdaf3939bc8d4cd2e891275650e00bb93c9a68b18":
+        raise SystemExit("VSBHDA TSF.H is not the pinned preimage")
+    text = raw.decode("ascii")
+    eol = "\r\n" if "\r\n" in text else "\n"
+    text = text.replace("\r\n", "\n")
+    voice = text.index("static void tsf_voice_render")
+    stereo = text.index("case TSF_STEREO_INTERLEAVED:", voice)
+    start = text.index("\t\t\t\twhile (blockSamples--", stereo)
+    end = text.index("\n\t\t\t\tbreak;", start)
+    loop = text[start:end]
+    check = "\t\t\t\t\tif (tmpLowpass.active) val = tsf_voice_lowpass_process(&tmpLowpass, val);"
+    if loop.count(check) != 1:
+        raise SystemExit("VSBHDA TSF stereo filter loop anchor changed")
+    def nest(lines):
+        return "\n".join("\t" + line if line else line for line in lines.split("\n"))
+    # The filter state is invariant between effects updates. Keep interpolation,
+    # gain, filter arithmetic and loop wrapping unchanged in both paths.
+    faster = (
+        "\t\t\t\tif (tmpLowpass.active)\n\t\t\t\t{\n"
+        + nest(loop.replace(check, check.replace("if (tmpLowpass.active) ", "")))
+        + "\n\t\t\t\t}\n\t\t\t\telse\n\t\t\t\t{\n"
+        + nest(loop.replace(check + "\n", "")) + "\n\t\t\t\t}"
+    )
+    return (text[:start] + faster + text[end:]).replace("\n", eol).encode("ascii")
+
+
 def main(root):
     main_file = root / "src" / "MAIN.C"
     raw = main_file.read_bytes()
@@ -470,6 +497,8 @@ static int ferric_int31_installed;
     sb.write_bytes(source.replace("\n", "\r\n").encode("ascii"))
 
     patch_vmpu(root / "src" / "VMPU.C")
+    tsf = root / "src" / "tsf" / "TSF.H"
+    tsf.write_bytes(specialize_tsf(tsf.read_bytes()))
 
     for name in ("ferric_loader_gate.h", "ferric_loader_test.h", "ferric_xms_probe.h",
                  "ferric_native.c", "ali_voice0.c", "ali_voice0.h",
@@ -479,3 +508,4 @@ static int ferric_int31_installed;
 
 if __name__ == "__main__":
     main(Path(sys.argv[1]))
+
