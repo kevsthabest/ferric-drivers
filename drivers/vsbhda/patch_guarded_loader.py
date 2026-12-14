@@ -15,6 +15,48 @@ def once(text, old, new):
     return text.replace(old, new, 1)
 
 
+VSBHDA_VMPU_SHA = "5050ff0df9428e9c6615ac1a2aec7042769fb85efc83c14f24b760646100998d"
+
+
+def patch_vmpu(path):
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != VSBHDA_VMPU_SHA:
+        raise SystemExit("VSBHDA VMPU.C is not the pinned preimage")
+    source = raw.decode("ascii")
+    crlf = "\r\n" in source
+    source = source.replace("\r\n", "\n")
+    source = once(source, "    unsigned int widx;", "    volatile unsigned int widx;")
+    source = once(source, "    unsigned int ridx;", "    volatile unsigned int ridx;")
+    source = once(source, "    unsigned char buffer[BUFSIZE];", "    volatile unsigned char buffer[BUFSIZE];")
+    start = source.index("\t\tvmpu.buffer[vmpu.widx++] = value;")
+    end = source.index("# endif\n", start) + len("# endif\n")
+    source = once(source, source[start:end], '''        unsigned int write = vmpu.widx;
+        unsigned int next = (write + 1) & (BUFSIZE - 1);
+        /* Reserve one slot so full never aliases empty. Publish only
+         * after the byte is stored; a full queue retains older data. */
+        if (next != vmpu.ridx) {
+            vmpu.buffer[write] = value;
+            vmpu.widx = next;
+        }
+''')
+    source = once(source, "(( vmpu.widx - vmpu.ridx ) == -1 ? 0x40 : 0)",
+                  "((((vmpu.widx + 1) & (BUFSIZE - 1)) == vmpu.ridx) ? 0x40 : 0)")
+    source = once(source, "    for ( ;vmpu.ridx != vmpu.widx;", '''    /* Leave bytes posted during this invocation for the next IRQ. */
+    const unsigned int end = vmpu.widx;
+    for ( ;vmpu.ridx != end;''')
+    source = once(source, "vmpu.ridx++, vmpu.ridx &= BUFSIZE-1",
+                  "vmpu.ridx = (vmpu.ridx + 1) & (BUFSIZE - 1)")
+    source = once(source, "        tsf_set_max_voices(tsfrenderer, gvars.voices);", '''        if (!tsf_set_max_voices(tsfrenderer, gvars.voices)) {
+            printf("TSF: voice allocation failed\\n");
+            tsf_close(tsfrenderer);
+            tsfrenderer = NULL;
+            return;
+        }''')
+    if crlf:
+        source = source.replace("\n", "\r\n")
+    path.write_bytes(source.encode("ascii"))
+
+
 def main(root):
     main_file = root / "src" / "MAIN.C"
     raw = main_file.read_bytes()
@@ -355,6 +397,8 @@ static int ferric_int31_installed;
         "    if (ferric_byte >= 0) return (uint8_t)ferric_byte;\n"
         "#ifdef MIXERREADLOG\n")
     sb.write_bytes(source.replace("\n", "\r\n").encode("ascii"))
+
+    patch_vmpu(root / "src" / "VMPU.C")
 
     for name in ("ferric_loader_gate.h", "ferric_loader_test.h", "ferric_xms_probe.h",
                  "ferric_native.c", "ali_voice0.c", "ali_voice0.h",

@@ -74,6 +74,7 @@ jobs:
             git -C "$dir" checkout -q --detach FETCH_HEAD
             test "$(git -C "$dir" rev-parse HEAD)" = "$2"
           done
+          python3 drivers/vsbhda/test_vmpu_queue.py "$RUNNER_TEMP/audio-vsbhda/src/VMPU.C"
           # Exercise the compiled native card callbacks against simulated port
           # and provider I/O, using the exact upstream ABI headers.
           stubs=$(mktemp -d)
