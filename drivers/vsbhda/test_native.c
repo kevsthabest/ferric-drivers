@@ -147,6 +147,26 @@ int main(void)
     assert(defaults_writes==2 && reg[0xd4/4]==0x80000001UL && !reg[0xa8/4]);
     assert(ferric_native_playing(&a) && native_position(&a)==1024);
     {
+        unsigned writes_before = io_writes;
+        a.sampleshift_card = 1;
+        a.card_buffer_protection = 64;
+        a.card_dmalastput = 0;
+        assert(native_refill_fits(&a, 480));      /* exact fit */
+        assert(!native_refill_fits(&a, 482));     /* stale request */
+        assert(!native_refill_fits(&a, 479));     /* partial frame */
+        a.card_dmalastput = 1024;
+        assert(!native_refill_fits(&a, 2));       /* cursor equality */
+        a.card_dmalastput = 4000;
+        assert(native_refill_fits(&a, 528));      /* across the wrap */
+        assert(!native_refill_fits(&a, 530));
+        assert(a.card_dmalastput == 4000);
+        reg[0xa0/4] |= 1;
+        assert(!native_refill_fits(&a, 2));       /* wrong voice */
+        reg[0xa0/4] &= ~1U;
+        assert(io_writes == writes_before);
+        a.card_dmalastput = 0;
+    }
+    {
         struct native_kick k = {0};
         unsigned writes_before = io_writes;
         native_kick_sample(&k);
