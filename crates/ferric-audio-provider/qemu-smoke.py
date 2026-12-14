@@ -246,6 +246,8 @@ def main():
         xms = ["VSBHDA /FXMSTEST > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if args.require_loader_guard else []
         midi = [
             "VSBHDA /FSFTEST:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "VSBHDA /FMIX16:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "VSBHDA /FMIX64:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "VSBHDA /FSFTEST:MISSING.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
             "VSBHDA /FSFTEST:FXBAD.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
         ] if args.require_loader_guard else []
@@ -278,6 +280,15 @@ def main():
                 raise SystemExit("VSBHDA checked XMS ring probe failed")
             if serial.count("FERRIC-SF-RENDER-PASS") != 1 or serial.count("FERRIC-SF-REFUSED 1") != 2:
                 raise SystemExit("VSBHDA SoundFont synthesis or negative controls failed")
+            for cap in (16, 64):
+                marker = f"ALIMIXBENCH: cap={cap} peak={cap} min={cap} pcm_blocks=128 frames=65536 rate=48000"
+                if serial.count(marker) != 1:
+                    raise SystemExit(f"VSBHDA timed mixer workload did not sustain {cap} voices")
+            timings = re.findall(r"^ALIMIXTIME: ticks=(\d+) max16_ticks=(\d+) tick_hz=(\d+)\s*$",
+                                 serial, re.MULTILINE)
+            if len(timings) != 2 or any(int(hz) != 1000 or not 0 <= int(peak) <= int(total)
+                                         for total, peak, hz in timings):
+                raise SystemExit("VSBHDA mixer timing fields malformed")
         reports = [line.strip() for line in serial.splitlines() if line.startswith("ALISTAND:")]
         missing = "ALISTAND: ALIASET.JLM (FD0D) not loaded"
         legacy = "ALISTAND: provider ABI mismatch"

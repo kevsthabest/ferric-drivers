@@ -66,6 +66,7 @@ def main(root):
     text = once(text, '#include "AU_CARDS.H"\n', '''#include "AU_CARDS.H"
 #include "ferric_loader_test.h"
 #include "ferric_xms_probe.h"
+#include <time.h>
 
 #if !VMPU || !SOUNDFONT
 #error Ferric guarded VSBHDA requires VMPU and TinySoundFont
@@ -108,6 +109,71 @@ static int ferric_soundfont_probe(char *path)
             }
         }
     }
+    VMPU_Exit();
+    return rc;
+}
+
+/* Foreground only: no selected card, real MPU ports, DMA, or VSBHDA ISR.
+ * clock() times batches in DOS; neither a single-period deadline nor an
+ * interrupt latency can be concluded from these coarse measurements. */
+static int ferric_mix_bench(char *path, unsigned voices)
+{
+    static short pcm[1024]; /* 512 stereo frames, one native ALi period */
+    unsigned group, block, i, peak, lowest, active, audible = 0;
+    clock_t start, now, work = 0, largest = 0, span;
+    int rc = 1;
+    gvars.soundfont = path;
+    gvars.mpu = 0;
+    gvars.voices = voices;
+    VMPU_Init(48000);
+    if (!tsfrenderer || !tsf_get_presetcount(tsfrenderer))
+        goto done;
+    for (i = 0; i < voices; ++i) {
+        VMPU_SBMidi_RawWrite(0x90 | (i & 7));
+        VMPU_SBMidi_RawWrite(48 + i / 8);
+        VMPU_SBMidi_RawWrite(100);
+    }
+    VMPU_Process_Messages();
+    peak = lowest = (unsigned)tsf_active_voice_count(tsfrenderer);
+    printf("ALIMIXBENCH: cap=%u start_voices=%u\\n", voices, peak);
+    fflush(stdout);
+    if (!peak) {
+        rc = 2;
+        goto done;
+    }
+    for (group = 0; group < 8; ++group) {
+        start = clock();
+        for (block = 0; block < 16; ++block) {
+            tsf_render_short(tsfrenderer, pcm, 512, 0);
+            active = (unsigned)tsf_active_voice_count(tsfrenderer);
+            if (active < lowest)
+                lowest = active;
+            for (i = 0; i < 1024; ++i) {
+                if (pcm[i]) {
+                    ++audible;
+                    break;
+                }
+            }
+        }
+        now = clock();
+        if (start == (clock_t)-1 || now == (clock_t)-1 || now < start) {
+            rc = 3;
+            goto done;
+        }
+        span = now - start;
+        work += span;
+        if (span > largest)
+            largest = span;
+    }
+    printf("ALIMIXBENCH: cap=%u peak=%u min=%u pcm_blocks=%u "
+           "frames=65536 rate=48000\\n", voices, peak, lowest, audible);
+    /* The DOS build's formatter consumes two words for %lu. The benchmark's tick counters
+     * fit the 32-bit DOS target's unsigned int. */
+    printf("ALIMIXTIME: ticks=%u max16_ticks=%u tick_hz=%u\\n",
+           (unsigned int)work, (unsigned int)largest,
+           (unsigned int)CLOCKS_PER_SEC);
+    rc = audible ? 0 : 2;
+done:
     VMPU_Exit();
     return rc;
 }
@@ -194,7 +260,12 @@ static int ferric_int31_installed;
     if (ferric_selected)
         ferric_ali_release(gm.hAU);''')
     text = once(text, '    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;',
-                '''    if (argc == 2 && !strncmp(argv[1], "/FSFTEST:", 9)) {
+                '''    if (argc == 2 && (!strncmp(argv[1], "/FMIX16:", 8) ||
+                      !strncmp(argv[1], "/FMIX64:", 8))) {
+        bOMode = OM_DOS;
+        return ferric_mix_bench(argv[1] + 8, argv[1][5] == '1' ? 16 : 64);
+    }
+    if (argc == 2 && !strncmp(argv[1], "/FSFTEST:", 9)) {
         int rc;
         bOMode = OM_DOS;
         rc = ferric_soundfont_probe(argv[1] + 9);
