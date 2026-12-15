@@ -28,7 +28,8 @@ struct native_card {
     unsigned rate;
     int mapped;
     volatile uint32_t trace_irqs, trace_blocks, trace_nonzero;
-    uint8_t trace_snapshot[18];
+    volatile uint32_t trace_refill_invalid, trace_refill_equal, trace_refill_room;
+    uint8_t trace_snapshot[32];
 };
 
 static int native_request(struct native_card *c, uint16_t op, uint16_t token,
@@ -126,17 +127,30 @@ static int native_refill_fits(struct audioout_info_s *aui, unsigned samples)
         aui->sampleshift_card != 1 || !samples || samples > NATIVE_BYTES / 2 ||
         (samples & 1) || put >= NATIVE_BYTES || (put & 3) ||
         (inpd(NATIVE_BASE + 0xa0) & 0x1f) != 0)
-        return 0;
+        goto invalid;
     cursor = inpw(NATIVE_BASE + 0xe2);
     if (cursor >= NATIVE_BYTES / 4 ||
         (inpd(NATIVE_BASE + 0xa0) & 0x1f) != 0)
-        return 0;
+        goto invalid;
     cursor *= 4;
-    if (cursor == put)
+    if (cursor == put) {
+        if (ferric_native_trace_requested)
+            c->trace_refill_equal++;
         return 0;
+    }
     room = cursor > put ? cursor - put : NATIVE_BYTES - put + cursor;
-    return room > aui->card_buffer_protection &&
-        samples * 2 <= room - aui->card_buffer_protection;
+    if (room <= aui->card_buffer_protection ||
+        samples * 2 > room - aui->card_buffer_protection) {
+        if (ferric_native_trace_requested)
+            c->trace_refill_room++;
+        return 0;
+    }
+    return 1;
+
+invalid:
+    if (ferric_native_trace_requested)
+        c->trace_refill_invalid++;
+    return 0;
 }
 
 static int native_interrupt(void *opaque)
@@ -197,7 +211,7 @@ int ferric_native_trace_read(void *h, unsigned index)
     uint16_t cso;
     uint8_t *d;
     if (!ferric_native_trace_requested || !ferric_native_selected(h) ||
-        index < 0xe0 || index >= 0xe0 + 18)
+        index < 0xe0 || index > 0xff)
         return -1;
     c = aui->card_private_data;
     if (!c->adapter.started)
@@ -213,6 +227,11 @@ int ferric_native_trace_read(void *h, unsigned index)
         trace_dword(d + 6, c->trace_irqs);
         trace_dword(d + 10, c->trace_blocks);
         trace_dword(d + 14, c->trace_nonzero);
+        /* Keep the original 18-byte report ABI; append an optional trailer. */
+        d[18] = 'R'; d[19] = 'F';
+        trace_dword(d + 20, c->trace_refill_invalid);
+        trace_dword(d + 24, c->trace_refill_equal);
+        trace_dword(d + 28, c->trace_refill_room);
     }
     return d[index - 0xe0];
 }
