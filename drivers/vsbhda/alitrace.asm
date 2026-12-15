@@ -11,7 +11,7 @@ org 100h
         mov di, report
         mov dx, 224h
         mov bl, 0e0h
-        mov cx, 18
+        mov cx, 32
 .read:
         mov al, bl
         out dx, al
@@ -33,7 +33,26 @@ org 100h
         int 21h
         mov si, report + 3
         mov cx, 15
-.print:
+        call print_bytes
+        cmp word [report + 18], 4652h ; 'RF', optional on earlier builds
+        jne .done
+        mov dx, refill
+        mov ah, 09h
+        int 21h
+        mov si, report + 20
+        mov cx, 12
+        call print_bytes
+.done:
+        mov ax, 4c00h
+        int 21h
+.missing:
+        mov dx, missing
+        mov ah, 09h
+        int 21h
+        mov ax, 4c01h
+        int 21h
+print_bytes:
+.next:
         lodsb
         push ax
         shr al, 1
@@ -47,18 +66,11 @@ org 100h
         mov dl, ' '
         mov ah, 02h
         int 21h
-        loop .print
+        loop .next
         mov dx, newline
         mov ah, 09h
         int 21h
-        mov ax, 4c00h
-        int 21h
-.missing:
-        mov dx, missing
-        mov ah, 09h
-        int 21h
-        mov ax, 4c01h
-        int 21h
+        ret
 digit:
         add al, '0'
         cmp al, '9'
@@ -73,4 +85,5 @@ digit:
 prefix  db 'ALITRACE v1: $'
 newline db 13, 10, '$'
 missing db 'ALITRACE: no report at 220h (use /FALITRACE with native VSBHDA)',13,10,'$'
-report  times 18 db 0
+refill  db 'ALIREFILL v1: $'
+report  times 32 db 0

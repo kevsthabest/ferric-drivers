@@ -28,7 +28,9 @@ members = {name: path.read_bytes() for name, path in paths.items()}
 if (b"FALINATIVE" not in members["VSBHDA.EXE"]
         or b"ALIKICK: lba=" not in members["VSBHDA.EXE"]
         or b"FALITRACE" not in members["VSBHDA.EXE"]
+        or b"FALIMIDI" not in members["VSBHDA.EXE"]
         or b"ALITRACE v1:" not in members["ALITRACE.COM"]
+        or b"ALIREFILL v1:" not in members["ALITRACE.COM"]
         or b"ALIASET " not in members["ALIASET.JLM"]
         or b"FRES    " not in members["FRES.JLM"]
         or hashlib.sha256(members["FRES.JLM"]).hexdigest() !=
@@ -41,11 +43,14 @@ Use a separate attended DOS boot. Leave Option 1 and its files untouched.
 Requires the existing known JemmEx/HDPMI32I setup; no FERRIC.JLM, other FD0D
 module or other Sound Blaster emulator in this boot. Run from a fresh
 directory after verifying SHA256SUMS. Load one copy of the pinned FRES.JLM
-and ALIASET.JLM via JLOAD and use the existing QPIEMU/HDPMI32I startup.
-Do not load any other sound setup tool. Use the native flag explicitly:
-  VSBHDA /FALINATIVE /P330 /SF:C:\\PATH\\YOURBANK.SF2
-Substitute the exact Option 1 bank path (and /P300 only if that is what
-Option 1 uses). /DF is not allowed with /FALINATIVE. This build uses the
+and ALIASET.JLM via JLOAD. Load the matching QPIEMU.DLL before HDPMI.
+Use the known-good C:\\VSBTEST\\HDPMI32I.EXE -r (v3.24 on the DynaBook).
+Do not use the root copy from the bench boot (v3.20); VSBHDA needs v3.21+.
+Set BLASTER=A220 I5 D1 H5 T6 P330 and run:
+  VSBHDA /FALINATIVE /FALIMIDI /P330 /I5 /D1 /H5 /T6 /B2 /PS2048 /F48000 /OPL1
+This selects the built-in hardware MIDI bank. Omit /SF, /MV and /FALINOTE.
+The software SoundFont path remains available separately without /FALIMIDI.
+/DF is not allowed with /FALINATIVE. This build uses the
 known existing ED00/IRQ11 route; a cold/unrouted or busy controller
 refuses. It does not reset a cold codec or move PCI/IRQ resources.
 This candidate applies the Option 1 controller defaults only on its
@@ -73,7 +78,15 @@ game in the same boot. If it reports moved=0, or startup refuses, save
 the startup lines and stop; do not launch a game in that boot.
 For playback diagnostics, run ALITRACE.COM at the DOS
 prompt before and after a single short game session, not inside the game.
-Save both ALITRACE v1 lines. Bytes in order: raw-CSO validity (one byte),
+Save ALITRACE v1 and ALIREFILL v1 before and after the game.
+ALIREFILL v1 contains three little-endian 32-bit cumulative counts:
+invalid state, geometry or cursor; producer equals cursor; and insufficient
+safe space. For each count subtract the before value from the after value.
+Use the same boot and compare with the ALITRACE PCM block delta. A refusal
+does not advance the producer or change the DMA safety policy.
+For the scratchy-SFX check use full speed, turn game MIDI off, and leave
+SB16 effects at A220 I5 D1 H5. Record whether the scratchiness reproduces.
+ Bytes in order: raw-CSO validity (one byte),
 raw CSO (two bytes), accepted voice-0 IRQs, PCM writes, and PCM writes
 containing nonzero bytes (four bytes each). All multibyte fields are
 little-endian. This observes the actual PCM handoff and does not inject

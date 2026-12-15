@@ -171,9 +171,14 @@ int main(void)
     assert(ferric_native_playing(&a) && native_position(&a)==1024);
     {
         unsigned writes_before = io_writes;
+        unsigned snapshot_writes_before;
         a.sampleshift_card = 1;
         a.card_buffer_protection = 64;
         a.card_dmalastput = 0;
+        assert(!native_refill_fits(&a, 479));     /* trace disabled */
+        assert(!c.trace_refill_invalid && !c.trace_refill_equal &&
+               !c.trace_refill_room);
+        ferric_native_trace_requested = 1;
         assert(native_refill_fits(&a, 480));      /* exact fit */
         assert(!native_refill_fits(&a, 482));     /* stale request */
         assert(!native_refill_fits(&a, 479));     /* partial frame */
@@ -188,6 +193,23 @@ int main(void)
         reg[0xa0/4] &= ~1U;
         assert(io_writes == writes_before);
         a.card_dmalastput = 0;
+        assert(c.trace_refill_invalid == 2 && c.trace_refill_equal == 1 &&
+               c.trace_refill_room == 2);
+        assert(ferric_native_trace_read(&a, 0xe0) == 'F');
+        snapshot_writes_before = io_writes;
+        assert(ferric_native_trace_read(&a, 0xf2) == 'R');
+        assert(ferric_native_trace_read(&a, 0xf3) == 'F');
+        assert(ferric_native_trace_read(&a, 0xf4) == 2);
+        assert(ferric_native_trace_read(&a, 0xf8) == 1);
+        assert(ferric_native_trace_read(&a, 0xfc) == 2);
+        assert(ferric_native_trace_read(&a, 0xff) == 0);
+        assert(ferric_native_trace_read(&a, 0x100) == -1);
+        assert(!native_refill_fits(&a, 482));
+        assert(ferric_native_trace_read(&a, 0xfc) == 2); /* latched */
+        assert(ferric_native_trace_read(&a, 0xe0) == 'F');
+        assert(ferric_native_trace_read(&a, 0xfc) == 3);
+        assert(io_writes == snapshot_writes_before);
+        ferric_native_trace_requested = 0;
     }
     {
         struct native_kick k = {0};
