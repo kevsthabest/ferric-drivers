@@ -95,7 +95,7 @@ static int ali_midi_event(struct ali_midi *m, const struct ali_midi_ops *ops,
     if (kind == 0x90 && b) {
         uint16_t ids[ALI_MIDI_LAYERS];
         uint32_t used = 0;
-        unsigned bank = ch == 9 ? 128 : ((unsigned)c->bank_ms << 7) | c->bank_ls;
+        unsigned bank = ch == 9 ? 0x4000U : ((unsigned)c->bank_ms << 7) | c->bank_ls;
         int k, n = ops->layers(ctx, bank, c->program, a, b, ids);
         unsigned slots = 0;
         for (i = 1; i <= ALI_MIDI_VOICES; ++i)
