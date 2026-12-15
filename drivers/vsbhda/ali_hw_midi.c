@@ -11,6 +11,12 @@
 #define NATIVE_MIDI_MASK 0x78f77ffeUL /* only ordinary PCM voices, never 0 */
 #define NATIVE_MIDI_GRANT 0x4d32U
 extern void VMPU_DrainHardware(void (*sink)(void *, unsigned), void *);
+extern void VMPU_DiscardHardware(void);
+
+struct native_bank_ref {
+    uint32_t physical;
+    const uint8_t *data;
+};
 
 struct native_hw_note {
     uint16_t wave;
@@ -23,7 +29,10 @@ static struct {
     struct native_hw_note pitch[32];
     uint32_t physical;
     const uint8_t *bank;
-    uint8_t failed;
+    uint32_t primary_bytes;
+    struct native_bank_ref slots[2];
+    volatile uint8_t request, status;
+    uint8_t active, unlock, failed;
 } hw_midi;
 
 static int native_midi_running(uint32_t *running)
@@ -183,6 +192,9 @@ int ferric_native_sf_setup(void *h, uint32_t physical, const void *bank, unsigne
     ali_midi_init(&hw_midi.midi, NATIVE_MIDI_MASK);
     hw_midi.physical = physical;
     hw_midi.bank = bank;
+    hw_midi.primary_bytes = bytes;
+    hw_midi.slots[0].physical = physical;
+    hw_midi.slots[0].data = bank;
     hw_midi.owner = aui;
     return 1;
 }
@@ -190,6 +202,84 @@ int ferric_native_midi_setup(void *h, uint32_t physical)
 {
     return ferric_native_sf_setup(h, physical, 0, ALI_BUILTIN_BYTES);
 }
+/* Both banks are retained for the entire boot. Only register slot 2
+ * before unmasking IRQ11, using a separately verified XMS receipt. */
+int ferric_native_sf_second(void *h, uint32_t physical, const void *bank, unsigned bytes)
+{
+    struct audioout_info_s *aui = h;
+    struct native_card *c;
+    uint32_t running;
+    if (!h || h != hw_midi.owner || hw_midi.status || !bank || !bytes ||
+        bytes > ASB_MAX_BYTES || physical < 0x100000UL || (physical & 1023U) ||
+        physical > ALI_DMA_LAST - (bytes - 1U))
+        return 0;
+    c = aui->card_private_data;
+    if (!native_irq_masked(c) || !native_midi_running(&running) || running != 1 ||
+        !(physical + bytes <= c->physical || c->physical + NATIVE_BYTES <= physical) ||
+        !(physical + bytes <= hw_midi.physical ||
+          hw_midi.physical + hw_midi.primary_bytes <= physical) ||
+        !asb_validate(bank, bytes))
+        return 0;
+    hw_midi.slots[1].physical = physical;
+    hw_midi.slots[1].data = bank;
+    hw_midi.active = hw_midi.status = 1;
+    return 1;
+}
+
+/* Extension to the emulated SB mixer, never the physical mixer. */
+int ferric_native_bank_read(void *h, unsigned index)
+{
+    if (!h || h != hw_midi.owner || !hw_midi.status)
+        return -1;
+    switch (index) {
+    case 0xc8: return 'F';
+    case 0xc9: return 'B';
+    case 0xca: return 1;
+    case 0xcb: return hw_midi.status;
+    }
+    return -1;
+}
+int ferric_native_bank_write(void *h, unsigned index, unsigned value)
+{
+    unsigned previous;
+    if (!h || h != hw_midi.owner || !hw_midi.status)
+        return 0;
+    previous = hw_midi.unlock;
+    hw_midi.unlock = 0;
+    if (index == 0xcc && value == 0x46) hw_midi.unlock = 1;
+    else if (index == 0xcd && value == 0x42 && previous == 1) hw_midi.unlock = 2;
+    else if (index == 0xce && previous == 2 && value >= 0x11 && value <= 0x12 &&
+             !hw_midi.failed && !hw_midi.request &&
+             hw_midi.status != 0x80 && hw_midi.active != value - 0x10) {
+        hw_midi.status = 0x80;
+        hw_midi.request = (uint8_t)(value - 0x10); /* publish last */
+    }
+    return index >= 0xcc && index <= 0xce;
+}
+
+/* One transaction inside the already-owned non-nested Voice-0 IRQ.
+ * No pointer change is allowed until all admitted MIDI voices verify idle. */
+static void native_midi_switch(unsigned choice, uint32_t running)
+{
+    const struct native_bank_ref *slot = &hw_midi.slots[choice - 1];
+    if (running & NATIVE_MIDI_MASK)
+        outpd(NATIVE_BASE + STOP, running & NATIVE_MIDI_MASK);
+    if (!native_midi_running(&running) || running != 1) {
+        hw_midi.failed = 1;
+        hw_midi.status = 0xff;
+        hw_midi.request = 0;
+        return;
+    }
+    VMPU_DiscardHardware();
+    memset(&hw_midi.stream, 0, sizeof(hw_midi.stream));
+    ali_midi_init(&hw_midi.midi, NATIVE_MIDI_MASK);
+    hw_midi.bank = slot->data;
+    hw_midi.physical = slot->physical;
+    hw_midi.active = (uint8_t)choice;
+    hw_midi.request = 0;
+    hw_midi.status = (uint8_t)choice;
+}
+
 void ferric_native_midi_tick(void *h)
 {
     unsigned v;
@@ -197,6 +287,12 @@ void ferric_native_midi_tick(void *h)
     if (!h || hw_midi.owner != h || hw_midi.failed) return;
     if (!native_midi_running(&running)) {
         hw_midi.failed = 1;
+        if (hw_midi.status) hw_midi.status = 0xff;
+        hw_midi.request = 0;
+        return;
+    }
+    if (hw_midi.request) {
+        native_midi_switch(hw_midi.request, running);
         return;
     }
     for (v=1; v<32; ++v) {
@@ -211,6 +307,7 @@ void ferric_native_midi_tick(void *h)
     VMPU_DrainHardware(native_midi_byte, 0);
     if (hw_midi.midi.held) {
         hw_midi.failed = 1;
+        if (hw_midi.status) hw_midi.status = 0xff;
         if (native_midi_running(&running) && (running & NATIVE_MIDI_MASK))
             outpd(NATIVE_BASE + STOP, running & NATIVE_MIDI_MASK);
         /* Fault response never releases the sample block or affects voice 0. */

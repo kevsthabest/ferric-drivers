@@ -73,3 +73,23 @@ bounded locked XMS allocation. The runtime validates metadata, pitch,
 sample lengths, padding and DMA bounds before admission. IRQ note dispatch
 only consults that pinned bank. As with the built-in hardware mode, power
 off after a retained-state error; do not retry in the same boot.
+
+## Optional second SoundFont, without rebooting between games
+
+Add `/FSALT:TWO.SF2` to the hardware MIDI launch above. The first slot is
+the bank selected by `/SF:` (or the built-in bank if omitted). The other
+slot is always a directly loaded SF2. Use short paths and the default SB
+base of 220h. There is no conversion or separate resident helper.
+
+After leaving a game, run `ALIBANK` for status, or `ALIBANK 1` /
+`ALIBANK 2` to select. The command only queues a request; the audio IRQ
+will acknowledge it after stopping and verifying the MIDI voices,
+dropping old queued MIDI, and resetting the MIDI channel state. Only
+launch the next game after the expected active slot appears. If the
+command times out, check status rather than retrying blindly. A failed
+stop refuses the switch, keeps both banks pinned, and disables further
+hardware MIDI work for this boot; power off before trying again.
+
+The Sound Blaster mixer/Voice 0 stays active. The two locked sample banks
+stay in memory until cold power-off. Arbitrary new file loading without a
+boot, swapping mid-game, and software SF2 hot swapping are not supported.

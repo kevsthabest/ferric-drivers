@@ -11,7 +11,7 @@ int ferric_native_requested = 1;
 int ferric_native_trace_requested;
 static unsigned char scratch[4], ringmem[4096];
 static uint32_t reg[64], timer, midi_bank[7];
-static int midi_test;
+static int midi_test, midi_sticky_stop;
 static const unsigned char *pending_midi;
 static unsigned pending_midi_len;
 void VMPU_DrainHardware(void (*sink)(void *, unsigned), void *ctx)
@@ -20,6 +20,7 @@ void VMPU_DrainHardware(void (*sink)(void *, unsigned), void *ctx)
     for (i=0; i<pending_midi_len; ++i) sink(ctx, pending_midi[i]);
     pending_midi_len=0;
 }
+void VMPU_DiscardHardware(void) { pending_midi_len = 0; }
 static uint16_t codec[128];
 static unsigned reserved, promoted, released, did_start, codec_writes, io_writes;
 static unsigned reads, timer_acks;
@@ -84,7 +85,7 @@ unsigned long outpd(unsigned int p,unsigned long v)
     assert(reserved && promoted && p>=0xed00 && p<=0xedff);
     if (midi_test && (p==0xed80 || p==0xed84)) {
         assert(v==2 && !(reg[0xa0/4]&31));
-        if (p==0xed80) reg[0x80/4] |= v; else reg[0x80/4] &= ~v;
+        if (p==0xed80) reg[0x80/4] |= v; else if (!midi_sticky_stop) reg[0x80/4] &= ~v;
     } else if (midi_test && p>=0xede0) {
         assert((reg[0xa0/4]&31)==1);
         midi_bank[(p-0xede0)/4]=v;
@@ -383,6 +384,10 @@ int main(int argc, char **argv)
         assert(!ferric_native_sf_setup(&a,0x100000,bank,bytes));
         assert(!ferric_native_sf_setup(&a,0x200000,bank,bytes-1));
         assert(ferric_native_sf_setup(&a,0x200000,bank,bytes));
+        assert(ferric_native_bank_read(&a,0xcb)==-1);
+        assert(!ferric_native_sf_second(&a,0x200000,bank,bytes));
+        assert(ferric_native_sf_second(&a,0x300000,bank,bytes));
+        assert(ferric_native_bank_read(&a,0xcb)==1);
         pic_masked = 0;
         pending_midi=on; pending_midi_len=sizeof on;
         ferric_native_midi_tick(&a);
@@ -393,6 +398,30 @@ int main(int argc, char **argv)
         pending_midi=off; pending_midi_len=sizeof off;
         ferric_native_midi_tick(&a);
         assert(reg[0x80/4]==1 && reg[0xe4/4]==0x100000);
+        pending_midi=on; pending_midi_len=sizeof on;
+        ferric_native_midi_tick(&a);
+        assert(reg[0x80/4]==3);
+        assert(ferric_native_bank_write(&a,0xce,0x12)); /* no key */
+        assert(ferric_native_bank_read(&a,0xcb)==1);
+        assert(ferric_native_bank_write(&a,0xcc,0x46));
+        assert(ferric_native_bank_write(&a,0xcd,0x42));
+        assert(ferric_native_bank_write(&a,0xce,0x12));
+        assert(ferric_native_bank_read(&a,0xcb)==0x80);
+        pending_midi=on; pending_midi_len=sizeof on; /* queued before switch */
+        ferric_native_midi_tick(&a);
+        assert(ferric_native_bank_read(&a,0xcb)==2 && !pending_midi_len);
+        assert(reg[0x80/4]==1 && reg[0xe4/4]==0x100000);
+        pending_midi=on; pending_midi_len=sizeof on;
+        ferric_native_midi_tick(&a);
+        assert(midi_bank[1]==0x300000+asb_u32(r+8));
+        assert(reg[0x80/4]==3 && reg[0xa4/4]==1);
+        midi_sticky_stop=1;
+        assert(ferric_native_bank_write(&a,0xcc,0x46));
+        assert(ferric_native_bank_write(&a,0xcd,0x42));
+        assert(ferric_native_bank_write(&a,0xce,0x11));
+        ferric_native_midi_tick(&a);
+        assert(ferric_native_bank_read(&a,0xcb)==0xff && hw_midi.active==2);
+        assert(hw_midi.physical==0x300000 && reg[0x80/4]==3 && reg[0xe4/4]==0x100000);
     }
 
     return 0;
