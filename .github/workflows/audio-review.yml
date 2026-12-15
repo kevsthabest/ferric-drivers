@@ -52,6 +52,8 @@ jobs:
           /tmp/test-ali-voice0
           cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=undefined drivers/vsbhda/test_ali_synth_probe.c -o /tmp/test-ali-synth-probe
           /tmp/test-ali-synth-probe
+          cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=undefined drivers/vsbhda/test_ali_midi_policy.c -o /tmp/test-ali-midi-policy
+          /tmp/test-ali-midi-policy
           cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=undefined drivers/vsbhda/test_ali_route_status.c -o /tmp/test-ali-route
           /tmp/test-ali-route
       - name: Build pinned FD0B fixture
