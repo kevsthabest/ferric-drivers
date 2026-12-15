@@ -13,7 +13,8 @@ static void ali_midi_feed(struct ali_midi_stream *s, uint8_t v,
     static const uint8_t gm_reset[] = {0x7e, 0x7f, 0x09, 0x01};
     if (v >= 0xf8) {
         if (v == 0xff) {
-            *s = (struct ali_midi_stream){0};
+            static const struct ali_midi_stream empty = {0};
+            *s = empty;
             dispatch(ctx, 0xff, 0, 0);
         }
         return; /* Other real-time bytes leave running status intact. */
