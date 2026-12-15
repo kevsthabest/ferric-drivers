@@ -175,21 +175,21 @@ int main(void)
         a.sampleshift_card = 1;
         a.card_buffer_protection = 64;
         a.card_dmalastput = 0;
-        assert(!native_refill_fits(&a, 479));     /* trace disabled */
+        assert(!native_refill_limit(&a, 479));     /* trace disabled */
         assert(!c.trace_refill_invalid && !c.trace_refill_equal &&
                !c.trace_refill_room);
         ferric_native_trace_requested = 1;
-        assert(native_refill_fits(&a, 480));      /* exact fit */
-        assert(!native_refill_fits(&a, 482));     /* stale request */
-        assert(!native_refill_fits(&a, 479));     /* partial frame */
+        assert(native_refill_limit(&a, 480) == 480);      /* exact fit */
+        assert(native_refill_limit(&a, 482) == 480); /* trim only excess */
+        assert(!native_refill_limit(&a, 479));     /* partial frame */
         a.card_dmalastput = 1024;
-        assert(!native_refill_fits(&a, 2));       /* cursor equality */
+        assert(!native_refill_limit(&a, 2));       /* cursor equality */
         a.card_dmalastput = 4000;
-        assert(native_refill_fits(&a, 528));      /* across the wrap */
-        assert(!native_refill_fits(&a, 530));
+        assert(native_refill_limit(&a, 528) == 528);      /* across the wrap */
+        assert(native_refill_limit(&a, 530) == 528);
         assert(a.card_dmalastput == 4000);
         reg[0xa0/4] |= 1;
-        assert(!native_refill_fits(&a, 2));       /* wrong voice */
+        assert(!native_refill_limit(&a, 2));       /* wrong voice */
         reg[0xa0/4] &= ~1U;
         assert(io_writes == writes_before);
         a.card_dmalastput = 0;
@@ -204,10 +204,16 @@ int main(void)
         assert(ferric_native_trace_read(&a, 0xfc) == 2);
         assert(ferric_native_trace_read(&a, 0xff) == 0);
         assert(ferric_native_trace_read(&a, 0x100) == -1);
-        assert(!native_refill_fits(&a, 482));
+        assert(native_refill_limit(&a, 482) == 480);
         assert(ferric_native_trace_read(&a, 0xfc) == 2); /* latched */
         assert(ferric_native_trace_read(&a, 0xe0) == 'F');
         assert(ferric_native_trace_read(&a, 0xfc) == 3);
+        a.card_buffer_protection = 65;
+        assert(native_refill_limit(&a, 480) == 478); /* round down to whole stereo frame */
+        a.card_dmalastput = 960;
+        assert(!native_refill_limit(&a, 2)); /* window fits no frame */
+        a.card_buffer_protection = 64;
+        a.card_dmalastput = 0;
         assert(io_writes == snapshot_writes_before);
         ferric_native_trace_requested = 0;
     }

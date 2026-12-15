@@ -529,8 +529,10 @@ static int ferric_int31_installed;
         aui->card_handler = ferric_native_requested ? &native_card_info : sndcard_info_table[i];''')
     source = once(source,
         '\t/* v2.1: for better module isolation call writedata() directly if not defined in card handler */',
-        '\tif (ferric_native_selected(aui) && !native_refill_fits(aui, samples))\n'
-        '\t\treturn 0; /* no copy, trace increment, or producer advance */\n'
+        '\tif (ferric_native_selected(aui)) {\n'
+        '\t\tsamples = native_refill_limit(aui, samples);\n'
+        '\t\tif (!samples) return 0; /* no copy, trace, or producer advance */\n'
+        '\t}\n'
         '\tferric_native_trace_pcm(aui, pData, samples << aui->sampleshift_card);\n'
         '\t/* v2.1: for better module isolation call writedata() directly if not defined in card handler */')
     au.write_bytes(source.replace("\n", "\r\n").encode("ascii"))

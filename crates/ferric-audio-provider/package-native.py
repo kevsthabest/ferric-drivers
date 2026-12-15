@@ -81,9 +81,12 @@ prompt before and after a single short game session, not inside the game.
 Save ALITRACE v1 and ALIREFILL v1 before and after the game.
 ALIREFILL v1 contains three little-endian 32-bit cumulative counts:
 invalid state, geometry or cursor; producer equals cursor; and insufficient
-safe space. For each count subtract the before value from the after value.
-Use the same boot and compare with the ALITRACE PCM block delta. A refusal
-does not advance the producer or change the DMA safety policy.
+safe space for the full request. For each count subtract before from after.
+A short window now copies only the whole stereo frames that fit, preserving
+the same safety gap. A zero-frame result still leaves the producer untouched.
+The third counter includes short writes and zero-frame refusals; compare
+with the ALITRACE PCM block delta in the same boot. A remaining nonzero
+count does not mean the entire block was dropped.
 For the scratchy-SFX check use full speed, turn game MIDI off, and leave
 SB16 effects at A220 I5 D1 H5. Record whether the scratchiness reproduces.
  Bytes in order: raw-CSO validity (one byte),
