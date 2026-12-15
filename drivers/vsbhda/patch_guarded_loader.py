@@ -15,6 +15,7 @@ def once(text, old, new):
     return text.replace(old, new, 1)
 
 
+VSBHDA_SNDISR_SHA = "90966c2c012a3b14cb995db19476cfbee7943577d9539f2be5c38d43e8154aa4"
 VSBHDA_VMPU_SHA = "5050ff0df9428e9c6615ac1a2aec7042769fb85efc83c14f24b760646100998d"
 
 
@@ -52,6 +53,19 @@ def patch_vmpu(path):
             tsfrenderer = NULL;
             return;
         }''')
+    source = once(source, "static const PORT_TRAP_HANDLER MPU_ph[] = {", '''/* Consumer runs inside the native sound IRQ before nesting is enabled. */
+void VMPU_DrainHardware(void (*sink)(void *, unsigned), void *ctx)
+{
+    const unsigned end = vmpu.widx;
+    unsigned i;
+    for (i = 0; i < 48 && vmpu.ridx != end; ++i) {
+        unsigned byte = vmpu.buffer[vmpu.ridx];
+        vmpu.ridx = (vmpu.ridx + 1) & (BUFSIZE - 1);
+        sink(ctx, byte);
+    }
+}
+
+static const PORT_TRAP_HANDLER MPU_ph[] = {''')
     if crlf:
         source = source.replace("\n", "\r\n")
     path.write_bytes(source.encode("ascii"))
@@ -66,6 +80,7 @@ def main(root):
     text = once(text, '#include "AU_CARDS.H"\n', '''#include "AU_CARDS.H"
 #include "ferric_loader_test.h"
 #include "ferric_xms_probe.h"
+#include "ali_midi_bank.h"
 #include <time.h>
 
 #if !VMPU || !SOUNDFONT
@@ -76,11 +91,12 @@ extern tsf *tsfrenderer;
 extern struct globalvars gvars;
 int ferric_native_requested;
 int ferric_native_trace_requested;
-static int ferric_native_note_requested;
+static int ferric_native_note_requested, ferric_native_midi_requested;
 extern int ferric_native_selected(void *);
 extern int ferric_native_buffer(void *, uint32_t, void *, unsigned, unsigned);
 extern int ferric_native_arm(void *);
 extern int ferric_native_note_probe(void *, uint32_t);
+extern int ferric_native_midi_setup(void *, uint32_t);
 extern int ferric_native_playing(void *);
 extern void ferric_native_kick_capture(void *);
 extern void ferric_native_kick_report(void);
@@ -209,6 +225,11 @@ static int ferric_ali_prepare_rate(void *h, int rate, int channels, int bits)
                                   NearPtr(ferric_ali_ring.map.address),
                                   FXMS_BYTES, FXMS_BYTES / 2))
             return 0;
+        if (ferric_native_midi_requested) {
+            if (rate != 48000 || ferric_xms_pin(&ferric_note_ring) ||
+                !ali_builtin_bank(NearPtr(ferric_note_ring.map.address), FXMS_BYTES))
+                return 0;
+        }
         if (ferric_native_note_requested) {
             unsigned i;
             volatile short *wave;
@@ -429,6 +450,13 @@ static int ferric_int31_installed;
                 printf("ALINOTE: %s\\n", note ? "both cursors advanced; voice 1 stopped"
                                                    : "refused or movement not proven");
             }
+            if (ferric_native_midi_requested &&
+                (ferric_note_ring.state != FXMS_PINNED ||
+                 !ferric_xms_info(&ferric_note_ring.xms, ferric_note_ring.handle, 1) ||
+                 !ferric_native_midi_setup(gm.hAU, ferric_note_ring.physical))) {
+                printf("ALIMIDI: hardware bank admission refused\\n");
+                goto errexit;
+            }
             ferric_native_kick_capture(gm.hAU);
             if (!ferric_finish_irq(&ferric_gate, irq, ferric_loader_pic_mask,
                                    ferric_loader_pic_unmask, ferric_loader_pic_remask,
@@ -437,6 +465,8 @@ static int ferric_int31_installed;
                 goto errexit;
             }
             ferric_native_kick_report();
+            if (ferric_native_midi_requested)
+                printf("ALIMIDI: hardware bank ready (built-in, port 330h)\\n");
         } else {
             _InstallInt31( &gvars );
             PIC_UnmaskIRQ( AU_getirq( gm.hAU ) );
@@ -458,6 +488,10 @@ static int ferric_int31_installed;
                 ferric_native_requested = 1;
                 continue;
             }
+            if (strlen(argv[i]) == 8 && !memicmp(argv[i], "FALIMIDI", 8)) {
+                ferric_native_midi_requested = 1;
+                continue;
+            }
             if (strlen(argv[i]) == 8 && !memicmp(argv[i], "FALINOTE", 8)) {
                 ferric_native_note_requested = 1;
                 continue;
@@ -468,7 +502,12 @@ static int ferric_int31_installed;
             }
             for( j = 0;''')
     text = once(text, '    if ( (gm.hAU = AU_init( &gvars ) ) == 0 ) {',
-                '''    if (ferric_native_note_requested && !ferric_native_requested) {
+                '''    if (ferric_native_midi_requested &&
+        (!ferric_native_requested || ferric_native_note_requested || gvars.soundfont || gvars.mpu != 0x330)) {
+        printf("Ferric audio: /FALIMIDI needs /FALINATIVE /P330; omit /SF and /FALINOTE\\n");
+        goto errexit;
+    }
+    if (ferric_native_note_requested && !ferric_native_requested) {
         printf("Ferric audio: /FALINOTE requires /FALINATIVE\\n");
         goto errexit;
     }
@@ -510,10 +549,20 @@ static int ferric_int31_installed;
     sb.write_bytes(source.replace("\n", "\r\n").encode("ascii"))
 
     patch_vmpu(root / "src" / "VMPU.C")
+    isr = root / "src" / "SNDISR.C"
+    data = isr.read_bytes()
+    if hashlib.sha256(data).hexdigest() != VSBHDA_SNDISR_SHA:
+        raise SystemExit("VSBHDA SNDISR.C is not the pinned preimage")
+    code = data.decode("ascii").replace("\r\n", "\n")
+    code = once(code, "static int SNDISR_Interrupt( void )", "extern void ferric_native_midi_tick(void *);\n\nstatic int SNDISR_Interrupt( void )")
+    code = once(code, "    if( !AU_isirq( isr.hAU ) )\n        return(0);",
+                "    if( !AU_isirq( isr.hAU ) )\n        return(0);\n    ferric_native_midi_tick(isr.hAU);")
+    isr.write_bytes(code.replace("\n", "\r\n").encode("ascii"))
 
     for name in ("ferric_loader_gate.h", "ferric_loader_test.h", "ferric_xms_probe.h",
                  "ferric_native.c", "ali_voice0.c", "ali_voice0.h",
-                 "ali_voice0_pm.c", "ali_voice0_pm.h", "ali_synth_probe.h", "alilease.h"):
+                 "ali_voice0_pm.c", "ali_voice0_pm.h", "ali_synth_probe.h", "alilease.h",
+                 "ali_midi_policy.h", "ali_midi_bank.h", "ali_midi_stream.h", "ali_hw_midi.c"):
         shutil.copyfile(Path(__file__).parent / name, root / "src" / name)
 
 

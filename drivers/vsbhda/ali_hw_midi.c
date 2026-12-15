@@ -1,0 +1,185 @@
+/* SPDX-License-Identifier: GPL-2.0-only
+ * Built-in bank backend. Included by ferric_native.c after card definitions.
+ * Device callbacks run at the head of a confirmed Voice-0 IRQ, before VSBHDA
+ * enables nesting. No DOS, DPMI, allocation, or client IRQ dispatch here.
+ */
+#include "ali_midi_policy.h"
+#include "ali_midi_bank.h"
+#include "ali_midi_stream.h"
+
+#define NATIVE_MIDI_MASK 0x78f77ffeUL /* only ordinary PCM voices, never 0 */
+#define NATIVE_MIDI_GRANT 0x4d32U
+extern void VMPU_DrainHardware(void (*sink)(void *, unsigned), void *);
+
+struct native_hw_note {
+    uint8_t wave, key, vel;
+};
+static struct {
+    struct audioout_info_s *owner;
+    struct ali_midi midi;
+    struct ali_midi_stream stream;
+    struct native_hw_note pitch[32];
+    uint32_t physical;
+    uint8_t failed;
+} hw_midi;
+
+static int native_midi_running(uint32_t *running)
+{
+    uint32_t r = inpd(NATIVE_BASE + START);
+    if ((inpd(NATIVE_BASE + CIR) & 31) != 0 ||
+        inpd(NATIVE_BASE + AINTEN) != 1 || !(r & 1) ||
+        r != inpd(NATIVE_BASE + STOP) || (r & ~(NATIVE_MIDI_MASK | 1UL)))
+        return 0;
+    *running = r;
+    return 1;
+}
+static int native_midi_voice(unsigned v)
+{
+    return v > 0 && v < 32 && (NATIVE_MIDI_MASK & (1UL << v));
+}
+static int native_midi_stop(void *ctx, unsigned v)
+{
+    uint32_t running;
+    (void)ctx;
+    if (!native_midi_voice(v) || !native_midi_running(&running))
+        return 0;
+    if (running & (1UL << v))
+        outpd(NATIVE_BASE + STOP, 1UL << v);
+    return native_midi_running(&running) && !(running & (1UL << v));
+}
+static int native_midi_layers(void *ctx, unsigned bank, unsigned program,
+                              unsigned key, unsigned vel, uint16_t *out)
+{
+    (void)ctx; (void)key; (void)vel;
+    out[0] = (uint16_t)ali_builtin_wave(bank == 0x4000U, program);
+    return 1;
+}
+static uint32_t native_midi_format(unsigned wave, unsigned vel,
+                                   const struct ali_midi_channel *c)
+{
+    unsigned effective = (vel * c->volume * c->expression) >> 14;
+    unsigned att = effective ? 140 - effective : 255;
+    unsigned p = c->pan < 64 ? 0x40 | ((64 - c->pan) >> 1) : (c->pan - 64) >> 1;
+    return 0x80000000UL | ((uint32_t)p << 24) | ((uint32_t)att << 16) |
+           (wave == 7 ? 0xa000UL : 0xb000UL);
+}
+static int native_midi_program(unsigned v, const struct native_hw_note *n,
+                               const struct ali_midi_channel *c, int launch)
+{
+    uint32_t r, end_pitch = 0x00ff0000UL | ali_builtin_delta(n->key, c->bend, n->wave == 7);
+    uint32_t fmt = native_midi_format(n->wave, n->vel, c);
+    uint32_t pa = hw_midi.physical + n->wave * ALI_BUILTIN_STRIDE;
+    int ok;
+    if (!native_midi_voice(v) || n->wave >= ALI_BUILTIN_WAVES ||
+        !native_midi_running(&r) || (launch && (r & (1UL << v))))
+        return 0;
+    /* A one-shot may already have ended before a controller update. */
+    if (!launch && !(r & (1UL << v))) return 1;
+    outp(NATIVE_BASE + CIR, v);
+    if ((inpd(NATIVE_BASE + CIR) & 31) != v)
+        return 0;
+    if (launch) {
+        outpd(NATIVE_BASE + CSO, 0);
+        outpd(NATIVE_BASE + LBA, pa);
+        outpd(NATIVE_BASE + EBUF1, 0x30000000UL);
+        outpd(NATIVE_BASE + EBUF2, 0x30000000UL);
+    }
+    outpd(NATIVE_BASE + ESO_DELTA, end_pitch);
+    outpd(NATIVE_BASE + FORMAT, fmt);
+    ok = (!launch || inpd(NATIVE_BASE + LBA) == pa) &&
+         inpd(NATIVE_BASE + ESO_DELTA) == end_pitch;
+    outp(NATIVE_BASE + CIR, 0);
+    if (!ok || !native_midi_running(&r))
+        return 0;
+    if (launch) {
+        outpd(NATIVE_BASE + START, 1UL << v);
+        if (!native_midi_running(&r) || !(r & (1UL << v)))
+            return 0;
+    }
+    return 1;
+}
+static int native_midi_start(void *ctx, unsigned v, uint16_t w, unsigned key,
+                             unsigned vel, const struct ali_midi_channel *c)
+{
+    struct native_hw_note n;
+    (void)ctx;
+    if (!native_midi_voice(v) || w >= ALI_BUILTIN_WAVES) return 0;
+    n.wave = (uint8_t)w; n.key = (uint8_t)key; n.vel = (uint8_t)vel;
+    if (!native_midi_program(v, &n, c, 1)) return 0;
+    hw_midi.pitch[v] = n;
+    return 1;
+}
+static int native_midi_controls(void *ctx, unsigned v, const struct ali_midi_channel *c)
+{
+    (void)ctx;
+    return native_midi_voice(v) && native_midi_program(v, &hw_midi.pitch[v], c, 0);
+}
+static const struct ali_midi_ops native_midi_ops = {
+    native_midi_layers, native_midi_start, native_midi_stop,
+    native_midi_stop, native_midi_controls
+};
+static void native_midi_dispatch(void *ctx, unsigned op, unsigned a, unsigned b)
+{
+    unsigned i;
+    (void)ctx;
+    if (op == 0xff) {
+        for (i=0; i<16 && !hw_midi.midi.held; ++i)
+            (void)ali_midi_event(&hw_midi.midi, &native_midi_ops, 0, 0xb0+i, 120, 0);
+        if (!hw_midi.midi.held) ali_midi_init(&hw_midi.midi, NATIVE_MIDI_MASK);
+    } else {
+        (void)ali_midi_event(&hw_midi.midi, &native_midi_ops, 0, op, a, b);
+    }
+}
+static void native_midi_byte(void *unused, unsigned b)
+{
+    (void)unused;
+    if (!hw_midi.midi.held)
+        ali_midi_feed(&hw_midi.stream, (uint8_t)b, native_midi_dispatch, 0);
+}
+int ferric_native_midi_setup(void *h, uint32_t physical)
+{
+    struct audioout_info_s *aui = h;
+    struct native_card *c;
+    uint32_t r;
+    uint16_t result = 0;
+    if (!ferric_native_selected(h) || hw_midi.owner ||
+        physical < 0x100000UL || (physical & 1023U) ||
+        physical > ALI_DMA_LAST - (ALI_BUILTIN_BYTES - 1))
+        return 0;
+    c = aui->card_private_data;
+    if (c->rate != 48000 || !c->adapter.started || !native_irq_masked(c) ||
+        !native_midi_running(&r) || r != 1 ||
+        !(physical + ALI_BUILTIN_BYTES <= c->physical ||
+          c->physical + NATIVE_BYTES <= physical) ||
+        native_request(c, 8, c->token, &result) || result != NATIVE_MIDI_GRANT)
+        return 0;
+    ali_midi_init(&hw_midi.midi, NATIVE_MIDI_MASK);
+    hw_midi.physical = physical;
+    hw_midi.owner = aui;
+    return 1;
+}
+void ferric_native_midi_tick(void *h)
+{
+    unsigned v;
+    uint32_t running;
+    if (!h || hw_midi.owner != h || hw_midi.failed) return;
+    if (!native_midi_running(&running)) {
+        hw_midi.failed = 1;
+        return;
+    }
+    for (v=1; v<32; ++v) {
+        struct ali_midi_voice *x = &hw_midi.midi.voices[v-1];
+        if ((running & (1UL << v)) || x->state == AM_FREE) continue;
+        if (x->state == AM_RELEASE)
+            (void)ali_midi_reap(&hw_midi.midi, v);
+        else if (hw_midi.pitch[v].wave == 7)
+            x->state = AM_FREE; /* End of a completed one-shot. */
+    }
+    VMPU_DrainHardware(native_midi_byte, 0);
+    if (hw_midi.midi.held) {
+        hw_midi.failed = 1;
+        if (native_midi_running(&running) && (running & NATIVE_MIDI_MASK))
+            outpd(NATIVE_BASE + STOP, running & NATIVE_MIDI_MASK);
+        /* Fault response never releases the sample block or affects voice 0. */
+    }
+}
