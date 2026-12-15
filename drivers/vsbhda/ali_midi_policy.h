@@ -43,8 +43,9 @@ static void ali_midi_defaults(struct ali_midi_channel *c)
 }
 static void ali_midi_init(struct ali_midi *m, uint32_t admitted)
 {
+    static const struct ali_midi empty = {0};
     unsigned i;
-    *m = (struct ali_midi){0};
+    *m = empty;
     m->admitted = admitted & ~1UL;
     for (i = 0; i < 16; ++i) ali_midi_defaults(&m->channels[i]);
 }
