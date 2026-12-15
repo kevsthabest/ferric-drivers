@@ -5,7 +5,25 @@ The known-good built-in hardware MIDI bank stays the default for
 SoundFont on the same ordinary hardware voices, with SB16 PCM on Voice 0.
 No software MIDI renderer, DOS reads, or allocation in the interrupt.
 
-## Prepare the bank once on a host
+## Load an SF2 directly (recommended)
+
+On a separate cold bench boot, use the matched FRES, ALIASET and QPIEMU
+files and `C:\VSBTEST\HDPMI32I.EXE -r` (3.24). Keep the SoundFont path
+short or run from the directory containing it so the DOS command fits.
+
+```bat
+SET BLASTER=A220 I5 D1 H5 T6 P330
+VSBHDA /FALINATIVE /FALIMIDI /SF:MT32.SF2 /P330 /I5 /D1 /H5 /T6 /B2 /PS2048 /F48000 /OPL1
+```
+
+Expect `ALIMIDI: hardware bank ready (direct SF2, port 330h)`. To switch
+banks, fully power off, boot the bench again and change only the filename.
+Unknown or oversized inputs (over 24 MiB per SF2 or compiled bank) refuse
+before playback. The startup compiler uses temporary memory, then frees it;
+only the checked hardware sample bank stays pinned. Without `/FALIMIDI`,
+`/SF:` still uses software rendering.
+
+## Optional: prepare a reusable cache on a host
 
 Use the same pinned TinySoundFont header as the VSBHDA build
 ([source d1414961](https://github.com/Baron-von-Riedesel/VSBHDA/tree/d14149613d26caa5680d65748c6b8ed0283a6d12)).
@@ -31,7 +49,7 @@ voice scheduler can admit, it is refused rather than half-played.
 Do not treat the preview as a substitute for software /SF rendering
 where faithful interpretation is required.
 
-## DOS test
+## Optional cache playback
 
 Copy the matched review bundle and GAME.ASB in a fresh directory. Cold boot
 the bench, preserve both daily profiles and use the known-good
