@@ -6,6 +6,7 @@
 #include "LINEAR.H"
 #include "ali_voice0.c"
 #include "ali_voice0_pm.c"
+#include "ali_synth_probe.h"
 
 #define NATIVE_BASE 0xed00U
 #define NATIVE_BYTES 4096U
@@ -496,6 +497,126 @@ decline:
         return FERRIC_RETAIN;
     c->token = 0;
     return FERRIC_CLEAN_REFUSAL;
+}
+
+/* Startup-only opt-in probe. The matched loader still masks IRQ11 and
+ * owns both locked buffers. No other live user of CIR is admitted here. */
+struct native_note_ctx {
+    struct native_card *card;
+    uint32_t sample_pa;
+    int granted;
+};
+static int native_note_admit(void *opaque, const struct ali_synth_sample *sample)
+{
+    struct native_note_ctx *n = opaque;
+    struct native_card *c = n->card;
+    return n->granted && sample->start == n->sample_pa &&
+        sample->pcm_start == c->physical && sample->pcm_bytes == NATIVE_BYTES &&
+        c->adapter.started && !c->adapter.stop_attempted &&
+        c->lease.phase == ALI_ARMED && native_irq_masked(c) &&
+        native_token_op(c, 2);
+}
+static int native_note_read(void *opaque, uint16_t reg, uint32_t *v)
+{
+    (void)opaque;
+    switch (reg) {
+    case 0x80: case 0x84: case 0x98: case 0xa0: case 0xa4: case 0xc8:
+    case 0xe4: case 0xe8:
+        *v = inpd(NATIVE_BASE + reg);
+        return 1;
+    default: return 0;
+    }
+}
+static int native_note_write(void *opaque, uint16_t reg, uint32_t v)
+{
+    struct native_note_ctx *n = opaque;
+    unsigned voice = inpd(NATIVE_BASE + CIR) & 31;
+    if (!n->granted || !native_irq_masked(n->card))
+        return 0;
+    switch (reg) {
+    case 0x80: case 0x84: if (v != 2 || voice != 0) return 0; break;
+    case 0xe4: if (v != n->sample_pa || voice != 1) return 0; break;
+    case 0xe0: case 0xe8: case 0xf0: case 0xf4: case 0xf8:
+        if (voice != 1) return 0;
+        break;
+    default: return 0;
+    }
+    outpd(NATIVE_BASE + reg, v);
+    return 1;
+}
+static int native_note_select(void *opaque, uint8_t v)
+{
+    struct native_note_ctx *n = opaque;
+    if (!n->granted || v > 1 || !native_irq_masked(n->card) ||
+        (inpd(NATIVE_BASE + CIR) & 31) > 1)
+        return 0;
+    outp(NATIVE_BASE + CIR, v);
+    return (inpd(NATIVE_BASE + CIR) & 31) == v;
+}
+static const struct ali_synth_ops native_note_ops = {
+    native_note_admit, native_note_read, native_note_write, native_note_select
+};
+
+static int native_note_moved(unsigned voice, unsigned frames)
+{
+    uint32_t t, now;
+    unsigned first, i;
+    int moved = 0;
+    if ((inpd(NATIVE_BASE + CIR) & 31) != voice) return 0;
+    t = inpd(NATIVE_BASE + STIMER);
+    first = inpw(NATIVE_BASE + CSO + 2);
+    if (t == UINT32_MAX || first >= frames) return 0;
+    for (i = 0; i < 32768; ++i) {
+        unsigned sample = inpw(NATIVE_BASE + CSO + 2);
+        now = inpd(NATIVE_BASE + STIMER);
+        if ((inpd(NATIVE_BASE + CIR) & 31) != voice || sample >= frames ||
+            now == UINT32_MAX || now - t >= 0x80000000UL)
+            return 0;
+        if (sample != first) moved = 1;
+        if (now - t >= 2048) return moved;
+    }
+    return 0;
+}
+
+/* 1 = both moved and voice 1 stopped; 0 = refusal or inconclusive, with
+ * no unconfirmed active sample; -1 = retain, do not unmask or retry. */
+int ferric_native_note_probe(void *h, uint32_t physical)
+{
+    struct audioout_info_s *aui = h;
+    struct native_note_ctx ctx;
+    struct ali_synth_probe p = {0};
+    struct ali_synth_sample sample = {0};
+    uint16_t mask = 0;
+    int v0 = 0, v1 = 0, started, stopped;
+    if (!ferric_native_selected(h)) return 0;
+    ctx.card = aui->card_private_data;
+    ctx.sample_pa = physical;
+    ctx.granted = 0;
+    sample.start = physical;
+    sample.bytes = 512;
+    sample.routed_last = ALI_DMA_LAST;
+    sample.pcm_start = ctx.card->physical;
+    sample.pcm_bytes = NATIVE_BYTES;
+    if (ctx.card->rate != 48000 || !native_irq_masked(ctx.card) ||
+        physical < 0x100000UL || (physical & 1023) ||
+        !ali_synth_sample_ok(&sample) ||
+        native_request(ctx.card, 7, ctx.card->token, &mask) != 0 || mask != 3)
+        return 0;
+    ctx.granted = 1;
+    started = ali_synth_start(&p, &native_note_ops, &ctx, &sample);
+    if (started) {
+        v0 = native_note_moved(0, NATIVE_BYTES / 4);
+        if (native_note_select(&ctx, 1))
+            v1 = native_note_moved(1, 256);
+        if (!native_note_select(&ctx, 0))
+            return -1;
+    }
+    if (p.state == ALI_SYNTH_FRESH)
+        return 0;
+    stopped = ali_synth_stop(&p, &native_note_ops, &ctx);
+    if (!stopped || !ali_synth_eq(&native_note_ops, &ctx, 0x98, 2, 0))
+        return -1;
+    return v0 && v1;
 }
 
 /* Snapshot hardware after START, while IRQ11 is still masked. The

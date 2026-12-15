@@ -76,9 +76,11 @@ extern tsf *tsfrenderer;
 extern struct globalvars gvars;
 int ferric_native_requested;
 int ferric_native_trace_requested;
+static int ferric_native_note_requested;
 extern int ferric_native_selected(void *);
 extern int ferric_native_buffer(void *, uint32_t, void *, unsigned, unsigned);
 extern int ferric_native_arm(void *);
+extern int ferric_native_note_probe(void *, uint32_t);
 extern int ferric_native_playing(void *);
 extern void ferric_native_kick_capture(void *);
 extern void ferric_native_kick_report(void);
@@ -182,7 +184,7 @@ static int ferric_legacy_setrate(void *h, int rate, int channels, int bits)
 {
     return AU_setrate(h, rate, channels, bits);
 }
-static struct ferric_xms_ring ferric_ali_ring;
+static struct ferric_xms_ring ferric_ali_ring, ferric_note_ring;
 static struct {
     void *owner;
     unsigned bytes, period, rate, channels, bits;
@@ -207,6 +209,18 @@ static int ferric_ali_prepare_rate(void *h, int rate, int channels, int bits)
                                   NearPtr(ferric_ali_ring.map.address),
                                   FXMS_BYTES, FXMS_BYTES / 2))
             return 0;
+        if (ferric_native_note_requested) {
+            unsigned i;
+            volatile short *wave;
+            if (rate != 48000 || ferric_xms_pin(&ferric_note_ring))
+                return 0;
+            wave = NearPtr(ferric_note_ring.map.address);
+            /* Low-amplitude synthetic triangle, three cycles per loop. */
+            for (i = 0; i < 256; i++) {
+                unsigned t = (i * 3U) & 255U;
+                wave[i] = (short)((int)(t < 128 ? t : 255U - t) * 32 - 2032);
+            }
+        }
         return AU_setrate(h, rate, channels, bits); /* software-only native rate hook */
     }
     return rate;
@@ -237,6 +251,8 @@ static void ferric_loader_pic_remask(void *h, unsigned irq)
 static void ferric_ali_release(void *h)
 {
     /* The loader only calls this after a clean, never-armed close. */
+    if (h == ferric_ali_pcm.owner && ferric_note_ring.state == FXMS_PINNED)
+        (void)ferric_xms_unpin(&ferric_note_ring);
     if (h == ferric_ali_pcm.owner && ferric_ali_ring.state == FXMS_PINNED &&
         !ferric_xms_unpin(&ferric_ali_ring))
         memset(&ferric_ali_pcm, 0, sizeof(ferric_ali_pcm));
@@ -399,6 +415,20 @@ static int ferric_int31_installed;
                        arm_rc, ready, mask);
                 goto errexit;
             }
+            if (ferric_native_note_requested) {
+                int note;
+                if (ferric_note_ring.state != FXMS_PINNED ||
+                    !ferric_xms_info(&ferric_note_ring.xms, ferric_note_ring.handle, 1))
+                    note = 0;
+                else
+                    note = ferric_native_note_probe(gm.hAU, ferric_note_ring.physical);
+                if (note < 0) {
+                    printf("ALINOTE: retained; cold power-off required\\n");
+                    goto errexit;
+                }
+                printf("ALINOTE: %s\\n", note ? "both cursors advanced; voice 1 stopped"
+                                                   : "refused or movement not proven");
+            }
             ferric_native_kick_capture(gm.hAU);
             if (!ferric_finish_irq(&ferric_gate, irq, ferric_loader_pic_mask,
                                    ferric_loader_pic_unmask, ferric_loader_pic_remask,
@@ -428,13 +458,21 @@ static int ferric_int31_installed;
                 ferric_native_requested = 1;
                 continue;
             }
+            if (strlen(argv[i]) == 8 && !memicmp(argv[i], "FALINOTE", 8)) {
+                ferric_native_note_requested = 1;
+                continue;
+            }
             if (strlen(argv[i]) == 9 && !memicmp(argv[i], "FALITRACE", 9)) {
                 ferric_native_trace_requested = 1;
                 continue;
             }
             for( j = 0;''')
     text = once(text, '    if ( (gm.hAU = AU_init( &gvars ) ) == 0 ) {',
-                '''    if (ferric_native_requested && driver_name) {
+                '''    if (ferric_native_note_requested && !ferric_native_requested) {
+        printf("Ferric audio: /FALINOTE requires /FALINATIVE\\n");
+        goto errexit;
+    }
+    if (ferric_native_requested && driver_name) {
         printf("Ferric audio: /FALINATIVE cannot be combined with /DF\\n");
         goto errexit;
     }
@@ -475,7 +513,7 @@ static int ferric_int31_installed;
 
     for name in ("ferric_loader_gate.h", "ferric_loader_test.h", "ferric_xms_probe.h",
                  "ferric_native.c", "ali_voice0.c", "ali_voice0.h",
-                 "ali_voice0_pm.c", "ali_voice0_pm.h", "alilease.h"):
+                 "ali_voice0_pm.c", "ali_voice0_pm.h", "ali_synth_probe.h", "alilease.h"):
         shutil.copyfile(Path(__file__).parent / name, root / "src" / name)
 
 

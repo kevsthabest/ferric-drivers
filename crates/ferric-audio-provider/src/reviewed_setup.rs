@@ -29,7 +29,7 @@ unsafe impl Sync for HeldCell {}
 static HELD: HeldCell = HeldCell(UnsafeCell::new(None));
 // Scoped audio reservation, promoted before any controller write.
 #[derive(Clone, Copy)]
-struct Preflight { token: u16, route: Snapshot, plan: Irq11Plan, playback_held: bool, legacy_attempted: bool }
+struct Preflight { token: u16, route: Snapshot, plan: Irq11Plan, playback_held: bool, legacy_attempted: bool, synth_granted: bool }
 struct PreflightState { next: u16, held: Option<Preflight> }
 struct PreflightCell(UnsafeCell<PreflightState>);
 unsafe impl Sync for PreflightCell {} // Same serialized Jemm entry as GRADE.
@@ -500,11 +500,11 @@ pub extern "C" fn aud_setup_preflight(op: u32, token: u32) -> u32 {
         }
         unsafe {
             (*PREFLIGHT.0.get()).next = next.wrapping_add(1);
-            (*PREFLIGHT.0.get()).held = Some(Preflight { token: next, route, plan, playback_held: false, legacy_attempted: false });
+            (*PREFLIGHT.0.get()).held = Some(Preflight { token: next, route, plan, playback_held: false, legacy_attempted: false, synth_granted: false });
         }
         return u32::from(next) << 16;
     }
-    if !matches!(op, 2 | 3 | 4 | 6) { return 4; }
+    if !matches!(op, 2 | 3 | 4 | 6 | 7) { return 4; }
     let Some(prior) = (unsafe { (*PREFLIGHT.0.get()).held }) else { return 4; };
     if token != u32::from(prior.token) { return 4; }
     if unsafe { aud_setup_fres_ready() } != 0x0001_0000 { set_grade(1); return 7; }
@@ -521,6 +521,20 @@ pub extern "C" fn aud_setup_preflight(op: u32, token: u32) -> u32 {
         }
         unsafe { (*PREFLIGHT.0.get()).held = Some(Preflight { playback_held: true, ..prior }); }
         return token << 16;
+    }
+    if op == 7 {
+        // Explicit experimental grant: no writes to controller, PCI, or PIC.
+        // The endpoint is already exclusively reserved in FRES. Only voice 0
+        // may be live and voice 1's interrupt must not be pending or enabled.
+        if !prior.playback_held || !prior.legacy_attempted || prior.synth_granted ||
+            cold_snapshot(prior.route.bridge, prior.plan) != Some(prior.route) ||
+            in32(0xed80) != 1 || in32(0xed84) != 1 || in32(0xeda4) != 1 ||
+            in32(0xed98) & !1 != 0 || in32(0xeda0) & 31 != 0
+        {
+            return 7;
+        }
+        unsafe { (*PREFLIGHT.0.get()).held = Some(Preflight { synth_granted: true, ..prior }); }
+        return 3 << 16; // voice mask 0b11, not a replacement token
     }
     if op == 6 {
         // Only the already-promoted, idle 00:06.0 audio function. The
