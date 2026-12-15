@@ -81,6 +81,7 @@ def main(root):
 #include "ferric_loader_test.h"
 #include "ferric_xms_probe.h"
 #include "ali_midi_bank.h"
+#include "ali_sf_bank.h"
 #include <time.h>
 
 #if !VMPU || !SOUNDFONT
@@ -92,11 +93,15 @@ extern struct globalvars gvars;
 int ferric_native_requested;
 int ferric_native_trace_requested;
 static int ferric_native_note_requested, ferric_native_midi_requested;
+static const char *ferric_bank_path;
+static const uint8_t *ferric_bank_data;
+static unsigned ferric_bank_bytes;
 extern int ferric_native_selected(void *);
 extern int ferric_native_buffer(void *, uint32_t, void *, unsigned, unsigned);
 extern int ferric_native_arm(void *);
 extern int ferric_native_note_probe(void *, uint32_t);
 extern int ferric_native_midi_setup(void *, uint32_t);
+extern int ferric_native_sf_setup(void *, uint32_t, const void *, unsigned);
 extern int ferric_native_playing(void *);
 extern void ferric_native_kick_capture(void *);
 extern void ferric_native_kick_report(void);
@@ -201,6 +206,39 @@ static int ferric_legacy_setrate(void *h, int rate, int channels, int bits)
     return AU_setrate(h, rate, channels, bits);
 }
 static struct ferric_xms_ring ferric_ali_ring, ferric_note_ring;
+
+/* DOS file IO only before traps, IRQ delivery, or sample DMA are armed. */
+static int ferric_load_bank(const char *path)
+{
+    FILE *file = fopen(path, "rb");
+    long size;
+    unsigned span;
+    uint8_t *data;
+    int ok = 0;
+    if (!file)
+        return 0;
+    if (fseek(file,0L,SEEK_END) || (size = ftell(file)) < ASB_HEADER ||
+        (unsigned long)size > ASB_MAX_BYTES || fseek(file,0L,SEEK_SET) ||
+        ferric_xms_pin_size(&ferric_note_ring, ((unsigned)size + 1023U) / 1024U))
+        goto done;
+    span = ferric_note_ring.kib * 1024U;
+    if (!(ferric_note_ring.physical + span <= ferric_ali_ring.physical ||
+          ferric_ali_ring.physical + FXMS_BYTES <= ferric_note_ring.physical))
+        goto done;
+    if (!(ferric_note_ring.map.address + span - 1U < ferric_ali_ring.map.address ||
+          ferric_ali_ring.map.address + FXMS_BYTES - 1U < ferric_note_ring.map.address))
+        goto done;
+    data = NearPtr(ferric_note_ring.map.address);
+    if (fread(data,1,(unsigned)size,file) != (unsigned)size ||
+        !asb_validate(data,(unsigned)size))
+        goto done;
+    ferric_bank_data = data;
+    ferric_bank_bytes = (unsigned)size;
+    ok = 1;
+done:
+    fclose(file);
+    return ok;
+}
 static struct {
     void *owner;
     unsigned bytes, period, rate, channels, bits;
@@ -226,8 +264,15 @@ static int ferric_ali_prepare_rate(void *h, int rate, int channels, int bits)
                                   FXMS_BYTES, FXMS_BYTES / 2))
             return 0;
         if (ferric_native_midi_requested) {
-            if (rate != 48000 || ferric_xms_pin(&ferric_note_ring) ||
-                !ali_builtin_bank(NearPtr(ferric_note_ring.map.address), FXMS_BYTES))
+            if (rate != 48000)
+                return 0;
+            if (ferric_bank_path) {
+                if (!ferric_load_bank(ferric_bank_path)) {
+                    printf("ALISF: bank unavailable or invalid; not installed\\n");
+                    return 0;
+                }
+            } else if (ferric_xms_pin(&ferric_note_ring) ||
+                       !ali_builtin_bank(NearPtr(ferric_note_ring.map.address), FXMS_BYTES))
                 return 0;
         }
         if (ferric_native_note_requested) {
@@ -252,7 +297,7 @@ static int ferric_ali_ring_ready(void *h)
     return ferric_native_selected(h) && h == ferric_ali_pcm.owner &&
         ferric_ali_pcm.bytes == FXMS_BYTES && ferric_ali_pcm.period == FXMS_BYTES / 2 &&
         ferric_ali_ring.state == FXMS_PINNED &&
-        ferric_xms_info(&ferric_ali_ring.xms, ferric_ali_ring.handle, 1);
+        ferric_xms_info(&ferric_ali_ring.xms, ferric_ali_ring.handle, 1, FXMS_KIB);
 }
 /* The first hardware candidate has no live unload or restart. */
 static int ferric_ali_stop(void *h) { (void)h; return 0; }
@@ -439,7 +484,7 @@ static int ferric_int31_installed;
             if (ferric_native_note_requested) {
                 int note;
                 if (ferric_note_ring.state != FXMS_PINNED ||
-                    !ferric_xms_info(&ferric_note_ring.xms, ferric_note_ring.handle, 1))
+                    !ferric_xms_info(&ferric_note_ring.xms, ferric_note_ring.handle, 1, ferric_note_ring.kib))
                     note = 0;
                 else
                     note = ferric_native_note_probe(gm.hAU, ferric_note_ring.physical);
@@ -452,8 +497,11 @@ static int ferric_int31_installed;
             }
             if (ferric_native_midi_requested &&
                 (ferric_note_ring.state != FXMS_PINNED ||
-                 !ferric_xms_info(&ferric_note_ring.xms, ferric_note_ring.handle, 1) ||
-                 !ferric_native_midi_setup(gm.hAU, ferric_note_ring.physical))) {
+                 !ferric_xms_info(&ferric_note_ring.xms, ferric_note_ring.handle, 1, ferric_note_ring.kib) ||
+                 !(ferric_bank_path ?
+                    ferric_native_sf_setup(gm.hAU, ferric_note_ring.physical,
+                                           ferric_bank_data, ferric_bank_bytes) :
+                    ferric_native_midi_setup(gm.hAU, ferric_note_ring.physical)))) {
                 printf("ALIMIDI: hardware bank admission refused\\n");
                 goto errexit;
             }
@@ -466,7 +514,8 @@ static int ferric_int31_installed;
             }
             ferric_native_kick_report();
             if (ferric_native_midi_requested)
-                printf("ALIMIDI: hardware bank ready (built-in, port 330h)\\n");
+                printf("ALIMIDI: hardware bank ready (%s, port 330h)\\n",
+                       ferric_bank_path ? "SoundFont ASB1" : "built-in");
         } else {
             _InstallInt31( &gvars );
             PIC_UnmaskIRQ( AU_getirq( gm.hAU ) );
@@ -488,6 +537,10 @@ static int ferric_int31_installed;
                 ferric_native_requested = 1;
                 continue;
             }
+            if (strlen(argv[i]) > 7 && !memicmp(argv[i], "FABANK:", 7)) {
+                ferric_bank_path = argv[i] + 7;
+                continue;
+            }
             if (strlen(argv[i]) == 8 && !memicmp(argv[i], "FALIMIDI", 8)) {
                 ferric_native_midi_requested = 1;
                 continue;
@@ -502,7 +555,11 @@ static int ferric_int31_installed;
             }
             for( j = 0;''')
     text = once(text, '    if ( (gm.hAU = AU_init( &gvars ) ) == 0 ) {',
-                '''    if (ferric_native_midi_requested &&
+                '''    if (ferric_bank_path && !ferric_native_midi_requested) {
+        printf("Ferric audio: /FABANK requires /FALIMIDI\\n");
+        goto errexit;
+    }
+    if (ferric_native_midi_requested &&
         (!ferric_native_requested || ferric_native_note_requested || gvars.soundfont || gvars.mpu != 0x330)) {
         printf("Ferric audio: /FALIMIDI needs /FALINATIVE /P330; omit /SF and /FALINOTE\\n");
         goto errexit;
@@ -564,7 +621,7 @@ static int ferric_int31_installed;
     for name in ("ferric_loader_gate.h", "ferric_loader_test.h", "ferric_xms_probe.h",
                  "ferric_native.c", "ali_voice0.c", "ali_voice0.h",
                  "ali_voice0_pm.c", "ali_voice0_pm.h", "ali_synth_probe.h", "alilease.h",
-                 "ali_midi_policy.h", "ali_midi_bank.h", "ali_midi_stream.h", "ali_hw_midi.c"):
+                 "ali_midi_policy.h", "ali_midi_bank.h", "ali_midi_stream.h", "ali_sf_bank.h", "ali_hw_midi.c"):
         shutil.copyfile(Path(__file__).parent / name, root / "src" / name)
 
 

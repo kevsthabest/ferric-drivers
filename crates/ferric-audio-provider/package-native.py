@@ -29,6 +29,7 @@ if (b"FALINATIVE" not in members["VSBHDA.EXE"]
         or b"ALIKICK: lba=" not in members["VSBHDA.EXE"]
         or b"FALITRACE" not in members["VSBHDA.EXE"]
         or b"FALIMIDI" not in members["VSBHDA.EXE"]
+        or b"FABANK:" not in members["VSBHDA.EXE"]
         or b"ALITRACE v1:" not in members["ALITRACE.COM"]
         or b"ALIREFILL v1:" not in members["ALITRACE.COM"]
         or b"ALIASET " not in members["ALIASET.JLM"]
@@ -49,7 +50,11 @@ Do not use the root copy from the bench boot (v3.20); VSBHDA needs v3.21+.
 Set BLASTER=A220 I5 D1 H5 T6 P330 and run:
   VSBHDA /FALINATIVE /FALIMIDI /P330 /I5 /D1 /H5 /T6 /B2 /PS2048 /F48000 /OPL1
 This selects the built-in hardware MIDI bank. Omit /SF, /MV and /FALINOTE.
-The software SoundFont path remains available separately without /FALIMIDI.
+Optional /FABANK:GAME.ASB selects a preconverted hardware SoundFont. Use
+the sf2ali host converter described in drivers/vsbhda/ALI-SF2-REVIEW.md.
+This is a test candidate for the ALi wavetable subset, not exact SF2
+rendering or a new software synthesizer. The software /SF path remains
+available separately without /FALIMIDI.
 /DF is not allowed with /FALINATIVE. This build uses the
 known existing ED00/IRQ11 route; a cold/unrouted or busy controller
 refuses. It does not reset a cold codec or move PCI/IRQ resources.

@@ -1,0 +1,57 @@
+# Standalone ALi hardware SoundFont preview
+
+The known-good built-in hardware MIDI bank stays the default for
+`/FALIMIDI`. An optional compiled bank lets the M5451 play samples from a
+SoundFont on the same ordinary hardware voices, with SB16 PCM on Voice 0.
+No software MIDI renderer, DOS reads, or allocation in the interrupt.
+
+## Prepare the bank once on a host
+
+Use the same pinned TinySoundFont header as the VSBHDA build
+([source d1414961](https://github.com/Baron-von-Riedesel/VSBHDA/tree/d14149613d26caa5680d65748c6b8ed0283a6d12)).
+With a C11 compiler, from the Ferric repository root:
+
+```sh
+cc -std=c11 -O2 -I/path/to/VSBHDA/src/tsf drivers/vsbhda/sf2ali.c -lm -o sf2ali
+./sf2ali MT32.SF2 GAME.ASB
+```
+
+Only convert local banks you trust. The tool uses VSBHDA's TinySoundFont
+to resolve presets/instrument zones and won't overwrite an existing file.
+It preserves 16-bit samples, tuning, key/velocity layers, and percussion
+bank 128. This first ALi backend does not duplicate SF2 envelopes, stereo
+pan, filter/modulation/FX, exclusive groups, or sustained release tails.
+For looped regions it plays the sustain loop directly (no attack prefix):
+the existing ALi loop wraps to the base of each DMA sample. Out-of-range
+pitches saturate; long samples are box-filtered down to fit the hardware
+length field. Unsupported sizes/layouts are refused. Maximum bank size
+is 24 MiB, 2048 regions, 128 per preset, 65536 frames per sample, and
+eight layers per note. If a note asks for more layers than the hardware
+voice scheduler can admit, it is refused rather than half-played.
+Do not treat the preview as a substitute for software /SF rendering
+where faithful interpretation is required.
+
+## DOS test
+
+Copy the matched review bundle and GAME.ASB in a fresh directory. Cold boot
+the bench, preserve both daily profiles and use the known-good
+`C:\VSBTEST\HDPMI32I.EXE -r` (3.24), after FRES, ALIASET and QPIEMU.
+Keep the path short for the DOS command tail:
+
+```bat
+SET BLASTER=A220 I5 D1 H5 T6 P330
+VSBHDA /FALINATIVE /FALIMIDI /FABANK:GAME.ASB /P330 /I5 /D1 /H5 /T6 /B2 /PS2048 /F48000 /OPL1
+```
+
+Expect `ALIMIDI: hardware bank ready (SoundFont ASB1, port 330h)`.
+A missing/invalid bank refuses before arming Voice 0; there is no silent
+fallback. With the same Doom test as #202, listen for GM instruments,
+percussion and SB16 effects at full speed first. The host tests use the
+self-authored SoundFont fixture to check real converted sample offsets,
+pitch and that Voice 0 isn't reprogrammed. QEMU cannot qualify ALi playback.
+
+No live unload: the disk file is read only during startup into a separate
+bounded locked XMS allocation. The runtime validates metadata, pitch,
+sample lengths, padding and DMA bounds before admission. IRQ note dispatch
+only consults that pinned bank. As with the built-in hardware mode, power
+off after a retained-state error; do not retry in the same boot.
