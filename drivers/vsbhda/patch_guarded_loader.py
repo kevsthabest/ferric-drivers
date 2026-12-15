@@ -229,11 +229,23 @@ static int ferric_bank_disjoint(const struct ferric_xms_ring *a,
 static uint8_t *ferric_alloc_bank(uint32_t size)
 {
     struct ferric_xms_ring *r = ferric_loading_bank;
-    if (size < ASB_HEADER || size > ASB_MAX_BYTES ||
-        ferric_xms_pin_size(r, (size + 1023U) / 1024U) ||
-        !ferric_bank_disjoint(r, &ferric_ali_ring) ||
-        (r == &ferric_alt_ring && !ferric_bank_disjoint(r, &ferric_note_ring)))
+    int rc;
+    if (size < ASB_HEADER || size > ASB_MAX_BYTES)
         return 0;
+    /* Two small adjacent banks must not share an HDPMI mapping page. */
+    rc = ferric_xms_pin_size(r, ((size + 4095U) / 4096U) * 4U);
+    if (rc) {
+        printf("ALIBANK: slot %u XMS refusal %d\\n",
+               r == &ferric_alt_ring ? 2U : 1U,rc);
+        return 0;
+    }
+    if ((r->physical & 4095U) || (r->map.address & 4095U) ||
+        !ferric_bank_disjoint(r, &ferric_ali_ring) ||
+        (r == &ferric_alt_ring && !ferric_bank_disjoint(r, &ferric_note_ring))) {
+        printf("ALIBANK: slot %u mapping not independent\\n",
+               r == &ferric_alt_ring ? 2U : 1U);
+        return 0;
+    }
     return NearPtr(r->map.address);
 }
 
