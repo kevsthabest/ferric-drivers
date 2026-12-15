@@ -62,7 +62,7 @@ int main(void) {
     assert(f.releases == 2 && ali_midi_reap(&m, 1));
     assert(!ali_midi_reap(&m, 1) && !ali_midi_reap(&m, 0));
     assert(ali_midi_event(&m,&ops,&f,0x99,35,100));
-    assert(f.bank == 128 && f.stops == 1);
+    assert(f.bank == 0x4000U && f.stops == 1);
     assert(ali_midi_event(&m,&ops,&f,0xe9,127,127));
     assert(f.controls == 2);
     assert(ali_midi_event(&m,&ops,&f,0xb9,120,0) && f.stops == 3);
