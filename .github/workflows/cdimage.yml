@@ -1,0 +1,31 @@
+name: CD image host checks
+on:
+  pull_request:
+    paths:
+      - 'drivers/cdimage/**'
+      - '.github/workflows/cdimage.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'drivers/cdimage/**'
+      - '.github/workflows/cdimage.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  cdimage-host:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: drivers/cdimage
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Build and run parser and converter tests
+        run: |
+          set -eu
+          flags='-std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=undefined'
+          cc $flags cdimage_parser.c test_cdimage.c -o cdcheck
+          ./cdcheck
+          cc $flags cdimage_parser.c cue2iso.c -o cue2iso
+          python3 test_cue2iso.py --exe ./cue2iso
