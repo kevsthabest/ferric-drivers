@@ -18,5 +18,5 @@ jobs:
       - name: Verify MPU replies, timestamped tracks and direct MIDI packets
         run: |
           cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
-            drivers/vsbhda/mpu401/intelligent.c drivers/vsbhda/mpu401/test_intelligent.c -o /tmp/test-mpu401
+            drivers/vsbhda/mpu401/intelligent.c drivers/vsbhda/mpu401/guest_bus.c drivers/vsbhda/mpu401/test_intelligent.c -o /tmp/test-mpu401
           ASAN_OPTIONS=detect_leaks=0 /tmp/test-mpu401
