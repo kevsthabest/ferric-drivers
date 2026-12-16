@@ -172,6 +172,40 @@ static int play_dma3_fixture(void)
         pcm[4]==500 && pcm[5]==32767 && pcm[6]==700 && pcm[7]==800;
 }
 
+static uint32_t probe_ind(unsigned);
+#pragma aux probe_ind = "in eax,dx" parm [edx] value [eax] modify exact [eax]
+static void probe_outd(unsigned, uint32_t);
+#pragma aux probe_outd = "out dx,eax" parm [edx] [eax] modify exact []
+
+static void observe_backend_pci(void)
+{
+    __dpmi_regs r;
+    uint32_t saved=probe_ind(0xcf8);
+    unsigned devfn;
+    memset(&r,0,sizeof(r));
+    r.x.ax=0xb101;
+    r.x.flags=0x203;
+    r.x.ss=(uint16_t)(_linear_rmstack>>4);
+    r.x.sp=0x400;
+    __dpmi_simulate_real_mode_interrupt(0x1a,&r);
+    printf("GUSWAV PCI BIOS: AX=%04x FLAGS=%04x SIG=%08lx\n",
+           r.x.ax,r.x.flags,r.d.edx);
+    for (devfn=0; devfn<256; ++devfn) {
+        uint32_t base=UINT32_C(0x80000000)|((uint32_t)devfn<<8);
+        uint32_t id, cls, a, b;
+        probe_outd(0xcf8,base);
+        id=probe_ind(0xcfc);
+        if ((id & 0xffff)==0xffff) continue;
+        probe_outd(0xcf8,base|8); cls=probe_ind(0xcfc);
+        if ((cls>>24)!=4) continue;
+        probe_outd(0xcf8,base|0x10); a=probe_ind(0xcfc);
+        probe_outd(0xcf8,base|0x14); b=probe_ind(0xcfc);
+        printf("GUSWAV PCI multimedia: %02x ID=%08lx CLASS=%08lx BAR0=%08lx BAR1=%08lx\n",
+               devfn,(unsigned long)id,(unsigned long)cls,(unsigned long)a,(unsigned long)b);
+    }
+    probe_outd(0xcf8,saved);
+}
+
 static void capture_backend(void *ctx, int16_t *pcm, unsigned samples)
 {
     AU_writedata(ctx,pcm,samples);
@@ -189,6 +223,7 @@ static int play_to_backend(void)
     gvars.freq=48000;
     gvars.buffers=2;
     gvars.period_size=512;
+    observe_backend_pci();
     au=AU_init(&gvars);
     if (!au) {
         printf("GUSPROBE: backend missing (rate %d)\n",gvars.freq);
