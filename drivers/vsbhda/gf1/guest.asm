@@ -5,7 +5,17 @@ org 100h
     push cs
     pop ds
     mov byte [stage],'1'
-    mov al,[82h]
+    xor cx,cx
+    mov cl,[80h]
+    mov si,81h
+.skip:
+    jcxz fail
+    lodsb
+    dec cx
+    cmp al,' '
+    je .skip
+    cmp al,9
+    je .skip
     cmp al,'1'
     je .number
     cmp al,'2'
@@ -164,5 +174,4 @@ seen db 0
 status dw 0
 pass_msg db 'GUSGUEST ?: independent IRQ7 PASS',13,10,'$'
 fail_msg db 'GUSGUEST: independent IRQ7 FAIL stage='
-stage db '0',13,10,'
-
+stage db '0',13,10,'$'
