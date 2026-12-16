@@ -19,7 +19,8 @@ static uint8_t probe_pcm[3];
 static volatile uint8_t *probe_live;
 static uint8_t probe_query, probe_armed;
 static int probe_resident, probe_music, probe_standard, probe_pic;
-static unsigned probe_pic_stage, probe_pic_dispatch;
+static unsigned probe_pic_stage, probe_pic_dispatch, probe_pic_registered;
+void Ferric_MPU_PICReady(int ready) { probe_pic_registered = ready != 0; }
 int Ferric_MPU_PICEnabled(void) { return probe_pic; }
 
 /* Only consume the exact, specific protected transaction. The physical
@@ -294,6 +295,7 @@ static __dpmi_raddr probe_coex_old_timer;
 static int probe_coex_prepare(void)
 {
     volatile uint8_t *code;
+    if (probe_pic && !probe_pic_registered) return 0;
     if (!dwDS) dwDS = probe_stack_selector();
     if (!dwDS || !__djgpp_stack_top || sizeof(irq_blob)>256) return 0;
     probe_coex_linear = probe_alloc(&probe_coex_sel);
