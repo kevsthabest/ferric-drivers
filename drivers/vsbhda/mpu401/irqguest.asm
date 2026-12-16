@@ -193,6 +193,13 @@ irq9:
     xchg al, ah
     mov [cs:sb_dma_at_mpu], ax
 %endif
+%ifdef MPU_PIC_TEST
+    ; Real, specific PIC commands. There is no private gate call in this client.
+    mov al, 61h
+    out 0a0h, al
+    mov al, 62h
+    out 20h, al
+%endif
     inc byte [cs:seen]
     pop dx
     pop ax
