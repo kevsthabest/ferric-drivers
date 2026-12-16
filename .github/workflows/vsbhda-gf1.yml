@@ -26,3 +26,10 @@ jobs:
             drivers/vsbhda/gf1/gf1.c drivers/vsbhda/gf1/sample_engine.c \
             drivers/vsbhda/gf1/test_sample_engine.c -o /tmp/test-gf1-sample
           ASAN_OPTIONS=detect_leaks=0 /tmp/test-gf1-sample
+      - name: Replay GF1 guest registers through sample DMA and rendering
+        run: |
+          cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
+            drivers/vsbhda/gf1/gf1.c drivers/vsbhda/gf1/sample_engine.c \
+            drivers/vsbhda/gf1/register_engine.c drivers/vsbhda/gf1/test_register_engine.c \
+            -o /tmp/test-gf1-register-engine
+          ASAN_OPTIONS=detect_leaks=0 /tmp/test-gf1-register-engine

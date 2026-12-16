@@ -48,6 +48,17 @@ maximum pump size, and rejecting an out-of-range destination. The caller
 must still supply the DOS guest DMA controller and forward completion as a
 virtual GF1 interrupt. The test then renders the uploaded 8-bit sample with
 one mono voice into signed stereo PCM, including pitch step, pan, saturation,
-stop and looping. It compares the PCM values exactly. It does not program
-voice registers yet or install a VSBHDA mixer callback, and nothing is audible
-in DOS from this draft.
+stop and looping. It compares the PCM values exactly. The sample engine itself does not install a VSBHDA mixer callback, and
+nothing is audible in DOS from this draft.
+
+## Guest-register rehearsal
+
+The foreground fixture drives GF1 port writes rather than calling upload or
+voice-start directly: 41h/42h select an 8-bit host-to-DRAM transfer and
+acknowledge terminal count, while voice zero uses 00h–05h, 09h and 0Ah–0Ch
+for control, frequency, start/end/current addresses, volume and pan. This
+slice accepts only signed 8-bit samples, whole-sample addresses, forward
+playback at the GF1-native render cadence, current=start, and full volume.
+The end is exclusive in this slice. Other channel/format/volume cases are
+not implemented. A test callback supplies the virtual DMA bytes; DOS 8237
+state, IRQ dispatch, physical audio and the VSBHDA mixer are not connected.

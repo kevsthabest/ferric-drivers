@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#include "register_engine.h"
+#include <assert.h>
+#include <stdio.h>
+
+static uint8_t ram[GF1_RAM_BYTES];
+static int free_port(void *c, unsigned p) { (void)c; (void)p; return 0; }
+static int read_byte(void *c, uint32_t off, uint8_t *v)
+{
+    const uint8_t *data=c;
+    if (off>=3) return 0;
+    *v=data[off];
+    return 1;
+}
+static void out(struct gf1_register_engine *e,unsigned p,unsigned w,uint16_t v)
+{
+    assert(gf1_register_access(e,p,w,1,&v));
+}
+static unsigned in(struct gf1_register_engine *e,unsigned p,unsigned w)
+{
+    uint16_t v=0;
+    assert(gf1_register_access(e,p,w,0,&v));
+    return v;
+}
+static void reg(struct gf1_register_engine *e,unsigned r,uint16_t v)
+{
+    out(e,0x343,1,(uint16_t)r);
+    out(e,0x344,2,v);
+}
+
+int main(void)
+{
+    struct gf1_guest g;
+    struct gf1_register_engine e;
+    uint8_t bytes[]={0x20,0xe0,0x7f};
+    int16_t pcm[8]={0};
+    assert(gf1_guest_init(&g,1,free_port,NULL,ram,sizeof(ram)));
+    gf1_register_engine_init(&e,&g,read_byte,bytes,sizeof(bytes));
+    reg(&e,0x4c,0x700); reg(&e,0x4c,0x700);
+    reg(&e,0x42,0x0020); /* paragraph address = DRAM byte 0x200 */
+    reg(&e,0x41,0x2300); /* reverse direction unsupported */
+    assert(!gf1_register_pump(&e,3) && ram[0x200]==0);
+    out(&e,0x343,1,0x41);
+    out(&e,0x345,1,0x21); /* split high lane starts DMA and enables TC status */
+    assert(gf1_register_pump(&e,2)==2 && in(&e,0x345,1)==0x21);
+    assert(gf1_register_pump(&e,2)==1);
+    assert(in(&e,0x344,1)==0); /* low byte doesn't acknowledge TC */
+    assert(in(&e,0x344,2)==0x6000 && in(&e,0x345,1)==0x20);
+    assert(ram[0x200]==0x20 && ram[0x201]==0xe0 && ram[0x202]==0x7f);
+
+    reg(&e,0x01,0x0400); /* unity at GF1 native rendering cadence */
+    reg(&e,0x02,4); reg(&e,0x03,0); /* 0x200 << 9 */
+    reg(&e,0x04,4); reg(&e,0x05,0x0600); /* 0x203 << 9 */
+    reg(&e,0x0a,4); reg(&e,0x0b,0);
+    reg(&e,0x0c,0x0f00);
+    reg(&e,0x09,0xfff0);
+    out(&e,0x342,1,1); reg(&e,0x00,0);
+    assert(!e.sample.playing);
+    out(&e,0x342,1,0); reg(&e,0x00,0);
+    assert(gf1_sample_mix(&e.sample,pcm,4)==3);
+    assert(pcm[0]==0 && pcm[1]==8192 && pcm[2]==0 && pcm[3]==-8192 &&
+           pcm[4]==0 && pcm[5]==32512 && pcm[6]==0 && pcm[7]==0);
+    out(&e,0x343,1,0x80);
+    assert(in(&e,0x345,1)==3);
+    reg(&e,0x4c,0);
+    assert(!e.sample.playing && !e.terminal && ram[0x200]==0x20);
+    puts("GF1 guest DMA/voice registers to deterministic PCM PASS");
+    return 0;
+}
