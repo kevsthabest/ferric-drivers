@@ -138,4 +138,22 @@ assert b"FGUSRM" not in (Path(sys.argv[1]).parent / "VSBHDA.EXE").read_bytes()
 b[off+1] = ord("X")
 Path(sys.argv[1]).write_bytes(b)
 PYGUS
+    if [ "${FERRIC_VSBHDA_GUARDED_REVIEW:-0}" = 1 ]; then
+        python3 -c 'from pathlib import Path; p=Path("src/MAIN.C"); b=p.read_bytes(); old=b"#define GUS_NATIVE_LAUNCHER 0"; assert b.count(old)==1; p.write_bytes(b.replace(old,b"#define GUS_NATIVE_LAUNCHER 1"))'
+        grep -F '#define GUS_NATIVE_LAUNCHER 1' src/MAIN.C
+        make -s -f Linux.mak -W src/MAIN.C ow/VSBHDA.EXE CC=wcc386 CPP=wpp386 LIB=wlib LINK=wlink ASM="$asm" USEJWL=0
+        python3 - "$out/GUSALI.EXE" <<'PYGUSALI'
+from pathlib import Path
+from struct import unpack_from
+import sys
+p = Path(sys.argv[1])
+b = bytearray(Path("ow/VSBHDA.EXE").read_bytes())
+off, = unpack_from("<I", b, 0x3c)
+assert b[off:off+4] == b"PE\0\0" and b"/FGUSALI" in b
+assert b"/FGUSALI" not in (p.parent / "VSBHDA.EXE").read_bytes()
+assert b"/FGUSALI" not in (p.parent / "GUSPROBE.EXE").read_bytes()
+b[off+1] = ord("X")
+p.write_bytes(b)
+PYGUSALI
+    fi
 fi

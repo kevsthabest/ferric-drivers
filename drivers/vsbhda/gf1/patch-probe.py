@@ -17,9 +17,19 @@ assert 0 < len(blob) <= 256
 Path("src/gf1/probe_blob.h").write_text(
     "static const uint8_t gus_blob[] = {" + ",".join(map(str,blob)) + "};\n")
 edit("MAIN.C", [
-    ('uint8_t bOMode;', '#include "gf1/probe.inc"\nuint8_t bOMode;'),
+    ('uint8_t bOMode;', '#define GUS_NATIVE_LAUNCHER 0\n#include "gf1/probe.inc"\nuint8_t bOMode;'),
     ('    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;',
-     '''    if (argc == 2 && !strcmp(argv[1], "/FGUSRES")) {
+     '''#if GUS_NATIVE_LAUNCHER
+    bOMode = OM_DOS;
+    if (argc < 2 || strcmp(argv[1], "/FGUSALI")) {
+        printf("GUSALI: %s\\n","explicit /FGUSALI required");
+        return 1;
+    }
+    pio_review=coex_mode=1;
+    memmove(&argv[1], &argv[2], (argc-1)*sizeof(*argv));
+    --argc;
+#else
+    if (argc == 2 && !strcmp(argv[1], "/FGUSRES")) {
         bOMode = OM_DOS;
         if (ferric_gus_rehearse(0,4)) return 1;
         goto ferric_gus_tsr;
@@ -37,7 +47,19 @@ edit("MAIN.C", [
         puts("GUSPROBE: disposable test commands only");
         return 1;
     }
+#endif
     bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;'''),
+    ('    if ( (gm.hAU = AU_init( &gvars ) ) == 0 ) {',
+     '''#if GUS_NATIVE_LAUNCHER
+    if (!ferric_native_requested || ferric_native_note_requested || gvars.mpu || !gvars.rm ||
+        gvars.irq!=5 || gvars.dma!=1 || gvars.hdma!=5 ||
+        gvars.base!=0x220 || gvars.type!=6) {
+        printf("GUSALI: %s\\n","requires native ALi, QPI real mode, SB16 A220 I5 D1 H5, and /P0");
+        return 1;
+    }
+    printf("GUSALI: %s\\n","checking native ALi admission");
+#endif
+    if ( (gm.hAU = AU_init( &gvars ) ) == 0 ) {'''),
     ('    VSB_Init( gvars.base, gvars.irq, gvars.dma, gvars.hdma, gvars.type, gm.hAU );',
      '''    if (coex_mode && (!gvars.rm || gvars.mpu || gvars.irq!=5 ||
                        gvars.dma!=1 || gvars.hdma!=5 || gvars.base!=0x220 ||
