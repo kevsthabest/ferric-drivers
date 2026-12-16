@@ -1,0 +1,113 @@
+# Native real-mode polling review manifest
+
+**Decision: HOLD. No test executable or hardware staging order exists.**
+
+This is the minimal proposed first review target: opt-in, real-mode-only
+standard-port MPU polling, with the guarded Ferric native M5451 audio route.
+Preserve existing standalone SB16, SoundFont, Option 1, and Option 6.
+Do not include game IRQ9, protected-mode helper, RTC/PIT ownership, ICH fixture,
+private fixture commands, predeclared score, or the folded test callback in a
+DynaBook kit. A stock or ordinary DOS boot must be unchanged.
+
+## Why even a clean bench package is not yet qualified
+
+- [Native ALi backend](../ferric_native.c) uses a 4096-byte Voice 0 ring and a
+  2048-byte half. At S16 stereo/48 kHz this is a 1024-frame lap (21.333 ms),
+  whereas a BIOS tick is 54.925 ms. A modulo CSO and an observed accepted
+  interrupt do not distinguish missed laps or coalesced flags. ICH's
+  independently bounded 32-descriptor observation cannot certify this ring.
+- `native_position` deliberately returns producer + one frame as a fallback
+  on invalid/stopped/wrong-voice reads. That is a refill hint, never evidence
+  that hardware progressed. `native_interrupt` reports a handled interrupt,
+  not a count of elapsed half-ring events.
+- [Pinned build patch](../patch_guarded_loader.py) applies
+  `native_refill_limit` **inside** `AU_writedata`. It can clip a write to a
+  smaller whole-frame count or skip it entirely, after the current synth
+  renderer has mutated its timeline and voice state. The outside return is
+  only success/zero, not a frame-commit receipt. Reusing the experimental
+  ICH callback here can therefore play notes late or skip them while audio
+  is stopped, ambiguous, or short. Do not weaken the native DMA safety gap.
+
+## Minimum extraction and review gates
+
+1. Separate the protocol core from fixture globals. Keep default UART and SB
+   unchanged; a new explicit option owns only the standard MPU port pair in
+   real mode and refuses incumbents, duplicate ownership, and unsupported
+   modes/resources. Preserve status semantics on queue full; enqueue complete
+   channel messages or backpressure without leaking a partial prefix.
+2. Provide a backend-owned, separately audited native progress witness
+   with explicit valid/started, confirmed Voice 0, stop/reset generation,
+   and a no-lap bound short enough for this native ring. A stale position,
+   startup fallback, stopped engine, equality, generation change or ambiguity
+   refuses timeline advancement. If no trustworthy independent elapsed marker
+   exists, hold the high-resolution route; it is not fixed by polling faster.
+3. Reserve a verified whole-frame room window *before* mutating synth state
+   and report actual committed frames. Emit/render only that reservation, or
+   choose an explicitly rollback-safe model; no second producer may race.
+   Preserve the existing DMA safety gap and no write while unowned/invalid.
+   Test mocked short/zero commits, producer equality, false cursor, wrap/lap,
+   stale/duplicate interrupts, pause/resume, reset and busy refusal. Keep
+   protocol and synth all-or-nothing on stop or pending events.
+4. In disposable FreeDOS, prove standard-port polling plus live refills
+   without private application-side gates, clean reset/stop/exit and re-entry,
+   no stuck notes, and stock UART/SB16 and observable audio controls.
+   Separately confirm the real backend clock/lease contract; a host mock
+   plus QEMU ICH tone does not attest native M5451 progress.
+5. Only then publish a pinned, default-off, copy-only bench review kit with
+   source-head seal, exact compatible HDPMI/Jemm/QPI and ALi module pins,
+   checksums, staged path, refusal markers and cold-boot fallback cues.
+   Packaging, boot-profile edits, physical validation and any game/synthetic
+   compatibility claims require separate evidence.
+
+For a future original DOS game lead see the separate SQ3 demo provenance
+notes. An original demo pass would only characterize its actual polling and
+timing behavior; it would not certify IRQ9 or general game compatibility.
+
+
+## Source audit: why a count-only wrapper is insufficient
+
+In pinned upstream [SNDISR.C](https://github.com/Baron-von-Riedesel/VSBHDA/blob/d14149613d26caa5680d65748c6b8ed0283a6d12/src/SNDISR.C#L294-L310),
+the handler can enable interrupts before choosing buffer space. The [mix and
+write sequence](https://github.com/Baron-von-Riedesel/VSBHDA/blob/d14149613d26caa5680d65748c6b8ed0283a6d12/src/SNDISR.C#L702-L714)
+consumes MIDI messages and advances synth voices before the guarded write
+knows the exact allowed length. Changing the return value would report loss
+after those irreversible changes, not prevent them. The native hardware MIDI
+patch also calls `ferric_native_midi_tick` immediately after accepting an
+audio IRQ; MMIO programmed hardware voices cannot be rolled back by a PCM
+transaction.
+
+Pinned [TinySoundFont](https://github.com/Baron-von-Riedesel/VSBHDA/blob/d14149613d26caa5680d65748c6b8ed0283a6d12/src/tsf/TSF.H)
+does not provide a checkpoint we can use in this interrupt. Its `tsf_copy`
+allocates a new object and intentionally clears its voice array, voice count
+and channel state, so copying it does not resume current playback. A
+transactional software option must preallocate and bound a faithful
+voice/channel/event-state checkpoint, render to private staging PCM, reverify
+epoch/ownership/forward progress immediately before an exact copy, and only
+then publish the committed synth state. Otherwise the backend must guarantee
+an exclusive, exact writable window for the **entire** effectful render and
+copy, including a trustworthy no-lap bound while a throttled CPU renders.
+Neither guarantee exists in current source. Keep hardware MIDI scheduling
+separate until its own safe timing/ownership contract is demonstrated.
+
+The host-only `native_frame_contract.h` demonstrates terminal refusal when
+the proposed exact-copy promise is violated; it is not a driver seam or a
+state checkpoint. Leave the existing API and working boot route untouched.
+
+
+### Ranked implementation choices
+
+1. **Prefer a backend-owned exact render-and-commit reservation**, if a
+   qualified ALi progress/generation witness and a provable upper bound on
+   effectful rendering can protect the full window. This is the smaller
+   resident-memory and real-time cost for the DynaBook; require proof under
+   the supported throttled CPU budget, not a nominal period calculation.
+2. **Otherwise prototype an allocation-free transactional software synth**:
+   isolate the complete MIDI/parser/channel/voice state in preallocated
+   staging, copy an exact revalidated PCM block, then publish the staged
+   state. Benchmark memory and interrupt cost. Refuse if it cannot meet the
+   hardware's copy/no-lap conditions or if it cannot faithfully replay
+   active voices. This is not a solution for already-issued M5451 hardware
+   MIDI writes, which require a separate qualified scheduling contract.
+
+If neither scope can prove these prerequisites, keep native MPU bench
+packaging on HOLD rather than stage a fallback that advances uncommitted time.
