@@ -9,7 +9,8 @@ org 100h
     mov cl,[80h]
     mov si,81h
 .skip:
-    jcxz fail
+    or cx,cx
+    jz near fail
     lodsb
     dec cx
     cmp al,' '
