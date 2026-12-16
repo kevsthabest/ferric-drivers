@@ -135,19 +135,19 @@ if errors:
 
 
 # A standalone synthetic score; never dispatches app IRQ9 from the audio IRQ.
-def run_split(mode,target,stream=False):
+def run_split(mode,target,stream=False,live=False):
     with tempfile.TemporaryDirectory(prefix="mpusplit-wav-") as tmp:
         wav = Path(tmp) / "SPLIT.WAV"
         serial = smoke["run"](base, [
             (executable,"VSBDOS.EXE"), (qpi,"QPIEMU.DLL"),
             (executable.with_name("ICH.DRV"),"ICH.DRV"),
             (executable.with_name("MPUSPLIT.COM"),"MPUSPLIT.COM"),
-            *((executable.with_name(x),x) for x in ("MPUSTRM.COM","STRMCHK.COM") if stream),
+            *((executable.with_name(x),x) for x in (("MPULIVE.COM" if live else "MPUSTRM.COM"),"STRMCHK.COM") if stream),
         ], [
             "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "HDPMI32I -r > COM1", "SET BLASTER=A220 I5 D1 H5 T6",
             f"VSBDOS /{mode} /I5 /D1 /H5 /T6 /P0 /F48000 /B2 /PS2048 /SF:TONE.SF2 > COM1",
-            *(["MPUSTRM.COM > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if stream else []),
+            *([("MPULIVE.COM" if live else "MPUSTRM.COM")+" > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if stream else []),
             ("STRMCHK.COM" if stream else "MPUSPLIT.COM")+" > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO DONE",
             ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1",
@@ -179,6 +179,8 @@ def run_split(mode,target,stream=False):
             onset = next((start for start,next_start in zip(hits,hits[1:]) if next_start==start+16),None)
             assert onset is not None, f"MPUSPLIT: missing expected tone {freq:.2f}Hz"
             arrivals.append(onset)
+        if live:
+            assert 1400 <= hits[-1]-onset <= 12000, f"MPULIVE: sustained or missing released {freq:.2f}Hz note"
         gap = arrivals[1]-arrivals[0]
         assert target-96 <= gap <= target+96, f"{mode}: expected separation near {target} frames, measured {gap}"
         print(f"{mode}: captured distinct tone onsets {gap} frames apart (requested {target}) PASS")
@@ -187,6 +189,7 @@ def run_split(mode,target,stream=False):
 run_split("FMPUSPLIT",240)
 run_split("FMPUSTREAM",240,True)
 run_split("FMPUSTREAMBP",480,True)
+run_split("FMPUCONT",240,True,True)
 
 if errors:
     raise SystemExit("MPUSB: " + "; ".join(errors))
