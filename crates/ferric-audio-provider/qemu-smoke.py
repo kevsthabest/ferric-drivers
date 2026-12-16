@@ -322,7 +322,7 @@ def main():
                 "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                 # HDPMI -r can set a nonzero exit status on successful residency.
                 "HDPMI32I -r > COM1",
-                "PAIRTSR /FPAIRTSR:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "PAIRTSR /FPAIRTSR32:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                 "PAIRTSR /FXMSTEST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                 *COMMANDS[-6:],
             ], fixtures=[*sf_files[:1], host], memory_mib=256)

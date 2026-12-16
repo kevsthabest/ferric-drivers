@@ -36,7 +36,7 @@ static struct {
     uint8_t live, receiving;
     uint16_t handles[2];
     const uint8_t *windows[2];
-    uint32_t upload_bytes;
+    uint32_t upload_bytes, window_bytes;
 } hw_midi;
 
 static int native_midi_running(uint32_t *running)
@@ -214,7 +214,7 @@ int ferric_native_sf_second(void *h, uint32_t physical, const void *bank, unsign
     struct native_card *c;
     uint32_t running;
     if (!h || h != hw_midi.owner || hw_midi.status || !bank || !bytes ||
-        bytes > ASB_MAX_BYTES || physical < 0x100000UL || (physical & 1023U) ||
+        bytes > ASB_DEFAULT_BYTES || physical < 0x100000UL || (physical & 1023U) ||
         physical > ALI_DMA_LAST - (bytes - 1U))
         return 0;
     c = aui->card_private_data;
@@ -234,29 +234,32 @@ int ferric_native_sf_second(void *h, uint32_t physical, const void *bank, unsign
  * write an inactive window via XMS Move; it never lends us its own memory. */
 int ferric_native_sf_live(void *h, uint32_t second,
                           const void *first_map, unsigned first_handle,
-                          const void *second_map, unsigned second_handle)
+                          const void *second_map, unsigned second_handle, uint32_t window_bytes)
 {
     struct audioout_info_s *aui = h;
     struct native_card *c;
     uint32_t running, first = hw_midi.physical;
-    if (!h || h != hw_midi.owner || hw_midi.status || !first_map || !second_map ||
+    if ((window_bytes != ASB_DEFAULT_BYTES && window_bytes != ASB_MAX_BYTES) ||
+        hw_midi.primary_bytes > window_bytes ||
+        !h || h != hw_midi.owner || hw_midi.status || !first_map || !second_map ||
         !first_handle || !second_handle || first_handle == second_handle ||
         (first & 4095U) || (hw_midi.bank && first_map != hw_midi.bank) ||
-        first > ALI_DMA_LAST - (ASB_MAX_BYTES - 1U) ||
+        first > ALI_DMA_LAST - (window_bytes - 1U) ||
         second < 0x100000UL || (second & 4095U) ||
-        second > ALI_DMA_LAST - (ASB_MAX_BYTES - 1U) ||
-        !(first + ASB_MAX_BYTES <= second || second + ASB_MAX_BYTES <= first))
+        second > ALI_DMA_LAST - (window_bytes - 1U) ||
+        !(first + window_bytes <= second || second + window_bytes <= first))
         return 0;
     c = aui->card_private_data;
     if (!native_irq_masked(c) || !native_midi_running(&running) || running != 1 ||
-        !(first + ASB_MAX_BYTES <= c->physical || c->physical + NATIVE_BYTES <= first) ||
-        !(second + ASB_MAX_BYTES <= c->physical || c->physical + NATIVE_BYTES <= second))
+        !(first + window_bytes <= c->physical || c->physical + NATIVE_BYTES <= first) ||
+        !(second + window_bytes <= c->physical || c->physical + NATIVE_BYTES <= second))
         return 0;
     hw_midi.slots[1].physical = second;
     hw_midi.windows[0] = first_map;
     hw_midi.windows[1] = second_map;
     hw_midi.handles[0] = (uint16_t)first_handle;
     hw_midi.handles[1] = (uint16_t)second_handle;
+    hw_midi.window_bytes = window_bytes;
     hw_midi.live = 1;
     hw_midi.active = hw_midi.status = 1;
     return 1;
@@ -272,7 +275,7 @@ static void native_midi_upload(unsigned opcode)
     } else if (opcode == 2 && hw_midi.receiving == other + 1) {
         const uint8_t *data = hw_midi.windows[other];
         /* Explicit size handshake: never accept an old or partial length. */
-        if (asb_validate(data,hw_midi.upload_bytes)) {
+        if (hw_midi.upload_bytes <= hw_midi.window_bytes && asb_validate(data,hw_midi.upload_bytes)) {
             hw_midi.slots[other].data = data;
             hw_midi.receiving = 0;
             hw_midi.status = 0x80;
@@ -294,6 +297,7 @@ int ferric_native_bank_read(void *h, unsigned index)
     case 0xca: return 1;
     case 0xcb: return hw_midi.status;
     case 0xd0: return hw_midi.live ? 'L' : -1;
+    case 0xda: return hw_midi.live ? (int)(hw_midi.window_bytes >> 20) : -1;
     case 0xd1: return hw_midi.live ? hw_midi.receiving : -1;
     case 0xd2: return !hw_midi.live ? -1 :
         hw_midi.receiving ? (int)(hw_midi.handles[hw_midi.receiving-1] & 255U) : 0;

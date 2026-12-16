@@ -5,7 +5,10 @@
 #include <stdint.h>
 #define ASB_HEADER 12U
 #define ASB_ROW 272U
-#define ASB_MAX_BYTES (24UL * 1024UL * 1024UL)
+#define ASB_DEFAULT_MIB 24U
+#define ASB_LARGE_MIB 32U
+#define ASB_DEFAULT_BYTES (24UL * 1024UL * 1024UL)
+#define ASB_MAX_BYTES (32UL * 1024UL * 1024UL)
 #define ASB_MAX_ROWS 2048U
 #define ASB_PAD 64U
 static unsigned asb_u16(const uint8_t *p)

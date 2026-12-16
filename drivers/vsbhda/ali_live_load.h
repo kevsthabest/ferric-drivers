@@ -31,7 +31,7 @@ static int ferric_xms_copy(const struct ferric_xms_ring *src,
     __dpmi_regs r = {0};
     int sel = 0, ok;
     uint32_t p;
-    if (!bytes || (bytes & 1U) || bytes > ASB_MAX_BYTES ||
+    if (!bytes || (bytes & 1U) || bytes > ferric_bank_limit ||
         target == src->handle ||
         !ferric_xms_info(&src->xms, src->handle, 1, src->kib) ||
         !ferric_xms_info(&src->xms, (uint16_t)target, 1, FERRIC_LIVE_KIB))
@@ -57,13 +57,19 @@ static int ferric_xms_copy(const struct ferric_xms_ring *src,
 
 static int ferric_foreground_bank(const char *path)
 {
-    unsigned slot, handle, i, status, old;
+    unsigned slot, handle, i, status, old, capacity;
     int leased = 0, ok = 0;
     if (ferric_mail_read(0xc8) != 'F' || ferric_mail_read(0xc9) != 'B' ||
         ferric_mail_read(0xca) != 1 || ferric_mail_read(0xd0) != 'L') {
         printf("ALIFONT: start the matching VSBHDA with /FALIVE first\n");
         goto done;
     }
+    capacity = ferric_mail_read(0xda);
+    if (capacity != ASB_DEFAULT_MIB && capacity != ASB_LARGE_MIB) {
+        printf("ALIFONT: use the loader bundled with the resident driver\n");
+        goto done;
+    }
+    ferric_bank_limit = (uint32_t)capacity << 20;
     old = ferric_mail_read(0xcb);
     if ((old != 1 && old != 2) || ferric_mail_read(0xd1)) {
         printf("ALIFONT: another request is pending or hardware MIDI is held\n");
@@ -117,7 +123,7 @@ static int ferric_live_copy_probe(const char *path)
 {
     int ok = 0;
     if (ferric_load_bank(path,1,&ferric_bank_data,&ferric_bank_bytes) &&
-        !ferric_xms_pin_size_report(&ferric_alt_ring, ASB_MAX_BYTES / 1024U, FXMS_GAP_KIB, 0, 0) &&
+        !ferric_xms_pin_size_report(&ferric_alt_ring, ferric_bank_limit / 1024U, FXMS_GAP_KIB, 0, 0) &&
         ferric_bank_disjoint(&ferric_alt_ring,&ferric_note_ring) &&
         ferric_xms_copy(&ferric_note_ring,ferric_alt_ring.handle,ferric_bank_bytes)) {
         const uint8_t *copy = NearPtr(ferric_alt_ring.map.address);
@@ -150,8 +156,8 @@ static int ferric_live_pair_probe(const char *path, int retain)
     ferric_loading_bank = &ferric_alt_ring;
     second = ferric_alloc_bank(ASB_HEADER);
     ferric_loading_bank = &ferric_note_ring;
-    if (!second || ferric_note_ring.map.size != ASB_MAX_BYTES ||
-        ferric_alt_ring.map.size != ASB_MAX_BYTES ||
+    if (!second || ferric_note_ring.map.size != ferric_bank_limit ||
+        ferric_alt_ring.map.size != ferric_bank_limit ||
         ferric_note_ring.kib != FERRIC_LIVE_KIB || ferric_alt_ring.kib != FERRIC_LIVE_KIB)
         goto done;
 
@@ -160,17 +166,20 @@ static int ferric_live_pair_probe(const char *path, int retain)
     if (!asb_validate((const uint8_t *)first,ferric_bank_bytes))
         goto done;
     /* Read an edge byte from every page, including pages unused by the bank. */
-    for (offset = 4095U; offset < ASB_MAX_BYTES; offset += 4096U)
+    for (offset = 4095U; offset < ferric_bank_limit; offset += 4096U)
         (void)first[offset];
     ferric_live_mark(1, "read-return");
 
     ferric_live_mark(2, "read-enter");
-    for (offset = 4095U; offset < ASB_MAX_BYTES; offset += 4096U)
+    for (offset = 4095U; offset < ferric_bank_limit; offset += 4096U)
         (void)second[offset];
     ferric_live_mark(2, "read-return");
 
-    /* Prove slot 2 can be populated without invalidating slot 1. */
-    if (ferric_xms_copy(&ferric_note_ring,ferric_alt_ring.handle,ferric_bank_bytes) &&
+    /* Only the disposable probe copies an entire slot, not production ALIFONT. */
+    first[ferric_bank_limit - 1] = 0x5a;
+    second[ferric_bank_limit - 1] = 0xa5;
+    if (ferric_xms_copy(&ferric_note_ring,ferric_alt_ring.handle,ferric_bank_limit) &&
+        first[ferric_bank_limit - 1] == 0x5a && second[ferric_bank_limit - 1] == 0x5a &&
         asb_validate((const uint8_t *)second,ferric_bank_bytes) &&
         !memcmp((const uint8_t *)first,(const uint8_t *)second,ferric_bank_bytes))
         ok = 1;

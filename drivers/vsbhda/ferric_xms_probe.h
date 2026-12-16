@@ -86,7 +86,7 @@ static int ferric_xms_pin_size_report(struct ferric_xms_ring *ring, unsigned kib
                                       unsigned slot)
 {
     __dpmi_regs r;
-    if (ring->state != FXMS_EMPTY || !kib || kib > 24U * 1024U ||
+    if (ring->state != FXMS_EMPTY || !kib || kib > 32U * 1024U ||
         (gap_kib && (gap_kib != FXMS_GAP_KIB || (kib & 3U))))
         return 12;
     if (!ferric_xms_entry(&ring->xms))
