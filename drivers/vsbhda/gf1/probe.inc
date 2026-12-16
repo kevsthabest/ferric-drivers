@@ -7,6 +7,7 @@
 #include "gf1/dma3.c"
 #include "VDMA.H"
 extern void FerricGus_SharedDMA_Enable(void);
+extern int FerricGus_SharedDMA_Ready(void);
 extern uint32_t dwDS;
 static unsigned probe_stack_selector(void);
 #pragma aux probe_stack_selector = \
@@ -52,7 +53,7 @@ static struct gf1_dma3 dma;
 static uint32_t source, irq_code;
 static volatile uint8_t *resident_sleep;
 static unsigned shared_mode, coex_mode, coex_armed;
-static int coex_source_sel=-1, coex_code_sel=-1;
+static int coex_code_sel=-1;
 static __dpmi_raddr coex_old_timer;
 static unsigned coex_timer_live, coex_virtual_isr, coex_virtual_eois;
 static unsigned resident_mode, client_phase, client_completed;
@@ -136,23 +137,11 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
         }
         return 1; /* Guest EOI never changes physical PIC state. */
     }
-    if (coex_mode && rm && width==1 && port>=0x33a && port<=0x33d) {
-        unsigned reply=0;
-        if (flags & TRAPF_OUT) {
-            if (port==0x33d && (*value & 0xff)==0x51 && !coex_armed &&
-                gf1_register_pump(&dma.gf1,3)==3) {
-                coex_armed=1;
-                if (resident_sleep) *resident_sleep=0;
-            }
-        } else if (port<0x33d) {
-            reply=(source>>((port-0x33a)*8))&0xff;
-        } else reply=coex_virtual_eois==1 ? 0x5a : coex_armed ? 0 : 0xa7;
-        if (!(flags & TRAPF_OUT)) *value=(*value & ~UINT32_C(0xff))|reply;
-        return 1;
-    }
     if (coex_mode && rm && width==1 && port==0x33e) {
         if (!(flags & TRAPF_OUT)) {
-            unsigned reply=0;
+            unsigned reply=coex_virtual_eois ? 0x5a : 0;
+            if (coex_armed && dma.gf1.sample.active)
+                gf1_register_pump(&dma.gf1,3);
             if (coex_armed && !coex_virtual_isr && !coex_virtual_eois &&
                 dma.gf1.terminal) {
                 coex_virtual_isr=1;
@@ -171,7 +160,22 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
         uint16_t pair=(uint16_t)*value;
         unsigned mask=width==1?0xffu:0xffffu;
         int write=flags & TRAPF_OUT;
+        int start=coex_mode && write && gus.core.selected==0x41 &&
+            ((port==0x344 && width==2 && (pair&0x0100)) ||
+             (port==0x345 && width==1 && (pair&1)));
+        if (start) {
+            uint32_t candidate=VDMA_GetBase(3);
+            /* Read-only, exact three-byte fixture scope; no general ownership. */
+            if (!rm || coex_armed || !FerricGus_SharedDMA_Ready() ||
+                candidate<0x5000 || candidate>0x9fffd ||
+                (candidate&0xffff)>0xfffd) return 1;
+            source=candidate;
+        }
         if (!gf1_register_access(&dma.gf1,port,width,write,&pair)) return 0;
+        if (start && dma.gf1.sample.active) {
+            coex_armed=1;
+            if (resident_sleep) *resident_sleep=0;
+        }
         if (!write) *value=(*value & ~(uint32_t)mask)|(pair & mask);
         return 1;
     }
@@ -291,13 +295,11 @@ static int shared_dma_byte(void *unused,uint32_t offset,uint8_t *value)
 
 static int gus_coex_prepare(void)
 {
-    source=probe_alloc(&coex_source_sel);
     irq_code=probe_alloc(&coex_code_sel);
-    if (!irq_code || !source || (source&0xffff)>0xfffd ||
+    if (!irq_code ||
         !gf1_guest_init(&gus,1,no_claim,NULL,sample_ram,sizeof(sample_ram)) ||
-        !PTRAP_AddRange(0x342,0x2f,ports) || !PTRAP_AddRange(0x33a,0x1f,ports))
+        !PTRAP_AddRange(0x342,0x2f,ports) || !PTRAP_AddRange(0x33e,1,ports))
         return 0;
-    memcpy(NearPtr(source),"\x18\xe8\x28",3);
     memcpy(NearPtr(irq_code),gus_blob,sizeof(gus_blob));
     gf1_register_engine_init(&dma.gf1,&gus,shared_dma_byte,NULL,3);
     FerricGus_SharedDMA_Enable();
@@ -324,7 +326,6 @@ static void gus_coex_restore(void)
     if (resident_sleep) *resident_sleep=1;
     if (coex_timer_live && probe_timer_vector_set(&coex_old_timer)) for (;;) {}
     if (coex_code_sel>=0) __dpmi_free_dos_memory(coex_code_sel);
-    if (coex_source_sel>=0) __dpmi_free_dos_memory(coex_source_sel);
 }
 
 static void dma_pair(unsigned port,unsigned value)
