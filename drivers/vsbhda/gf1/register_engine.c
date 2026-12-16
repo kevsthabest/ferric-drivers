@@ -1,0 +1,109 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#include "register_engine.h"
+#include <string.h>
+
+void gf1_register_engine_init(struct gf1_register_engine *e, struct gf1_guest *g,
+                              gf1_dma_read_byte read_byte, void *source,
+                              uint32_t source_bytes)
+{
+    memset(e,0,sizeof(*e));
+    e->guest=g;
+    e->read_byte=read_byte;
+    e->source=source;
+    e->count=source_bytes;
+    e->wave_control=3;
+    gf1_sample_init(&e->sample,&g->core);
+}
+
+static uint32_t high(uint32_t old, uint16_t value)
+{
+    return (old & UINT32_C(0xffff)) | ((uint32_t)(value & 0x1fff)<<16);
+}
+static uint32_t low(uint32_t old, uint16_t value)
+{
+    return (old & UINT32_C(0x1fff0000)) | value;
+}
+
+static void commit(struct gf1_register_engine *e)
+{
+    struct gf1 *g=&e->guest->core;
+    uint16_t v=g->data;
+    uint8_t hi=(uint8_t)(v>>8);
+    if (g->selected==GF1_RESET && !(hi & 1)) {
+        gf1_register_engine_init(e,e->guest,e->read_byte,e->source,e->count);
+        return;
+    }
+    switch (g->selected) {
+    case 0x41:
+        if (!(hi & 1)) {
+            e->sample.active=0;
+            e->dma_control=0;
+        } else if (!e->read_byte || (hi & ~0x21u) || e->terminal ||
+                   !gf1_upload_begin(&e->sample,(uint32_t)e->dma_address<<4,e->count)) {
+            if (!e->sample.active) e->dma_control=0;
+        } else e->dma_control=hi;
+        return;
+    case 0x42:
+        if (!e->sample.active) e->dma_address=v;
+        return;
+    default:
+        break;
+    }
+    if (g->voice) return; /* registers implemented for voice zero only */
+    switch (g->selected) {
+    case 0x00:
+        e->wave_control=3;
+        if ((hi & ~8u) || e->volume!=0xfff0 ||
+            (e->first & 511) || (e->end & 511) ||
+            e->current!=e->first ||
+            !gf1_sample_start(&e->sample,e->first>>9,e->end>>9,
+                              (uint32_t)(e->frequency>>1)<<7,e->pan,hi & 8)) {
+            e->sample.playing=0;
+        } else e->wave_control=hi;
+        break;
+    case 0x01: e->frequency=v; break;
+    case 0x02: e->first=high(e->first,v); break;
+    case 0x03: e->first=low(e->first,v); break;
+    case 0x04: e->end=high(e->end,v); break;
+    case 0x05: e->end=low(e->end,v); break;
+    case 0x09: e->volume=v & 0xfff0u; break;
+    case 0x0a: e->current=high(e->current,v); break;
+    case 0x0b: e->current=low(e->current,v); break;
+    case 0x0c: e->pan=hi & 15; break;
+    }
+}
+
+int gf1_register_access(struct gf1_register_engine *e, unsigned port,
+                        unsigned width, int write, uint16_t *value)
+{
+    struct gf1 *g=&e->guest->core;
+    uint16_t report;
+    int data=port==0x344 || port==0x345;
+    if (!gf1_guest_access(e->guest,port,width,write,value)) return 0;
+    if (write) {
+        if (port==0x345 || (port==0x344 && width==2)) commit(e);
+        return 1;
+    }
+    if (!data) return 1;
+    if (g->selected==0x41) {
+        report=(uint16_t)((e->dma_control | (e->terminal?0x40:0))<<8);
+        if (port==0x345 || width==2) e->terminal=0;
+    } else if (g->selected==0x42) report=e->dma_address;
+    else if (g->selected==0x80 && !g->voice)
+        report=(uint16_t)((e->sample.playing?e->wave_control:3u)<<8);
+    else return 1;
+    if (width==1) report=port==0x345 ? report>>8 : report & 0xffu;
+    g->latch=(uint8_t)report;
+    *value=report;
+    return 1;
+}
+
+unsigned gf1_register_pump(struct gf1_register_engine *e, unsigned budget)
+{
+    unsigned n=gf1_upload_pump(&e->sample,budget,e->read_byte,e->source);
+    if (gf1_upload_take_complete(&e->sample)) {
+        e->terminal=(uint8_t)!!(e->dma_control & 0x20);
+        e->dma_control &= (uint8_t)~1u;
+    }
+    return n;
+}
