@@ -92,7 +92,9 @@ jobs:
             drivers/vsbhda/test_native.c -o /tmp/test-ferric-native
           /tmp/test-ferric-native
           mkdir -p out/sf2ali
-          cc -std=c11 -O2 -static -Wno-pointer-to-int-cast -I"$RUNNER_TEMP/audio-vsbhda/src/tsf" \
+          mkdir -p "$RUNNER_TEMP/sf2ali-headers"
+          python3 drivers/vsbhda/prepare_sf2ali_tsf.py "$RUNNER_TEMP/audio-vsbhda/src/tsf/TSF.H" "$RUNNER_TEMP/sf2ali-headers/TSF.H"
+          cc -std=c11 -O2 -static -Wno-pointer-to-int-cast -I"$RUNNER_TEMP/sf2ali-headers" \
             drivers/vsbhda/sf2ali.c -lm -o out/sf2ali/sf2ali
           cp drivers/vsbhda/ALI-SF2-REVIEW.md out/sf2ali/README.md
           (cd out/sf2ali && sha256sum sf2ali README.md > SHA256SUMS)

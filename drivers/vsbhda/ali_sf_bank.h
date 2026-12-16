@@ -27,7 +27,7 @@ static const uint8_t *asb_row(const uint8_t *p, unsigned i)
 {
     return p + ASB_HEADER + (uint32_t)i * ASB_ROW;
 }
-static int asb_validate(const uint8_t *p, uint32_t bytes)
+static int asb_validate_rows(const uint8_t *p, uint32_t bytes, unsigned max_rows)
 {
     unsigned i, k, rows, same = 0;
     uint32_t last = 0, data;
@@ -36,7 +36,7 @@ static int asb_validate(const uint8_t *p, uint32_t bytes)
         asb_u32(p + 4) != bytes)
         return 0;
     rows = asb_u32(p + 8);
-    if (!rows || rows > ASB_MAX_ROWS)
+    if (!rows || rows > max_rows)
         return 0;
     data = ASB_HEADER + (uint32_t)rows * ASB_ROW;
     if (bytes < data)
@@ -60,6 +60,10 @@ static int asb_validate(const uint8_t *p, uint32_t bytes)
                 return 0;
     }
     return 1;
+}
+static int asb_validate(const uint8_t *p, uint32_t bytes)
+{
+    return asb_validate_rows(p,bytes,ASB_MAX_ROWS);
 }
 static int asb_layers(const uint8_t *p, unsigned bank, unsigned program,
                       unsigned key, unsigned vel, uint16_t *out, unsigned max)

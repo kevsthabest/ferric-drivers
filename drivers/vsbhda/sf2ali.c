@@ -34,20 +34,53 @@ done:
  * This is an inspection budget, not an additional driver admission limit. */
 #define INSPECT_ROWS 16384U
 #define PRESET_IDS (129U * 128U)
+#define TRIAL_ROWS 4096U
 
 static const char *inspect_reason(unsigned long long input, unsigned long long total,
                                   unsigned long long largest, uint32_t projected,
-                                  const char *layout, uint32_t limit)
+                                  const char *layout, uint32_t limit, unsigned max_rows)
 {
     if (input > limit) return "input file byte limit";
-    if (total > ASB_MAX_ROWS) return "bank region limit (2048)";
+    if (total > max_rows) return max_rows == TRIAL_ROWS ?
+        "bank region limit (4096)" : "bank region limit (2048)";
     if (layout) return layout;
     if (projected > limit) return "compiled bank byte limit";
     if (largest > 128) return "preset region limit (128)";
     return NULL;
 }
 
-static int inspect_font(const char *path)
+static void print_label(const char *name)
+{
+    unsigned i;
+    for (i = 0; i < 20 && name[i]; ++i) {
+        unsigned c = (unsigned char)name[i];
+        putchar(c >= 32 && c < 127 ? (int)c : '?');
+    }
+}
+
+static void inspect_location(const tsf *font, struct asb_location where)
+{
+    const struct tsf_preset *p;
+    if (where.preset < 0) return;
+    p = &font->presets[where.preset];
+    printf("Layout failure: bank %u, program %u, preset \"",p->bank,p->preset);
+    print_label(p->presetName);
+    putchar('"');
+    if (where.region >= 0) {
+        const struct tsf_region *z = &p->regions[where.region];
+        printf(", flattened region %d",where.region + 1);
+#ifdef SF2ALI_SAMPLE_ORIGIN
+        printf(", sample #%u \"",z->sf2ali_sample_id);
+        print_label(z->sf2ali_sample_name);
+        putchar('"');
+#endif
+        printf(", sample frames [%u,%u), loop start %u, loop end %u (inclusive), loop mode %d",
+               z->offset,z->end,z->loop_start,z->loop_end,z->loop_mode);
+    }
+    putchar('\n');
+}
+
+static int inspect_font(const char *path, unsigned max_rows)
 {
     FILE *file = fopen(path, "rb");
     long input;
@@ -60,6 +93,7 @@ static int inspect_font(const char *path)
     int i, complete_ids = 1;
     struct job *jobs = NULL;
     uint8_t *encoded = NULL;
+    struct asb_location where = {-1,-1};
     if (!file) { fputs("Cannot open SF2\n", stderr); return 1; }
     if (fseek(file, 0, SEEK_END) || (input = ftell(file)) < 0) {
         fclose(file);
@@ -95,19 +129,24 @@ static int inspect_font(const char *path)
     else {
         jobs = calloc((size_t)total,sizeof(*jobs));
         if (!jobs) layout = "cannot allocate inspector scratch memory";
-        else layout = asb_plan_checked(font,jobs,(unsigned)total,UINT32_MAX,&n,&size);
+        else layout = asb_plan_checked(font,jobs,(unsigned)total,UINT32_MAX,&n,&size,&where);
     }
-    if (layout) printf("Projected ASB: unavailable (%s)\n",layout);
+    if (layout) {
+        printf("Projected ASB: unavailable (%s)\n",layout);
+        inspect_location(font,where);
+    }
     else printf("Projected ASB: %lu bytes\n",(unsigned long)size);
-    r24 = inspect_reason((unsigned long long)input,total,largest,size,layout,ASB_DEFAULT_BYTES);
-    r32 = inspect_reason((unsigned long long)input,total,largest,size,layout,ASB_MAX_BYTES);
+    r24 = inspect_reason((unsigned long long)input,total,largest,size,layout,ASB_DEFAULT_BYTES,max_rows);
+    r32 = inspect_reason((unsigned long long)input,total,largest,size,layout,ASB_MAX_BYTES,max_rows);
     if (!r32) {
         encoded = malloc(size);
-        if (!encoded || !asb_emit(font,jobs,n,encoded,size)) {
+        if (!encoded || !asb_emit_rows(font,jobs,n,encoded,size,max_rows)) {
             r32 = encoded ? "compiled bank validation failed" : "cannot allocate validation buffer";
             if (!r24) r24 = r32;
         }
     }
+    if (max_rows == TRIAL_ROWS)
+        puts("Host-only 4096-region trial; current DOS driver still limits banks to 2048.");
     printf("24 MiB mode: %s%s\n",r24 ? "REFUSED: " : "PASS",r24 ? r24 : "");
     printf("32 MiB mode: %s%s\n",r32 ? "REFUSED: " : "PASS",r32 ? r32 : "");
     free(encoded);
@@ -122,10 +161,13 @@ int main(int argc, char **argv)
     tsf *font;
     int ok;
     if (argc == 3 && !strcmp(argv[1],"--inspect"))
-        return inspect_font(argv[2]);
+        return inspect_font(argv[2],ASB_MAX_ROWS);
+    if (argc == 3 && !strcmp(argv[1],"--trial4096"))
+        return inspect_font(argv[2],TRIAL_ROWS);
     if (argc != 3) {
         fputs("Usage: sf2ali input.sf2 new.asb\n"
-              "       sf2ali --inspect input.sf2\n", stderr);
+              "       sf2ali --inspect input.sf2\n"
+              "       sf2ali --trial4096 input.sf2\n", stderr);
         return 2;
     }
     font = tsf_load_filename(argv[1]);

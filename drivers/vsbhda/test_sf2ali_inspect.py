@@ -14,9 +14,9 @@ with tempfile.TemporaryDirectory() as tmp:
     font = base / "test.sf2"
     bank = base / "test.asb"
 
-    def inspect(blob, result, *markers):
+    def inspect(blob, result, *markers, mode="--inspect"):
         font.write_bytes(blob)
-        p = subprocess.run([tool, "--inspect", font], cwd=base, capture_output=True, text=True)
+        p = subprocess.run([tool, mode, font], cwd=base, capture_output=True, text=True)
         assert p.returncode == result, (p.returncode, p.stdout, p.stderr)
         for marker in markers:
             assert marker in (p.stdout + p.stderr), (marker, p.stdout, p.stderr)
@@ -41,3 +41,12 @@ with tempfile.TemporaryDirectory() as tmp:
             "Projected ASB: 1116 bytes", "24 MiB mode: REFUSED: input file byte limit",
             "32 MiB mode: PASS")
     inspect(b"not an sf2", 1, "TinySoundFont could not parse")
+    inspect(fixture(104, 30), 1, "Flattened regions: 3120", "bank region limit (2048)")
+    inspect(fixture(104, 30), 0, "Flattened regions: 3120", "Largest preset: 104 regions",
+            "24 MiB mode: PASS", "32 MiB mode: PASS", mode="--trial4096")
+    inspect(fixture(100, 41), 1, "Flattened regions: 4100", "bank region limit (4096)",
+            mode="--trial4096")
+    inspect(fixture(129), 1, "preset region limit (128)", mode="--trial4096")
+    inspect(fixture(bad_loop=True), 1, "unsupported sample or loop extent",
+            'preset "Ferric test", flattened region 1, sample #0 "Triangle"',
+            "loop start 64, loop end 62")
