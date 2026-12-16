@@ -99,10 +99,16 @@ static uint8_t probe_timer_gate(uint16_t port, uint8_t value, uint16_t flags)
     if (probe_live && !*probe_live) {
         if (!probe_query) return 0xa7;
         probe_query = 0;
-        return probe_armed && !probe_async_error &&
+        if (!(probe_armed && !probe_async_error &&
             probe_ticks==2 && probe_delivery==1 && probe_closed==1 &&
             probe_in==5 && probe_out==8 && probe_note==1 &&
-            !memcmp(probe_pcm,"\x90\x3c\x64",3) ? 0x5a : 0;
+            !memcmp(probe_pcm,"\x90\x3c\x64",3))) return 0;
+        /* Rearm only after a fully checked transaction, never after a failure.
+         * The next DOS client must reset and program the MPU for itself. */
+        probe_armed = 0;
+        probe_in = probe_out = probe_note = 0;
+        probe_ticks = probe_delivery = probe_closed = 0;
+        return 0x5a;
     }
     if (++probe_ticks > 4) {
         probe_async_error = 1;
