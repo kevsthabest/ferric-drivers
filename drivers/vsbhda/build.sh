@@ -122,6 +122,7 @@ if [ "${FERRIC_VSBHDA_GUS_REHEARSAL:-0}" = 1 ]; then
     nasm -f bin "$src/gf1/probe.asm" -o gusprobe.bin
     nasm -f bin "$src/gf1/guest.asm" -o "$out/GUSGUEST.COM"
     nasm -f bin -I"$src/gf1/" "$src/gf1/sb-coex.asm" -o "$out/GUSSB.COM"
+    nasm -f bin "$src/gf1/pio-status.asm" -o "$out/GUSSTAT.COM"
     python3 "$src/gf1/shared-vdma/adapt.py" src/VDMA.C vdma-candidate.c
     mv vdma-candidate.c src/VDMA.C
     python3 "$src/gf1/patch-probe.py"

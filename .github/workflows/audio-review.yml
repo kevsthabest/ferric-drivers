@@ -133,6 +133,24 @@ jobs:
             python3 drivers/vsbhda/gf1/run-probe.py out/audio-freedos.img out/vsbhda/GUSPROBE.EXE /opt/freedos/jemm/QPIEMU.DLL out/vsbhda/ICH.DRV
             python3 drivers/vsbhda/gf1/sb-coex.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL
           '
+      - name: Build pinned unmodified upstream GUSTONE
+        run: |
+          sh drivers/vsbhda/gf1/build-gustone.sh "$RUNNER_TEMP/gustone"
+          cp "$RUNNER_TEMP/gustone/GUSTONE.EXE" out/vsbhda/
+      - name: Compare upstream GUSTONE on reference GUS and Ferric
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work ferric-audio-check sh -ec '
+            python3 drivers/vsbhda/gf1/gustone.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL
+          '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gustone-unmodified-evidence
+          path: |
+            out/GUSTONE-REF.WAV
+            out/GUSTONE-REF.TXT
+            out/GUSTONE-FERRIC.WAV
+            out/GUSTONE-FERRIC.TXT
+          if-no-files-found: error
       - name: Seal the isolated GUS WAV evidence
         run: |
           cd out
