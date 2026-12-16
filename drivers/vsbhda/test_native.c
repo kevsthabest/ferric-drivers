@@ -128,7 +128,7 @@ static void init(struct audioout_info_s *a,struct native_card *c)
     a->card_private_data=c;
     a->freq_card=44100;
 }
-int main(void)
+int main(int argc, char **argv)
 {
     struct audioout_info_s a;
     struct native_card c;
@@ -175,21 +175,21 @@ int main(void)
         a.sampleshift_card = 1;
         a.card_buffer_protection = 64;
         a.card_dmalastput = 0;
-        assert(!native_refill_fits(&a, 479));     /* trace disabled */
+        assert(!native_refill_limit(&a, 479));     /* trace disabled */
         assert(!c.trace_refill_invalid && !c.trace_refill_equal &&
                !c.trace_refill_room);
         ferric_native_trace_requested = 1;
-        assert(native_refill_fits(&a, 480));      /* exact fit */
-        assert(!native_refill_fits(&a, 482));     /* stale request */
-        assert(!native_refill_fits(&a, 479));     /* partial frame */
+        assert(native_refill_limit(&a, 480) == 480);      /* exact fit */
+        assert(native_refill_limit(&a, 482) == 480); /* trim only excess */
+        assert(!native_refill_limit(&a, 479));     /* partial frame */
         a.card_dmalastput = 1024;
-        assert(!native_refill_fits(&a, 2));       /* cursor equality */
+        assert(!native_refill_limit(&a, 2));       /* cursor equality */
         a.card_dmalastput = 4000;
-        assert(native_refill_fits(&a, 528));      /* across the wrap */
-        assert(!native_refill_fits(&a, 530));
+        assert(native_refill_limit(&a, 528) == 528);      /* across the wrap */
+        assert(native_refill_limit(&a, 530) == 528);
         assert(a.card_dmalastput == 4000);
         reg[0xa0/4] |= 1;
-        assert(!native_refill_fits(&a, 2));       /* wrong voice */
+        assert(!native_refill_limit(&a, 2));       /* wrong voice */
         reg[0xa0/4] &= ~1U;
         assert(io_writes == writes_before);
         a.card_dmalastput = 0;
@@ -204,10 +204,16 @@ int main(void)
         assert(ferric_native_trace_read(&a, 0xfc) == 2);
         assert(ferric_native_trace_read(&a, 0xff) == 0);
         assert(ferric_native_trace_read(&a, 0x100) == -1);
-        assert(!native_refill_fits(&a, 482));
+        assert(native_refill_limit(&a, 482) == 480);
         assert(ferric_native_trace_read(&a, 0xfc) == 2); /* latched */
         assert(ferric_native_trace_read(&a, 0xe0) == 'F');
         assert(ferric_native_trace_read(&a, 0xfc) == 3);
+        a.card_buffer_protection = 65;
+        assert(native_refill_limit(&a, 480) == 478); /* round down to whole stereo frame */
+        a.card_dmalastput = 960;
+        assert(!native_refill_limit(&a, 2)); /* window fits no frame */
+        a.card_buffer_protection = 64;
+        a.card_dmalastput = 0;
         assert(io_writes == snapshot_writes_before);
         ferric_native_trace_requested = 0;
     }
@@ -350,6 +356,43 @@ int main(void)
         ferric_native_midi_tick(&a);
         assert(reg[0x80/4]==1 && reg[0xa4/4]==1 && !(reg[0xa0/4]&31));
         assert(reg[0xe4/4]==0x100000);
+    }
+
+    /* Exporter output from the actual SF2 fixture, not a handcrafted bank. */
+    if (argc == 2) {
+        static uint8_t bank[8192];
+        static const uint8_t on[] = {0xc0,0,0x90,60,100};
+        static const uint8_t off[] = {0x80,60,0};
+        unsigned bytes;
+        const uint8_t *r;
+        FILE *f = fopen(argv[1],"rb");
+        assert(f);
+        bytes = (unsigned)fread(bank,1,sizeof(bank),f);
+        assert(bytes < sizeof(bank) && !ferror(f));
+        fclose(f);
+        assert(asb_validate(bank,bytes) && !asb_validate(bank,bytes-1));
+        r = asb_row(bank,0);
+        memset(&hw_midi,0,sizeof(hw_midi)); /* simulated cold test boot */
+        midi_test = 0;
+        init(&a,&c); assert(native_detect(&a));
+        assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
+        a.freq_card=48000;
+        native_rate(&a);
+        assert(ferric_native_arm(&a)==FERRIC_STARTED);
+        midi_test = 1;
+        assert(!ferric_native_sf_setup(&a,0x100000,bank,bytes));
+        assert(!ferric_native_sf_setup(&a,0x200000,bank,bytes-1));
+        assert(ferric_native_sf_setup(&a,0x200000,bank,bytes));
+        pic_masked = 0;
+        pending_midi=on; pending_midi_len=sizeof on;
+        ferric_native_midi_tick(&a);
+        assert(reg[0x80/4]==3 && reg[0xa4/4]==1 && !(reg[0xa0/4]&31));
+        assert(midi_bank[1]==0x200000+asb_u32(r+8));
+        assert(midi_bank[2]==(((uint32_t)asb_u16(r+12)<<16)|asb_u16(r+16+60*2)));
+        assert(reg[0xe4/4]==0x100000);
+        pending_midi=off; pending_midi_len=sizeof off;
+        ferric_native_midi_tick(&a);
+        assert(reg[0x80/4]==1 && reg[0xe4/4]==0x100000);
     }
 
     return 0;
