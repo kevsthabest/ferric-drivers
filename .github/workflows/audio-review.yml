@@ -131,12 +131,14 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/work" -w /work ferric-audio-check sh -ec '
             python3 drivers/vsbhda/gf1/run-probe.py out/audio-freedos.img out/vsbhda/GUSPROBE.EXE /opt/freedos/jemm/QPIEMU.DLL out/vsbhda/ICH.DRV
+            python3 drivers/vsbhda/gf1/sb-coex.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL
           '
       - name: Seal the isolated GUS WAV evidence
         run: |
           cd out
           sha256sum GUSPROOF.WAV > GUSPROOF.WAV.sha256
           sha256sum GUSSHARED.WAV > GUSSHARED.WAV.sha256
+          sha256sum GUSSB.WAV GUSSBCTL.WAV > GUSSB.SHA256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gus-qemu-capture
@@ -145,6 +147,9 @@ jobs:
             out/GUSPROOF.WAV.sha256
             out/GUSSHARED.WAV
             out/GUSSHARED.WAV.sha256
+            out/GUSSB.WAV
+            out/GUSSBCTL.WAV
+            out/GUSSB.SHA256
           if-no-files-found: error
       - name: Seal the observation-only package
         env:

@@ -51,7 +51,8 @@ static unsigned pm_words, rm_words;
 static struct gf1_dma3 dma;
 static uint32_t source, irq_code;
 static volatile uint8_t *resident_sleep;
-static unsigned shared_mode;
+static unsigned shared_mode, coex_mode, coex_armed;
+static int coex_source_sel=-1;
 static unsigned resident_mode, client_phase, client_completed;
 static unsigned irq_mode, delivery_pending, irq_pumps, irq_eois;
 static unsigned dma_mode, dma_ports_done, output_calls, output_samples;
@@ -132,6 +133,19 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
             }
         }
         return 1; /* Guest EOI never changes physical PIC state. */
+    }
+    if (coex_mode && rm && width==1 && port>=0x33a && port<=0x33d) {
+        unsigned reply=0;
+        if (flags & TRAPF_OUT) {
+            if (port==0x33d && (*value & 0xff)==0x51 && !coex_armed &&
+                gf1_register_pump(&dma.gf1,3)==3) {
+                coex_armed=1;
+            }
+        } else if (port<0x33d) {
+            reply=(source>>((port-0x33a)*8))&0xff;
+        } else reply=coex_armed ? 0x5a : 0xa7;
+        if (!(flags & TRAPF_OUT)) *value=(*value & ~UINT32_C(0xff))|reply;
+        return 1;
     }
     if (shared_mode==6) return 0; /* stock VDMA only; no GF1 claims */
     if (shared_mode==5) {
@@ -253,6 +267,21 @@ static int shared_dma_byte(void *unused,uint32_t offset,uint8_t *value)
     if (VDMA_IsMasked(3) || offset!=VDMA_GetPos(3) || offset>=3 ||
         !guest_byte(NULL,VDMA_GetBase(3)+offset,value)) return 0;
     VDMA_UpdatePos(3,1);
+    return 1;
+}
+
+static int gus_coex_prepare(void)
+{
+    source=probe_alloc(&coex_source_sel);
+    if (!source || (source&0xffff)>0xfffd ||
+        !gf1_guest_init(&gus,1,no_claim,NULL,sample_ram,sizeof(sample_ram)) ||
+        !PTRAP_AddRange(0x342,0x2f,ports) || !PTRAP_AddRange(0x33a,0x0f,ports))
+        return 0;
+    memcpy(NearPtr(source),"\x18\xe8\x28",3);
+    gf1_register_engine_init(&dma.gf1,&gus,shared_dma_byte,NULL,3);
+    FerricGus_SharedDMA_Enable();
+    shared_mode=5;
+    dma_mode=1;
     return 1;
 }
 

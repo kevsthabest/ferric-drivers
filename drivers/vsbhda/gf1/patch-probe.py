@@ -28,11 +28,25 @@ edit("MAIN.C", [
         bOMode = OM_DOS;
         return ferric_gus_rehearse(!strcmp(argv[1], "/FGUSRM"), !strcmp(argv[1], "/FGUSWAV") ? 2 : !strcmp(argv[1], "/FGUSIRQ") ? 3 : !strcmp(argv[1], "/FGUSSHARED") ? 5 : !strcmp(argv[1], "/FSBDMA") ? 6 : !strcmp(argv[1], "/FGUSDMA"));
     }
-    puts("GUSPROBE: disposable test commands only");
-    return 1;
+    if (argc > 1 && !strcmp(argv[1], "/FGUSSB")) {
+        coex_mode=1;
+        memmove(&argv[1], &argv[2], (argc-1)*sizeof(*argv));
+        --argc;
+    } else {
+        puts("GUSPROBE: disposable test commands only");
+        return 1;
+    }
     bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;'''),
+    ('    VSB_Init( gvars.base, gvars.irq, gvars.dma, gvars.hdma, gvars.type, gm.hAU );',
+     '''    if (coex_mode && (!gvars.rm || gvars.mpu || gvars.irq!=5 ||
+                       gvars.dma!=1 || gvars.hdma!=5 || gvars.base!=0x220 ||
+                       gvars.type!=6 || AU_getirq(gm.hAU)==7 || !gus_coex_prepare())) {
+        printf("GUSSB: shared DMA setup refused\\n");
+        goto errexit;
+    }
+    VSB_Init( gvars.base, gvars.irq, gvars.dma, gvars.hdma, gvars.type, gm.hAU );'''),
     ('        if (bOMode & OM_DOS ) bOMode = OM_DIRECT;',
-     'ferric_gus_tsr:\n        if (bOMode & OM_DOS ) bOMode = OM_DIRECT;'),
+     'ferric_gus_tsr:\n        if (coex_mode) printf("GUSSB: %s\\n","resident shared-DMA mixer armed");\n        if (bOMode & OM_DOS ) bOMode = OM_DIRECT;'),
     ('        __dpmi_free_dos_memory( rmstksel ); /* free _linear_rmstack */',
      '        if (!resident_mode) __dpmi_free_dos_memory( rmstksel ); /* free _linear_rmstack */'),
 ])
