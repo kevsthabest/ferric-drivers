@@ -10,6 +10,8 @@ org 100h
     jne .with_mpu
     cmp byte [83h], 'C'
     je sb_control
+    cmp byte [83h], 'W'
+    je capture_tail
 .with_mpu:
 %endif
     mov dx, 332h
@@ -191,5 +193,28 @@ fail_msg db 'MPUGUEST: FAIL stage='
 stage db '0',13,10,'$'
 
 %ifdef MPU_SB_TEST
+capture_tail:
+    ; Leave time for the queued sample to reach the WAV sink after SB DMA
+    ; finishes. Wait on BIOS time only; do not touch MPU or DSP ports.
+    xor ax, ax
+    mov es, ax
+    mov bp, [es:46ch]
+    mov bx, 8192
+    xor cx, cx
+    sti
+.wait:
+    mov ax, [es:46ch]
+    sub ax, bp
+    cmp ax, 18
+    jae .ok
+    loop .wait
+    dec bx
+    jne .wait
+    mov ax, 4c01h
+    int 21h
+.ok:
+    mov ax, 4c00h
+    int 21h
+
 %include "sbvoice.inc"
 %endif
