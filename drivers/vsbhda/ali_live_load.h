@@ -61,16 +61,16 @@ static int ferric_foreground_bank(const char *path)
     int leased = 0, ok = 0;
     if (ferric_mail_read(0xc8) != 'F' || ferric_mail_read(0xc9) != 'B' ||
         ferric_mail_read(0xca) != 1 || ferric_mail_read(0xd0) != 'L') {
-        puts("ALIFONT: start the matching VSBHDA with /FALIVE first");
+        printf("ALIFONT: start the matching VSBHDA with /FALIVE first\n");
         goto done;
     }
     old = ferric_mail_read(0xcb);
     if ((old != 1 && old != 2) || ferric_mail_read(0xd1)) {
-        puts("ALIFONT: another request is pending or hardware MIDI is held");
+        printf("ALIFONT: another request is pending or hardware MIDI is held\n");
         goto done;
     }
     if (!ferric_load_bank(path,1,&ferric_bank_data,&ferric_bank_bytes)) {
-        puts("ALIFONT: could not prepare SF2; active bank unchanged");
+        printf("ALIFONT: could not prepare SF2; active bank unchanged\n");
         goto done;
     }
 
@@ -82,7 +82,7 @@ static int ferric_foreground_bank(const char *path)
     handle = ferric_mail_read(0xd2);
     handle |= ferric_mail_read(0xd3) << 8;
     if (!handle || !ferric_xms_copy(&ferric_note_ring, handle, ferric_bank_bytes)) {
-        puts("ALIFONT: transfer failed; active bank unchanged");
+        printf("ALIFONT: transfer failed; active bank unchanged\n");
         goto done;
     }
     for (i=0; i<4; ++i)
@@ -99,14 +99,14 @@ static int ferric_foreground_bank(const char *path)
         }
         if (status != 0x80) break;
     }
-    puts("ALIFONT: switch not confirmed; check ALIBANK status before starting a game");
+    printf("ALIFONT: switch not confirmed; check ALIBANK status before starting a game\n");
 done:
     if (leased) ferric_mail_op(3);
     outp(0x224,0x22);
     if (ferric_note_ring.state == FXMS_PINNED)
         (void)ferric_xms_unpin(&ferric_note_ring);
     if (ferric_note_ring.state == FXMS_RETAINED) {
-        puts("ALIFONT: temporary XMS retained; cold power-off recommended");
+        printf("ALIFONT: temporary XMS retained; cold power-off recommended\n");
         ok = 0;
     }
     return ok ? 0 : 1;
@@ -128,6 +128,6 @@ static int ferric_live_copy_probe(const char *path)
         ok = 0;
     if (ferric_note_ring.state == FXMS_PINNED && ferric_xms_unpin(&ferric_note_ring))
         ok = 0;
-    puts(ok ? "ALIFONT: XMS copy PASS" : "ALIFONT: XMS copy refused");
+    printf("ALIFONT: XMS copy %s\n", ok ? "PASS" : "refused");
     return ok ? 0 : 1;
 }
