@@ -6,14 +6,18 @@ org 100h
     xor ax,ax
     mov es,ax
     mov dx,332h
+%ifndef MPU_STREAM_QUERY
     mov al,12
     out dx,al
     in al,dx
     cmp al,55h
     jne fail
+%endif
     mov bp,[es:46ch]
+%ifndef MPU_STREAM_QUERY
     mov al,11
     out dx,al
+%endif
     mov bx,8192
     xor cx,cx
 wait_window:
