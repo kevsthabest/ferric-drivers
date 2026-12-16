@@ -103,6 +103,9 @@ fi
 if [ "${FERRIC_VSBHDA_GUS_REHEARSAL:-0}" = 1 ]; then
     sed -i '/^$(OUTD)\/ICH.DRV:/,+1 s/@jwlink /@$(LINK) /' LinuxDrv.mak
     mkdir -p owgusdrv
+    for obj in LIBMAIN32 DPRINTF VIOOUT MALLOC SBRK; do
+        "$asm" -q -zcw '-D?MODEL=tiny' -Isrcdrv/startup -Foowgusdrv/$obj.obj srcdrv/startup/$obj.ASM
+    done
     make -s -f LinuxDrv.mak OUTD=owgusdrv owgusdrv/ICH.DRV CC=wcc386 CPP=wpp386 ASM="$asm" LIB=wlib LINK=wlink
     cp owgusdrv/ICH.DRV "$out/"
     mkdir -p src/gf1
