@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "intelligent.h"
+#ifdef NDEBUG
+#error MPU transcript replay requires assertions
+#endif
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -132,4 +135,5 @@ int main(void)
     clock_replay();
     direct_replay();
     puts("MPU401: handshake, routing, timing and FIFO tests PASS");
+    return 0;
 }
