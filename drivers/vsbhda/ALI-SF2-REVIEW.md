@@ -43,7 +43,8 @@ For looped regions it plays the sustain loop directly (no attack prefix):
 the existing ALi loop wraps to the base of each DMA sample. Out-of-range
 pitches saturate; long samples are box-filtered down to fit the hardware
 length field. Unsupported sizes/layouts are refused. Maximum bank size
-is 24 MiB, 2048 regions, 128 per preset, 65536 frames per sample, and
+is 24 MiB by default (32 MiB with /FALIVE32), 4096 regions per bank,
+128 per preset, 65536 frames per sample, and
 eight layers per note. If a note asks for more layers than the hardware
 voice scheduler can admit, it is refused rather than half-played.
 Do not treat the preview as a substitute for software /SF rendering
