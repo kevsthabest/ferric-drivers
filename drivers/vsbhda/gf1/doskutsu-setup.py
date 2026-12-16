@@ -127,15 +127,32 @@ def keys(qmp,log):
 
 def energy(path):
     if not path.exists():
-        return 0,0
+        return 0,0,0,0
     try:
         with wave.open(str(path),"rb") as src:
             assert src.getsampwidth()==2
+            rate,chans=src.getframerate(),src.getnchannels()
             pcm=array("h",src.readframes(src.getnframes()))
     except wave.Error:
-        return 0,0
+        return 0,0,0,0
     if sys.byteorder!="little": pcm.byteswap()
-    return sum(abs(x)>200 for x in pcm),max((abs(x) for x in pcm),default=0)
+    active=sum(abs(x)>200 for x in pcm)
+    peak=max((abs(x) for x in pcm),default=0)
+    left=pcm[::chans]
+    first=next((i for i,x in enumerate(left) if abs(x)>200),None)
+    if first is None or len(left)-first<4096:
+        return active,peak,0,0
+    chunk=left[first:first+4096]
+    avg=sum(chunk)/len(chunk)
+    v=[x-avg for x in chunk]
+    total=sum(x*x for x in v)
+    def power(hz):
+        omega=2*pi*hz/rate
+        a=sum(x*cos(omega*i) for i,x in enumerate(v))
+        b=sum(x*sin(omega*i) for i,x in enumerate(v))
+        return 2*(a*a+b*b)/(len(v)*total)
+    hz=max(range(810,951,2),key=power)
+    return active,peak,hz,power(hz)
 
 with tempfile.TemporaryDirectory(prefix="doskutsu-setup-") as tmp:
     tmp=Path(tmp)
@@ -201,8 +218,12 @@ with tempfile.TemporaryDirectory(prefix="doskutsu-setup-") as tmp:
         serial+=trace.stdout+"\\n"+witnessed[0]
         print(trace.stdout,flush=True)
         assert "gus pcm: ENTER" in serial and "gus sfx: real Polar Star unavailable" in serial
-        active,peak=energy(wav)
-        print(f"DOSKUTSU: {name} builtin Gravis SFX active samples={active}, peak={peak}",flush=True)
+        active,peak,hz,coherence=energy(wav)
+        receipt=f"WAV active samples={active} peak={peak} hertz={hz} tone fraction={coherence:.2f}"
+        print(f"DOSKUTSU: {name} builtin Gravis SFX {receipt}",flush=True)
+        assert active>2000 and 862<=hz<=902 and coherence>.25, "expected upstream Gravis blip missing"
         if control:
-            assert active>2000,"reference GF1 had no SETUP test blip"
-        (base.parent/f"DOSKUTSU-{name}.TXT").write_text(serial+f"\nWAV active samples={active} peak={peak}\n")
+            ref_active=active
+        else:
+            assert ref_active*.85 <= active <= ref_active*1.15, "candidate blip duration differs from reference"
+        (base.parent/f"DOSKUTSU-{name}.TXT").write_text(serial+"\n"+receipt+"\n")
