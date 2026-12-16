@@ -5,6 +5,7 @@
 #include "sample_engine.h"
 
 static PORT_TRAP_HANDLER handlers[256];
+static uint8_t reserved_envelope[256];
 static unsigned physical_writes;
 static unsigned physical_pic_writes;
 static uint8_t mem[0x100000];
@@ -22,8 +23,11 @@ void UntrappedIO_OUT(uint16_t p,uint8_t v) {
     if (p==0x20 || p==0x21 || p==0xa0 || p==0xa1) ++physical_pic_writes;
 }
 void PTRAP_AddRange(uint16_t p,unsigned mask,const PORT_TRAP_HANDLER *fn) {
-    for (;mask;mask>>=1,++p)
-        if (mask&1) { assert(p<256 && !handlers[p]); handlers[p]=*fn++; }
+    for (;mask;mask>>=1,++p) {
+        assert(p<256 && !reserved_envelope[p]);
+        reserved_envelope[p]=1;
+        if (mask&1) { assert(!handlers[p]); handlers[p]=*fn++; }
+    }
 }
 static void out(unsigned p,unsigned v) { assert(handlers[p]); handlers[p](p,v,TRAPF_OUT); }
 static uint8_t in(unsigned p) { assert(handlers[p]); return handlers[p](p,0,0); }
@@ -76,6 +80,7 @@ int main(void)
     VDMA_PortTrap(1,5);
     assert(!handlers[6] && !handlers[7] && !handlers[0x82]);
     memset(handlers,0,sizeof handlers);
+    memset(reserved_envelope,0,sizeof reserved_envelope);
     memset(&vdma,0,sizeof vdma);
     gus_enabled=1;
     VDMA_PortTrap(1,5);
