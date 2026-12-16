@@ -224,8 +224,8 @@ static int ferric_bank_disjoint(const struct ferric_xms_ring *a,
     if (!nb)
         return 1; /* device-free probe has no other allocated bank */
     return (a->physical + na <= b->physical || b->physical + nb <= a->physical) &&
-           (a->map.address + na - 1U < b->map.address ||
-            b->map.address + nb - 1U < a->map.address);
+           (a->map.address + a->map.size - 1U < b->map.address ||
+            b->map.address + b->map.size - 1U < a->map.address);
 }
 
 /* Allocation, file reads and SF2 compilation occur before any audio IRQ. */
@@ -235,6 +235,9 @@ static void ferric_live_mark(unsigned slot, const char *step)
     fflush(stdout);
 }
 
+/* asb_validate and the MIDI IRQ only read the header and region rows.
+ * The startup compiler also writes its complete initial image. */
+#define FERRIC_TABLE_BYTES ((ASB_HEADER + ASB_MAX_ROWS * ASB_ROW + 4095UL) & ~4095UL)
 static uint8_t *ferric_alloc_bank(uint32_t size)
 {
     struct ferric_xms_ring *r = ferric_loading_bank;
@@ -242,11 +245,14 @@ static uint8_t *ferric_alloc_bank(uint32_t size)
     if (size < ASB_HEADER || size > ASB_MAX_BYTES)
         return 0;
     /* Two small adjacent banks must not share an HDPMI mapping page. */
-    if (ferric_live_requested)
-        rc = ferric_xms_pin_size_report(r, ASB_MAX_BYTES / 1024U,
+    if (ferric_live_requested) {
+        unsigned span = (size + 4095UL) & ~4095UL;
+        if (span < FERRIC_TABLE_BYTES)
+            span = FERRIC_TABLE_BYTES;
+        rc = ferric_xms_pin_size_report(r, ASB_MAX_BYTES / 1024U, span,
                                        ferric_live_mark,
                                        r == &ferric_alt_ring ? 2U : 1U);
-    else
+    } else
         rc = ferric_xms_pin_size(r, ((size + 4095U) / 4096U) * 4U);
     if (rc) {
         printf("ALIBANK: slot %u XMS refusal %d\\n",
@@ -482,9 +488,19 @@ static int ferric_int31_installed;
         bOMode = OM_DOS;
         return ferric_foreground_bank(argv[1] + 7);
     }
+#ifdef FERRIC_PAIR_TSR_TEST
+    if (argc == 2 && !strncmp(argv[1], "/FPAIRTSR:", 10)) {
+        bOMode = OM_DOS;
+        _linear_rmstack = _get_linear_rmstack(&rmstksel);
+        if (ferric_live_pair_probe(argv[1] + 10, 1))
+            return 1;
+        ferric_live_mark(0, "tsr-enter");
+        goto ferric_pair_tsr;
+    }
+#endif
     if (argc == 2 && !strncmp(argv[1], "/FLIVEPAIR:", 11)) {
         bOMode = OM_DOS;
-        return ferric_live_pair_probe(argv[1] + 11);
+        return ferric_live_pair_probe(argv[1] + 11, 0);
     }
     if (argc == 2 && !strncmp(argv[1], "/FLIVECHECK:", 12)) {
         bOMode = OM_DOS;
@@ -746,6 +762,16 @@ static int ferric_int31_installed;
         gvars.soundfont = NULL; /* VMPU registers ports without software TSF. */
     }
     if ( (gm.hAU = AU_init( &gvars ) ) == 0 ) {''')
+    text = once(text, '        if (bOMode & OM_DOS ) bOMode = OM_DIRECT;',
+                '''#ifdef FERRIC_PAIR_TSR_TEST
+ferric_pair_tsr:
+#endif
+        if (bOMode & OM_DOS ) bOMode = OM_DIRECT;''')
+    text = once(text, "        __dpmi_simulate_real_mode_interrupt(0x21, &r); //won't return on success",
+                """        __dpmi_simulate_real_mode_interrupt(0x21, &r); //won't return on success
+#ifdef FERRIC_PAIR_TSR_TEST
+        return 1;
+#endif""")
     main_file.write_bytes(text.replace("\n", "\r\n").encode("ascii"))
     au = root / "src" / "AU_CARDS.C"
     raw = au.read_bytes()

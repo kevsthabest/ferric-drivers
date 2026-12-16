@@ -100,3 +100,19 @@ fi
 if [ "${FERRIC_VSBHDA_STANDALONE:-0}" = 1 ]; then
     cp ALISTAND.DRV "$out/"
 fi
+
+# Disposable VM only. Keep the TSR probe out of the shipped executable.
+if [ "${FERRIC_VSBHDA_GUARDED_REVIEW:-0}" = 1 ]; then
+    sed -i '1i#define FERRIC_PAIR_TSR_TEST 1' src/MAIN.C
+    make -s -f Linux.mak -W src/MAIN.C ow/VSBHDA.EXE CC=wcc386 CPP=wpp386 LIB=wlib LINK=wlink ASM="$asm" USEJWL=0
+    python3 - "$out/PAIRTSR.EXE" <<'PY'
+from pathlib import Path
+from struct import unpack_from
+import sys
+b = bytearray(Path("ow/VSBHDA.EXE").read_bytes())
+offset, = unpack_from("<I", b, 0x3c)
+assert b[offset:offset+4] == b"PE\0\0" and b"FPAIRTSR" in b
+b[offset+1] = ord("X")
+Path(sys.argv[1]).write_bytes(b)
+PY
+fi

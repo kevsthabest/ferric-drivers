@@ -119,32 +119,19 @@ def pinned(path, expected):
 
 
 def pair_host():
-    """Match the VSBTEST host byte for byte. Never run a near match."""
+    """Use the exact VSBTEST HDPMI 3.24 host, independently of the older smoke fixture."""
     import io
-    import json
     import zipfile
     expected = "5289ec1bab63d82b1ded2ce84be53534c6eca9f1c7d1f3d45f40e7e4d39b1058"
-
-    def fetch(url):
-        return subprocess.check_output(["curl", "--proto", "=https", "-fsSL",
-                                        "--max-time", "45", "--retry", "2", url])
-
-    for project, tag in (("HX", "v2.24"), ("VSBHDA", "v2.1pre2"), ("VSBHDA", "v2.0")):
-        release = json.loads(fetch(f"https://api.github.com/repos/Baron-von-Riedesel/{project}/releases/tags/{tag}"))
-        for asset in release["assets"]:
-            url = asset["browser_download_url"]
-            print("ALIPAIR candidate", url, flush=True)
-            if not url.lower().endswith(".zip"):
-                continue
-            with zipfile.ZipFile(io.BytesIO(fetch(url))) as archive:
-                for entry in archive.infolist():
-                    if entry.filename.upper().endswith("HDPMI32I.EXE"):
-                        data = archive.read(entry)
-                        digest = hashlib.sha256(data).hexdigest()
-                        print("ALIPAIR host", entry.filename, digest, flush=True)
-                        if digest == expected:
-                            return ("HDPMI32I.EXE", data)
-    raise SystemExit("VSBTEST HDPMI fixture unavailable")
+    url = "https://github.com/Baron-von-Riedesel/HX/releases/download/v2.24/HXRT224.zip"
+    blob = subprocess.check_output(["curl", "--proto", "=https", "-fsSL",
+                                    "--max-time", "45", "--retry", "2", url])
+    with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+        data = archive.read("BIN/HDPMI32i.EXE")
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise SystemExit("VSBTEST HDPMI fixture mismatch")
+    print("ALIPAIR host", expected, flush=True)
+    return ("HDPMI32I.EXE", data)
 
 
 def main():
@@ -303,7 +290,8 @@ def main():
         ]
         if args.require_loader_guard:
             # Fresh 256 MiB boot, no FRES/ALIASET/audio device. Keep the PCM
-            # window and both 24 MiB bank mappings alive in one HDPMI client.
+            # window and both 24 MiB XMS locks alive in one HDPMI client.
+            host = pair_host()
             pair = run(args.base, [
                 (qpiemu, "QPIEMU.DLL"),
                 (drop / "VSBHDA.EXE", "VSBHDA.EXE"),
@@ -312,7 +300,7 @@ def main():
                 "HDPMI32I -r > COM1",
                 "VSBHDA /FLIVEPAIR:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                 *COMMANDS[-6:],
-            ], fixtures=[*sf_files[:1], pair_host()], memory_mib=256)
+            ], fixtures=[*sf_files[:1], host], memory_mib=256)
             expected = [
                 "slot=0 map-enter", "slot=0 map-return",
                 "slot=1 load-enter", "slot=1 map-enter", "slot=1 map-return", "slot=1 load-return",
@@ -325,6 +313,21 @@ def main():
                        for line in pair.splitlines() if line.startswith("ALIPAIR: ")]
             if markers != expected:
                 raise SystemExit("Two-window HDPMI startup trace mismatch")
+
+            # Separate disposable boot. Exit through MAIN.C's real TSR tail
+            # with both XMS locks held, then enter HDPMI from another client.
+            resident = run(args.base, [
+                (qpiemu, "QPIEMU.DLL"), (drop / "PAIRTSR.EXE", "PAIRTSR.EXE"),
+            ], [
+                "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "HDPMI32I -r > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "PAIRTSR /FPAIRTSR:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "PAIRTSR /FXMSTEST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                *COMMANDS[-6:],
+            ], fixtures=[*sf_files[:1], host], memory_mib=256)
+            if ("ALIPAIR: slot=0 tsr-enter" not in resident or
+                    "FERRIC-XMS-RING-PASS" not in resident):
+                raise SystemExit("Live TSR or second HDPMI client failed")
 
 
         serial = run(args.base, [
