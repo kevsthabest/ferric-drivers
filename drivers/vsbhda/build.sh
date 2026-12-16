@@ -107,6 +107,10 @@ if [ "${FERRIC_VSBHDA_GUS_REHEARSAL:-0}" = 1 ]; then
     for obj in LIBMAIN32 DPRINTF VIOOUT MALLOC SBRK; do
         "$asm" -q -zcw '-D?MODEL=tiny' -Isrcdrv/startup -Foowgusdrv/$obj.obj srcdrv/startup/$obj.ASM
     done
+    # Separate unmodified ICH backend for the normal hardware IRQ path.
+    make -s -f LinuxDrv.mak OUTD=owgusdrv owgusdrv/ICH.DRV CC=wcc386 CPP=wpp386 ASM="$asm" LIB=wlib LINK=wlink
+    cp owgusdrv/ICH.DRV "$out/ICHIRQ.DRV"
+    rm owgusdrv/SC_ICH.obj owgusdrv/ICH.DRV
     # Foreground capture polls the ring and owns no physical IRQ handler.
     # Do not request ICH period interrupts in this disposable driver only.
     sed -i 's/ICH_PO_CR_START | ICH_PO_CR_IOCE \/\* | ICH_PO_CR_LVBIE \*\//ICH_PO_CR_START/' srcdrv/SC_ICH.C
@@ -117,6 +121,7 @@ if [ "${FERRIC_VSBHDA_GUS_REHEARSAL:-0}" = 1 ]; then
     cp "$src/gf1/"*.h "$src/gf1/gf1.c" "$src/gf1/sample_engine.c" "$src/gf1/register_engine.c" "$src/gf1/dma3.c" "$src/gf1/probe.inc" src/gf1/
     nasm -f bin "$src/gf1/probe.asm" -o gusprobe.bin
     nasm -f bin "$src/gf1/guest.asm" -o "$out/GUSGUEST.COM"
+    nasm -f bin -I"$src/gf1/" "$src/gf1/sb-coex.asm" -o "$out/GUSSB.COM"
     python3 "$src/gf1/shared-vdma/adapt.py" src/VDMA.C vdma-candidate.c
     mv vdma-candidate.c src/VDMA.C
     python3 "$src/gf1/patch-probe.py"
