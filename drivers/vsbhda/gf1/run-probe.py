@@ -31,7 +31,7 @@ for marker in ("HDPMI32 now resident", "GUSPROBE: QPI word PASS", "GUSPROBE: HDP
         raise SystemExit("Missing GUS probe evidence: " + marker)
 
 
-# Independent QEMU boot: same executable, but an emulated HDA codec and a WAV
+# Independent QEMU boot: same executable, but an emulated Intel 82801AA AC97 codec and a WAV
 # sink. Limit our process override to this one smoke-helper invocation.
 import struct
 import tempfile
@@ -45,8 +45,7 @@ with tempfile.TemporaryDirectory(prefix="gus-wav-") as temp:
         assert command[0] == "qemu-system-i386"
         return subprocess.Popen(command + [
             "-audiodev", f"wav,id=gus,path={wave_path}",
-            "-device", "intel-hda",
-            "-device", "hda-output,audiodev=gus",
+            "-device", "AC97,audiodev=gus",
         ], *args, **kwargs)
 
     original = smoke["run"]
