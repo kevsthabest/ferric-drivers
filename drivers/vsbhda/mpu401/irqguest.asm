@@ -8,6 +8,7 @@ org 100h
     in al, dx
     cmp al, 0a7h
     jne failed_unowned
+    mov byte [stage], '1'
     mov ax, 3571h
     int 21h
     mov [old_offset], bx
@@ -16,6 +17,7 @@ org 100h
     mov dx, irq9
     int 21h
 
+    mov byte [stage], '2'
     mov dx, 331h
     mov al, 0ffh
     out dx, al
@@ -50,6 +52,7 @@ org 100h
     out dx, al
     mov al, 100
     out dx, al
+    mov byte [stage], '3'
 %ifdef MPU_SB_TEST
     call sb_begin
     jc failed
@@ -59,21 +62,36 @@ org 100h
     out dx, al
     ; Do not read the MPU while waiting. Only the real-mode ISR can
     ; set 'seen', while this independent program remains active.
-    mov bx, 1024
+    mov byte [stage], '4'
+    push es
+    xor ax, ax
+    mov es, ax
+    mov bp, [es:46ch]
+    sti
+    mov bx, 8192
     xor cx, cx
 .wait:
     cmp byte [seen], 0
     jne .ready
     loop .wait
+    mov ax, [es:46ch]
+    sub ax, bp
+    cmp ax, 36
+    jae .expired
     dec bx
     jnz .wait
+.expired:
+    pop es
     jmp failed
 .ready:
+    pop es
+    mov byte [stage], '5'
     cmp byte [seen], 1
     jne failed
     cmp byte [reply], 0f0h
     jne failed
     mov dx, 332h
+    mov byte [stage], '6'
     mov al, 5
     out dx, al
     in al, dx
@@ -81,6 +99,7 @@ org 100h
     jne failed
     call restore
 %ifdef MPU_SB_TEST
+    mov byte [stage], '7'
     ; Check SB completion only after the MPU IRQ. Passing requires that
     ; the digital DMA hadn't completed at the point MPU was delivered.
     cmp byte [sb_at_mpu], 0
@@ -158,7 +177,8 @@ pass_msg db 'MPUSB: timed IRQ9 during SB16 DMA, followed by IRQ5 PASS',13,10,'$'
 %else
 pass_msg db 'MPUGUEST: separate DOS program received timed IRQ9 PASS',13,10,'$'
 %endif
-fail_msg db 'MPUGUEST: FAIL',13,10,'$'
+fail_msg db 'MPUGUEST: FAIL stage='
+stage db '0',13,10,'$'
 
 %ifdef MPU_SB_TEST
 %include "sbvoice.inc"
