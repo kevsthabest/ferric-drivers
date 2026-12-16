@@ -18,7 +18,24 @@ static unsigned probe_ticks, probe_delivery, probe_closed, probe_async_error;
 static uint8_t probe_pcm[3];
 static volatile uint8_t *probe_live;
 static uint8_t probe_query, probe_armed;
-static int probe_resident, probe_music, probe_standard, probe_pic;
+static int probe_resident, probe_music, probe_standard, probe_pic, probe_masks;
+static uint8_t probe_shadow[2], probe_physical[2];
+static unsigned probe_blocked_master, probe_blocked_slave;
+
+/* Trap owner keeps existing behavior for every other IMR bit, including
+ * the audio driver's forced unmask of its own hardware interrupt. */
+uint8_t Ferric_MPU_MaskWrite(uint16_t port,uint8_t guest,uint8_t cooked)
+{
+    unsigned slave = port==0xa1, bit = slave ? 2 : 4;
+    if (!probe_masks) return cooked;
+    probe_shadow[slave] = guest & bit;
+    return (cooked & ~bit) | (UntrappedIO_IN(port) & bit);
+}
+uint8_t Ferric_MPU_MaskRead(uint16_t port,uint8_t cooked)
+{
+    unsigned slave = port==0xa1, bit = slave ? 2 : 4;
+    return probe_masks ? ((cooked & ~bit) | probe_shadow[slave]) : cooked;
+}
 static unsigned probe_pic_stage, probe_pic_dispatch, probe_pic_registered;
 void Ferric_MPU_PICReady(int ready) { probe_pic_registered = ready != 0; }
 int Ferric_MPU_PICEnabled(void) { return probe_pic; }
@@ -141,7 +158,10 @@ static uint8_t probe_timer_gate(uint16_t port, uint8_t value, uint16_t flags)
         if (!probe_query) return 0xa7;
         probe_query = 0;
         if (!(probe_armed && !probe_async_error &&
-            probe_ticks==2 && probe_delivery==1 && probe_closed==1 &&
+            (probe_masks ? (probe_blocked_master && probe_blocked_slave &&
+                (UntrappedIO_IN(0x21)&4)==probe_physical[0] &&
+                (UntrappedIO_IN(0xa1)&2)==probe_physical[1]) : probe_ticks==2) &&
+            probe_delivery==1 && probe_closed==1 &&
             probe_in==5 && probe_out==8 && probe_note==1 &&
             !memcmp(probe_pcm,"\x90\x3c\x64",3))) return 0;
         /* Rearm only after a fully checked transaction, never after a failure.
@@ -151,13 +171,17 @@ static uint8_t probe_timer_gate(uint16_t port, uint8_t value, uint16_t flags)
         probe_ticks = probe_delivery = probe_closed = 0;
         return 0x5a;
     }
-    if (++probe_ticks > 4) {
+    if (++probe_ticks > (probe_masks ? 10 : 4)) {
         probe_async_error = 1;
         if (probe_standard && probe_live) *probe_live = 0;
         return 0;
     }
     (void)mpu401_bus_advance_us(&probe_bus,54925);
-    if (!mpu401_bus_take_irq(&probe_bus,0,0,1)) return 0;
+    if (probe_masks && probe_bus.irq_pending) {
+        if (probe_shadow[0]) ++probe_blocked_master;
+        else if (probe_shadow[1]) ++probe_blocked_slave;
+    }
+    if (!mpu401_bus_take_irq(&probe_bus,probe_shadow[0],probe_shadow[1],1)) return 0;
     if (probe_pic) {
         if ((PIC_GetISR(1)&2) || (PIC_GetISR(0)&4)) {
             probe_async_error = 1;
@@ -296,6 +320,10 @@ static int probe_coex_prepare(void)
 {
     volatile uint8_t *code;
     if (probe_pic && !probe_pic_registered) return 0;
+    if (probe_masks) {
+        probe_shadow[0] = probe_physical[0] = UntrappedIO_IN(0x21)&4;
+        probe_shadow[1] = probe_physical[1] = UntrappedIO_IN(0xa1)&2;
+    }
     if (!dwDS) dwDS = probe_stack_selector();
     if (!dwDS || !__djgpp_stack_top || sizeof(irq_blob)>256) return 0;
     probe_coex_linear = probe_alloc(&probe_coex_sel);
