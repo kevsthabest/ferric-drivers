@@ -125,6 +125,8 @@ if [ "${FERRIC_VSBHDA_MPU_REHEARSAL:-0}" = 1 ]; then
     # Only the AC97 emulator lane receives this pinned companion; don't
     # reuse the separately built ALi support library or ship it to DOS.
     sed -i 's/@jwlink format dos/@$(LINK) format dos/' LinuxDrv.mak
+    # The pinned tree supplies the split DPMI helpers, not DPMIDRV.ASM.
+    sed -i 's@$(OUTD)/DPMIDRV.obj @@' LinuxDrv.mak
     mkdir -p owmpudrv
     # These five tiny-model objects were already assembled as required
     # by the external DOS ABI. Keep the rest of the ICH helper build separate.
