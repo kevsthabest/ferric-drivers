@@ -19,11 +19,23 @@ static uint32_t probe_alloc(int *);
     parm [esi] value [eax] modify exact [eax ebx edx]
 
 
+static int probe_vector_get(__dpmi_raddr *);
+#pragma aux probe_vector_get = \
+    "mov ax,0200h" "mov bl,0fh" "int 31h" \
+    "mov [esi],dx" "mov [esi+2],cx" "sbb eax,eax" \
+    parm [esi] value [eax] modify exact [eax ebx ecx edx]
+
+static int probe_vector_set(const __dpmi_raddr *);
+#pragma aux probe_vector_set = \
+    "mov ax,0201h" "mov bl,0fh" "mov dx,[esi]" "mov cx,[esi+2]" \
+    "int 31h" "sbb eax,eax" \
+    parm [esi] value [eax] modify exact [eax ebx ecx edx]
+
 static struct gf1_guest gus;
 static uint8_t sample_ram[GF1_RAM_BYTES];
 static unsigned pm_words, rm_words;
 static struct gf1_dma3 dma;
-static uint32_t source;
+static uint32_t source, irq_code;
 static unsigned dma_mode, dma_ports_done, output_calls, output_samples;
 typedef void (*gus_pcm_writer)(void *, int16_t *, unsigned);
 extern void FerricGUS_OutputMix(int16_t *, unsigned, gus_pcm_writer, void *);
@@ -103,6 +115,32 @@ static void probe_reg(unsigned reg, unsigned value)
     out_word(0x344,value);
 }
 
+static unsigned blob_word(unsigned offset)
+{
+    return gus_blob[offset] | ((unsigned)gus_blob[offset+1]<<8);
+}
+
+static int guest_irq_read_terminal(void)
+{
+    __dpmi_regs r;
+    __dpmi_raddr old, v;
+    unsigned offset=blob_word(4);
+    int result;
+    if (probe_vector_get(&old)) return 0;
+    v.v86.segment=(uint16_t)(irq_code>>4);
+    v.v86.offset=(uint16_t)blob_word(2);
+    if (probe_vector_set(&v)) return 0;
+    memset(&r,0,sizeof(r));
+    r.x.flags=0x202;
+    result=!__dpmi_simulate_real_mode_interrupt(0x0f,&r) &&
+        *(volatile const uint16_t *)NearPtr(irq_code+offset)==0x6000;
+    if (probe_vector_set(&old)) {
+        printf("GUSPROBE: vector restore failed (%u)\n",(unsigned)0x0f);
+        for (;;) {}
+    }
+    return result;
+}
+
 static int play_dma3_fixture(void)
 {
     int16_t pcm[8]={100,200,300,400,500,600,700,800};
@@ -120,7 +158,7 @@ static int play_dma3_fixture(void)
     probe_reg(0x42,0x20);
     probe_reg(0x41,0x2100);
     if (dma_ports_done!=9 || gf1_dma3_pump(&dma,3)!=3 ||
-        !gf1_dma3_take_irq(&dma,0,1) || in_word(0x344)!=0x6000 ||
+        !gf1_dma3_take_irq(&dma,0,1) || !guest_irq_read_terminal() ||
         !gf1_dma3_eoi(&dma,7) || gf1_dma3_take_irq(&dma,0,1))
         return 0;
     probe_reg(0x01,0x0400);
@@ -136,7 +174,7 @@ static int play_dma3_fixture(void)
 
 static int ferric_gus_rehearse(int rm, int dma_request)
 {
-    int stack_sel=-1, code_sel=-1, active=0, stage=1;
+    int stack_sel=-1, code_sel=-1, source_sel=-1, active=0, stage=1;
     uint32_t lin;
     __dpmi_regs r;
     _linear_psp = _get_linear_psp();
@@ -147,7 +185,10 @@ static int ferric_gus_rehearse(int rm, int dma_request)
     if (!_linear_rmstack || !gf1_guest_init(&gus,1,no_claim,NULL,sample_ram,sizeof(sample_ram)) ||
         !PTRAP_AddRange(0x342,0x2f,ports)) goto done;
     if (dma_request) {
-        source=probe_alloc(&code_sel);
+        source=probe_alloc(&source_sel);
+        irq_code=probe_alloc(&code_sel);
+        if (!irq_code) goto done;
+        memcpy(NearPtr(irq_code),gus_blob,sizeof(gus_blob));
         if (!source || (source & 0xffff)>0xfffd ||
             !PTRAP_AddRange(0x06,3,ports) || !PTRAP_AddRange(0x0a,7,ports) ||
             !PTRAP_AddRange(0x82,1,ports)) goto done;
@@ -156,12 +197,12 @@ static int ferric_gus_rehearse(int rm, int dma_request)
         dma_mode=1;
     }
     stage=2;
-    if (rm) {
-        if (PTRAP_GetQEMMVersion() < 0x703 || !PTRAP_Init_RM()) goto done;
-    } else if (!PTRAP_DetectHDPMI()) goto done;
+    if (!rm && !PTRAP_DetectHDPMI()) goto done;
+    if ((rm || dma_mode) && (PTRAP_GetQEMMVersion() < 0x703 || !PTRAP_Init_RM()))
+        goto done;
     stage=3;
     active=1;
-    if (!PTRAP_Install_PortTraps(rm,!rm)) goto done;
+    if (!PTRAP_Install_PortTraps(rm || dma_mode,!rm)) goto done;
     stage=4;
     if (dma_mode) {
         if (!play_dma3_fixture()) goto done;
@@ -171,6 +212,7 @@ static int ferric_gus_rehearse(int rm, int dma_request)
         memcpy(NearPtr(lin),gus_blob,sizeof(gus_blob));
         memset(&r,0,sizeof(r));
         r.x.cs=(uint16_t)(lin>>4);
+        r.x.ip=(uint16_t)blob_word(0);
         r.x.flags=0x202;
         if (__dpmi_simulate_real_mode_procedure_retf(&r) ||
             r.x.ax!=0x4755 || rm_words!=4) goto done;
@@ -183,14 +225,15 @@ static int ferric_gus_rehearse(int rm, int dma_request)
     }
     stage=0;
 done:
-    if (active && !PTRAP_Uninstall_PortTraps(rm,!rm)) {
+    if (active && !PTRAP_Uninstall_PortTraps(rm || dma_mode,!rm)) {
         puts("GUSPROBE: trap restore failed");
         for (;;) {}
     }
+    if (source_sel>=0 && __dpmi_free_dos_memory(source_sel)) stage=5;
     if (code_sel>=0 && __dpmi_free_dos_memory(code_sel)) stage=5;
     if (stack_sel>=0 && __dpmi_free_dos_memory(stack_sel)) stage=5;
     if (stage) printf("GUSPROBE: %s stage=%d words=%u FAIL\n",
                      rm?"QPI":"HDPMI",stage,rm?rm_words:pm_words);
-    else printf("GUSPROBE: %s PASS\n",dma_mode?"HDPMI DMA3 through PCM seam":rm?"QPI word":"HDPMI word");
+    else printf("GUSPROBE: %s PASS\n",dma_mode?"HDPMI DMA3 and V86 IRQ7 through PCM seam":rm?"QPI word":"HDPMI word");
     return stage!=0;
 }
