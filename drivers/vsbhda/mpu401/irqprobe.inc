@@ -194,8 +194,8 @@ static int probe_sink(void *unused, const uint8_t *bytes, unsigned count)
 
 static uint8_t probe_port(uint16_t port, uint8_t value, uint16_t flags)
 {
+    if (Ferric_StreamMode && Ferric_SplitState) return (flags & TRAPF_OUT) ? value : 0xff;
     if (flags & TRAPF_OUT) {
-        if (Ferric_StreamMode && Ferric_SplitState) return value;
         ++probe_out;
         (void)mpu401_bus_write(&probe_bus,port,value);
         if (Ferric_StreamMode && port==0x330 && probe_bus.core.playing &&
