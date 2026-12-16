@@ -121,10 +121,25 @@ fi
 # built and sealed above, before any MPU test code entered their workspace.
 if [ "${FERRIC_VSBHDA_MPU_REHEARSAL:-0}" = 1 ]; then
     test "${FERRIC_VSBHDA_GUARDED_REVIEW:-0}" = 1
+    # The DOS executable loads PCI audio backends from .DRV files.
+    # Only the AC97 emulator lane receives this pinned companion; don't
+    # reuse the separately built ALi support library or ship it to DOS.
+    sed -i 's/@jwlink format dos/@$(LINK) format dos/' LinuxDrv.mak
+    # The pinned tree supplies the split DPMI helpers, not DPMIDRV.ASM.
+    sed -i 's@$(OUTD)/DPMIDRV.obj @@' LinuxDrv.mak
+    mkdir -p owmpudrv
+    # These five tiny-model objects were already assembled as required
+    # by the external DOS ABI. Keep the rest of the ICH helper build separate.
+    for obj in LIBMAIN32 DPRINTF VIOOUT MALLOC SBRK; do
+        cp "owdrv/$obj.obj" "owmpudrv/$obj.obj"
+    done
+    make -s -f LinuxDrv.mak OUTD=owmpudrv owmpudrv/ICH.DRV CC=wcc386 CPP=wpp386 ASM="$asm -Isrcdrv/startup" LIB=wlib LINK=wlink
+    cp owmpudrv/ICH.DRV "$out/"
     mkdir -p src/mpu401
     cp "$src/mpu401/"*.h "$src/mpu401/intelligent.c" "$src/mpu401/guest_bus.c" "$src/mpu401/irqprobe.inc" src/mpu401/
     nasm -f bin "$src/mpu401/irqprobe.asm" -o mpuirq.bin
     nasm -f bin "$src/mpu401/irqguest.asm" -o "$out/MPUGUEST.COM"
+    nasm -f bin -I"$src/mpu401/" -DMPU_SB_TEST=1 "$src/mpu401/irqguest.asm" -o "$out/MPUSB.COM"
     python3 - <<'PYBLOB'
 from pathlib import Path
 blob = Path("mpuirq.bin").read_bytes()
@@ -145,9 +160,35 @@ s = s.replace(slot, """    if (argc == 2 && !strcmp(argv[1], "/FMPURESID")) {
         bOMode = OM_DOS;
         return ferric_mpu_rehearse(!strcmp(argv[1], "/FMPUASYNC") ? 2 : !strcmp(argv[1], "/FMPURM"));
     }
-    printf("MPUIRQ: test commands only\\n");
-    return 1;
+    if (argc > 1 && !strcmp(argv[1], "/FMPUSB")) {
+        probe_coex = 1;
+        memmove(&argv[1], &argv[2], (argc-1)*sizeof(*argv));
+        --argc;
+    } else {
+        printf("MPUIRQ: test commands only\\n");
+        return 1;
+    }
 """ + slot)
+install = "    if (( PTRAP_Install_PortTraps( gvars.rm, gvars.pm ) ) == 0 ) {"
+assert s.count(install) == 1
+s = s.replace(install, """    if (probe_coex && (!gvars.rm || gvars.mpu || gvars.base!=0x220 ||
+                       gvars.irq!=5 || gvars.dma!=1 || gvars.type!=6 ||
+                       !probe_coex_prepare())) {
+        printf("MPUSB: shared-port setup refused\\n");
+        goto errexit;
+    }
+""" + install)
+start = "        if (bOMode & OM_DOS ) bOMode = OM_DIRECT;"
+assert s.count(start) == 1
+s = s.replace(start, """        if (probe_coex) {
+            if (!probe_coex_start()) goto errexit;
+            printf("MPUSB: shared SB16/MPU fixture armed\\n");
+        }
+""" + start)
+failure = "errexit:\n"
+assert s.count(failure) == 1
+s = s.replace(failure,failure + "    if (probe_coex) probe_coex_restore();\n")
+
 release = "        __dpmi_free_dos_memory( rmstksel ); /* free _linear_rmstack */"
 assert s.count(release) == 1
 s = s.replace(release,"        if (!probe_resident)\n" + release)

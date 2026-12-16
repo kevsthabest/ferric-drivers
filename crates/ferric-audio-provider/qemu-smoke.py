@@ -67,7 +67,7 @@ def soundfont_fixture():
     return chunk(b"RIFF", b"sfbk" + info + sdta + pdta)
 
 
-def run(base, files, commands, fixtures=(), memory_mib=64):
+def run(base, files, commands, fixtures=(), memory_mib=64, extra_qemu=()):
     with tempfile.TemporaryDirectory(prefix="aliaud-qemu-") as temp:
         temp = Path(temp)
         image, log, batch = (temp / name for name in ("audio.img", "qemu.log", "AUTOEXEC.BAT"))
@@ -87,6 +87,7 @@ def run(base, files, commands, fixtures=(), memory_mib=64):
             "-m", str(memory_mib), "-display", "none", "-no-reboot", "-monitor", "none", "-nic", "none",
             "-drive", f"file={image},format=raw,if=floppy", "-boot", "a",
             "-serial", f"file:{log}",
+            *extra_qemu,
         ], stdin=subprocess.DEVNULL)
         serial = ""
         try:

@@ -4,10 +4,19 @@ bits 16
 org 100h
     push cs
     pop ds
+%ifdef MPU_SB_TEST
+    ; CI invokes this same binary as "MPUSB.COM /C" in the no-MPU boot.
+    cmp word [81h], 2f20h
+    jne .with_mpu
+    cmp byte [83h], 'C'
+    je sb_control
+.with_mpu:
+%endif
     mov dx, 332h
     in al, dx
     cmp al, 0a7h
     jne failed_unowned
+    mov byte [stage], '1'
     mov ax, 3571h
     int 21h
     mov [old_offset], bx
@@ -16,6 +25,7 @@ org 100h
     mov dx, irq9
     int 21h
 
+    mov byte [stage], '2'
     mov dx, 331h
     mov al, 0ffh
     out dx, al
@@ -50,38 +60,83 @@ org 100h
     out dx, al
     mov al, 100
     out dx, al
+    mov byte [stage], '3'
+%ifdef MPU_SB_TEST
+    call sb_begin
+    jc failed
+%endif
     mov dx, 332h
     mov al, 2
     out dx, al
     ; Do not read the MPU while waiting. Only the real-mode ISR can
     ; set 'seen', while this independent program remains active.
-    mov bx, 1024
+    mov byte [stage], '4'
+    push es
+    xor ax, ax
+    mov es, ax
+    mov bp, [es:46ch]
+    sti
+    mov bx, 8192
     xor cx, cx
 .wait:
     cmp byte [seen], 0
     jne .ready
     loop .wait
+    mov ax, [es:46ch]
+    sub ax, bp
+    cmp ax, 36
+    jae .expired
     dec bx
     jnz .wait
+.expired:
+    pop es
     jmp failed
 .ready:
+    pop es
+    mov byte [stage], '5'
     cmp byte [seen], 1
     jne failed
     cmp byte [reply], 0f0h
     jne failed
     mov dx, 332h
+    mov byte [stage], '6'
     mov al, 5
     out dx, al
     in al, dx
     cmp al, 5ah
     jne failed
     call restore
+%ifdef MPU_SB_TEST
+    mov byte [stage], '7'
+    ; Check SB completion only after the MPU IRQ. Passing requires that
+    ; the digital DMA hadn't completed at the point MPU was delivered.
+    cmp byte [sb_at_mpu], 0
+    jne .sb_bad
+    mov byte [stage], '8'
+    mov ax, [sb_dma_at_mpu]
+    or ax, ax
+    jz .sb_bad
+    cmp ax, 12287     ; strictly below the programmed starting count
+    jae .sb_bad
+    mov byte [stage], '9'
+    call sb_wait
+    jc .sb_bad
+    call sb_restore
+    jmp .sb_ok
+.sb_bad:
+    call sb_restore
+    jmp failed_unowned
+.sb_ok:
+%endif
     mov dx, pass_msg
     mov ah, 9
     int 21h
     mov ax, 4c00h
     int 21h
 failed:
+%ifdef MPU_SB_TEST
+    call sb_restore
+%endif
     call restore
 failed_unowned:
     mov dx, fail_msg
@@ -107,6 +162,17 @@ irq9:
     mov dx, 330h
     in al, dx
     mov [cs:reply], al
+%ifdef MPU_SB_TEST
+    mov al, [cs:sb_done]
+    mov [cs:sb_at_mpu], al
+    xor al, al
+    out 0ch, al
+    in al, 03h
+    mov ah, al
+    in al, 03h
+    xchg al, ah
+    mov [cs:sb_dma_at_mpu], ax
+%endif
     inc byte [cs:seen]
     pop dx
     pop ax
@@ -116,5 +182,14 @@ old_offset dw 0
 old_segment dw 0
 seen db 0
 reply db 0
+%ifdef MPU_SB_TEST
+pass_msg db 'MPUSB: timed IRQ9 during SB16 DMA, followed by IRQ5 PASS',13,10,'$'
+%else
 pass_msg db 'MPUGUEST: separate DOS program received timed IRQ9 PASS',13,10,'$'
-fail_msg db 'MPUGUEST: FAIL',13,10,'$'
+%endif
+fail_msg db 'MPUGUEST: FAIL stage='
+stage db '0',13,10,'$'
+
+%ifdef MPU_SB_TEST
+%include "sbvoice.inc"
+%endif

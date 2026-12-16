@@ -89,3 +89,11 @@ fixture requires the same two-tick/one-dispatch/one-EOI receipt and expected
 MIDI bytes. The guest restores IRQ9 before exit; discard the VM to reclaim
 the fixture's other resident resources. This probe still selects no
 sound card and is not a staging artifact or a proof of SB16 coexistence.
+
+The `/FMPUSB` CI-only lane registers the MPU test ports with the *same*
+VSBHDA trap owner as the emulated SB16. A separate FreeDOS program starts
+an SB16 8-bit digital DMA transfer, samples its changing count inside the
+MPU IRQ9 handler, then requires SB completion IRQ5. It also checks the
+expected tone in the emulator's Intel AC97 WAV output with its matching ICH.DRV, with no ISA SB16
+device configured. This is a QEMU coexistence check; it does not qualify
+physical ALi, arbitrary DOS titles, or the fixture's staging for daily use.
