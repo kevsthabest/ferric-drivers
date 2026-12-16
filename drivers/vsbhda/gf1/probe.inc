@@ -182,6 +182,8 @@ void ferric_gus_card_probe(const char *stage, unsigned reason)
     printf("GUSWAV backend %s reason %x\n",stage,reason);
 }
 
+static uint16_t backend_bm;
+
 static void observe_backend_pci(void)
 {
     __dpmi_regs r;
@@ -205,10 +207,19 @@ static void observe_backend_pci(void)
         if ((cls>>24)!=4) continue;
         probe_outd(0xcf8,base|0x10); a=probe_ind(0xcfc);
         probe_outd(0xcf8,base|0x14); b=probe_ind(0xcfc);
+        if (id==UINT32_C(0x24158086) && (b&1)) backend_bm=(uint16_t)(b&0xfffc);
         printf("GUSWAV PCI multimedia: %x ID=%x CLASS=%x BAR0=%x BAR1=%x\n",
                devfn,(unsigned)id,(unsigned)cls,(unsigned)a,(unsigned)b);
     }
     probe_outd(0xcf8,saved);
+}
+
+static void observe_ring(const char *stage)
+{
+    unsigned b=backend_bm;
+    if (b) printf("GUSWAV %s CIV=%x LVI=%x SR=%x PICB=%x CR=%x BDBAR=%x\n",
+                  stage,in_byte(b+0x14),in_byte(b+0x15),in_word(b+0x16),
+                  in_word(b+0x18),in_byte(b+0x1b),(unsigned)probe_ind(b+0x10));
 }
 
 static void capture_backend(void *ctx, int16_t *pcm, unsigned samples)
@@ -242,7 +253,9 @@ static int play_to_backend(void)
     probe_reg(0x01,0x20);
     probe_reg(0x00,8);
     if (!dma.gf1.sample.playing) goto close;
+    observe_ring("prepared");
     AU_start(au);
+    observe_ring("started");
     start=*bios_ticks;
     while ((uint32_t)(*bios_ticks-start)<12 && ++loops<5000000UL) {
         if (AU_cardbuf_space(au)<sizeof(pcm)) continue;
@@ -250,6 +263,7 @@ static int play_to_backend(void)
         FerricGUS_OutputMix(pcm,128,capture_backend,au);
         frames+=128;
     }
+    observe_ring("before stop");
     AU_stop(au);
     printf("GUSPROBE: backend %s submitted %u frames\n",
            AU_getshortname(au),(unsigned)frames);

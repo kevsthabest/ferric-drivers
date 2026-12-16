@@ -107,6 +107,10 @@ if [ "${FERRIC_VSBHDA_GUS_REHEARSAL:-0}" = 1 ]; then
     for obj in LIBMAIN32 DPRINTF VIOOUT MALLOC SBRK; do
         "$asm" -q -zcw '-D?MODEL=tiny' -Isrcdrv/startup -Foowgusdrv/$obj.obj srcdrv/startup/$obj.ASM
     done
+    # Foreground capture polls the ring and owns no physical IRQ handler.
+    # Do not request ICH period interrupts in this disposable driver only.
+    sed -i 's/ICH_PO_CR_START | ICH_PO_CR_IOCE \/\* | ICH_PO_CR_LVBIE \*\//ICH_PO_CR_START/' srcdrv/SC_ICH.C
+    grep -F 'ich_write_8( card, ICH_PO_CR, ICH_PO_CR_START );' srcdrv/SC_ICH.C
     make -s -f LinuxDrv.mak OUTD=owgusdrv owgusdrv/ICH.DRV CC=wcc386 CPP=wpp386 ASM="$asm" LIB=wlib LINK=wlink
     cp owgusdrv/ICH.DRV "$out/"
     mkdir -p src/gf1
