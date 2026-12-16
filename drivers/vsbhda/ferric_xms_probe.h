@@ -4,6 +4,10 @@
 #define FERRIC_XMS_PROBE_H
 
 enum { FXMS_KIB = 4, FXMS_BYTES = FXMS_KIB * 1024 };
+/* HDPMI 3.24 searchregion can extend adjacent physical maps without
+ * provisioning page tables. Keep a locked, unmapped page after each live
+ * payload. XMS handle offsets and physical DMA starts stay at zero offset. */
+enum { FXMS_GAP_KIB = 4 };
 struct ferric_xms_entry { uint16_t segment, offset; };
 
 static int ferric_xms_entry(struct ferric_xms_entry *entry)
@@ -77,18 +81,18 @@ static int ferric_xms_unpin(struct ferric_xms_ring *ring)
 }
 
 static int ferric_xms_pin_size_report(struct ferric_xms_ring *ring, unsigned kib,
-                                      unsigned map_bytes,
+                                      unsigned gap_kib,
                                       void (*mark)(unsigned, const char *),
                                       unsigned slot)
 {
     __dpmi_regs r;
     if (ring->state != FXMS_EMPTY || !kib || kib > 24U * 1024U ||
-        !map_bytes || map_bytes > kib * 1024UL || (map_bytes & 4095U))
+        (gap_kib && (gap_kib != FXMS_GAP_KIB || (kib & 3U))))
         return 12;
     if (!ferric_xms_entry(&ring->xms))
         return 1;
     ring->state = FXMS_RETAINED;
-    ring->kib = (uint16_t)kib;
+    ring->kib = (uint16_t)(kib + gap_kib);
     if (!ferric_xms_call(&ring->xms, 0x0900, ring->kib, &r) || !r.x.dx)
         return 2;
     ring->handle = r.x.dx;
@@ -105,9 +109,7 @@ static int ferric_xms_pin_size_report(struct ferric_xms_ring *ring, unsigned kib
         return result ? result : 6;
     }
     ring->map.address = ring->physical;
-    /* The ALi DMA range is the full locked allocation. Only the CPU
-     * prefix consumes HDPMI page tables. Preserve this size for unmap. */
-    ring->map.size = map_bytes;
+    ring->map.size = kib * 1024UL;
     /* Do not guess whether an unconfirmed mapping or lock is still live. */
     if (mark)
         mark(slot, "map-enter");
@@ -116,7 +118,7 @@ static int ferric_xms_pin_size_report(struct ferric_xms_ring *ring, unsigned kib
     if (mark)
         mark(slot, "map-return");
     ring->state = FXMS_PINNED;
-    if (!ring->map.address || ring->map.address > 0xffffffffUL - (map_bytes - 1U) ||
+    if (!ring->map.address || ring->map.address > 0xffffffffUL - (kib * 1024UL - 1U) ||
         (ring->map.address & 3U)) {
         int result = ferric_xms_unpin(ring);
         return result ? result : 8;
@@ -126,7 +128,7 @@ static int ferric_xms_pin_size_report(struct ferric_xms_ring *ring, unsigned kib
 
 static int ferric_xms_pin_size(struct ferric_xms_ring *ring, unsigned kib)
 {
-    return ferric_xms_pin_size_report(ring, kib, kib * 1024UL, 0, 0);
+    return ferric_xms_pin_size_report(ring, kib, 0, 0, 0);
 }
 
 static int ferric_xms_pin(struct ferric_xms_ring *ring)

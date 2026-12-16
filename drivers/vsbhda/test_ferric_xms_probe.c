@@ -80,13 +80,13 @@ int main(void){
         assert(!ferric_xms_unpin(&ring) && ring.state == FXMS_EMPTY &&
                !ring.handle && !ring.physical && calls == 12);
         assert(ferric_xms_unpin(&ring) == 12 && calls == 12);
-        expected_kib = 24576;
-        expected_span = 548 * 1024;
+        expected_kib = 24576 + 4;
+        expected_span = 24U * 1024 * 1024;
         assert(ferric_xms_pin_size_report(&ring, 4, 8192, NULL, 0) == 12);
-        assert(ferric_xms_pin_size_report(&ring, 4, 0, NULL, 0) == 12);
+        assert(ferric_xms_pin_size_report(&ring, 5, 4, NULL, 0) == 12);
         assert(ferric_xms_pin_size_report(&ring, 4, 4095, NULL, 0) == 12);
         assert(calls == 12);
-        assert(!ferric_xms_pin_size_report(&ring, expected_kib, expected_span, NULL, 0));
+        assert(!ferric_xms_pin_size_report(&ring, 24576, FXMS_GAP_KIB, NULL, 0));
         assert(ring.kib == expected_kib && ring.map.size == expected_span);
         assert(!ferric_xms_unpin(&ring) && !allocated && !mapped && !locks);
     }

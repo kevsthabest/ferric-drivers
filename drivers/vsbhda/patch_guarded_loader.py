@@ -235,9 +235,15 @@ static void ferric_live_mark(unsigned slot, const char *step)
     fflush(stdout);
 }
 
-/* asb_validate and the MIDI IRQ only read the header and region rows.
- * The startup compiler also writes its complete initial image. */
-#define FERRIC_TABLE_BYTES ((ASB_HEADER + ASB_MAX_ROWS * ASB_ROW + 4095UL) & ~4095UL)
+#define FERRIC_LIVE_KIB (ASB_MAX_BYTES / 1024U + FXMS_GAP_KIB)
+static int ferric_pin_pcm(void)
+{
+    return ferric_live_requested ?
+        ferric_xms_pin_size_report(&ferric_ali_ring, FXMS_KIB, FXMS_GAP_KIB,
+                                   ferric_live_mark, 0) :
+        ferric_xms_pin(&ferric_ali_ring);
+}
+
 static uint8_t *ferric_alloc_bank(uint32_t size)
 {
     struct ferric_xms_ring *r = ferric_loading_bank;
@@ -246,10 +252,7 @@ static uint8_t *ferric_alloc_bank(uint32_t size)
         return 0;
     /* Two small adjacent banks must not share an HDPMI mapping page. */
     if (ferric_live_requested) {
-        unsigned span = (size + 4095UL) & ~4095UL;
-        if (span < FERRIC_TABLE_BYTES)
-            span = FERRIC_TABLE_BYTES;
-        rc = ferric_xms_pin_size_report(r, ASB_MAX_BYTES / 1024U, span,
+        rc = ferric_xms_pin_size_report(r, ASB_MAX_BYTES / 1024U, FXMS_GAP_KIB,
                                        ferric_live_mark,
                                        r == &ferric_alt_ring ? 2U : 1U);
     } else
@@ -336,7 +339,7 @@ static struct {
 static int ferric_ali_prepare_rate(void *h, int rate, int channels, int bits)
 {
     if (!h || ferric_ali_pcm.owner ||
-        channels != 2 || bits != 16 || ferric_xms_pin(&ferric_ali_ring))
+        channels != 2 || bits != 16 || ferric_pin_pcm())
         return 0;
     memset(NearPtr(ferric_ali_ring.map.address), 0, FXMS_BYTES);
     ferric_ali_pcm.owner = h;
@@ -404,7 +407,8 @@ static int ferric_ali_ring_ready(void *h)
     return ferric_native_selected(h) && h == ferric_ali_pcm.owner &&
         ferric_ali_pcm.bytes == FXMS_BYTES && ferric_ali_pcm.period == FXMS_BYTES / 2 &&
         ferric_ali_ring.state == FXMS_PINNED &&
-        ferric_xms_info(&ferric_ali_ring.xms, ferric_ali_ring.handle, 1, FXMS_KIB);
+        ferric_xms_info(&ferric_ali_ring.xms, ferric_ali_ring.handle, 1,
+                        FXMS_KIB + (ferric_live_requested ? FXMS_GAP_KIB : 0));
 }
 /* The first hardware candidate has no live unload or restart. */
 static int ferric_ali_stop(void *h) { (void)h; return 0; }
@@ -663,8 +667,9 @@ static int ferric_int31_installed;
                 goto errexit;
             }
             if (ferric_live_requested &&
-                (ferric_alt_ring.state != FXMS_PINNED ||
-                 !ferric_xms_info(&ferric_alt_ring.xms, ferric_alt_ring.handle, 1, ASB_MAX_BYTES / 1024U) ||
+                (ferric_note_ring.kib != FERRIC_LIVE_KIB ||
+                 ferric_alt_ring.state != FXMS_PINNED ||
+                 !ferric_xms_info(&ferric_alt_ring.xms, ferric_alt_ring.handle, 1, FERRIC_LIVE_KIB) ||
                  !ferric_native_sf_live(gm.hAU, ferric_alt_ring.physical,
                       NearPtr(ferric_note_ring.map.address), ferric_note_ring.handle,
                       NearPtr(ferric_alt_ring.map.address), ferric_alt_ring.handle))) {

@@ -34,7 +34,7 @@ static int ferric_xms_copy(const struct ferric_xms_ring *src,
     if (!bytes || (bytes & 1U) || bytes > ASB_MAX_BYTES ||
         target == src->handle ||
         !ferric_xms_info(&src->xms, src->handle, 1, src->kib) ||
-        !ferric_xms_info(&src->xms, (uint16_t)target, 1, ASB_MAX_BYTES / 1024U))
+        !ferric_xms_info(&src->xms, (uint16_t)target, 1, FERRIC_LIVE_KIB))
         return 0;
     p = ferric_dos_paragraph(&sel);
     if (!p || !sel)
@@ -117,7 +117,7 @@ static int ferric_live_copy_probe(const char *path)
 {
     int ok = 0;
     if (ferric_load_bank(path,1,&ferric_bank_data,&ferric_bank_bytes) &&
-        !ferric_xms_pin_size(&ferric_alt_ring, ASB_MAX_BYTES / 1024U) &&
+        !ferric_xms_pin_size_report(&ferric_alt_ring, ASB_MAX_BYTES / 1024U, FXMS_GAP_KIB, 0, 0) &&
         ferric_bank_disjoint(&ferric_alt_ring,&ferric_note_ring) &&
         ferric_xms_copy(&ferric_note_ring,ferric_alt_ring.handle,ferric_bank_bytes)) {
         const uint8_t *copy = NearPtr(ferric_alt_ring.map.address);
@@ -140,7 +140,7 @@ static int ferric_live_pair_probe(const char *path, int retain)
     unsigned offset;
     int ok = 0;
     ferric_live_requested = 1;
-    if (ferric_xms_pin_size_report(&ferric_ali_ring, FXMS_KIB, FXMS_BYTES, ferric_live_mark, 0))
+    if (ferric_pin_pcm())
         goto done;
     memset(NearPtr(ferric_ali_ring.map.address), 0, FXMS_BYTES);
     ferric_live_mark(1, "load-enter");
@@ -150,30 +150,29 @@ static int ferric_live_pair_probe(const char *path, int retain)
     ferric_loading_bank = &ferric_alt_ring;
     second = ferric_alloc_bank(ASB_HEADER);
     ferric_loading_bank = &ferric_note_ring;
-    if (!second || ferric_alt_ring.map.size != FERRIC_TABLE_BYTES ||
-        ferric_note_ring.map.size < FERRIC_TABLE_BYTES ||
-        ferric_note_ring.map.size < ferric_bank_bytes)
+    if (!second || ferric_note_ring.map.size != ASB_MAX_BYTES ||
+        ferric_alt_ring.map.size != ASB_MAX_BYTES ||
+        ferric_note_ring.kib != FERRIC_LIVE_KIB || ferric_alt_ring.kib != FERRIC_LIVE_KIB)
         goto done;
 
     first = NearPtr(ferric_note_ring.map.address);
     ferric_live_mark(1, "read-enter");
     if (!asb_validate((const uint8_t *)first,ferric_bank_bytes))
         goto done;
-    /* Read an edge byte from each mapped page, never the DMA-only tail. */
-    for (offset = 4095U; offset < ferric_note_ring.map.size; offset += 4096U)
+    /* Read an edge byte from every page, including pages unused by the bank. */
+    for (offset = 4095U; offset < ASB_MAX_BYTES; offset += 4096U)
         (void)first[offset];
     ferric_live_mark(1, "read-return");
 
     ferric_live_mark(2, "read-enter");
-    for (offset = 4095U; offset < ferric_alt_ring.map.size; offset += 4096U)
+    for (offset = 4095U; offset < ASB_MAX_BYTES; offset += 4096U)
         (void)second[offset];
     ferric_live_mark(2, "read-return");
 
     /* Prove slot 2 can be populated without invalidating slot 1. */
     if (ferric_xms_copy(&ferric_note_ring,ferric_alt_ring.handle,ferric_bank_bytes) &&
         asb_validate((const uint8_t *)second,ferric_bank_bytes) &&
-        !memcmp((const uint8_t *)first,(const uint8_t *)second,
-                ferric_bank_bytes < FERRIC_TABLE_BYTES ? ferric_bank_bytes : FERRIC_TABLE_BYTES))
+        !memcmp((const uint8_t *)first,(const uint8_t *)second,ferric_bank_bytes))
         ok = 1;
 done:
     if (ok && retain)

@@ -122,3 +122,28 @@ verified voice stop. It never lends the resident driver a pointer to its
 own transient memory. The old bank remains active if preparation,
 transfer, or validation fails. No DOS reads, allocations, or large copies
 run in the audio IRQ. On-demand loading is not meant for use inside a game.
+
+### HDPMI 3.24 startup regression
+
+The [unmodified pair probe](https://github.com/kevsthabest/ferric-drivers/actions/runs/49718194541/job/153155004763)
+on HX 2.24's BIN/HDPMI32i.EXE (SHA-256
+`5289ec1bab63d82b1ded2ce84be53534c6eca9f1c7d1f3d45f40e7e4d39b1058`)
+faulted inside the second bank map. The first VM fault read an absent
+page table at FFC09000 (`26 8B 17`). The subsequent cleanup fault read
+the same address with `26 8B 07`. Only the latter instruction was reported
+on the DynaBook, at FFC03000. The first laptop fault remains unknown.
+
+In [HX searchregion](https://github.com/Baron-von-Riedesel/HX/blob/v2.24/Src/HDPMI/I31MEM.ASM#L1392-L1478),
+an adjacent mapping can extend an existing region and call
+[pm_mapphysregion](https://github.com/Baron-von-Riedesel/HX/blob/v2.24/Src/HDPMI/PAGEMGR.ASM#L374-L421)
+directly. That path skips the fresh allocation's page-table setup.
+A locked but unmapped trailing 4 KiB page on each live allocation
+(PCM and two banks, 12 KiB overhead total) separates physical mappings
+regardless of allocation order. Both 24 MiB payloads remain mapped from
+offset zero. XMS handle checks include padding, DMA and copies exclude it.
+Use the matched foreground and resident builds together.
+
+The 256 MiB VM checks every payload page and copies a compiled fixture.
+A separate disposable PAIRTSR.EXE build takes the same memory setup
+through the upstream DOS TSR tail and starts another DPMI client.
+It skips card detection, port hooks, real IRQ delivery and audio playback.
