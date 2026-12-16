@@ -126,6 +126,65 @@ static void probe_outb(unsigned, unsigned);
 static unsigned probe_inb(unsigned);
 #pragma aux probe_inb = "xor eax,eax" "in al,dx" parm [edx] value [eax] modify exact [eax]
 
+/* Disposable 32-bit DPMI client control: install a PM vector, then prove
+ * a timed MIDI request can traverse it. Explicit software dispatch here
+ * deliberately makes no asynchronous delivery claim. */
+#include <i86.h>
+static volatile unsigned probe_pm_seen, probe_pm_reply;
+static void __interrupt __far probe_pm_isr(void)
+{
+    probe_pm_reply = probe_inb(0x330);
+    ++probe_pm_seen;
+}
+static unsigned probe_pm_get(uint32_t *,uint16_t *);
+#pragma aux probe_pm_get = "mov ax,0204h" "mov bl,71h" "int 31h" \
+    "mov [esi],edx" "mov [edi],cx" "sbb eax,eax" \
+    parm [esi] [edi] value [eax] modify exact [eax ebx ecx edx]
+static unsigned probe_pm_set(uint32_t,uint16_t);
+#pragma aux probe_pm_set = "mov ax,0205h" "mov bl,71h" "int 31h" "sbb eax,eax" \
+    parm [edx] [ecx] value [eax] modify exact [eax ebx ecx edx]
+static void probe_pm_dispatch(void);
+#pragma aux probe_pm_dispatch = "int 71h" modify exact []
+static int probe_pm_rehearse(volatile const uint32_t *clock)
+{
+    uint32_t old_offset, start;
+    uint16_t old_selector;
+    unsigned long spin;
+    int pass = 0;
+    if (probe_pm_get(&old_offset,&old_selector) ||
+        probe_pm_set(_FP_OFF(probe_pm_isr),_FP_SEG(probe_pm_isr))) return 0;
+
+    probe_outb(0x331,0xff);
+    if (probe_inb(0x330)!=0xfe) goto done;
+    probe_outb(0x331,0xec);
+    if (probe_inb(0x330)!=0xfe) goto done;
+    probe_outb(0x330,1);
+    probe_outb(0x331,8);
+    if (probe_inb(0x330)!=0xfe || probe_inb(0x330)!=0xf0) goto done;
+    probe_outb(0x330,2);
+    probe_outb(0x330,0x90);
+    probe_outb(0x330,60);
+    probe_outb(0x330,100);
+    start = *clock;
+    for (spin=0; spin<50000000UL && start==*clock; ++spin) {}
+    if (start==*clock || probe_pm_seen ||
+        mpu401_bus_advance_us(&probe_bus,54925)!=10 ||
+        probe_note!=1 || memcmp(probe_pcm,"\\x90\\x3c\\x64",3) ||
+        !mpu401_bus_take_irq(&probe_bus,0,0,1)) goto done;
+    probe_pm_dispatch();
+    pass = probe_pm_seen==1 && probe_pm_reply==0xf0 &&
+        mpu401_bus_eoi(&probe_bus,MPU401_EOI_SLAVE) &&
+        mpu401_bus_eoi(&probe_bus,MPU401_EOI_MASTER) &&
+        !mpu401_bus_take_irq(&probe_bus,0,0,1);
+done:
+    if (probe_pm_set(old_offset,old_selector)) {
+        printf("MPUIRQ: protected-mode vector restore failed; halt disposable VM\\n");
+        for (;;) {}
+    }
+    if (pass) printf("MPUIRQ: cooperative timed protected-mode INT 71h PASS\\n");
+    return pass;
+}
+
 static unsigned probe_word(unsigned byte)
 {
     return irq_blob[byte] | ((unsigned)irq_blob[byte+1] << 8);
@@ -212,6 +271,8 @@ static int ferric_mpu_rehearse(int mode)
         probe_outb(0x331,0xac);
         if (probe_inb(0x330)!=0xfe || probe_inb(0x330)!=0x15 ||
             probe_in!=3 || probe_out!=1) goto done;
+        stage = 12;
+        if (!probe_pm_rehearse(bios_ticks)) goto done;
         stage = 0;
         goto done;
     }
