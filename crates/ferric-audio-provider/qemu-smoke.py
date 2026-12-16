@@ -118,6 +118,35 @@ def pinned(path, expected):
     return path
 
 
+def pair_host():
+    """Match the VSBTEST host byte for byte. Never run a near match."""
+    import io
+    import json
+    import zipfile
+    expected = "5289ec1bab63d82b1ded2ce84be53534c6eca9f1c7d1f3d45f40e7e4d39b1058"
+
+    def fetch(url):
+        return subprocess.check_output(["curl", "--proto", "=https", "-fsSL",
+                                        "--max-time", "45", "--retry", "2", url])
+
+    for project, tag in (("HX", "v2.24"), ("VSBHDA", "v2.1pre2"), ("VSBHDA", "v2.0")):
+        release = json.loads(fetch(f"https://api.github.com/repos/Baron-von-Riedesel/{project}/releases/tags/{tag}"))
+        for asset in release["assets"]:
+            url = asset["browser_download_url"]
+            print("ALIPAIR candidate", url, flush=True)
+            if not url.lower().endswith(".zip"):
+                continue
+            with zipfile.ZipFile(io.BytesIO(fetch(url))) as archive:
+                for entry in archive.infolist():
+                    if entry.filename.upper().endswith("HDPMI32I.EXE"):
+                        data = archive.read(entry)
+                        digest = hashlib.sha256(data).hexdigest()
+                        print("ALIPAIR host", entry.filename, digest, flush=True)
+                        if digest == expected:
+                            return ("HDPMI32I.EXE", data)
+    raise SystemExit("VSBTEST HDPMI fixture unavailable")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base", type=Path, help="scratch FreeDOS/Jemm boot floppy")
@@ -276,14 +305,14 @@ def main():
             # Fresh 256 MiB boot, no FRES/ALIASET/audio device. Keep the PCM
             # window and both 24 MiB bank mappings alive in one HDPMI client.
             pair = run(args.base, [
-                (qpiemu, "QPIEMU.DLL"), (hdpmi, "HDPMI32I.EXE"),
+                (qpiemu, "QPIEMU.DLL"),
                 (drop / "VSBHDA.EXE", "VSBHDA.EXE"),
             ], [
                 "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                 "HDPMI32I -r > COM1",
                 "VSBHDA /FLIVEPAIR:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                 *COMMANDS[-6:],
-            ], fixtures=sf_files[:1], memory_mib=256)
+            ], fixtures=[*sf_files[:1], pair_host()], memory_mib=256)
             expected = [
                 "slot=0 map-enter", "slot=0 map-return",
                 "slot=1 load-enter", "slot=1 map-enter", "slot=1 map-return", "slot=1 load-return",
