@@ -13,6 +13,14 @@ combined:
     in al,dx
     cmp al,0a7h
     jne failed_unowned
+    mov ax,350fh
+    int 21h
+    mov [gus_old],bx
+    mov [gus_old+2],es
+    mov ax,250fh
+    mov dx,gus_irq
+    int 21h
+    mov byte [gus_hooked],1
     mov byte [stage],'2'
     call sb_begin
     jc failure
@@ -85,13 +93,39 @@ combined:
     mov dx,33dh
     mov al,51h
     out dx,al
+    mov byte [stage],'7'
+    xor ax,ax
+    mov es,ax
+    mov bp,[es:46ch]
+    mov bx,4096
+    xor cx,cx
+.wait_gus:
+    cmp byte [gus_seen],0
+    jne .gus_done
+    loop .wait_gus
+    mov ax,[es:46ch]
+    sub ax,bp
+    cmp ax,6
+    jae failure
+    dec bx
+    jnz .wait_gus
+    jmp failure
+.gus_done:
+    cmp byte [gus_seen],1
+    jne failure
+    test word [gus_status],4000h
+    jz failure
+    cmp byte [gus_sb_done],0
+    jne failure
+    mov ax,[gus_sb_count]
+    or ax,ax
+    jz failure
+    cmp ax,SB_SAMPLE_COUNT-1
+    jae failure
+    mov dx,33dh
     in al,dx
     cmp al,5ah
     jne failure
-    mov dx,344h
-    in ax,dx
-    test ax,4000h
-    jz failure
     mov byte [stage],'5'
     mov bl,02h
     mov ax,4
@@ -124,7 +158,10 @@ combined:
     jc failure
     cmp byte [sb_done],1
     jne failure
+    cmp byte [gus_seen],1
+    jne failure
     call sb_restore
+    call gus_restore
     mov dx,passed
     mov ah,9
     int 21h
@@ -132,6 +169,7 @@ combined:
     int 21h
 failure:
     call sb_restore
+    call gus_restore
 failed_unowned:
     mov dx,fail_text
     mov ah,9
@@ -148,9 +186,52 @@ reg_out:
     out dx,ax
     ret
 
+gus_restore:
+    cmp byte [gus_hooked],0
+    je .done
+    push ds
+    lds dx,[gus_old]
+    mov ax,250fh
+    int 21h
+    pop ds
+    mov byte [gus_hooked],0
+.done:
+    ret
+gus_irq:
+    push ax
+    push dx
+    mov dx,343h
+    mov al,41h
+    out dx,al
+    inc dx
+    in ax,dx
+    mov [cs:gus_status],ax
+    mov al,[cs:sb_done]
+    mov [cs:gus_sb_done],al
+    xor al,al
+    out 0ch,al
+    in al,03h
+    mov ah,al
+    in al,03h
+    xchg al,ah
+    mov [cs:gus_sb_count],ax
+    inc byte [cs:gus_seen]
+    mov dx,33eh
+    mov al,67h
+    out dx,al
+    pop dx
+    pop ax
+    iret
+
+gus_old dd 0
+gus_hooked db 0
+gus_seen db 0
+gus_status dw 0
+gus_sb_done db 0ffh
+gus_sb_count dw 0ffffh
 dma3_addr dw 0
 dma3_page db 0
-passed db 'GUSSB: GF1 upload during stock SB16 DMA, then IRQ5 PASS',13,10,'$'
+passed db 'GUSSB: IRQ7 during stock SB16 DMA, then IRQ5 PASS',13,10,'$'
 fail_text db 'GUSSB: FAIL stage='
 stage db '0',13,10,'$'
 %include "sb-coex-voice.inc"

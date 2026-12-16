@@ -79,7 +79,7 @@ for control in (True,False):
             "ECHO ALIAUD-SMOKE-PASS > COM1","GOTO DONE",
             ":BAD","ECHO ALIAUD-SMOKE-FAIL > COM1",":DONE","ECHO ALIAUD-SMOKE-DONE > COM1"
         ],fixtures=[("HDPMI32I.EXE",host)])
-        marker="GUSSB: SB16-only DMA and IRQ5 PASS" if control else "GUSSB: GF1 upload during stock SB16 DMA, then IRQ5 PASS"
+        marker="GUSSB: SB16-only DMA and IRQ5 PASS" if control else "GUSSB: IRQ7 during stock SB16 DMA, then IRQ5 PASS"
         assert marker in serial
         hits(wav,control)
         (base.parent/("GUSSBCTL.WAV" if control else "GUSSB.WAV")).write_bytes(wav.read_bytes())
