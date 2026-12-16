@@ -136,12 +136,15 @@ jobs:
         run: |
           cd out
           sha256sum GUSPROOF.WAV > GUSPROOF.WAV.sha256
+          sha256sum GUSSHARED.WAV > GUSSHARED.WAV.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gus-qemu-capture
           path: |
             out/GUSPROOF.WAV
             out/GUSPROOF.WAV.sha256
+            out/GUSSHARED.WAV
+            out/GUSSHARED.WAV.sha256
           if-no-files-found: error
       - name: Seal the observation-only package
         env:

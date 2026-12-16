@@ -53,4 +53,8 @@ edit("    PTRAP_AddRange( 0x81, portmappg, DMAPG_ph );", """    if (gus_enabled)
         portmappg |= 1 << (0x82 - 0x81);
     }
     PTRAP_AddRange( 0x81, portmappg, DMAPG_ph );""")
+source += """
+/* Fixture calls this before VDMA_PortTrap, never after trap publication. */
+void FerricGus_SharedDMA_Enable(void) { gus_enabled=1; }
+"""
 Path(sys.argv[2]).write_text(source)

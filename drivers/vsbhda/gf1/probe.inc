@@ -5,6 +5,8 @@
 #include "gf1/sample_engine.c"
 #include "gf1/register_engine.c"
 #include "gf1/dma3.c"
+#include "VDMA.H"
+extern void FerricGus_SharedDMA_Enable(void);
 extern uint32_t dwDS;
 static unsigned probe_stack_selector(void);
 #pragma aux probe_stack_selector = \
@@ -49,6 +51,7 @@ static unsigned pm_words, rm_words;
 static struct gf1_dma3 dma;
 static uint32_t source, irq_code;
 static volatile uint8_t *resident_sleep;
+static unsigned shared_mode;
 static unsigned resident_mode, client_phase, client_completed;
 static unsigned irq_mode, delivery_pending, irq_pumps, irq_eois;
 static unsigned dma_mode, dma_ports_done, output_calls, output_samples;
@@ -129,6 +132,15 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
             }
         }
         return 1; /* Guest EOI never changes physical PIC state. */
+    }
+    if (shared_mode==6) return 0; /* stock VDMA only; no GF1 claims */
+    if (shared_mode==5) {
+        uint16_t pair=(uint16_t)*value;
+        unsigned mask=width==1?0xffu:0xffffu;
+        int write=flags & TRAPF_OUT;
+        if (!gf1_register_access(&dma.gf1,port,width,write,&pair)) return 0;
+        if (!write) *value=(*value & ~(uint32_t)mask)|(pair & mask);
+        return 1;
     }
     if (dma_mode) {
         uint8_t byte=(uint8_t)*value;
@@ -233,6 +245,58 @@ static int guest_timer_irq(void)
     printf("GUSPROBE: timer IRQ7 counts pump=%u eoi=%u delivered=%u\n",
            irq_pumps,irq_eois,(unsigned)*(volatile const uint8_t *)NearPtr(irq_code+blob_word(12)));
     return result;
+}
+
+static int shared_dma_byte(void *unused,uint32_t offset,uint8_t *value)
+{
+    (void)unused;
+    if (VDMA_IsMasked(3) || offset!=VDMA_GetPos(3) || offset>=3 ||
+        !guest_byte(NULL,VDMA_GetBase(3)+offset,value)) return 0;
+    VDMA_UpdatePos(3,1);
+    return 1;
+}
+
+static void dma_pair(unsigned port,unsigned value)
+{
+    out_byte(port,value&255);
+    out_byte(port,value>>8);
+}
+
+static int shared_fixture(void)
+{
+    int16_t pcm[8]={100,200,300,400,500,600,700,800};
+    /* Exact VSBHDA DMA1/5 register handlers; stock control uses no GF1. */
+    out_byte(0x0c,0);
+    dma_pair(2,0x1122); dma_pair(3,7); out_byte(0x83,1);
+    out_byte(0x0b,0x49); out_byte(0x0a,1);
+    if (VDMA_GetBase(1)!=0x11122 || VDMA_GetCount(1)!=8 ||
+        VDMA_UpdatePos(1,2)!=2) return 0;
+    if (shared_mode==6) return VDMA_GetPos(1)==2 && VDMA_GetCount(1)==6;
+    out_byte(0x0a,7);
+    out_byte(0x0c,0);
+    dma_pair(6,source&0xffff); dma_pair(7,2); out_byte(0x82,source>>16);
+    out_byte(0x0b,0x4b); out_byte(0x0a,3);
+    if (VDMA_GetBase(3)!=source || VDMA_GetCount(3)!=3 ||
+        VDMA_GetBase(1)!=0x11122 || VDMA_GetCount(1)!=6) return 0;
+    gf1_register_engine_init(&dma.gf1,&gus,shared_dma_byte,NULL,3);
+    probe_reg(0x4c,0x700);
+    probe_reg(0x4c,0x700);
+    probe_reg(0x42,0x20);
+    probe_reg(0x41,0x2100);
+    if (gf1_register_pump(&dma.gf1,1)!=1 || VDMA_UpdatePos(1,1)!=3 ||
+        gf1_register_pump(&dma.gf1,2)!=2 || VDMA_GetPos(3)!=3 ||
+        VDMA_GetPos(1)!=3 || VDMA_GetCount(1)!=5) return 0;
+    out_byte(0x343,0x41);
+    if ((in_word(0x344)&0x4000)!=0x4000 || (in_word(0x344)&0x4000)) return 0;
+    probe_reg(0x01,0x0400);
+    probe_reg(0x02,4); probe_reg(0x03,0);
+    probe_reg(0x04,4); probe_reg(0x05,0x0600);
+    probe_reg(0x0a,4); probe_reg(0x0b,0);
+    probe_reg(0x0c,0x0f00); probe_reg(0x09,0xfff0); probe_reg(0x00,0);
+    FerricGUS_OutputMix(pcm,4,check_output,pcm);
+    return output_calls==1 && output_samples==8 &&
+        pcm[0]==100 && pcm[1]==8392 && pcm[2]==300 && pcm[3]==-7792 &&
+        pcm[4]==500 && pcm[5]==32767 && pcm[6]==700 && pcm[7]==800;
 }
 
 static int play_dma3_fixture(void)
@@ -381,6 +445,28 @@ static int ferric_gus_rehearse(int rm, int dma_request)
     dwDS = probe_stack_selector();
     if (!dwDS || !__djgpp_stack_top) goto done;
     _linear_rmstack = probe_alloc(&stack_sel);
+    if (dma_request>=5) {
+        shared_mode=dma_request;
+        if (shared_mode==5) {
+            source=probe_alloc(&source_sel);
+            if (!source || (source&0xffff)>0xfffd ||
+                !gf1_guest_init(&gus,1,no_claim,NULL,sample_ram,sizeof(sample_ram)) ||
+                !PTRAP_AddRange(0x342,0x2f,ports)) goto done;
+            memcpy(NearPtr(source),"\x20\xe0\x7f",3);
+            dma_mode=1;
+            FerricGus_SharedDMA_Enable();
+        }
+        VDMA_PortTrap(1,5); /* sole owner of shared 8237 ports in this lane */
+        if (!PTRAP_DetectHDPMI()) goto done;
+        stage=3;
+        active=1;
+        if (!PTRAP_Install_PortTraps(0,1)) goto done;
+        stage=4;
+        if (!shared_fixture()) goto done;
+        if (shared_mode==5 && !play_to_backend()) { stage=6; goto done; }
+        stage=0;
+        goto done;
+    }
     if (!_linear_rmstack || !gf1_guest_init(&gus,1,no_claim,NULL,sample_ram,sizeof(sample_ram)) ||
         !PTRAP_AddRange(0x342,0x2f,ports)) goto done;
     if (dma_request) {
@@ -441,7 +527,7 @@ static int ferric_gus_rehearse(int rm, int dma_request)
     }
     stage=0;
 done:
-    if (active && !PTRAP_Uninstall_PortTraps(rm || dma_mode,!rm)) {
+    if (active && !PTRAP_Uninstall_PortTraps(!shared_mode && (rm || dma_mode),!rm)) {
         puts("GUSPROBE: trap restore failed");
         for (;;) {}
     }
@@ -450,6 +536,6 @@ done:
     if (stack_sel>=0 && __dpmi_free_dos_memory(stack_sel)) stage=5;
     if (stage) printf("GUSPROBE: %s stage=%d words=%u FAIL\n",
                      rm?"QPI":"HDPMI",stage,rm?rm_words:pm_words);
-    else printf("GUSPROBE: %s PASS\n",dma_request==2?"GUS backend WAV submission":irq_mode?"timer-driven guest IRQ7 with virtual EOI":dma_mode?"HDPMI DMA3 and V86 IRQ7 through PCM seam":rm?"QPI word":"HDPMI word");
+    else printf("GUSPROBE: %s PASS\n",shared_mode==6?"stock SB VDMA control":shared_mode==5?"shared SB DMA1 and GF1 DMA3 with WAV submission":dma_request==2?"GUS backend WAV submission":irq_mode?"timer-driven guest IRQ7 with virtual EOI":dma_mode?"HDPMI DMA3 and V86 IRQ7 through PCM seam":rm?"QPI word":"HDPMI word");
     return stage!=0;
 }

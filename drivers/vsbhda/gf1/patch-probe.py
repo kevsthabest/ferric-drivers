@@ -24,9 +24,9 @@ edit("MAIN.C", [
         if (ferric_gus_rehearse(0,4)) return 1;
         goto ferric_gus_tsr;
     }
-    if (argc == 2 && (!strcmp(argv[1], "/FGUSPM") || !strcmp(argv[1], "/FGUSRM") || !strcmp(argv[1], "/FGUSDMA") || !strcmp(argv[1], "/FGUSWAV") || !strcmp(argv[1], "/FGUSIRQ"))) {
+    if (argc == 2 && (!strcmp(argv[1], "/FGUSPM") || !strcmp(argv[1], "/FGUSRM") || !strcmp(argv[1], "/FGUSDMA") || !strcmp(argv[1], "/FGUSWAV") || !strcmp(argv[1], "/FGUSIRQ") || !strcmp(argv[1], "/FGUSSHARED") || !strcmp(argv[1], "/FSBDMA"))) {
         bOMode = OM_DOS;
-        return ferric_gus_rehearse(!strcmp(argv[1], "/FGUSRM"), !strcmp(argv[1], "/FGUSWAV") ? 2 : !strcmp(argv[1], "/FGUSIRQ") ? 3 : !strcmp(argv[1], "/FGUSDMA"));
+        return ferric_gus_rehearse(!strcmp(argv[1], "/FGUSRM"), !strcmp(argv[1], "/FGUSWAV") ? 2 : !strcmp(argv[1], "/FGUSIRQ") ? 3 : !strcmp(argv[1], "/FGUSSHARED") ? 5 : !strcmp(argv[1], "/FSBDMA") ? 6 : !strcmp(argv[1], "/FGUSDMA"));
     }
     puts("GUSPROBE: disposable test commands only");
     return 1;
