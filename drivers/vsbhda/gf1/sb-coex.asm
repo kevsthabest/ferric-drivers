@@ -9,10 +9,6 @@ org 100h
     jmp sb_control
 combined:
     mov byte [stage],'1'
-    mov dx,33dh
-    in al,dx
-    cmp al,0a7h
-    jne failed_unowned
     mov ax,350fh
     int 21h
     mov [gus_old],bx
@@ -52,15 +48,21 @@ combined:
     jmp failure
 .advanced:
     mov byte [stage],'4'
-    mov dx,33ah
-    in al,dx
-    mov [dma3_addr],al
-    inc dx
-    in al,dx
-    mov [dma3_addr+1],al
-    inc dx
-    in al,dx
-    mov [dma3_page],al
+    ; Standard 8237 address/page from this DOS client's own sample bytes.
+    mov ax,cs
+    xor dx,dx
+    shl ax,1
+    rcl dx,1
+    shl ax,1
+    rcl dx,1
+    shl ax,1
+    rcl dx,1
+    shl ax,1
+    rcl dx,1
+    add ax,gus_sample
+    adc dx,0
+    mov [dma3_addr],ax
+    mov [dma3_page],dl
     mov al,7
     out 0ah,al
     xor al,al
@@ -75,7 +77,7 @@ combined:
     out 07h,al
     mov al,[dma3_page]
     out 82h,al
-    mov al,4bh
+    mov al,5bh ; unsupported auto-init, must refuse
     out 0bh,al
     mov al,3
     out 0ah,al
@@ -90,9 +92,25 @@ combined:
     mov bl,41h
     mov ax,2100h
     call reg_out
-    mov dx,33dh
-    mov al,51h
-    out dx,al
+    mov dx,344h
+    in ax,dx
+    test ax,4100h
+    jnz failure
+    cmp byte [gus_seen],0
+    jne failure
+    xor al,al
+    out 0ch,al
+    in al,07h
+    mov ah,al
+    in al,07h
+    xchg al,ah
+    cmp ax,2
+    jne failure
+    mov al,4bh
+    out 0bh,al
+    mov bl,41h
+    mov ax,2100h
+    call reg_out
     mov byte [stage],'7'
     xor ax,ax
     mov es,ax
@@ -122,7 +140,7 @@ combined:
     jz failure
     cmp ax,SB_SAMPLE_COUNT-1
     jae failure
-    mov dx,33dh
+    mov dx,33eh
     in al,dx
     cmp al,5ah
     jne failure
@@ -229,9 +247,10 @@ gus_seen db 0
 gus_status dw 0
 gus_sb_done db 0ffh
 gus_sb_count dw 0ffffh
+gus_sample db 18h,0e8h,28h
 dma3_addr dw 0
 dma3_page db 0
-passed db 'GUSSB: IRQ7 during stock SB16 DMA, then IRQ5 PASS',13,10,'$'
+passed db 'GUSSB: normal GF1 DMA triggered IRQ7 during stock SB16 DMA, then IRQ5 PASS',13,10,'$'
 fail_text db 'GUSSB: FAIL stage='
 stage db '0',13,10,'$'
 %include "sb-coex-voice.inc"

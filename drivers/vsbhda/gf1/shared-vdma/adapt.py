@@ -65,5 +65,9 @@ edit("    PTRAP_AddRange( 0x81, portmappg, DMAPG_ph );", """    if (gus_enabled)
 source += """
 /* Fixture calls this before VDMA_PortTrap, never after trap publication. */
 void FerricGus_SharedDMA_Enable(void) { gus_enabled=1; }
+int FerricGus_SharedDMA_Ready(void) {
+    return gus_enabled && !VDMA_IsMasked(3) && vdma.Modes[3]==0x48 &&
+           (vdma.Complete & (1<<3))==0 && VDMA_GetPos(3)==0 && VDMA_GetCount(3)==3;
+}
 """
 Path(sys.argv[2]).write_text(source)
