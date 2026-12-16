@@ -172,6 +172,53 @@ static int play_dma3_fixture(void)
         pcm[4]==500 && pcm[5]==32767 && pcm[6]==700 && pcm[7]==800;
 }
 
+static void capture_backend(void *ctx, int16_t *pcm, unsigned samples)
+{
+    AU_writedata(ctx,pcm,samples);
+}
+
+/* This writer is entered only by the opt-in QEMU fixture. It does not
+ * install a hardware ISR; it services the normal VSBHDA ring in foreground. */
+static int play_to_backend(void)
+{
+    void *au;
+    volatile const uint32_t *bios_ticks=NearPtr(0x46c);
+    uint32_t start, loops=0, frames=0;
+    int16_t pcm[256];
+    int ok=0;
+    gvars.freq=48000;
+    gvars.buffers=2;
+    gvars.period_size=512;
+    au=AU_init(&gvars);
+    if (!au) {
+        printf("GUSPROBE: backend missing (rate %d)\n",gvars.freq);
+        return 0;
+    }
+    if (AU_setrate(au,48000,2,16)!=48000) goto close;
+    AU_setmixer_init(au);
+    AU_setmixer_outs(au,MIXER_SETMODE_ABSOLUTE,70);
+    /* Repeat the three DMA-loaded samples at 500 Hz. At 48k output,
+     * 0x20 selects 32 output frames per source byte in this test slice. */
+    probe_reg(0x01,0x20);
+    probe_reg(0x00,8);
+    if (!dma.gf1.sample.playing) goto close;
+    AU_start(au);
+    start=*bios_ticks;
+    while ((uint32_t)(*bios_ticks-start)<12 && ++loops<5000000UL) {
+        if (AU_cardbuf_space(au)<sizeof(pcm)) continue;
+        memset(pcm,0,sizeof(pcm));
+        FerricGUS_OutputMix(pcm,128,capture_backend,au);
+        frames+=128;
+    }
+    AU_stop(au);
+    printf("GUSPROBE: backend %s submitted %lu frames\n",
+           AU_getshortname(au),(unsigned long)frames);
+    ok=frames>=4800;
+close:
+    AU_close(au);
+    return ok;
+}
+
 static int ferric_gus_rehearse(int rm, int dma_request)
 {
     int stack_sel=-1, code_sel=-1, source_sel=-1, active=0, stage=1;
@@ -206,6 +253,7 @@ static int ferric_gus_rehearse(int rm, int dma_request)
     stage=4;
     if (dma_mode) {
         if (!play_dma3_fixture()) goto done;
+        if (dma_request==2 && !play_to_backend()) { stage=6; goto done; }
     } else if (rm) {
         lin=probe_alloc(&code_sel);
         if (!lin) goto done;
@@ -234,6 +282,6 @@ done:
     if (stack_sel>=0 && __dpmi_free_dos_memory(stack_sel)) stage=5;
     if (stage) printf("GUSPROBE: %s stage=%d words=%u FAIL\n",
                      rm?"QPI":"HDPMI",stage,rm?rm_words:pm_words);
-    else printf("GUSPROBE: %s PASS\n",dma_mode?"HDPMI DMA3 and V86 IRQ7 through PCM seam":rm?"QPI word":"HDPMI word");
+    else printf("GUSPROBE: %s PASS\n",dma_request==2?"GUS backend WAV submission":dma_mode?"HDPMI DMA3 and V86 IRQ7 through PCM seam":rm?"QPI word":"HDPMI word");
     return stage!=0;
 }
