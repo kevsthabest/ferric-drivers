@@ -140,6 +140,7 @@ if [ "${FERRIC_VSBHDA_MPU_REHEARSAL:-0}" = 1 ]; then
     nasm -f bin "$src/mpu401/irqprobe.asm" -o mpuirq.bin
     nasm -f bin "$src/mpu401/irqguest.asm" -o "$out/MPUGUEST.COM"
     nasm -f bin -I"$src/mpu401/" -DMPU_SB_TEST=1 "$src/mpu401/irqguest.asm" -o "$out/MPUSB.COM"
+    nasm -f bin -I"$src/mpu401/" -DMPU_SB_TEST=1 -DMPU_STANDARD_TEST=1 "$src/mpu401/irqguest.asm" -o "$out/MPUSTD.COM"
     python3 - <<'PYBLOB'
 from pathlib import Path
 blob = Path("mpuirq.bin").read_bytes()
@@ -185,8 +186,9 @@ s = s.replace(slot, """    if (argc == 2 && !strcmp(argv[1], "/FMPURESID")) {
         bOMode = OM_DOS;
         return ferric_mpu_rehearse(!strcmp(argv[1], "/FMPUASYNC") ? 2 : !strcmp(argv[1], "/FMPURM"));
     }
-    if (argc > 1 && (!strcmp(argv[1], "/FMPUSB") || !strcmp(argv[1], "/FMPUMUSIC"))) {
+    if (argc > 1 && (!strcmp(argv[1], "/FMPUSB") || !strcmp(argv[1], "/FMPUMUSIC") || !strcmp(argv[1], "/FMPUSTD"))) {
         probe_music = !strcmp(argv[1], "/FMPUMUSIC");
+        probe_standard = !strcmp(argv[1], "/FMPUSTD");
         probe_coex = 1;
         memmove(&argv[1], &argv[2], (argc-1)*sizeof(*argv));
         --argc;
