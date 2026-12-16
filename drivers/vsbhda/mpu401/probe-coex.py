@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove VSBHDA's real SB DMA/IRQ and timer delivery with an emulated HDA backend."""
+"""Prove VSBHDA's real SB DMA/IRQ and timer delivery with an emulated AC97 backend."""
 from array import array
 from math import cos, sin, pi
 from pathlib import Path
@@ -47,7 +47,8 @@ with tempfile.TemporaryDirectory(prefix="mpusb-wav-") as tmp:
     wav = Path(tmp) / "SB.WAV"
     serial = smoke["run"](base,
         [(executable, "MPUIRQ.EXE"), (qpi, "QPIEMU.DLL"),
-         (executable.with_name("MPUSB.COM"), "MPUSB.COM")], [
+         (executable.with_name("MPUSB.COM"), "MPUSB.COM"),
+         (executable.with_name("ICH.DRV"), "ICH.DRV")], [
         "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
         "HDPMI32I -r > COM1",
         "SET BLASTER=A220 I5 D1 H5 T6",
@@ -58,7 +59,7 @@ with tempfile.TemporaryDirectory(prefix="mpusb-wav-") as tmp:
         ":DONE", "ECHO ALIAUD-SMOKE-DONE > COM1",
     ], fixtures=[smoke["pair_host"]()], memory_mib=256,
        extra_qemu=["-audiodev", f"wav,id=mpusink,path={wav}",
-                   "-device", "intel-hda", "-device", "hda-output,audiodev=mpusink"])
+                   "-device", "AC97,audiodev=mpusink"])
     for marker in ("MPUSB: shared SB16/MPU fixture armed",
                    "MPUSB: timed IRQ9 during SB16 DMA, followed by IRQ5 PASS"):
         if marker not in serial:

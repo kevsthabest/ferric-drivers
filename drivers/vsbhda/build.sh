@@ -121,6 +121,13 @@ fi
 # built and sealed above, before any MPU test code entered their workspace.
 if [ "${FERRIC_VSBHDA_MPU_REHEARSAL:-0}" = 1 ]; then
     test "${FERRIC_VSBHDA_GUARDED_REVIEW:-0}" = 1
+    # The DOS executable loads PCI audio backends from .DRV files.
+    # Only the AC97 emulator lane receives this pinned companion; don't
+    # reuse the separately built ALi support library or ship it to DOS.
+    sed -i 's/@jwlink format dos/@$(LINK) format dos/' LinuxDrv.mak
+    mkdir -p owmpudrv
+    make -s -f LinuxDrv.mak OUTD=owmpudrv owmpudrv/ICH.DRV CC=wcc386 CPP=wpp386 ASM="$asm -Isrcdrv/startup" LIB=wlib LINK=wlink
+    cp owmpudrv/ICH.DRV "$out/"
     mkdir -p src/mpu401
     cp "$src/mpu401/"*.h "$src/mpu401/intelligent.c" "$src/mpu401/guest_bus.c" "$src/mpu401/irqprobe.inc" src/mpu401/
     nasm -f bin "$src/mpu401/irqprobe.asm" -o mpuirq.bin
