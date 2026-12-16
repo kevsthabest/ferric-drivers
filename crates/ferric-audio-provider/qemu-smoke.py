@@ -250,6 +250,9 @@ def main():
             "VSBHDA /FMIX64:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "VSBHDA /FASFCHECK:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "ALIBANK 2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD", "IF ERRORLEVEL 2 GOTO BAD",
+            "VSBHDA /FLIVECHECK:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "VSBHDA /FLOAD:FXTONE.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+
             "VSBHDA /FASFCHECK:MISSING.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
             "VSBHDA /FASFCHECK:FXBAD.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
             "VSBHDA /FSFTEST:MISSING.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
@@ -289,6 +292,9 @@ def main():
                 raise SystemExit("Direct hardware SoundFont XMS load or negative controls failed")
             if serial.count("ALIBANK: no paired bank at 220h") != 1 or "ALIBANK: active slot" in serial:
                 raise SystemExit("ALIBANK did not refuse with no paired hardware driver")
+            if serial.count("ALIFONT: XMS copy PASS") != 1 or serial.count("ALIFONT: start the matching VSBHDA with /FALIVE first") != 1:
+                raise SystemExit("Foreground SoundFont transfer or no-driver refusal failed")
+
             for cap in (16, 64):
                 marker = f"ALIMIXBENCH: cap={cap} peak={cap} min={cap} pcm_blocks=128 frames=65536 rate=48000"
                 if serial.count(marker) != 1:

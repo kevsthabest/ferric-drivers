@@ -23,6 +23,7 @@ paths = {
     "FRES.JLM": fres / "FRES.JLM",
     "ALITRACE.COM": Path("out/vsbhda/ALITRACE.COM"),
     "ALIBANK.COM": Path("out/vsbhda/ALIBANK.COM"),
+    "ALIFONT.BAT": Path("drivers/vsbhda/ALIFONT.BAT"),
     "QPIEMU.DLL": Path("out/vsbhda/QPIEMU.DLL"),
 }
 members = {name: path.read_bytes() for name, path in paths.items()}
@@ -33,6 +34,8 @@ if (b"FALINATIVE" not in members["VSBHDA.EXE"]
         or b"FABANK:" not in members["VSBHDA.EXE"]
         or b"direct SF2" not in members["VSBHDA.EXE"]
         or b"FSALT:" not in members["VSBHDA.EXE"]
+        or b"FALIVE" not in members["VSBHDA.EXE"]
+        or b"FLOAD:" not in members["VSBHDA.EXE"]
         or b"active slot" not in members["ALIBANK.COM"]
         or b"ALITRACE v1:" not in members["ALITRACE.COM"]
         or b"ALIREFILL v1:" not in members["ALITRACE.COM"]
@@ -61,7 +64,12 @@ With two banks loaded at base 220h, run ALIBANK 1 or ALIBANK 2 from the
 DOS prompt after exiting your game, then relaunch the game. ALIBANK alone
 reports the active slot. Both banks stay locked until power-off. Do not
 launch a game on an unconfirmed switch; check ALIBANK status again.
-Omit /MV and /FALINOTE in hardware mode.
+Alternatively add /FALIVE instead of /FSALT to load banks on demand.
+This reserves two 24 MiB XMS windows. At the DOS prompt in this package
+directory, ALIFONT lists C:\\SF2 SoundFonts; ALIFONT NAME.SF2 switches to
+that file. You can also use VSBHDA /FLOAD:C:\\SF2\\NAME.SF2 directly.
+A bad file or failed transfer leaves the old bank active. Only start
+a game once ALIFONT confirms the switch. Omit /MV and /FALINOTE.
 Optional /FABANK:GAME.ASB selects a preconverted hardware SoundFont. Use
 the sf2ali host converter described in drivers/vsbhda/ALI-SF2-REVIEW.md.
 This is a test candidate for the ALi wavetable subset, not exact SF2

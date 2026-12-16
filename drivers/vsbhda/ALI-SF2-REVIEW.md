@@ -93,3 +93,32 @@ hardware MIDI work for this boot; power off before trying again.
 The Sound Blaster mixer/Voice 0 stays active. The two locked sample banks
 stay in memory until cold power-off. Arbitrary new file loading without a
 boot, swapping mid-game, and software SF2 hot swapping are not supported.
+
+## Optional on-demand mode for a folder of SoundFonts
+
+Start the matched build with `/FALIVE` instead of `/FSALT:` on the bench.
+Leave real- and protected-mode traps enabled at base 220h. Slot 1 begins
+with `/SF:NAME.SF2` if provided, otherwise the built-in bank. This mode
+reserves two 24 MiB XMS windows. Keep existing live/production profiles
+unchanged until attended hardware testing succeeds.
+
+At the DOS prompt after exiting a game, run these from the staged bundle
+directory, using an 8.3 filename:
+
+```bat
+ALIFONT
+ALIFONT MT32.SF2
+```
+
+The first command lists `C:\SF2\*.SF2`; the second selects a file without
+preloading it at boot. To use another directory, run
+`VSBHDA /FLOAD:D:\BANKS\NAME.SF2`. Wait for the active-slot confirmation
+before relaunching. `ALIBANK` can read the active slot; the fixed-bank
+`ALIBANK 1/2` controls are disabled in on-demand mode.
+
+The foreground command prepares the input in temporary memory, uses one
+XMS Move to copy it into the resident inactive window, and requests a
+verified voice stop. It never lends the resident driver a pointer to its
+own transient memory. The old bank remains active if preparation,
+transfer, or validation fails. No DOS reads, allocations, or large copies
+run in the audio IRQ. On-demand loading is not meant for use inside a game.

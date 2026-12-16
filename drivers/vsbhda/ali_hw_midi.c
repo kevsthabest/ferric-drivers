@@ -33,6 +33,10 @@ static struct {
     struct native_bank_ref slots[2];
     volatile uint8_t request, status;
     uint8_t active, unlock, failed;
+    uint8_t live, receiving;
+    uint16_t handles[2];
+    const uint8_t *windows[2];
+    uint32_t upload_bytes;
 } hw_midi;
 
 static int native_midi_running(uint32_t *running)
@@ -226,6 +230,59 @@ int ferric_native_sf_second(void *h, uint32_t physical, const void *bank, unsign
     return 1;
 }
 
+/* Resident owns both full windows throughout the boot. Foreground can
+ * write an inactive window via XMS Move; it never lends us its own memory. */
+int ferric_native_sf_live(void *h, uint32_t second,
+                          const void *first_map, unsigned first_handle,
+                          const void *second_map, unsigned second_handle)
+{
+    struct audioout_info_s *aui = h;
+    struct native_card *c;
+    uint32_t running, first = hw_midi.physical;
+    if (!h || h != hw_midi.owner || hw_midi.status || !first_map || !second_map ||
+        !first_handle || !second_handle || first_handle == second_handle ||
+        (first & 4095U) || (hw_midi.bank && first_map != hw_midi.bank) ||
+        first > ALI_DMA_LAST - (ASB_MAX_BYTES - 1U) ||
+        second < 0x100000UL || (second & 4095U) ||
+        second > ALI_DMA_LAST - (ASB_MAX_BYTES - 1U) ||
+        !(first + ASB_MAX_BYTES <= second || second + ASB_MAX_BYTES <= first))
+        return 0;
+    c = aui->card_private_data;
+    if (!native_irq_masked(c) || !native_midi_running(&running) || running != 1 ||
+        !(first + ASB_MAX_BYTES <= c->physical || c->physical + NATIVE_BYTES <= first) ||
+        !(second + ASB_MAX_BYTES <= c->physical || c->physical + NATIVE_BYTES <= second))
+        return 0;
+    hw_midi.slots[1].physical = second;
+    hw_midi.windows[0] = first_map;
+    hw_midi.windows[1] = second_map;
+    hw_midi.handles[0] = (uint16_t)first_handle;
+    hw_midi.handles[1] = (uint16_t)second_handle;
+    hw_midi.live = 1;
+    hw_midi.active = hw_midi.status = 1;
+    return 1;
+}
+
+static void native_midi_upload(unsigned opcode)
+{
+    unsigned other = 2U - hw_midi.active;
+    if (!hw_midi.live || hw_midi.failed || hw_midi.request) return;
+    if (opcode == 1 && !hw_midi.receiving) {
+        hw_midi.upload_bytes = 0;
+        hw_midi.receiving = (uint8_t)(other + 1);
+    } else if (opcode == 2 && hw_midi.receiving == other + 1) {
+        const uint8_t *data = hw_midi.windows[other];
+        /* Explicit size handshake: never accept an old or partial length. */
+        if (asb_validate(data,hw_midi.upload_bytes)) {
+            hw_midi.slots[other].data = data;
+            hw_midi.receiving = 0;
+            hw_midi.status = 0x80;
+            hw_midi.request = (uint8_t)(other + 1);
+        } else {
+            hw_midi.receiving = 0; /* old active bank was not changed */
+        }
+    } else if (opcode == 3) hw_midi.receiving = 0;
+}
+
 /* Extension to the emulated SB mixer, never the physical mixer. */
 int ferric_native_bank_read(void *h, unsigned index)
 {
@@ -236,6 +293,12 @@ int ferric_native_bank_read(void *h, unsigned index)
     case 0xc9: return 'B';
     case 0xca: return 1;
     case 0xcb: return hw_midi.status;
+    case 0xd0: return hw_midi.live ? 'L' : -1;
+    case 0xd1: return hw_midi.live ? hw_midi.receiving : -1;
+    case 0xd2: return !hw_midi.live ? -1 :
+        hw_midi.receiving ? (int)(hw_midi.handles[hw_midi.receiving-1] & 255U) : 0;
+    case 0xd3: return !hw_midi.live ? -1 :
+        hw_midi.receiving ? (int)(hw_midi.handles[hw_midi.receiving-1] >> 8) : 0;
     }
     return -1;
 }
@@ -244,17 +307,27 @@ int ferric_native_bank_write(void *h, unsigned index, unsigned value)
     unsigned previous;
     if (!h || h != hw_midi.owner || !hw_midi.status)
         return 0;
+    if (hw_midi.live && index >= 0xd6 && index <= 0xd9) {
+        unsigned shift = (index - 0xd6) * 8;
+        if (hw_midi.receiving) {
+            hw_midi.upload_bytes &= ~(255UL << shift);
+            hw_midi.upload_bytes |= (uint32_t)(value & 255U) << shift;
+        }
+        return 1;
+    }
     previous = hw_midi.unlock;
     hw_midi.unlock = 0;
     if (index == 0xcc && value == 0x46) hw_midi.unlock = 1;
     else if (index == 0xcd && value == 0x42 && previous == 1) hw_midi.unlock = 2;
-    else if (index == 0xce && previous == 2 && value >= 0x11 && value <= 0x12 &&
+    else if (index == 0xd5 && previous == 2 && hw_midi.live)
+        native_midi_upload(value);
+    else if (index == 0xce && previous == 2 && !hw_midi.live && value >= 0x11 && value <= 0x12 &&
              !hw_midi.failed && !hw_midi.request &&
              hw_midi.status != 0x80 && hw_midi.active != value - 0x10) {
         hw_midi.status = 0x80;
         hw_midi.request = (uint8_t)(value - 0x10); /* publish last */
     }
-    return index >= 0xcc && index <= 0xce;
+    return (index >= 0xcc && index <= 0xce) || (hw_midi.live && index == 0xd5);
 }
 
 /* One transaction inside the already-owned non-nested Voice-0 IRQ.
