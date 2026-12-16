@@ -4,6 +4,7 @@ bits 16
 org 100h
     push cs
     pop ds
+    mov byte [stage],'1'
     mov al,[82h]
     cmp al,'1'
     je .number
@@ -12,10 +13,12 @@ org 100h
 .number:
     mov [ordinal],al
     mov [pass_msg+9],al
+    mov byte [stage],'2'
     mov dx,33dh
     in al,dx
     cmp al,0a7h
     jne fail
+    mov byte [stage],'3'
     mov ax,350fh
     int 21h
     mov [previous],bx
@@ -69,6 +72,7 @@ org 100h
     mov bp,[es:46ch]
     mov bx,4096
     xor cx,cx
+    mov byte [stage],'4'
     sti
 .wait:
     cmp byte [seen],0
@@ -82,6 +86,7 @@ org 100h
     jnz .wait
     jmp bad
 .received:
+    mov byte [stage],'5'
     ; Leave several ticks for a duplicate IRQ to become visible.
     mov bp,[es:46ch]
     mov bx,4096
@@ -96,8 +101,10 @@ org 100h
     jnz .observe
     jmp bad
 .check:
+    mov byte [stage],'6'
     cmp byte [seen],1
     jne bad
+    mov byte [stage],'7'
     cmp word [status],6000h
     jne bad
     mov dx,33dh
@@ -156,4 +163,6 @@ ordinal db 0
 seen db 0
 status dw 0
 pass_msg db 'GUSGUEST ?: independent IRQ7 PASS',13,10,'$'
-fail_msg db 'GUSGUEST: independent IRQ7 FAIL',13,10,'$'
+fail_msg db 'GUSGUEST: independent IRQ7 FAIL stage='
+stage db '0',13,10,'
+
