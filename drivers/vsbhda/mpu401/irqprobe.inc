@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Included only in the disposable MPUIRQ executable, after the upstream
  * Watcom DPMI/linear-memory declarations and PSP/stack helpers. */
-#include "AUISTRUC.H" /* declared opaque at the stock MAIN boundary */
 #include "mpu401/intelligent.c"
 #include "mpu401/guest_bus.c"
 #include "mpu401/irqblob.h"
@@ -20,21 +19,20 @@ static uint8_t probe_pcm[3];
 static volatile uint8_t *probe_live;
 static uint8_t probe_query, probe_armed;
 static int probe_resident, probe_music, probe_standard, probe_pic, probe_masks, probe_clock, probe_period;
-static struct audioout_info_s *probe_ich;
+static void *probe_ich;
 static uint32_t probe_ich_tick, probe_ich_pos, probe_ich_count;
 static uint8_t probe_ich_started, probe_ich_reply;
-static int probe_ich_attach(struct audioout_info_s *aui)
+extern int Ferric_ICH_Check(void *);
+extern uint32_t Ferric_ICH_Read(void *,unsigned);
+static int probe_ich_attach(void *aui)
 {
-    if (!aui || !aui->card_handler || !aui->card_handler->card_readmixer ||
-        strcmp(aui->card_handler->shortname,"ICH-PROGRESS-FIXTURE") ||
-        aui->freq_card!=48000 || aui->card_period_size!=2048 ||
-        aui->card_dmasize!=4096 || aui->card_bytespersign!=4) return 0;
+    if (!Ferric_ICH_Check(aui)) return 0;
     probe_ich = aui;
     return 1;
 }
 static uint32_t probe_ich_read(unsigned index)
 {
-    return probe_ich->card_handler->card_readmixer(probe_ich,index);
+    return Ferric_ICH_Read(probe_ich,index);
 }
 static void probe_ich_observe(unsigned finish)
 {
