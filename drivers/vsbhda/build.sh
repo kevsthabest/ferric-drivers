@@ -167,6 +167,7 @@ PYICHCLOCK
     cp owmpudrv/ICH.DRV "$out/"
     mkdir -p src/mpu401
     cp "$src/mpu401/"*.h "$src/mpu401/intelligent.c" "$src/mpu401/guest_bus.c" "$src/mpu401/irqprobe.inc" src/mpu401/
+    nasm -f bin "$src/mpu401/ichprogress.asm" -o "$out/MPUPROG.COM"
     nasm -f bin "$src/mpu401/clockguest.asm" -o "$out/MPUCLOCK.COM"
     nasm -f bin "$src/mpu401/irqprobe.asm" -o mpuirq.bin
     nasm -f bin "$src/mpu401/irqguest.asm" -o "$out/MPUGUEST.COM"
