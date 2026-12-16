@@ -58,7 +58,8 @@ def run_voice(control, music):
         serial = smoke["run"](base,
             [(driver, "VSBDOS.EXE"), (qpi, "QPIEMU.DLL"),
              (executable.with_name("MPUSB.COM"), "MPUSB.COM"),
-             (executable.with_name("ICH.DRV"), "ICH.DRV")], [
+             (executable.with_name("ICH.DRV"), "ICH.DRV"),
+             *([] if control or music else [(executable, "MPUPM.EXE")])], [
             "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "HDPMI32I -r > COM1",
             "SET BLASTER=A220 I5 D1 H5 T6",
@@ -68,6 +69,7 @@ def run_voice(control, music):
                 "ECHO MPUSB: launching second independent client > COM1",
                 "MPUSB.COM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             ]),
+            *([] if control or music else ["MPUPM /FMPUPMCLIENT > COM1", "IF ERRORLEVEL 1 GOTO BAD"]),
             *(["MPUSB.COM /W > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if music else []),
             "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO DONE",
             ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1",
@@ -87,6 +89,8 @@ def run_voice(control, music):
             marker = markers[-1]
             if not sep or first.count(marker) != 1 or second.count(marker) != 1:
                 raise SystemExit("MPUSB: expected fresh IRQ9 and IRQ5 in both clients")
+        if not control and not music and "MPUIRQ: separate protected-mode client received resident timed IRQ9 PASS" not in serial:
+            raise SystemExit("MPUSB: independent protected-mode delivery not established")
         if music and "TSF: soundfont TONE.SF2" not in serial:
             raise SystemExit("MPUSB: synthetic SoundFont did not initialize")
         verify_wave(wav, music)

@@ -17,7 +17,7 @@ static unsigned probe_in, probe_out, probe_note;
 static unsigned probe_ticks, probe_delivery, probe_closed, probe_async_error;
 static uint8_t probe_pcm[3];
 static volatile uint8_t *probe_live;
-static uint8_t probe_query, probe_armed;
+static uint8_t probe_query, probe_armed, probe_remote_timer;
 static int probe_resident, probe_music;
 extern int Ferric_MPUQueueEvent(const uint8_t *, unsigned);
 
@@ -70,20 +70,23 @@ static uint8_t probe_timer_gate(uint16_t port, uint8_t value, uint16_t flags)
 {
     (void)port;
     if (flags & TRAPF_OUT) {
-        if (probe_live && value==2) {
+        if (probe_live && (value==2 || value==6)) {
             if (probe_armed || probe_in!=4 || probe_out!=8 || !probe_bus.core.playing)
                 probe_async_error = 1;
             else {
                 probe_armed = 1;
-                *probe_live = 1;
+                probe_remote_timer = value==6;
+                *probe_live = !probe_remote_timer;
             }
             return value;
         }
         if (probe_live && value==3) {
+            probe_remote_timer = 0;
             *probe_live = 0;
             return value;
         }
         if (probe_live && value==5) {
+            probe_remote_timer = 0;
             *probe_live = 0;
             probe_query = 1;
             return value;
@@ -98,7 +101,7 @@ static uint8_t probe_timer_gate(uint16_t port, uint8_t value, uint16_t flags)
         }
         return value;
     }
-    if (probe_live && !*probe_live) {
+    if (probe_live && !*probe_live && !probe_remote_timer) {
         if (!probe_query) return 0xa7;
         probe_query = 0;
         if (!(probe_armed && !probe_async_error &&
@@ -134,7 +137,7 @@ static unsigned probe_inb(unsigned);
 #include <i86.h>
 #include <dos.h>
 static volatile unsigned probe_pm_seen, probe_pm_reply, probe_pm_active;
-static volatile unsigned probe_pm_ticks, probe_pm_from_timer;
+static volatile unsigned probe_pm_ticks, probe_pm_from_timer, probe_pm_remote;
 static void (__interrupt __far *probe_pm_prior_timer)(void);
 static void __interrupt __far probe_pm_isr(void)
 {
@@ -158,8 +161,15 @@ static void __interrupt __far probe_pm_timer(void)
 {
     if (probe_pm_active && probe_pm_ticks<2) {
         ++probe_pm_ticks;
-        (void)mpu401_bus_advance_us(&probe_bus,54925);
-        if (mpu401_bus_take_irq(&probe_bus,0,0,1)) probe_pm_dispatch();
+        if (probe_pm_remote) {
+            if (probe_inb(0x332)==1) {
+                probe_pm_dispatch();
+                probe_outb(0x332,1);
+            }
+        } else {
+            (void)mpu401_bus_advance_us(&probe_bus,54925);
+            if (mpu401_bus_take_irq(&probe_bus,0,0,1)) probe_pm_dispatch();
+        }
     }
     /* Original PM timer owns the hardware acknowledgment. */
     _chain_intr(probe_pm_prior_timer);
@@ -172,6 +182,11 @@ static int probe_pm_rehearse(volatile const uint32_t *clock,int async)
     unsigned long spin;
     int pass = 0, timer_hook = 0;
     probe_pm_seen = probe_pm_reply = probe_pm_ticks = probe_pm_from_timer = 0;
+    probe_pm_remote = async==2;
+    if (probe_pm_remote && probe_inb(0x332)!=0xa7) {
+        printf("MPUIRQ: external PM trap not reachable\n");
+        return 0;
+    }
     probe_in = probe_out = probe_note = 0;
     if (probe_pm_get(&old_offset,&old_selector,0x71) ||
         probe_pm_set(_FP_OFF(probe_pm_isr),_FP_SEG(probe_pm_isr),0x71)) return 0;
@@ -198,11 +213,17 @@ static int probe_pm_rehearse(volatile const uint32_t *clock,int async)
         start = *clock;
         for (spin=0; spin<50000000UL && start==*clock; ++spin) {}
         if (start==*clock || probe_pm_seen || probe_note) goto done;
+        if (probe_pm_remote) probe_outb(0x332,6);
         probe_pm_active = 1;
         start = *clock;
         for (spin=0; spin<50000000UL && !probe_pm_seen && *clock-start<5; ++spin) {}
         probe_pm_active = 0;
         if (probe_pm_ticks!=2 || probe_pm_from_timer!=1) goto done;
+        if (probe_pm_remote) {
+            probe_outb(0x332,5);
+            pass = probe_pm_seen==1 && probe_pm_reply==0xf0 && probe_inb(0x332)==0x5a;
+            goto done;
+        }
         goto check;
     }
     start = *clock;
@@ -220,12 +241,14 @@ check:
         !mpu401_bus_take_irq(&probe_bus,0,0,1);
 done:
     probe_pm_active = 0;
+    if (probe_pm_remote) probe_outb(0x332,3);
     if ((timer_hook && probe_pm_set(timer_offset,timer_selector,timer)) ||
         probe_pm_set(old_offset,old_selector,0x71)) {
         printf("MPUIRQ: protected-mode vector restore failed; halt disposable VM\n");
         for (;;) {}
     }
-    if (pass) printf("MPUIRQ: %s timed protected-mode INT 71h PASS\n",
+    if (pass && probe_pm_remote) printf("MPUIRQ: separate protected-mode client received resident timed IRQ9 PASS\n");
+    else if (pass) printf("MPUIRQ: %s timed protected-mode INT 71h PASS\n",
                      async ? "asynchronous timer" : "cooperative");
     else if (async) printf("MPUIRQ: PM timer unavailable ticks=%u seen=%u from_timer=%u\n",
                            probe_pm_ticks,probe_pm_seen,probe_pm_from_timer);
