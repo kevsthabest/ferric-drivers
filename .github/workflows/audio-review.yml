@@ -122,7 +122,7 @@ jobs:
       - name: Rehearse disposable GUS scalar word traps in FreeDOS
         run: |
           docker run --rm -v "$PWD:/work" -w /work ferric-audio-check sh -ec '
-            python3 drivers/vsbhda/gf1/run-probe.py out/audio-freedos.img out/vsbhda/GUSPROBE.EXE /opt/freedos/jemm/QPIEMU.DLL
+            python3 drivers/vsbhda/gf1/run-probe.py out/audio-freedos.img out/vsbhda/GUSPROBE.EXE /opt/freedos/jemm/QPIEMU.DLL out/vsbhda/ICH.DRV
           '
       - name: Seal the isolated GUS WAV evidence
         run: |

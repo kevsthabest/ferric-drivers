@@ -76,21 +76,6 @@ static int SNDISR_Interrupt( void )'''),
      "    FerricGUS_OutputMix(isr.pPCM,nSamples,gus_au_write,isr.hAU);"),
 ])
 
-p = Path("srcdrv/SC_ICH.C")
-raw = p.read_bytes()
-s = raw.decode("ascii").replace("\r\n","\n")
-start = s.index("static int ICH_adetect(")
-stop = s.index("\n}",start)
-section = s[start:stop]
-tag = "goto err_adetect;"
-assert section.count(tag) > 4
-import re
-serial = iter(range(1,1+section.count(tag)))
-section = re.sub(re.escape(tag),
-    lambda _: '{ ferric_gus_card_probe("ICH", %d); goto err_adetect; }' % next(serial),
-    section)
-s = s[:start] + 'extern void ferric_gus_card_probe(const char *, unsigned);\n' + section + s[stop:]
-p.write_bytes(s.replace("\n","\r\n").encode("ascii") if b"\r\n" in raw else s.encode("ascii"))
 edit("AU_CARDS.C", [
     ('int i, err = 0;', 'extern void ferric_gus_card_probe(const char *, unsigned);\n\tint i, err = 0;'),
     ('if ( (err = aui->card_handler->card_detect(aui)) > 0) {',

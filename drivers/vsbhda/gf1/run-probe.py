@@ -9,7 +9,7 @@ import zipfile
 
 root = Path(__file__).resolve().parents[3]
 smoke = runpy.run_path(str(root / "crates/ferric-audio-provider/qemu-smoke.py"))
-base, program, qpi = map(Path, sys.argv[1:])
+base, program, qpi, ich = map(Path, sys.argv[1:])
 archive = subprocess.check_output(["curl", "--proto", "=https", "-fsSL", "--max-time", "45",
     "https://github.com/Baron-von-Riedesel/HX/releases/download/v2.24/HXRT224.zip"])
 with zipfile.ZipFile(io.BytesIO(archive)) as z:
@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory(prefix="gus-wav-") as temp:
             TimeoutExpired=subprocess.TimeoutExpired,
         ),
     }, argdefs=original.__defaults__)
-    wav_serial = runner(base, [(program,"GUSPROBE.EXE"), (qpi,"QPIEMU.DLL")], [
+    wav_serial = runner(base, [(program,"GUSPROBE.EXE"), (qpi,"QPIEMU.DLL"), (ich,"ICH.DRV")], [
         "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
         "HDPMI32I -r > COM1",
         "GUSPROBE /FGUSWAV > COM1", "IF ERRORLEVEL 1 GOTO BAD",
