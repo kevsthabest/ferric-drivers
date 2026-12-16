@@ -19,9 +19,9 @@ Path("src/gf1/probe_blob.h").write_text(
 edit("MAIN.C", [
     ('uint8_t bOMode;', '#include "gf1/probe.inc"\nuint8_t bOMode;'),
     ('    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;',
-     '''    if (argc == 2 && (!strcmp(argv[1], "/FGUSPM") || !strcmp(argv[1], "/FGUSRM") || !strcmp(argv[1], "/FGUSDMA") || !strcmp(argv[1], "/FGUSWAV"))) {
+     '''    if (argc == 2 && (!strcmp(argv[1], "/FGUSPM") || !strcmp(argv[1], "/FGUSRM") || !strcmp(argv[1], "/FGUSDMA") || !strcmp(argv[1], "/FGUSWAV") || !strcmp(argv[1], "/FGUSIRQ"))) {
         bOMode = OM_DOS;
-        return ferric_gus_rehearse(!strcmp(argv[1], "/FGUSRM"), !strcmp(argv[1], "/FGUSWAV") ? 2 : !strcmp(argv[1], "/FGUSDMA"));
+        return ferric_gus_rehearse(!strcmp(argv[1], "/FGUSRM"), !strcmp(argv[1], "/FGUSWAV") ? 2 : !strcmp(argv[1], "/FGUSIRQ") ? 3 : !strcmp(argv[1], "/FGUSDMA"));
     }
     puts("GUSPROBE: disposable test commands only");
     return 1;

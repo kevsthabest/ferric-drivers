@@ -31,11 +31,24 @@ static int probe_vector_set(const __dpmi_raddr *);
     "int 31h" "sbb eax,eax" \
     parm [esi] value [eax] modify exact [eax ebx ecx edx]
 
+static int probe_timer_vector_get(__dpmi_raddr *);
+#pragma aux probe_timer_vector_get = \
+    "mov ax,0200h" "mov bl,1ch" "int 31h" \
+    "mov [esi],dx" "mov [esi+2],cx" "sbb eax,eax" \
+    parm [esi] value [eax] modify exact [eax ebx ecx edx]
+
+static int probe_timer_vector_set(const __dpmi_raddr *);
+#pragma aux probe_timer_vector_set = \
+    "mov ax,0201h" "mov bl,1ch" "mov dx,[esi]" "mov cx,[esi+2]" \
+    "int 31h" "sbb eax,eax" \
+    parm [esi] value [eax] modify exact [eax ebx ecx edx]
+
 static struct gf1_guest gus;
 static uint8_t sample_ram[GF1_RAM_BYTES];
 static unsigned pm_words, rm_words;
 static struct gf1_dma3 dma;
 static uint32_t source, irq_code;
+static unsigned irq_mode, delivery_pending, irq_pumps, irq_eois;
 static unsigned dma_mode, dma_ports_done, output_calls, output_samples;
 typedef void (*gus_pcm_writer)(void *, int16_t *, unsigned);
 extern void FerricGUS_OutputMix(int16_t *, unsigned, gus_pcm_writer, void *);
@@ -66,6 +79,22 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
     else {
         if (flags & 8) return 0; /* The fixture issues only scalar instructions. */
         width = (flags & 0x20) ? 4 : (flags & 0x10) ? 2 : 1;
+    }
+    if (irq_mode && rm && width==1 && port==0x33e && !(flags & TRAPF_OUT)) {
+        unsigned ready=0;
+        if (gf1_dma3_pump(&dma,3)==3) ++irq_pumps;
+        if (gf1_dma3_take_irq(&dma,0,1)) {
+            delivery_pending=1;
+            ready=0xa7;
+        }
+        *value=(*value & ~UINT32_C(0xff))|ready;
+        return 1;
+    }
+    if (irq_mode && rm && width==1 && port==0x33e && (flags & TRAPF_OUT) &&
+        (*value & 0xff)==0x67 && delivery_pending) {
+        delivery_pending=0;
+        if (gf1_dma3_eoi(&dma,7)) ++irq_eois;
+        return 1; /* Guest EOI never changes physical PIC state. */
     }
     if (dma_mode) {
         uint8_t byte=(uint8_t)*value;
@@ -143,6 +172,35 @@ static int guest_irq_read_terminal(void)
     return result;
 }
 
+static int guest_timer_irq(void)
+{
+    __dpmi_raddr old_irq, old_timer, v;
+    __dpmi_regs r;
+    int result=0;
+    if (probe_vector_get(&old_irq) || probe_timer_vector_get(&old_timer) ||
+        !old_timer.v86.segment) return 0;
+    memcpy(NearPtr(irq_code+blob_word(8)),&old_timer,4);
+    v.v86.segment=(uint16_t)(irq_code>>4);
+    v.v86.offset=(uint16_t)blob_word(2);
+    if (probe_vector_set(&v)) return 0;
+    v.v86.offset=(uint16_t)blob_word(6);
+    if (!probe_timer_vector_set(&v)) {
+        memset(&r,0,sizeof(r));
+        r.x.cs=(uint16_t)(irq_code>>4);
+        r.x.ip=(uint16_t)blob_word(10);
+        r.x.flags=0x202;
+        result=!__dpmi_simulate_real_mode_procedure_retf(&r) && r.x.ax==0x4755 &&
+            *(volatile const uint16_t *)NearPtr(irq_code+blob_word(4))==0x6000 &&
+            *(volatile const uint8_t *)NearPtr(irq_code+blob_word(12))==1 &&
+            irq_pumps==1 && irq_eois==1 && !delivery_pending;
+        if (probe_timer_vector_set(&old_timer)) for (;;) {}
+    }
+    if (probe_vector_set(&old_irq)) for (;;) {}
+    printf("GUSPROBE: timer IRQ7 counts pump=%u eoi=%u delivered=%u\n",
+           irq_pumps,irq_eois,(unsigned)*(volatile const uint8_t *)NearPtr(irq_code+blob_word(12)));
+    return result;
+}
+
 static int play_dma3_fixture(void)
 {
     int16_t pcm[8]={100,200,300,400,500,600,700,800};
@@ -159,9 +217,12 @@ static int play_dma3_fixture(void)
     probe_reg(0x4c,0x700);
     probe_reg(0x42,0x20);
     probe_reg(0x41,0x2100);
-    if (dma_ports_done!=9 || gf1_dma3_pump(&dma,3)!=3 ||
-        !gf1_dma3_take_irq(&dma,0,1) || !guest_irq_read_terminal() ||
-        !gf1_dma3_eoi(&dma,7) || gf1_dma3_take_irq(&dma,0,1))
+    if (dma_ports_done!=9) return 0;
+    if (irq_mode) {
+        if (!guest_timer_irq()) return 0;
+    } else if (gf1_dma3_pump(&dma,3)!=3 ||
+               !gf1_dma3_take_irq(&dma,0,1) || !guest_irq_read_terminal() ||
+               !gf1_dma3_eoi(&dma,7) || gf1_dma3_take_irq(&dma,0,1))
         return 0;
     probe_reg(0x01,0x0400);
     probe_reg(0x02,4); probe_reg(0x03,0);
@@ -299,6 +360,9 @@ static int ferric_gus_rehearse(int rm, int dma_request)
         memcpy(NearPtr(source),"\x20\xe0\x7f",3);
         gf1_dma3_init(&dma,&gus,guest_byte,NULL);
         dma_mode=1;
+        irq_mode=dma_request==3;
+        if (irq_mode && !PTRAP_AddRange(0x33e,1,ports))
+            goto done;
     }
     stage=2;
     if (!rm && !PTRAP_DetectHDPMI()) goto done;
@@ -339,6 +403,6 @@ done:
     if (stack_sel>=0 && __dpmi_free_dos_memory(stack_sel)) stage=5;
     if (stage) printf("GUSPROBE: %s stage=%d words=%u FAIL\n",
                      rm?"QPI":"HDPMI",stage,rm?rm_words:pm_words);
-    else printf("GUSPROBE: %s PASS\n",dma_request==2?"GUS backend WAV submission":dma_mode?"HDPMI DMA3 and V86 IRQ7 through PCM seam":rm?"QPI word":"HDPMI word");
+    else printf("GUSPROBE: %s PASS\n",dma_request==2?"GUS backend WAV submission":irq_mode?"timer-driven guest IRQ7 with virtual EOI":dma_mode?"HDPMI DMA3 and V86 IRQ7 through PCM seam":rm?"QPI word":"HDPMI word");
     return stage!=0;
 }
