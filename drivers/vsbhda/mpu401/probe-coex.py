@@ -47,7 +47,7 @@ def verify_tone(left, rate, tone, required):
     print(f"MPUSB: backend WAV PASS tone={tone:.2f}Hz blocks={hits} required={required}", flush=True)
 
 
-def run_voice(control, music, standard=False, pic=False, reverse=False, masks=False):
+def run_voice(control, music, standard=False, pic=False, reverse=False, masks=False, period=False):
     name = "SB16+MPU+MIDI" if music else ("SB16-only" if control else "SB16+MPU")
     if standard:
         name = "standard-port RM client"
@@ -59,6 +59,9 @@ def run_voice(control, music, standard=False, pic=False, reverse=False, masks=Fa
             mode = " /FMPUMASK" if masks else (" /FMPUPIC" if pic else " /FMPUSTD")
         if masks:
             name = "standard-port RM PIC mask lifecycle"
+        if period:
+            mode = " /FMPUPERIOD"
+            name = "ICH period observation"
         font = " /SF:TONE.SF2" if music else ""
         client = "PICBAD.COM" if reverse else ("MPUPIC.COM" if pic else ("MPUSTD.COM" if standard else "MPUSB.COM"))
         guest = " /C" if control else ""
@@ -69,6 +72,7 @@ def run_voice(control, music, standard=False, pic=False, reverse=False, masks=Fa
              (executable.with_name("MPUSB.COM"), "MPUSB.COM"),
              (executable.with_name("ICH.DRV"), "ICH.DRV"),
              (executable.with_name("MPUSTD.COM"), "MPUSTD.COM"),
+             *((executable.with_name("MPUPROG.COM"),"MPUPROG.COM") for _ in range(int(period))),
              *((executable.with_name(p),p) for p in ("MPUPIC.COM","PICCHECK.COM","PICBAD.COM","MPUMASK.COM") if pic)], [
             "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "HDPMI32I -r > COM1",
@@ -82,6 +86,7 @@ def run_voice(control, music, standard=False, pic=False, reverse=False, masks=Fa
             ]),
             *([("PICCHECK.COM /N" if reverse else "PICCHECK.COM") + " > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if pic else []),
             *(["MPUSB.COM /W > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if music else []),
+            *(["MPUPROG.COM > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if period else []),
             "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO DONE",
             ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1",
             ":DONE", "ECHO ALIAUD-SMOKE-DONE > COM1",
@@ -109,18 +114,20 @@ def run_voice(control, music, standard=False, pic=False, reverse=False, masks=Fa
                 raise SystemExit("MPUSB: expected fresh IRQ9 and IRQ5 in both clients")
         if music and "TSF: soundfont TONE.SF2" not in serial:
             raise SystemExit("MPUSB: synthetic SoundFont did not initialize")
+        if period and "MPUPROG: ICH qualified IOC and no-lap descriptor progress PASS" not in serial:
+            raise SystemExit("MPUSB: backend progress receipt missing")
         verify_wave(wav, music)
         print(f"MPUSB: {name} control and WAV PASS", flush=True)
 
 
 errors = []
-for control, music, standard, pic, reverse, masks in (
-    (True, False, False, False, False, False), (False, False, False, False, False, False),
-    (False, True, False, False, False, False), (False, False, True, False, False, False),
-    (False, False, True, True, False, False), (False, False, True, True, True, False), (False, False, True, True, False, True),
+for control, music, standard, pic, reverse, masks, period in (
+    (True, False, False, False, False, False, False), (False, False, False, False, False, False, False),
+    (False, True, False, False, False, False, False), (False, False, True, False, False, False, False),
+    (False, False, True, True, False, False, False), (False, False, True, True, True, False, False), (False, False, True, True, False, True, False), (False, True, False, False, False, False, True),
 ):
     try:
-        run_voice(control, music, standard, pic, reverse, masks)
+        run_voice(control, music, standard, pic, reverse, masks, period)
     except (SystemExit, OSError, AssertionError, wave.Error) as exc:
         errors.append(f"{'music' if music else ('SB16-only' if control else 'SB16+MPU')}: {exc}")
 if errors:
