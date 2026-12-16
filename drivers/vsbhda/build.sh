@@ -179,6 +179,7 @@ v = pic.read_bytes().decode("ascii").replace("\r\n","\n")
 slot = "static uint8_t VPIC_Acc(uint16_t port, uint8_t val, uint16_t flags)"
 assert v.count(slot)==1
 v = v.replace(slot, """extern int Ferric_MPU_PICEnabled(void);
+extern void Ferric_MPU_PICReady(int);
 extern int Ferric_MPU_PicWrite(uint16_t,uint8_t);
 
 static uint8_t Ferric_MPU_SlaveCommand(uint16_t port,uint8_t value,uint16_t flags)
@@ -196,7 +197,7 @@ v = v.replace(slot, """    if ((flags & TRAPF_OUT) && port==0x20 && Ferric_MPU_P
 slot = "    PTRAP_AddRange( 0x20, 0x0003, MPIC_ph );"
 assert v.count(slot)==1
 v = v.replace(slot, slot + """
-    if (Ferric_MPU_PICEnabled()) PTRAP_AddRange(0xA0,0x0001,Ferric_MPU_Slave);""")
+    if (Ferric_MPU_PICEnabled()) Ferric_MPU_PICReady(PTRAP_AddRange(0xA0,0x0001,Ferric_MPU_Slave));""")
 pic.write_bytes(v.replace("\n","\r\n").encode("ascii"))
 main = Path("src/MAIN.C")
 s = main.read_bytes().decode("ascii").replace("\r\n", "\n")
