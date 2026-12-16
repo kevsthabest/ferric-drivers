@@ -11,6 +11,7 @@ import sys
 import tempfile
 import json
 import socket
+import struct
 import threading
 import time
 import types
@@ -40,12 +41,24 @@ def stage_extra(dir):
         exe=z.read(files[0])
     print(f"DOSKUTSU: official SETUP SHA256={hashlib.sha256(exe).hexdigest()} bytes={len(exe)}",flush=True)
     medium=dir/"setup.img"
-    subprocess.run(["mformat","-C","-i",str(medium),"-f","2880","::"],check=True)
+    # An official 2.17 MiB DJGPP executable can take tens of seconds to load
+    # from emulated floppy. Put test-only content on a partitioned C: disk.
+    sectors=65536
+    start=2048
+    mbr=bytearray(512)
+    struct.pack_into("<B3sB3sII",mbr,446,0,b"\x00\x02\x00",
+                     0x06,b"\xfe\xff\xff",start,sectors-start)
+    mbr[510:512]=b"\x55\xaa"
+    with medium.open("wb") as f:
+        f.write(mbr)
+        f.truncate(sectors*512)
+    part=f"{medium}@@{start*512}"
+    subprocess.run(["mformat","-i",part,"-T",str(sectors-start),"-h","16","-s","63","::"],check=True)
     guest=dir/"SETUP.EXE"
     guest.write_bytes(exe)
     cfg=dir/"DOSKUTSU.CFG"
     cfg.write_bytes(b"AUDIO_BACKEND=gus\r\nSFX_DEVICE=gus\r\nGUS_VOICES=14\r\nGUS_HIFI=0\r\n")
-    subprocess.run(["mcopy","-i",str(medium),str(guest),str(cfg),"::"],check=True)
+    subprocess.run(["mcopy","-i",part,str(guest),str(cfg),"::"],check=True)
     return medium
 
 def keys(qmp,log):
@@ -77,10 +90,26 @@ def keys(qmp,log):
         def key(k):
             cmd("human-monitor-command",{"command-line":"sendkey "+k})
             time.sleep(.18)
-        time.sleep(7)
-        for k in ["home","down","ret","home",*["down"]*6,"ret"]:
+        def screen():
+            dump=qmp.with_suffix(".vram")
+            cmd("human-monitor-command",{"command-line":f"pmemsave 0xb8000 4000 {dump}"})
+            raw=dump.read_bytes()[::2].decode("cp437","replace")
+            return "\n".join(raw[i:i+80].strip() for i in range(0,len(raw),80) if raw[i:i+80].strip())
+        def wait_text(fragment, seconds=20):
+            until=time.monotonic()+seconds
+            while time.monotonic()<until:
+                txt=screen()
+                if fragment.lower() in txt.lower(): return
+                time.sleep(.35)
+            raise RuntimeError(f"screen never showed {fragment!r}: {screen()!r}")
+        wait_text("Auto-detect best settings")
+        for k in ["home","down","ret"]:
+            key(k)
+        wait_text("Test sound effects")
+        for k in ["home",*["down"]*6,"ret"]:
             key(k)
         time.sleep(2)
+        print(f"DOSKUTSU: post-test VGA text {screen()!r}",flush=True)
         for k in ["y","esc","f10"]:
             key(k)
 
@@ -117,7 +146,7 @@ with tempfile.TemporaryDirectory(prefix="doskutsu-setup-") as tmp:
                     input_errors.append(str(exc))
             devices=["-device","gus,audiodev=st"] if control else ["-device","AC97,audiodev=st"]
             proc=subprocess.Popen(command+["-qmp",f"unix:{qmp},server=on,wait=off",
-                "-drive",f"file={medium},format=raw,if=floppy,index=1",
+                "-drive",f"file={medium},format=raw,if=ide,index=0",
                 "-audiodev",f"wav,id=st,path={wav}"]+devices,*args,**kwargs)
             threading.Thread(target=drive,daemon=True).start()
             return proc
@@ -133,14 +162,21 @@ with tempfile.TemporaryDirectory(prefix="doskutsu-setup-") as tmp:
             "IF ERRORLEVEL 1 GOTO BAD"]
         files=[] if control else [(drop/"GUSPROBE.EXE","GUSPROBE.EXE"),(drop/"GUSSTAT.COM","GUSSTAT.COM"),
                                    (drop/"ICHIRQ.DRV","ICH.DRV"),(qpi,"QPIEMU.DLL")]
-        serial=runner(base,files,commands+[
-            "SET ULTRASND=240,3,3,7,7","SET ULTRADIR=B:\\ULTRASND","B:",
+        try:
+            serial=runner(base,files,commands+[
+            "SET ULTRASND=240,3,3,7,7","SET ULTRADIR=C:\\ULTRASND","C:",
             "ECHO DOSKUTSU-SETUP-START > COM1","SETUP.EXE",
             "TYPE LOGS\\SETUPDBG.LOG > COM1",
             *([] if control else ["A:\\GUSSTAT.COM > COM1"]),
             "ECHO ALIAUD-SMOKE-PASS > COM1","GOTO DONE",":BAD","ECHO ALIAUD-SMOKE-FAIL > COM1",
             ":DONE","ECHO ALIAUD-SMOKE-DONE > COM1"
-        ],fixtures=[("HDPMI32I.EXE",host)])
+            ],fixtures=[("HDPMI32I.EXE",host)])
+        except SystemExit:
+            print(f"DOSKUTSU: {name} visual driver errors={input_errors}",flush=True)
+            trace=subprocess.run(["mtype","-i",f"{medium}@@1048576","::/LOGS/SETUPDBG.LOG"],
+                                 capture_output=True,text=True)
+            print(trace.stdout or trace.stderr,flush=True)
+            raise
         assert not input_errors,input_errors
         assert "gus pcm: ENTER" in serial and "gus sfx: real Polar Star unavailable" in serial
         active,peak=energy(wav)
