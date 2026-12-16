@@ -92,7 +92,7 @@ def keys(qmp,log):
             time.sleep(.18)
         def screen():
             dump=qmp.with_suffix(".vram")
-            cmd("human-monitor-command",{"command-line":f"pmemsave 0xb8000 4000 {dump}"})
+            cmd("pmemsave",{"val":0xb8000,"size":4000,"filename":str(dump)})
             raw=dump.read_bytes()[::2].decode("cp437","replace")
             return "\n".join(raw[i:i+80].strip() for i in range(0,len(raw),80) if raw[i:i+80].strip())
         def wait_text(fragment, seconds=20):
