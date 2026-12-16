@@ -13,7 +13,7 @@ smoke = runpy.run_path(str(root / "crates/ferric-audio-provider/qemu-smoke.py"))
 base, executable, qpi = map(Path, sys.argv[1:])
 
 
-def verify_wave(path):
+def verify_wave(path, music):
     with wave.open(str(path), "rb") as wav:
         assert wav.getsampwidth() == 2 and wav.getnchannels() == 2, "expected signed 16-bit stereo"
         rate = wav.getframerate()
@@ -21,7 +21,11 @@ def verify_wave(path):
     if sys.byteorder != "little":
         data.byteswap()
     left = data[::2]
-    tone = 22050 / 32
+    for tone, required in [(22050 / 32, True), (22050 / 64, music)]:
+        verify_tone(left, rate, tone, required)
+
+
+def verify_tone(left, rate, tone, required):
     n = 4096
     ref = [(cos(2*pi*tone*i/rate), sin(2*pi*tone*i/rate)) for i in range(n)]
     # A square wave has harmonics. Require strong energy at the intended
@@ -38,17 +42,18 @@ def verify_wave(path):
             b += v*s
         if energy/n > 250**2 and 2*(a*a+b*b)/(n*energy) > 0.25:
             hits += 1
-    if hits < 2:
-        raise SystemExit("MPUSB: missing expected 689 Hz SB tone in backend capture")
-    print(f"MPUSB: backend WAV PASS tone={tone:.2f}Hz blocks={hits}", flush=True)
+    if (required and hits < 2) or (not required and hits):
+        raise SystemExit(f"MPUSB: unexpected tone result {tone:.2f}Hz blocks={hits}, required={required}")
+    print(f"MPUSB: backend WAV PASS tone={tone:.2f}Hz blocks={hits} required={required}", flush=True)
 
 
-def run_voice(control):
-    name = "SB16-only" if control else "SB16+MPU"
+def run_voice(control, music):
+    name = "SB16+MPU+MIDI" if music else ("SB16-only" if control else "SB16+MPU")
     with tempfile.TemporaryDirectory(prefix="mpusb-wav-") as tmp:
         wav = Path(tmp) / "SB.WAV"
         driver = executable.with_name("VSBHDA.EXE") if control else executable
-        mode = "" if control else " /FMPUSB"
+        mode = " /FMPUMUSIC" if music else ("" if control else " /FMPUSB")
+        font = " /SF:TONE.SF2" if music else ""
         guest = " /C" if control else ""
         serial = smoke["run"](base,
             [(driver, "VSBDOS.EXE"), (qpi, "QPIEMU.DLL"),
@@ -57,7 +62,7 @@ def run_voice(control):
             "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "HDPMI32I -r > COM1",
             "SET BLASTER=A220 I5 D1 H5 T6",
-            f"VSBDOS{mode} /I5 /D1 /H5 /T6 /P0 /F48000 /B2 /PS2048 > COM1",
+            f"VSBDOS{mode} /I5 /D1 /H5 /T6 /P0 /F48000 /B2 /PS2048{font} > COM1",
             f"MPUSB.COM{guest} > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             *([] if control else [
                 "ECHO MPUSB: launching second independent client > COM1",
@@ -66,7 +71,7 @@ def run_voice(control):
             "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO DONE",
             ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1",
             ":DONE", "ECHO ALIAUD-SMOKE-DONE > COM1",
-        ], fixtures=[smoke["pair_host"]()], memory_mib=256,
+        ], fixtures=[smoke["pair_host"]()] + ([("TONE.SF2", smoke["soundfont_fixture"]())] if music else []), memory_mib=256,
            extra_qemu=["-audiodev", f"wav,id=mpusink,path={wav}",
                        "-device", "AC97,audiodev=mpusink"])
         markers = ("MPUSB: SB16-only DMA and IRQ5 PASS",) if control else (
@@ -81,15 +86,17 @@ def run_voice(control):
             marker = markers[-1]
             if not sep or first.count(marker) != 1 or second.count(marker) != 1:
                 raise SystemExit("MPUSB: expected fresh IRQ9 and IRQ5 in both clients")
-        verify_wave(wav)
+        if music and "TSF: soundfont TONE.SF2" not in serial:
+            raise SystemExit("MPUSB: synthetic SoundFont did not initialize")
+        verify_wave(wav, music)
         print(f"MPUSB: {name} control and WAV PASS", flush=True)
 
 
 errors = []
-for control in (True, False):
+for control, music in ((True, False), (False, False), (False, True)):
     try:
-        run_voice(control)
+        run_voice(control, music)
     except (SystemExit, OSError, AssertionError, wave.Error) as exc:
-        errors.append(f"{'SB16-only' if control else 'SB16+MPU'}: {exc}")
+        errors.append(f"{'music' if music else ('SB16-only' if control else 'SB16+MPU')}: {exc}")
 if errors:
     raise SystemExit("MPUSB: " + "; ".join(errors))
