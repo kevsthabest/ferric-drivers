@@ -141,6 +141,9 @@ if [ "${FERRIC_VSBHDA_MPU_REHEARSAL:-0}" = 1 ]; then
     nasm -f bin "$src/mpu401/irqguest.asm" -o "$out/MPUGUEST.COM"
     nasm -f bin -I"$src/mpu401/" -DMPU_SB_TEST=1 "$src/mpu401/irqguest.asm" -o "$out/MPUSB.COM"
     nasm -f bin -I"$src/mpu401/" -DMPU_SB_TEST=1 -DMPU_STANDARD_TEST=1 "$src/mpu401/irqguest.asm" -o "$out/MPUSTD.COM"
+    nasm -f bin -I"$src/mpu401/" -DMPU_SB_TEST=1 -DMPU_STANDARD_TEST=1 -DMPU_PIC_TEST=1 "$src/mpu401/irqguest.asm" -o "$out/MPUPIC.COM"
+    nasm -f bin -I"$src/mpu401/" -DMPU_SB_TEST=1 -DMPU_STANDARD_TEST=1 -DMPU_PIC_TEST=1 -DMPU_PIC_REVERSED=1 "$src/mpu401/irqguest.asm" -o "$out/PICBAD.COM"
+    nasm -f bin "$src/mpu401/picreceipt.asm" -o "$out/PICCHECK.COM"
     python3 - <<'PYBLOB'
 from pathlib import Path
 blob = Path("mpuirq.bin").read_bytes()
@@ -172,6 +175,36 @@ int Ferric_MPUQueueEvent(const uint8_t *bytes, unsigned count)
 
 """ + fence)
 mpu.write_bytes(v.replace("\n","\r\n").encode("ascii"))
+pic = Path("src/VIRQ.C")
+v = pic.read_bytes().decode("ascii").replace("\r\n","\n")
+slot = "static uint8_t VPIC_Acc(uint16_t port, uint8_t val, uint16_t flags)"
+assert v.count(slot)==1
+v = v.replace(slot, """extern int Ferric_MPU_PICEnabled(void);
+extern void Ferric_MPU_PICReady(int);
+extern int Ferric_MPU_PicWrite(uint16_t,uint8_t);
+
+static uint8_t Ferric_MPU_SlaveCommand(uint16_t port,uint8_t value,uint16_t flags)
+{
+    if (!(flags & TRAPF_OUT)) return UntrappedIO_IN(port);
+    if (!Ferric_MPU_PicWrite(port,value)) UntrappedIO_OUT(port,value);
+    return value;
+}
+static uint8_t VPIC_Acc(uint16_t port, uint8_t val, uint16_t flags);
+static const PORT_TRAP_HANDLER Ferric_MPU_Slave[] = { Ferric_MPU_SlaveCommand, VPIC_Acc };
+""" + slot)
+slot = "    return (flags & TRAPF_OUT) ? (VPIC_Write(port, val), val) : VPIC_Read(port);"
+assert v.count(slot)==1
+v = v.replace(slot, """    if ((flags & TRAPF_OUT) && port==0x20 && Ferric_MPU_PicWrite(port,val)) return val;
+""" + slot)
+slot = """    if ( hwirq >= 8 )
+        PTRAP_AddRange( 0xA1, 0x0001, SPIC_ph );"""
+assert v.count(slot)==1
+v = v.replace(slot, """    if (Ferric_MPU_PICEnabled()) {
+        /* Keep the existing slave-mask owner at A1 within the same range. */
+        Ferric_MPU_PICReady(PTRAP_AddRange(0xA0,hwirq >= 8 ? 0x0003 : 0x0001,Ferric_MPU_Slave));
+    } else if ( hwirq >= 8 )
+        PTRAP_AddRange( 0xA1, 0x0001, SPIC_ph );""")
+pic.write_bytes(v.replace("\n","\r\n").encode("ascii"))
 main = Path("src/MAIN.C")
 s = main.read_bytes().decode("ascii").replace("\r\n", "\n")
 slot = "    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;"
@@ -186,9 +219,10 @@ s = s.replace(slot, """    if (argc == 2 && !strcmp(argv[1], "/FMPURESID")) {
         bOMode = OM_DOS;
         return ferric_mpu_rehearse(!strcmp(argv[1], "/FMPUASYNC") ? 2 : !strcmp(argv[1], "/FMPURM"));
     }
-    if (argc > 1 && (!strcmp(argv[1], "/FMPUSB") || !strcmp(argv[1], "/FMPUMUSIC") || !strcmp(argv[1], "/FMPUSTD"))) {
+    if (argc > 1 && (!strcmp(argv[1], "/FMPUSB") || !strcmp(argv[1], "/FMPUMUSIC") || !strcmp(argv[1], "/FMPUSTD") || !strcmp(argv[1], "/FMPUPIC"))) {
         probe_music = !strcmp(argv[1], "/FMPUMUSIC");
-        probe_standard = !strcmp(argv[1], "/FMPUSTD");
+        probe_pic = !strcmp(argv[1], "/FMPUPIC");
+        probe_standard = probe_pic || !strcmp(argv[1], "/FMPUSTD");
         probe_coex = 1;
         memmove(&argv[1], &argv[2], (argc-1)*sizeof(*argv));
         --argc;

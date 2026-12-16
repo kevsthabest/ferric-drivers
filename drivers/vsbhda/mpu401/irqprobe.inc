@@ -18,7 +18,33 @@ static unsigned probe_ticks, probe_delivery, probe_closed, probe_async_error;
 static uint8_t probe_pcm[3];
 static volatile uint8_t *probe_live;
 static uint8_t probe_query, probe_armed;
-static int probe_resident, probe_music, probe_standard;
+static int probe_resident, probe_music, probe_standard, probe_pic;
+static unsigned probe_pic_stage, probe_pic_dispatch, probe_pic_registered;
+void Ferric_MPU_PICReady(int ready) { probe_pic_registered = ready != 0; }
+int Ferric_MPU_PICEnabled(void) { return probe_pic; }
+
+/* Only consume the exact, specific protected transaction. The physical
+ * timer is in service underneath; its EOI must remain with the BIOS. */
+int Ferric_MPU_PicWrite(uint16_t port,uint8_t value)
+{
+    unsigned next = 0;
+    if (!probe_pic_dispatch) return 0;
+    if ((port==0xa0 && value==0x61) || (port==0x20 && value==0x62)) {
+        if (port==0xa0 && probe_pic_stage==0 && !(PIC_GetISR(1)&2) &&
+            mpu401_bus_eoi(&probe_bus,MPU401_EOI_SLAVE)) next = 1;
+        if (port==0x20 && probe_pic_stage==1 && !(PIC_GetISR(0)&4) &&
+            mpu401_bus_eoi(&probe_bus,MPU401_EOI_MASTER)) next = 2;
+        if (next) probe_pic_stage = next;
+        else probe_async_error = 1;
+        return 1; /* do not pass a disputed synthetic transaction to hardware */
+    }
+    if ((port==0xa0 || port==0x20) && value==0x20) {
+        /* Unsupported topology: refuse nonspecific EOI during the diagnostic. */
+        probe_async_error = 1;
+        return 1;
+    }
+    return 0;
+}
 extern int Ferric_MPUQueueEvent(const uint8_t *, unsigned);
 
 /* Use DPMI vector services rather than assuming the host reads the IVT
@@ -93,6 +119,14 @@ static uint8_t probe_timer_gate(uint16_t port, uint8_t value, uint16_t flags)
             probe_query = 1;
             return value;
         }
+        if (probe_pic_dispatch && value==1) {
+            PTRAP_SetPICPortTrap(0);
+            probe_pic_dispatch = 0;
+            if (probe_pic_stage==2 && !probe_async_error) ++probe_closed;
+            else probe_async_error = 1;
+            if (probe_live) *probe_live = 0;
+            return value;
+        }
         if (value!=1 || probe_delivery!=1 || probe_closed ||
             !mpu401_bus_eoi(&probe_bus,MPU401_EOI_SLAVE) ||
             !mpu401_bus_eoi(&probe_bus,MPU401_EOI_MASTER))
@@ -124,6 +158,15 @@ static uint8_t probe_timer_gate(uint16_t port, uint8_t value, uint16_t flags)
     }
     (void)mpu401_bus_advance_us(&probe_bus,54925);
     if (!mpu401_bus_take_irq(&probe_bus,0,0,1)) return 0;
+    if (probe_pic) {
+        if ((PIC_GetISR(1)&2) || (PIC_GetISR(0)&4)) {
+            probe_async_error = 1;
+            if (probe_live) *probe_live = 0;
+            return 0;
+        }
+        probe_pic_dispatch = 1;
+        PTRAP_SetPICPortTrap(1);
+    }
     ++probe_delivery;
     return 1;
 }
@@ -252,6 +295,7 @@ static __dpmi_raddr probe_coex_old_timer;
 static int probe_coex_prepare(void)
 {
     volatile uint8_t *code;
+    if (probe_pic && !probe_pic_registered) return 0;
     if (!dwDS) dwDS = probe_stack_selector();
     if (!dwDS || !__djgpp_stack_top || sizeof(irq_blob)>256) return 0;
     probe_coex_linear = probe_alloc(&probe_coex_sel);

@@ -47,7 +47,7 @@ def verify_tone(left, rate, tone, required):
     print(f"MPUSB: backend WAV PASS tone={tone:.2f}Hz blocks={hits} required={required}", flush=True)
 
 
-def run_voice(control, music, standard=False):
+def run_voice(control, music, standard=False, pic=False, reverse=False):
     name = "SB16+MPU+MIDI" if music else ("SB16-only" if control else "SB16+MPU")
     if standard:
         name = "standard-port RM client"
@@ -56,15 +56,16 @@ def run_voice(control, music, standard=False):
         driver = executable.with_name("VSBHDA.EXE") if control else executable
         mode = " /FMPUMUSIC" if music else ("" if control else " /FMPUSB")
         if standard:
-            mode = " /FMPUSTD"
+            mode = " /FMPUPIC" if pic else " /FMPUSTD"
         font = " /SF:TONE.SF2" if music else ""
-        client = "MPUSTD.COM" if standard else "MPUSB.COM"
+        client = "PICBAD.COM" if reverse else ("MPUPIC.COM" if pic else ("MPUSTD.COM" if standard else "MPUSB.COM"))
         guest = " /C" if control else ""
         serial = smoke["run"](base,
             [(driver, "VSBDOS.EXE"), (qpi, "QPIEMU.DLL"),
              (executable.with_name("MPUSB.COM"), "MPUSB.COM"),
              (executable.with_name("ICH.DRV"), "ICH.DRV"),
-             (executable.with_name("MPUSTD.COM"), "MPUSTD.COM")], [
+             (executable.with_name("MPUSTD.COM"), "MPUSTD.COM"),
+             *((executable.with_name(p),p) for p in ("MPUPIC.COM","PICCHECK.COM","PICBAD.COM") if pic)], [
             "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "HDPMI32I -r > COM1",
             "SET BLASTER=A220 I5 D1 H5 T6",
@@ -75,6 +76,7 @@ def run_voice(control, music, standard=False):
                 "ECHO MPUSB: launching second independent client > COM1",
                 "MPUSB.COM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             ]),
+            *([("PICCHECK.COM /N" if reverse else "PICCHECK.COM") + " > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if pic else []),
             *(["MPUSB.COM /W > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if music else []),
             "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO DONE",
             ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1",
@@ -88,6 +90,9 @@ def run_voice(control, music, standard=False):
         )
         if standard:
             markers = ("MPUSTD: standard MPU ports, timed IRQ9 during SB DMA, then IRQ5 PASS",)
+            if pic:
+                markers += (("MPUPIC: reversed specific EOIs rejected; BIOS clock PASS" if reverse else
+                             "MPUPIC: both specific virtual EOIs and BIOS clock PASS"),)
         elif control:
             markers += ("MPUSTD: stock MPU port unowned PASS",)
         for marker in markers:
@@ -105,9 +110,13 @@ def run_voice(control, music, standard=False):
 
 
 errors = []
-for control, music, standard in ((True, False, False), (False, False, False), (False, True, False), (False, False, True)):
+for control, music, standard, pic, reverse in (
+    (True, False, False, False, False), (False, False, False, False, False),
+    (False, True, False, False, False), (False, False, True, False, False),
+    (False, False, True, True, False), (False, False, True, True, True),
+):
     try:
-        run_voice(control, music, standard)
+        run_voice(control, music, standard, pic, reverse)
     except (SystemExit, OSError, AssertionError, wave.Error) as exc:
         errors.append(f"{'music' if music else ('SB16-only' if control else 'SB16+MPU')}: {exc}")
 if errors:
