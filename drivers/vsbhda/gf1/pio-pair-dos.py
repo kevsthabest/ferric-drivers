@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Measure generated two-voice GF1 PCM from actual FreeDOS VSBHDA /FGUSPIO."""
+from math import cos, sin, pi
+from pathlib import Path
+from array import array
+import hashlib
+import io
+import runpy
+import subprocess
+import sys
+import tempfile
+import types
+import wave
+import zipfile
+
+root=Path(__file__).resolve().parents[3]
+smoke=runpy.run_path(str(root/"crates/ferric-audio-provider/qemu-smoke.py"))
+base, drop, qpi=map(Path,sys.argv[1:])
+archive=subprocess.check_output(["curl","--proto","=https","-fsSL","--max-time","45",
+    "https://github.com/Baron-von-Riedesel/HX/releases/download/v2.24/HXRT224.zip"])
+with zipfile.ZipFile(io.BytesIO(archive)) as z:
+    host=z.read("BIN/HDPMI32i.EXE")
+assert hashlib.sha256(host).hexdigest()=="5289ec1bab63d82b1ded2ce84be53534c6eca9f1c7d1f3d45f40e7e4d39b1058"
+
+def qualify(path):
+    with wave.open(str(path),"rb") as audio:
+        assert audio.getnchannels()==2 and audio.getsampwidth()==2
+        rate=audio.getframerate()
+        data=array("h",audio.readframes(audio.getnframes()))
+    if sys.byteorder!="little":
+        data.byteswap()
+    n=2048
+    bases={f:([cos(2*pi*f*i/rate) for i in range(n)],
+              [sin(2*pi*f*i/rate) for i in range(n)]) for f in (500,750)}
+    def measure(samples,f):
+        avg=sum(samples)/n
+        centered=[x-avg for x in samples]
+        energy=sum(x*x for x in centered)
+        if energy/n < 160**2:
+            return False,(energy/n)**0.5
+        alpha,beta=bases[f]
+        a=sum(x*y for x,y in zip(centered,alpha))
+        b=sum(x*y for x,y in zip(centered,beta))
+        return 2*(a*a+b*b)/(n*energy)>0.32,(energy/n)**0.5
+    phase=overlap=left_only=quiet=0
+    for i in range(0,len(data)-2*n+1,2*n):
+        l,lr=measure(data[i:i+2*n:2],500)
+        r,rr=measure(data[i+1:i+2*n:2],750)
+        if l and r:
+            assert phase<2,"right tone restarted after its stop"
+            phase=1
+            overlap+=1
+        if l and rr<160 and overlap>=3:
+            phase=2
+            left_only+=1
+        if lr<160 and rr<160 and left_only>=3:
+            quiet+=1
+    assert min(overlap,left_only,quiet)>=3,(overlap,left_only,quiet)
+    return f"GF1PAIR: 500/750Hz stereo overlap={overlap}; left after right stop={left_only}; quiet after last stop={quiet}"
+
+with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
+    wav=Path(tmp)/"pair.wav"
+    guest=Path(tmp)/"GF1PAIR.COM"
+    subprocess.run(["nasm","-f","bin",str(Path(__file__).with_suffix(".asm")),
+                    "-o",str(guest)],check=True)
+    def launch(command,*args,**kwargs):
+        assert command[0]=="qemu-system-i386"
+        command=list(command)
+        command[command.index("-m")+1]="256"
+        return subprocess.Popen(command+["-audiodev",f"wav,id=gt,path={wav}",
+            "-device","AC97,audiodev=gt"],*args,**kwargs)
+    orig=smoke["run"]
+    runner=types.FunctionType(orig.__code__,{**orig.__globals__,
+        "subprocess":types.SimpleNamespace(Popen=launch,run=subprocess.run,
+            DEVNULL=subprocess.DEVNULL,TimeoutExpired=subprocess.TimeoutExpired)},
+        argdefs=orig.__defaults__)
+    serial=runner(base,[(guest,"GF1PAIR.COM"),(drop/"GUSPROBE.EXE","GUSPROBE.EXE"),
+        (drop/"ICHIRQ.DRV","ICH.DRV"),(qpi,"QPIEMU.DLL")],[
+        "JLOAD QPIEMU.DLL > COM1","IF ERRORLEVEL 1 GOTO BAD","HDPMI32I -r > COM1",
+        "SET BLASTER=A220 I5 D1 H5 T6",
+        "GUSPROBE /FGUSPIO /I5 /D1 /H5 /T6 /P0 /F48000 /B2 /PS2048 > COM1",
+        "IF ERRORLEVEL 1 GOTO BAD","GF1PAIR > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "ECHO ALIAUD-SMOKE-PASS > COM1","GOTO DONE",":BAD","ECHO ALIAUD-SMOKE-FAIL > COM1",
+        ":DONE","ECHO ALIAUD-SMOKE-DONE > COM1"
+    ],fixtures=[("HDPMI32I.EXE",host)])
+    markers=["both voices","left only","both stopped"]
+    offsets=[serial.index("GF1PAIR: "+m) for m in markers]
+    assert sorted(offsets)==offsets
+    evidence=qualify(wav)
+    print(evidence,flush=True)
+    (base.parent/"GF1PAIR.WAV").write_bytes(wav.read_bytes())
+    (base.parent/"GF1PAIR.TXT").write_text(serial+"\n"+evidence+"\n")

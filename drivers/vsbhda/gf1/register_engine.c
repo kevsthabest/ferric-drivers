@@ -35,6 +35,12 @@ static uint32_t output_step(const struct gf1_register_engine *e)
     return e->active_voices ? freq*UINT32_C(8232)/(5u*e->active_voices) : freq<<7;
 }
 
+void gf1_register_set_voice_count(struct gf1_register_engine *e, unsigned count)
+{
+    e->active_voices=(uint8_t)count;
+    if (e->sample.playing) e->sample.step=output_step(e);
+}
+
 static void commit(struct gf1_register_engine *e)
 {
     struct gf1 *g=&e->guest->core;
@@ -45,11 +51,11 @@ static void commit(struct gf1_register_engine *e)
         return;
     }
     switch (g->selected) {
-    case 0x0e:
-        e->active_voices=(hi&31)+1;
-        if (e->active_voices<14) e->active_voices=14;
-        if (e->sample.playing) e->sample.step=output_step(e);
+    case 0x0e: {
+        unsigned count=(hi&31)+1;
+        gf1_register_set_voice_count(e,count<14 ? 14 : count);
         return;
+    }
     case 0x41:
         if (!(hi & 1)) {
             e->sample.active=0;
@@ -65,7 +71,7 @@ static void commit(struct gf1_register_engine *e)
     default:
         break;
     }
-    if (g->voice) return; /* registers implemented for voice zero only */
+    if (g->voice!=e->voice_index) return;
     switch (g->selected) {
     case 0x00:
         e->wave_control=3;
@@ -118,7 +124,7 @@ int gf1_register_access(struct gf1_register_engine *e, unsigned port,
         report=(uint16_t)((e->dma_control | (e->terminal?0x40:0))<<8);
         if (port==0x345 || width==2) e->terminal=0;
     } else if (g->selected==0x42) report=e->dma_address;
-    else if (g->selected==0x80 && !g->voice)
+    else if (g->selected==0x80 && g->voice==e->voice_index)
         report=(uint16_t)((e->sample.playing?e->wave_control:3u)<<8);
     else return 1;
     if (width==1) report=port==0x345 ? report>>8 : report & 0xffu;
@@ -135,4 +141,39 @@ unsigned gf1_register_pump(struct gf1_register_engine *e, unsigned budget)
         e->dma_control &= (uint8_t)~1u;
     }
     return n;
+}
+
+/* Review PIO lane only: shared DRAM and global controls, two bounded voices.
+ * DMA stays on the primary engine; the second engine cannot read guest DMA. */
+void gf1_pio_voice1_init(struct gf1_register_engine *extra, struct gf1_guest *g)
+{
+    gf1_register_engine_init(extra,g,NULL,NULL,0);
+    extra->voice_index=1;
+}
+
+int gf1_pio_pair_access(struct gf1_register_engine *primary,
+                        struct gf1_register_engine *extra, unsigned port,
+                        unsigned width, int write, uint16_t *value)
+{
+    struct gf1 *g=&primary->guest->core;
+    unsigned reg=g->selected;
+    int data=port==0x344 || port==0x345;
+    int second=data && g->voice==1 && (reg<=0x0d || reg==0x80);
+    if (!gf1_register_access(second ? extra : primary,port,width,write,value))
+        return 0;
+    if (data && write && (port==0x345 || width==2)) {
+        unsigned hi=port==0x345 ? *value&255 : *value>>8;
+        if (reg==GF1_RESET && !(hi&1)) gf1_pio_voice1_init(extra,primary->guest);
+        if (reg==0x0e) gf1_register_set_voice_count(extra,primary->active_voices);
+    }
+    return 1;
+}
+
+unsigned gf1_pio_pair_mix(struct gf1_register_engine *primary,
+                          struct gf1_register_engine *extra,
+                          int16_t *pcm, unsigned frames)
+{
+    unsigned a=gf1_sample_mix(&primary->sample,pcm,frames);
+    unsigned b=gf1_sample_mix(&extra->sample,pcm,frames);
+    return a>b ? a : b;
 }

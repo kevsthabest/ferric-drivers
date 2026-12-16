@@ -51,6 +51,7 @@ static struct gf1_guest gus;
 static uint8_t sample_ram[GF1_RAM_BYTES];
 static unsigned pm_words, rm_words;
 static struct gf1_dma3 dma;
+static struct gf1_register_engine pio_voice1;
 static uint32_t source, irq_code;
 static volatile uint8_t *resident_sleep;
 static unsigned pio_review, pio_blocker, pio_requested, pio_ramp_advanced;
@@ -84,7 +85,7 @@ unsigned ferric_gus_render(int16_t *pcm, unsigned frames)
     if (coex_mode && !pio_review && coex_virtual_eois!=1) return 0;
     if (pio_review) {
         uint32_t before=dma.gf1.sample.volume32;
-        unsigned n=gf1_sample_mix(&dma.gf1.sample,pcm,frames);
+        unsigned n=gf1_pio_pair_mix(&dma.gf1,&pio_voice1,pcm,frames);
         if (before!=dma.gf1.sample.volume32) pio_ramp_advanced=1;
         return n;
     }
@@ -215,7 +216,8 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
                 dma.gf1.current!=dma.gf1.first || dma.gf1.first>=dma.gf1.end)
                 pio_blocker|=4;
         }
-        if (!gf1_register_access(&dma.gf1,port,width,write,&pair)) return 0;
+        if (!(pio_review ? gf1_pio_pair_access(&dma.gf1,&pio_voice1,port,width,write,&pair)
+                         : gf1_register_access(&dma.gf1,port,width,write,&pair))) return 0;
         if (start && dma.gf1.sample.active) {
             coex_armed=1;
             if (resident_sleep) *resident_sleep=0;
@@ -345,6 +347,7 @@ static int gus_coex_prepare(void)
             !PTRAP_AddRange(0x342,0x2f,ports) ||
             !PTRAP_AddRange(0x33e,1,ports)) return 0;
         gf1_register_engine_init(&dma.gf1,&gus,NULL,NULL,0);
+        gf1_pio_voice1_init(&pio_voice1,&gus);
         shared_mode=5;
         dma_mode=1;
         return 1;
