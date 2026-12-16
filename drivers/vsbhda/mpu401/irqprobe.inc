@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Included only in the disposable MPUIRQ executable, after the upstream
  * Watcom DPMI/linear-memory declarations and PSP/stack helpers. */
+#include "mpu401/split_witness.h"
 #include "mpu401/intelligent.c"
 #include "mpu401/guest_bus.c"
 #include "mpu401/irqblob.h"
@@ -18,7 +19,9 @@ static unsigned probe_ticks, probe_delivery, probe_closed, probe_async_error;
 static uint8_t probe_pcm[3];
 static volatile uint8_t *probe_live;
 static uint8_t probe_query, probe_armed;
-static int probe_resident, probe_music, probe_standard, probe_pic, probe_masks, probe_clock, probe_period;
+static int probe_resident, probe_music, probe_standard, probe_pic, probe_masks, probe_clock, probe_period, probe_split;
+volatile unsigned Ferric_SplitState; /* 0 off, 1 arm, 2 run, 3 done, 4 fault */
+static uint32_t probe_split_tick, probe_split_pos, probe_split_count;
 static void *probe_ich;
 static uint32_t probe_ich_tick, probe_ich_pos, probe_ich_count;
 static uint8_t probe_ich_started, probe_ich_reply;
@@ -33,6 +36,33 @@ static int probe_ich_attach(void *aui)
 static uint32_t probe_ich_read(unsigned index)
 {
     return Ferric_ICH_Read(probe_ich,index);
+}
+int Ferric_SplitPermit(void)
+{
+    volatile const uint32_t *clock = NearPtr(0x46c);
+    uint32_t tick, pos, count;
+    if (!probe_split || !probe_ich || Ferric_SplitState<1 || Ferric_SplitState>2) return 0;
+    tick = *clock;
+    count = probe_ich_read(0xfff1);
+    pos = probe_ich_read(0xfff0);
+    if (pos>=65536UL || (pos&3) || tick!=*clock || count!=probe_ich_read(0xfff1))
+        goto fail;
+    if (Ferric_SplitState==1) {
+        probe_split_tick = tick;
+        probe_split_pos = pos;
+        probe_split_count = count;
+        Ferric_SplitState = 2;
+        return 0;
+    }
+    if (!ferric_split_forward(probe_split_tick,probe_split_pos,probe_split_count,tick,pos,count))
+        goto fail;
+    probe_split_tick = tick;
+    probe_split_pos = pos;
+    probe_split_count = count;
+    return 1;
+fail:
+    Ferric_SplitState = 4;
+    return 0;
 }
 static void probe_ich_observe(unsigned finish)
 {
@@ -163,6 +193,14 @@ static uint8_t probe_timer_gate(uint16_t port, uint8_t value, uint16_t flags)
 {
     (void)port;
     if (flags & TRAPF_OUT) {
+        if (probe_split && probe_ich && value==11 && !Ferric_SplitState) {
+            Ferric_SplitState = 1;
+            return value;
+        }
+        if (probe_split && value==12) {
+            probe_ich_reply = Ferric_SplitState==3 ? 0x5c : 0x55;
+            return value;
+        }
         if (probe_period && probe_ich && (value==7 || value==8)) {
             probe_ich_observe(value==8);
             return value;

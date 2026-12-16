@@ -167,6 +167,7 @@ PYICHCLOCK
     cp owmpudrv/ICH.DRV "$out/"
     mkdir -p src/mpu401
     cp "$src/mpu401/"*.h "$src/mpu401/intelligent.c" "$src/mpu401/guest_bus.c" "$src/mpu401/irqprobe.inc" src/mpu401/
+    nasm -f bin "$src/mpu401/splitguest.asm" -o "$out/MPUSPLIT.COM"
     nasm -f bin "$src/mpu401/ichprogress.asm" -o "$out/MPUPROG.COM"
     nasm -f bin "$src/mpu401/clockguest.asm" -o "$out/MPUCLOCK.COM"
     nasm -f bin "$src/mpu401/irqprobe.asm" -o mpuirq.bin
@@ -256,6 +257,54 @@ v = v.replace(slot, slot + """
     if (!(flags & TRAPF_OUT) && (port==0x21 || port==0xA1))
         return Ferric_MPU_MaskRead(port,VPIC_Read(port));""")
 pic.write_bytes(v.replace("\n","\r\n").encode("ascii"))
+snd = Path("src/SNDISR.C")
+v = snd.read_bytes().decode("ascii").replace("\r\n","\n")
+slot = "static int SNDISR_Interrupt( void )"
+assert v.count(slot)==1
+v = v.replace(slot, """#if SOUNDFONT
+extern volatile unsigned Ferric_SplitState;
+extern int Ferric_SplitPermit(void);
+extern int Ferric_MPUQueueEvent(const uint8_t *, unsigned);
+static void Ferric_RenderSplit(void *renderer,short *pcm,unsigned frames)
+{
+    static unsigned offset, next;
+    static const unsigned at[] = {240,480,4320,4560};
+    static const uint8_t notes[][3] = {{0x90,72,110},{0x90,84,110},{0x80,72,0},{0x80,84,0}};
+    static const uint8_t kill[3] = {0xb0,120,0};
+    if (!Ferric_SplitPermit()) {
+        if (Ferric_SplitState==4 && next && next<4) {
+            if (Ferric_MPUQueueEvent(kill,3)) VMPU_Process_Messages();
+            next=4;
+        }
+        tsf_render_short(renderer,pcm,frames,1);
+        return;
+    }
+    while (frames && next<4) {
+        unsigned take = at[next]-offset;
+        if (take>frames) take=frames;
+        if (take) tsf_render_short(renderer,pcm,take,1);
+        pcm+=2*take;
+        frames-=take;
+        offset+=take;
+        if (offset==at[next]) {
+            if (!Ferric_MPUQueueEvent(notes[next],3)) {
+                Ferric_SplitState=4;
+                if (Ferric_MPUQueueEvent(kill,3)) VMPU_Process_Messages();
+                break;
+            }
+            VMPU_Process_Messages();
+            if (++next==4) Ferric_SplitState=3;
+        }
+    }
+    if (frames) tsf_render_short(renderer,pcm,frames,1);
+}
+#endif
+
+""" + slot)
+slot = "        tsf_render_short(tsfrenderer, isr.pPCM, nSamples, 1);"
+assert v.count(slot)==1
+v = v.replace(slot,"        Ferric_RenderSplit(tsfrenderer,isr.pPCM,nSamples);")
+snd.write_bytes(v.replace("\n","\r\n").encode("ascii"))
 au = Path("src/AU_CARDS.C")
 v = au.read_bytes().decode("ascii").replace("\r\n","\n")
 v += """
@@ -291,8 +340,9 @@ s = s.replace(slot, """    if (argc == 2 && (!strcmp(argv[1], "/FMPURESID") || !
         bOMode = OM_DOS;
         return ferric_mpu_rehearse(!strcmp(argv[1], "/FMPUASYNC") ? 2 : !strcmp(argv[1], "/FMPURM"));
     }
-    if (argc > 1 && (!strcmp(argv[1], "/FMPUSB") || !strcmp(argv[1], "/FMPUMUSIC") || !strcmp(argv[1], "/FMPUSTD") || !strcmp(argv[1], "/FMPUPIC") || !strcmp(argv[1], "/FMPUMASK") || !strcmp(argv[1], "/FMPUPERIOD"))) {
-        probe_period = !strcmp(argv[1], "/FMPUPERIOD");
+    if (argc > 1 && (!strcmp(argv[1], "/FMPUSB") || !strcmp(argv[1], "/FMPUMUSIC") || !strcmp(argv[1], "/FMPUSTD") || !strcmp(argv[1], "/FMPUPIC") || !strcmp(argv[1], "/FMPUMASK") || !strcmp(argv[1], "/FMPUPERIOD") || !strcmp(argv[1], "/FMPUSPLIT"))) {
+        probe_split = !strcmp(argv[1], "/FMPUSPLIT");
+        probe_period = probe_split || !strcmp(argv[1], "/FMPUPERIOD");
         probe_music = probe_period || !strcmp(argv[1], "/FMPUMUSIC");
         probe_masks = !strcmp(argv[1], "/FMPUMASK");
         probe_pic = probe_masks || !strcmp(argv[1], "/FMPUPIC");
