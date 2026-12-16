@@ -175,7 +175,11 @@ main = Path("src/MAIN.C")
 s = main.read_bytes().decode("ascii").replace("\r\n", "\n")
 slot = "    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;"
 assert s.count(slot) == 1
-s = s.replace(slot, """    if (argc == 2 && !strcmp(argv[1], "/FMPURESID")) {
+s = s.replace(slot, """    if (argc == 2 && !strcmp(argv[1], "/FMPUPMCLIENT")) {
+        bOMode = OM_DOS;
+        return !probe_pm_rehearse(NearPtr(0x46c),2);
+    }
+    if (argc == 2 && !strcmp(argv[1], "/FMPURESID")) {
         bOMode = OM_DOS;
         if (ferric_mpu_rehearse(3))
             return 1;
