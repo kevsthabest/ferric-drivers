@@ -422,6 +422,45 @@ int main(int argc, char **argv)
         ferric_native_midi_tick(&a);
         assert(ferric_native_bank_read(&a,0xcb)==0xff && hw_midi.active==2);
         assert(hw_midi.physical==0x300000 && reg[0x80/4]==3 && reg[0xe4/4]==0x100000);
+        {
+            static uint8_t incoming[8192];
+            unsigned i;
+            memset(&hw_midi,0,sizeof(hw_midi));
+            midi_test = midi_sticky_stop = 0;
+            init(&a,&c); assert(native_detect(&a));
+            assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
+            a.freq_card=48000; native_rate(&a);
+            assert(ferric_native_arm(&a)==FERRIC_STARTED);
+            midi_test=1;
+            assert(ferric_native_sf_setup(&a,0x04000000,bank,bytes));
+            assert(!ferric_native_sf_live(&a,0x04800000,bank,70,incoming,71));
+            assert(ferric_native_sf_live(&a,0x08000000,bank,70,incoming,71));
+            pic_masked=0;
+            assert(ferric_native_bank_read(&a,0xd0)=='L');
+            assert(ferric_native_bank_write(&a,0xcc,0x46));
+            assert(ferric_native_bank_write(&a,0xcd,0x42));
+            assert(ferric_native_bank_write(&a,0xd5,1));
+            assert(ferric_native_bank_read(&a,0xd1)==2);
+            assert(ferric_native_bank_read(&a,0xd2)==71);
+            for (i=0;i<4;i++) assert(ferric_native_bank_write(&a,0xd6+i,(bytes>>(i*8))&255U));
+            assert(ferric_native_bank_write(&a,0xcc,0x46));
+            assert(ferric_native_bank_write(&a,0xcd,0x42));
+            assert(ferric_native_bank_write(&a,0xd5,2)); /* invalid file */
+            assert(ferric_native_bank_read(&a,0xcb)==1 && !hw_midi.receiving);
+            assert(ferric_native_bank_write(&a,0xcc,0x46));
+            assert(ferric_native_bank_write(&a,0xcd,0x42));
+            assert(ferric_native_bank_write(&a,0xd5,1));
+            memcpy(incoming,bank,bytes); /* mock the foreground XMS Move */
+            for (i=0;i<4;i++) assert(ferric_native_bank_write(&a,0xd6+i,(bytes>>(i*8))&255U));
+            assert(ferric_native_bank_write(&a,0xcc,0x46));
+            assert(ferric_native_bank_write(&a,0xcd,0x42));
+            assert(ferric_native_bank_write(&a,0xd5,2));
+            assert(ferric_native_bank_read(&a,0xcb)==0x80);
+            assert(hw_midi.bank==bank);
+            ferric_native_midi_tick(&a);
+            assert(ferric_native_bank_read(&a,0xcb)==2 && hw_midi.bank==incoming);
+            assert(reg[0xe4/4]==0x100000 && reg[0x80/4]==1);
+        }
     }
 
     return 0;

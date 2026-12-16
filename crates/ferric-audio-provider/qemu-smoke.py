@@ -67,7 +67,7 @@ def soundfont_fixture():
     return chunk(b"RIFF", b"sfbk" + info + sdta + pdta)
 
 
-def run(base, files, commands, fixtures=()):
+def run(base, files, commands, fixtures=(), memory_mib=64):
     with tempfile.TemporaryDirectory(prefix="aliaud-qemu-") as temp:
         temp = Path(temp)
         image, log, batch = (temp / name for name in ("audio.img", "qemu.log", "AUTOEXEC.BAT"))
@@ -84,7 +84,7 @@ def run(base, files, commands, fixtures=()):
             subprocess.run(["mcopy", "-o", "-i", str(image), str(path), "::/" + name], check=True)
         proc = subprocess.Popen([
             "qemu-system-i386", "-machine", "pc", "-cpu", "pentium3", "-accel", "tcg",
-            "-m", "64", "-display", "none", "-no-reboot", "-monitor", "none", "-nic", "none",
+            "-m", str(memory_mib), "-display", "none", "-no-reboot", "-monitor", "none", "-nic", "none",
             "-drive", f"file={image},format=raw,if=floppy", "-boot", "a",
             "-serial", f"file:{log}",
         ], stdin=subprocess.DEVNULL)
@@ -116,6 +116,22 @@ def pinned(path, expected):
     if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
         raise SystemExit(f"{path.name} does not match the pinned fixture hash")
     return path
+
+
+def pair_host():
+    """Use the exact VSBTEST HDPMI 3.24 host, independently of the older smoke fixture."""
+    import io
+    import zipfile
+    expected = "5289ec1bab63d82b1ded2ce84be53534c6eca9f1c7d1f3d45f40e7e4d39b1058"
+    url = "https://github.com/Baron-von-Riedesel/HX/releases/download/v2.24/HXRT224.zip"
+    blob = subprocess.check_output(["curl", "--proto", "=https", "-fsSL",
+                                    "--max-time", "45", "--retry", "2", url])
+    with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+        data = archive.read("BIN/HDPMI32i.EXE")
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise SystemExit("VSBTEST HDPMI fixture mismatch")
+    print("ALIPAIR host", expected, flush=True)
+    return ("HDPMI32I.EXE", data)
 
 
 def main():
@@ -250,6 +266,9 @@ def main():
             "VSBHDA /FMIX64:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "VSBHDA /FASFCHECK:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "ALIBANK 2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD", "IF ERRORLEVEL 2 GOTO BAD",
+            "VSBHDA /FLIVECHECK:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "VSBHDA /FLOAD:FXTONE.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+
             "VSBHDA /FASFCHECK:MISSING.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
             "VSBHDA /FASFCHECK:FXBAD.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
             "VSBHDA /FSFTEST:MISSING.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
@@ -269,6 +288,50 @@ def main():
             "JLOAD -u ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb,
             *COMMANDS[-6:],
         ]
+        if args.require_loader_guard:
+            # Fresh 256 MiB boot, no FRES/ALIASET/audio device. Keep the PCM
+            # window and both 24 MiB XMS locks alive in one HDPMI client.
+            host = pair_host()
+            pair = run(args.base, [
+                (qpiemu, "QPIEMU.DLL"),
+                (drop / "VSBHDA.EXE", "VSBHDA.EXE"),
+            ], [
+                "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "HDPMI32I -r > COM1",
+                "VSBHDA /FLIVEPAIR:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                *COMMANDS[-6:],
+            ], fixtures=[*sf_files[:1], host], memory_mib=256)
+            expected = [
+                "slot=0 map-enter", "slot=0 map-return",
+                "slot=1 load-enter", "slot=1 map-enter", "slot=1 map-return", "slot=1 load-return",
+                "slot=2 map-enter", "slot=2 map-return",
+                "slot=1 read-enter", "slot=1 read-return",
+                "slot=2 read-enter", "slot=2 read-return",
+                "two-window startup PASS",
+            ]
+            markers = [line.strip()[len("ALIPAIR: "):]
+                       for line in pair.splitlines() if line.startswith("ALIPAIR: ")]
+            if markers != expected:
+                raise SystemExit("Two-window HDPMI startup trace mismatch")
+
+            # Separate disposable boot. Exit through MAIN.C's real TSR tail
+            # with both XMS locks held, then enter HDPMI from another client.
+            resident = run(args.base, [
+                (qpiemu, "QPIEMU.DLL"), (drop / "PAIRTSR.EXE", "PAIRTSR.EXE"),
+            ], [
+                "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                # HDPMI -r can set a nonzero exit status on successful residency.
+                "HDPMI32I -r > COM1",
+                "PAIRTSR /FPAIRTSR:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "PAIRTSR /FXMSTEST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                *COMMANDS[-6:],
+            ], fixtures=[*sf_files[:1], host], memory_mib=256)
+            if ("HDPMI32 now resident" not in resident or
+                    "ALIPAIR: slot=0 tsr-enter" not in resident or
+                    "FERRIC-XMS-RING-PASS" not in resident):
+                raise SystemExit("Live TSR or second HDPMI client failed")
+
+
         serial = run(args.base, [
             (ROOT / "out/ALIAUD.JLM", "ALIAUD.JLM"), (ROOT / "out/ALIASET.JLM", "ALIASET.JLM"),
             (qpiemu, "QPIEMU.DLL"), (hdpmi, "HDPMI32I.EXE"),
@@ -289,6 +352,9 @@ def main():
                 raise SystemExit("Direct hardware SoundFont XMS load or negative controls failed")
             if serial.count("ALIBANK: no paired bank at 220h") != 1 or "ALIBANK: active slot" in serial:
                 raise SystemExit("ALIBANK did not refuse with no paired hardware driver")
+            if serial.count("ALIFONT: XMS copy PASS") != 1 or serial.count("ALIFONT: start the matching VSBHDA with /FALIVE first") != 1:
+                raise SystemExit("Foreground SoundFont transfer or no-driver refusal failed")
+
             for cap in (16, 64):
                 marker = f"ALIMIXBENCH: cap={cap} peak={cap} min={cap} pcm_blocks=128 frames=65536 rate=48000"
                 if serial.count(marker) != 1:

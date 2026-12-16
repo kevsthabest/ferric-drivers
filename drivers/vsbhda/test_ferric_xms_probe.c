@@ -14,6 +14,7 @@ static int __dpmi_simulate_real_mode_procedure_retf(__dpmi_regs *);
 static int __dpmi_physical_address_mapping(__dpmi_meminfo *);
 static int __dpmi_free_physical_address_mapping(__dpmi_meminfo *);
 static unsigned fail_at, calls, locks, allocated, mapped, flags;
+static unsigned expected_kib = 4, expected_span = 4096;
 static uint32_t data[1024];
 static void *NearPtr(uint32_t p) { assert(p==0x300000); return data; }
 #include "ferric_xms_probe.h"
@@ -30,12 +31,12 @@ static int __dpmi_simulate_real_mode_procedure_retf(__dpmi_regs *r) {
     if (++calls==fail_at) return -1;
     r->x.ax=1;
     if (cmd==0x0900) {
-        assert(!allocated && r->x.dx==4); allocated=1; r->x.dx=79;
+        assert(!allocated && r->x.dx==expected_kib); allocated=1; r->x.dx=79;
     } else {
         assert(allocated && r->x.dx==79);
         switch(cmd) {
         case 0x0e00:
-            r->h.bh=locks; r->x.dx=4; break;
+            r->h.bh=locks; r->x.dx=expected_kib; break;
         case 0x0c00:
             assert(!locks); locks=1;
             r->x.dx=(flags==1 ? 0x4000 : 0x20); r->x.bx=0; break;
@@ -49,12 +50,12 @@ static int __dpmi_simulate_real_mode_procedure_retf(__dpmi_regs *r) {
     return 0;
 }
 static int __dpmi_physical_address_mapping(__dpmi_meminfo *m) {
-    assert(m->address==0x200000 && m->size==4096 && locks==1 && !mapped);
+    assert(m->address==0x200000 && m->size==expected_span && locks==1 && !mapped);
     if (++calls==fail_at) return -1;
     mapped=1; m->address=flags==2 ? 0 : 0x300000; return 0;
 }
 static int __dpmi_free_physical_address_mapping(__dpmi_meminfo *m) {
-    assert(m->address==(flags==2 ? 0 : 0x300000) && m->size==4096 && locks==1 && mapped);
+    assert(m->address==(flags==2 ? 0 : 0x300000) && m->size==expected_span && locks==1 && mapped);
     assert(!data[0] && !data[1023]);
     if (++calls==fail_at) return -1;
     mapped=0; return 0;
@@ -79,6 +80,15 @@ int main(void){
         assert(!ferric_xms_unpin(&ring) && ring.state == FXMS_EMPTY &&
                !ring.handle && !ring.physical && calls == 12);
         assert(ferric_xms_unpin(&ring) == 12 && calls == 12);
+        expected_kib = 24576 + 4;
+        expected_span = 24U * 1024 * 1024;
+        assert(ferric_xms_pin_size_report(&ring, 4, 8192, NULL, 0) == 12);
+        assert(ferric_xms_pin_size_report(&ring, 5, 4, NULL, 0) == 12);
+        assert(ferric_xms_pin_size_report(&ring, 4, 4095, NULL, 0) == 12);
+        assert(calls == 12);
+        assert(!ferric_xms_pin_size_report(&ring, 24576, FXMS_GAP_KIB, NULL, 0));
+        assert(ring.kib == expected_kib && ring.map.size == expected_span);
+        assert(!ferric_xms_unpin(&ring) && !allocated && !mapped && !locks);
     }
     return 0;
 }
