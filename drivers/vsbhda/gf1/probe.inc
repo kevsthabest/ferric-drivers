@@ -239,7 +239,8 @@ static int play_to_backend(void)
     int16_t pcm[256];
     int ok=0;
     gvars.freq=48000;
-    gvars.buffers=2;
+    /* Give foreground polls enough lead time; keep AU's default safety gap. */
+    gvars.buffers=16;
     gvars.period_size=512;
     observe_backend_pci();
     au=AU_init(&gvars);
