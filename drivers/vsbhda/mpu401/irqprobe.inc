@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Included only in the disposable MPUIRQ executable, after the upstream
  * Watcom DPMI/linear-memory declarations and PSP/stack helpers. */
+#include "mpu401/split_witness.h"
 #include "mpu401/intelligent.c"
 #include "mpu401/guest_bus.c"
 #include "mpu401/irqblob.h"
@@ -39,7 +40,7 @@ static uint32_t probe_ich_read(unsigned index)
 int Ferric_SplitPermit(void)
 {
     volatile const uint32_t *clock = NearPtr(0x46c);
-    uint32_t tick, pos, count, delta;
+    uint32_t tick, pos, count;
     if (!probe_split || !probe_ich || Ferric_SplitState<1 || Ferric_SplitState>2) return 0;
     tick = *clock;
     count = probe_ich_read(0xfff1);
@@ -53,8 +54,7 @@ int Ferric_SplitPermit(void)
         Ferric_SplitState = 2;
         return 0;
     }
-    delta = (pos-probe_split_pos)&65535UL;
-    if (tick-probe_split_tick>1 || count<=probe_split_count || !delta || delta>4096UL)
+    if (!ferric_split_forward(probe_split_tick,probe_split_pos,probe_split_count,tick,pos,count))
         goto fail;
     probe_split_tick = tick;
     probe_split_pos = pos;
