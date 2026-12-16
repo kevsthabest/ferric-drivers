@@ -18,7 +18,8 @@ static unsigned probe_ticks, probe_delivery, probe_closed, probe_async_error;
 static uint8_t probe_pcm[3];
 static volatile uint8_t *probe_live;
 static uint8_t probe_query, probe_armed;
-static int probe_resident;
+static int probe_resident, probe_music;
+extern int Ferric_MPUQueueEvent(const uint8_t *, unsigned);
 
 /* Use DPMI vector services rather than assuming the host reads the IVT
  * directly. The test VM has no MPU or sound card. */
@@ -46,6 +47,7 @@ static int probe_sink(void *unused, const uint8_t *bytes, unsigned count)
 {
     (void)unused;
     if (count != 3 || probe_note) return 0;
+    if (probe_music && !Ferric_MPUQueueEvent(bytes,count)) return 0;
     memcpy(probe_pcm,bytes,3);
     ++probe_note;
     return 1;
