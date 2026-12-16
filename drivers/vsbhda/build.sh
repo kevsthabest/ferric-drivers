@@ -146,6 +146,31 @@ blob = Path("mpuirq.bin").read_bytes()
 assert 8 < len(blob) <= 256
 Path("src/mpu401/irqblob.h").write_text(
     "static const uint8_t irq_blob[] = {" + ",".join(map(str, blob)) + "};\n")
+mpu = Path("src/VMPU.C")
+v = mpu.read_bytes().decode("ascii").replace("\r\n","\n")
+fence = "static void VMPU_Write("
+assert v.count(fence) == 1
+v = v.replace(fence, """/* Scratch-VM-only adapter: the timed MPU hook is the only producer.
+ * Publish the write index once, after copying the complete event. */
+int Ferric_MPUQueueEvent(const uint8_t *bytes, unsigned count)
+{
+#if SOUNDFONT
+    unsigned head = vmpu.widx, i;
+    unsigned room = (vmpu.ridx - head - 1U) & (BUFSIZE - 1U);
+    if (!count || count > room) return 0;
+    for (i=0; i<count; ++i)
+        vmpu.buffer[(head+i) & (BUFSIZE-1U)] = bytes[i];
+    vmpu.widx = (head+count) & (BUFSIZE-1U);
+    return 1;
+#else
+    (void)bytes;
+    (void)count;
+    return 0;
+#endif
+}
+
+""" + fence)
+mpu.write_bytes(v.replace("\n","\r\n").encode("ascii"))
 main = Path("src/MAIN.C")
 s = main.read_bytes().decode("ascii").replace("\r\n", "\n")
 slot = "    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;"
@@ -160,7 +185,8 @@ s = s.replace(slot, """    if (argc == 2 && !strcmp(argv[1], "/FMPURESID")) {
         bOMode = OM_DOS;
         return ferric_mpu_rehearse(!strcmp(argv[1], "/FMPUASYNC") ? 2 : !strcmp(argv[1], "/FMPURM"));
     }
-    if (argc > 1 && !strcmp(argv[1], "/FMPUSB")) {
+    if (argc > 1 && (!strcmp(argv[1], "/FMPUSB") || !strcmp(argv[1], "/FMPUMUSIC"))) {
+        probe_music = !strcmp(argv[1], "/FMPUMUSIC");
         probe_coex = 1;
         memmove(&argv[1], &argv[2], (argc-1)*sizeof(*argv));
         --argc;
