@@ -75,14 +75,22 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
             DEVNULL=subprocess.DEVNULL,TimeoutExpired=subprocess.TimeoutExpired)},
         argdefs=orig.__defaults__)
     serial=runner(base,[(guest,"GF1PAIR.COM"),(drop/"GUSPROBE.EXE","GUSPROBE.EXE"),
-        (drop/"ICHIRQ.DRV","ICH.DRV"),(qpi,"QPIEMU.DLL")],[
+        (drop/"GUSALI.EXE","GUSALI.EXE"),(drop/"ICHIRQ.DRV","ICH.DRV"),(qpi,"QPIEMU.DLL")],[
         "JLOAD QPIEMU.DLL > COM1","IF ERRORLEVEL 1 GOTO BAD","HDPMI32I -r > COM1",
         "SET BLASTER=A220 I5 D1 H5 T6",
+        "GUSALI > COM1","IF NOT ERRORLEVEL 1 GOTO BAD",
+        "GUSALI /FGUSALI /I5 /D1 /H5 /T6 /P0 > COM1","IF NOT ERRORLEVEL 1 GOTO BAD",
+        "GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
+        "IF NOT ERRORLEVEL 1 GOTO BAD",
         "GUSPROBE /FGUSPIO /I5 /D1 /H5 /T6 /P0 /F48000 /B2 /PS2048 > COM1",
         "IF ERRORLEVEL 1 GOTO BAD","GF1PAIR > COM1","IF ERRORLEVEL 1 GOTO BAD",
         "ECHO ALIAUD-SMOKE-PASS > COM1","GOTO DONE",":BAD","ECHO ALIAUD-SMOKE-FAIL > COM1",
         ":DONE","ECHO ALIAUD-SMOKE-DONE > COM1"
     ],fixtures=[("HDPMI32I.EXE",host)])
+    assert "GUSALI: explicit /FGUSALI required" in serial
+    assert "GUSALI: requires native ALi" in serial
+    assert "GUSALI: checking native ALi admission" in serial
+    assert serial.count("resident shared-DMA mixer armed")==1
     markers=["both voices","left only","both stopped"]
     offsets=[serial.index("GF1PAIR: "+m) for m in markers]
     assert sorted(offsets)==offsets
