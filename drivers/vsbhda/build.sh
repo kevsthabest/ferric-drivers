@@ -102,6 +102,7 @@ fi
 # This executable is for a disposable emulator, never for native packaging.
 if [ "${FERRIC_VSBHDA_GUS_REHEARSAL:-0}" = 1 ]; then
     sed -i '/^$(OUTD)\/ICH.DRV:/,+1 s/@jwlink /@$(LINK) /' LinuxDrv.mak
+    sed -i 's/$(OUTD)\/DPMIDRV.obj[[:space:]]*//' LinuxDrv.mak
     mkdir -p owgusdrv
     for obj in LIBMAIN32 DPRINTF VIOOUT MALLOC SBRK; do
         "$asm" -q -zcw '-D?MODEL=tiny' -Isrcdrv/startup -Foowgusdrv/$obj.obj srcdrv/startup/$obj.ASM
