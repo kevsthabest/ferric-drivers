@@ -256,6 +256,26 @@ v = v.replace(slot, slot + """
     if (!(flags & TRAPF_OUT) && (port==0x21 || port==0xA1))
         return Ferric_MPU_MaskRead(port,VPIC_Read(port));""")
 pic.write_bytes(v.replace("\n","\r\n").encode("ascii"))
+au = Path("src/AU_CARDS.C")
+v = au.read_bytes().decode("ascii").replace("\r\n","\n")
+v += """
+/* Scratch probe only. MAIN's normal audio handle remains opaque. */
+int Ferric_ICH_Check(void *handle)
+{
+    struct audioout_info_s *aui = handle;
+    return aui && aui->card_handler && aui->card_handler->card_readmixer &&
+        !strcmp(aui->card_handler->shortname,"ICH-PROGRESS-FIXTURE") &&
+        aui->freq_card==48000 && aui->card_period_size==2048 &&
+        aui->card_dmasize==4096 && aui->card_bytespersign==4;
+}
+uint32_t Ferric_ICH_Read(void *handle,unsigned index)
+{
+    struct audioout_info_s *aui = handle;
+    if (!Ferric_ICH_Check(handle) || (index!=0xfff0 && index!=0xfff1)) return 0xffffffffUL;
+    return aui->card_handler->card_readmixer(aui,index);
+}
+"""
+au.write_bytes(v.replace("\n","\r\n").encode("ascii"))
 main = Path("src/MAIN.C")
 s = main.read_bytes().decode("ascii").replace("\r\n", "\n")
 slot = "    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;"
