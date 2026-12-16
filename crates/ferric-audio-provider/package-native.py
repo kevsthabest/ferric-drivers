@@ -22,6 +22,7 @@ paths = {
     "VSBHDA.EXE": Path("out/vsbhda/VSBHDA.EXE"),
     "FRES.JLM": fres / "FRES.JLM",
     "ALITRACE.COM": Path("out/vsbhda/ALITRACE.COM"),
+    "ALIBANK.COM": Path("out/vsbhda/ALIBANK.COM"),
     "QPIEMU.DLL": Path("out/vsbhda/QPIEMU.DLL"),
 }
 members = {name: path.read_bytes() for name, path in paths.items()}
@@ -31,6 +32,8 @@ if (b"FALINATIVE" not in members["VSBHDA.EXE"]
         or b"FALIMIDI" not in members["VSBHDA.EXE"]
         or b"FABANK:" not in members["VSBHDA.EXE"]
         or b"direct SF2" not in members["VSBHDA.EXE"]
+        or b"FSALT:" not in members["VSBHDA.EXE"]
+        or b"active slot" not in members["ALIBANK.COM"]
         or b"ALITRACE v1:" not in members["ALITRACE.COM"]
         or b"ALIREFILL v1:" not in members["ALITRACE.COM"]
         or b"ALIASET " not in members["ALIASET.JLM"]
@@ -53,7 +56,12 @@ Set BLASTER=A220 I5 D1 H5 T6 P330 and run:
 That command without a file selects the built-in bank. Add /SF:MT32.SF2
 to load a local SoundFont once at DOS startup, directly to hardware sample
 memory; no WSL tool or cached file is needed. To swap banks use a fresh
-boot and change the filename. Omit /MV and /FALINOTE in hardware mode.
+boot and change the filename, or preload a second SF2 via /FSALT:OTHER.SF2.
+With two banks loaded at base 220h, run ALIBANK 1 or ALIBANK 2 from the
+DOS prompt after exiting your game, then relaunch the game. ALIBANK alone
+reports the active slot. Both banks stay locked until power-off. Do not
+launch a game on an unconfirmed switch; check ALIBANK status again.
+Omit /MV and /FALINOTE in hardware mode.
 Optional /FABANK:GAME.ASB selects a preconverted hardware SoundFont. Use
 the sf2ali host converter described in drivers/vsbhda/ALI-SF2-REVIEW.md.
 This is a test candidate for the ALi wavetable subset, not exact SF2
