@@ -225,6 +225,18 @@ jobs:
             out/ali-native-release/ALI-NATIVE-GAME.zip
             out/ali-native-release/ALI-NATIVE-GAME.zip.sha256
           if-no-files-found: error
+      - name: Seal copy-only GF1 ALi review package
+        env:
+          FERRIC_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 drivers/vsbhda/gf1/package-ali-review.py
+          cd out/gus-ali-copy-review
+          sha256sum --check GUS-ALI-COPY-REVIEW.zip.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gus-ali-copy-review
+          path: out/gus-ali-copy-review/
+          if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sf2ali-linux-x64

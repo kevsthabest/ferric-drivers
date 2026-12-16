@@ -1,0 +1,30 @@
+GUSALI two-voice PIO preview for DynaBook SS 2000M
+OFF-MACHINE REVIEW ONLY. HOLD FOR HARDWARE until incumbent admission is solved.
+This archive is for review, not staging. Not a DOS game build. Do not modify CONFIG.SYS or AUTOEXEC.BAT,
+overwrite installed files, or add this to Option 6. No automatic reboot.
+Keep both working boot options untouched.
+
+Proposed first test, pending review of the remaining incumbent gate:
+1. Verify the archive and every SHA256SUMS member; use a fresh directory.
+2. Cold boot a clean JemmEx bench profile with no Ferric core, no resident
+   FRES/FD0B, no FD0D provider, no other VSBHDA/SB emulator, and no already
+   initialized audio module. If any is resident, abort; do not unload it.
+3. In that directory, JLOAD the packaged FRES.JLM, then ALIASET.JLM, then
+   QPIEMU.DLL. Stop on any error. Verify HDPMI using HDPMI.TXT and run the
+   known-good 3.24 executable with -r. Do NOT use the 3.20 root copy.
+4. SET BLASTER=A220 I5 D1 H5 T6
+   GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 /B2 /PS2048 /F48000
+5. If native admission, local reset, PCM/DMA preparation, voice movement,
+   or trap installation fails, record the exact screen. Do not retry or
+   force bus mastering, the DMA aperture, routing, or a lease. Power off
+   completely, then use the unchanged working profile.
+6. Only after successful resident startup, run GF1PAIR. Expected: two
+   distinct stereo tones overlap; the right tone stops first;
+   the left continues briefly; then silence and a clean DOS prompt.
+   ALITRACE may be captured if /FALITRACE was used at startup; report the
+   actual heard result separately. Power off before returning to Option 6.
+
+There are two bounded GF1 PIO voices only. No general GUS DMA, protected
+mode GUS IRQ7, MPU, game readiness, or actual M5451 playback is claimed.
+The same-bundle QEMU test cannot exercise an already-granted physical
+ALi lease. A clean boot is mandatory, not merely a diagnostic suggestion.
