@@ -48,6 +48,8 @@ static uint8_t sample_ram[GF1_RAM_BYTES];
 static unsigned pm_words, rm_words;
 static struct gf1_dma3 dma;
 static uint32_t source, irq_code;
+static volatile uint8_t *resident_sleep;
+static unsigned resident_mode, client_phase, client_completed;
 static unsigned irq_mode, delivery_pending, irq_pumps, irq_eois;
 static unsigned dma_mode, dma_ports_done, output_calls, output_samples;
 typedef void (*gus_pcm_writer)(void *, int16_t *, unsigned);
@@ -80,8 +82,34 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
         if (flags & 8) return 0; /* The fixture issues only scalar instructions. */
         width = (flags & 0x20) ? 4 : (flags & 0x10) ? 2 : 1;
     }
+    if (resident_mode && rm && width==1 && port>=0x33a && port<=0x33d) {
+        unsigned reply=0;
+        if (flags & TRAPF_OUT) {
+            if (port==0x33d && (*value & 0xff)==0x51 && !client_phase &&
+                client_completed<2 && !delivery_pending) {
+                gf1_dma3_init(&dma,&gus,guest_byte,NULL);
+                dma_ports_done=irq_pumps=irq_eois=0;
+                client_phase=1;
+                if (resident_sleep) *resident_sleep=0;
+            }
+        } else if (port<0x33d) {
+            reply=(source >> ((port-0x33a)*8)) & 0xff;
+        } else if (!client_phase) {
+            reply=0xa7;
+        } else if (client_phase==2 && dma_ports_done==9 &&
+                   irq_pumps==1 && irq_eois==1 && !delivery_pending) {
+            reply=0x51 + client_completed++;
+            client_phase=0;
+        }
+        if (!(flags & TRAPF_OUT)) *value=(*value & ~UINT32_C(0xff))|reply;
+        return 1;
+    }
     if (irq_mode && rm && width==1 && port==0x33e && !(flags & TRAPF_OUT)) {
         unsigned ready=0;
+        if (resident_mode && client_phase!=1) {
+            *value &= ~UINT32_C(0xff);
+            return 1;
+        }
         if (gf1_dma3_pump(&dma,3)==3) ++irq_pumps;
         if (gf1_dma3_take_irq(&dma,0,1)) {
             delivery_pending=1;
@@ -93,7 +121,13 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
     if (irq_mode && rm && width==1 && port==0x33e && (flags & TRAPF_OUT) &&
         (*value & 0xff)==0x67 && delivery_pending) {
         delivery_pending=0;
-        if (gf1_dma3_eoi(&dma,7)) ++irq_eois;
+        if (gf1_dma3_eoi(&dma,7)) {
+            ++irq_eois;
+            if (resident_mode) {
+                client_phase=2;
+                if (resident_sleep) *resident_sleep=1;
+            }
+        }
         return 1; /* Guest EOI never changes physical PIC state. */
     }
     if (dma_mode) {
@@ -360,8 +394,9 @@ static int ferric_gus_rehearse(int rm, int dma_request)
         memcpy(NearPtr(source),"\x20\xe0\x7f",3);
         gf1_dma3_init(&dma,&gus,guest_byte,NULL);
         dma_mode=1;
-        irq_mode=dma_request==3;
-        if (irq_mode && !PTRAP_AddRange(0x33e,1,ports))
+        irq_mode=dma_request>=3;
+        resident_mode=dma_request==4;
+        if (irq_mode && !PTRAP_AddRange(resident_mode?0x33a:0x33e,resident_mode?0x1f:1,ports))
             goto done;
     }
     stage=2;
@@ -372,6 +407,18 @@ static int ferric_gus_rehearse(int rm, int dma_request)
     active=1;
     if (!PTRAP_Install_PortTraps(rm || dma_mode,!rm)) goto done;
     stage=4;
+    if (resident_mode) {
+        __dpmi_raddr old_timer, v;
+        if (probe_timer_vector_get(&old_timer) || !old_timer.v86.segment) goto done;
+        memcpy(NearPtr(irq_code+blob_word(8)),&old_timer,4);
+        v.v86.segment=(uint16_t)(irq_code>>4);
+        v.v86.offset=(uint16_t)blob_word(6);
+        resident_sleep=NearPtr(irq_code+blob_word(14));
+        *resident_sleep=1;
+        if (probe_timer_vector_set(&v)) goto done;
+        printf("GUSPROBE: %s\n","resident V86 IRQ7 test installed");
+        return 0; /* Scratch VM owns DOS allocations and traps until power-off. */
+    }
     if (dma_mode) {
         if (!play_dma3_fixture()) goto done;
         if (dma_request==2 && !play_to_backend()) { stage=6; goto done; }

@@ -1,7 +1,7 @@
 ; SPDX-License-Identifier: GPL-2.0-only
 bits 16
 org 0
-dw word_test, irq7, status, timer, timer_old, await_irq, seen
+dw word_test, irq7, status, timer, timer_old, await_irq, seen, resident_sleep
 word_test:
 mov dx,343h
 mov al,4ch
@@ -46,6 +46,8 @@ timer_old dw 0,0
 timer:
     push ax
     push dx
+    cmp byte [cs:resident_sleep],0
+    jne .chain
     mov dx,33eh
     in al,dx
     cmp al,0a7h
@@ -77,3 +79,5 @@ await_irq:
 .done:
     mov ax,4755h
     retf
+
+resident_sleep db 0
