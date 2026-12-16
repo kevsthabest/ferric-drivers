@@ -62,3 +62,15 @@ playback at the GF1-native render cadence, current=start, and full volume.
 The end is exclusive in this slice. Other channel/format/volume cases are
 not implemented. A test callback supplies the virtual DMA bytes; DOS 8237
 state, IRQ dispatch, physical audio and the VSBHDA mixer are not connected.
+
+## Isolated 8237 channel-3 and IRQ7 replay
+
+This fixture API models byte programming of DMA channel 3, including the
+shared byte flip-flop, page register, single incrementing memory-to-device
+transfer, count (N−1), mask and terminal count. Only the isolated fixture may
+own shared ports 0Ah–0Ch; production must bind to VSBHDA’s existing VDMA
+instead of adding a second 8237 owner. Sample bytes come through a bounded
+guest-memory callback. The model reports a virtual IRQ7 once per terminal
+count, respecting mask, guest IF, refresh, and EOI; it does not deliver a
+hardware or DPMI vector. The host replay checks exact PCM after programming
+these guest registers and does not exercise a DOS client or the mixer yet.
