@@ -76,7 +76,9 @@ static int ferric_xms_unpin(struct ferric_xms_ring *ring)
     return ferric_xms_release_lock(ring);
 }
 
-static int ferric_xms_pin_size(struct ferric_xms_ring *ring, unsigned kib)
+static int ferric_xms_pin_size_report(struct ferric_xms_ring *ring, unsigned kib,
+                                      void (*mark)(unsigned, const char *),
+                                      unsigned slot)
 {
     __dpmi_regs r;
     if (ring->state != FXMS_EMPTY || !kib || kib > 24U * 1024U)
@@ -103,8 +105,12 @@ static int ferric_xms_pin_size(struct ferric_xms_ring *ring, unsigned kib)
     ring->map.address = ring->physical;
     ring->map.size = ring->kib * 1024UL;
     /* Do not guess whether an unconfirmed mapping or lock is still live. */
+    if (mark)
+        mark(slot, "map-enter");
     if (__dpmi_physical_address_mapping(&ring->map))
         return 7;
+    if (mark)
+        mark(slot, "map-return");
     ring->state = FXMS_PINNED;
     if (!ring->map.address || ring->map.address > 0xffffffffUL - (ring->kib * 1024UL - 1U) ||
         (ring->map.address & 3U)) {
@@ -112,6 +118,11 @@ static int ferric_xms_pin_size(struct ferric_xms_ring *ring, unsigned kib)
         return result ? result : 8;
     }
     return 0;
+}
+
+static int ferric_xms_pin_size(struct ferric_xms_ring *ring, unsigned kib)
+{
+    return ferric_xms_pin_size_report(ring, kib, 0, 0);
 }
 
 static int ferric_xms_pin(struct ferric_xms_ring *ring)

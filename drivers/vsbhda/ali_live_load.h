@@ -131,3 +131,54 @@ static int ferric_live_copy_probe(const char *path)
     printf("ALIFONT: XMS copy %s\n", ok ? "PASS" : "refused");
     return ok ? 0 : 1;
 }
+
+/* Mirror /FALIVE's allocation order in a fresh DOS client, with no audio
+ * provider or device initialized. Keep all three windows live while sampling. */
+static int ferric_live_pair_probe(const char *path)
+{
+    volatile uint8_t *first, *second;
+    unsigned offset;
+    int ok = 0;
+    ferric_live_requested = 1;
+    if (ferric_xms_pin_size_report(&ferric_ali_ring, FXMS_KIB, ferric_live_mark, 0))
+        goto done;
+    memset(NearPtr(ferric_ali_ring.map.address), 0, FXMS_BYTES);
+    ferric_live_mark(1, "load-enter");
+    if (!ferric_load_bank(path,1,&ferric_bank_data,&ferric_bank_bytes))
+        goto done;
+    ferric_live_mark(1, "load-return");
+    ferric_loading_bank = &ferric_alt_ring;
+    second = ferric_alloc_bank(ASB_HEADER);
+    ferric_loading_bank = &ferric_note_ring;
+    if (!second)
+        goto done;
+
+    first = NearPtr(ferric_note_ring.map.address);
+    ferric_live_mark(1, "read-enter");
+    if (!asb_validate((const uint8_t *)first,ferric_bank_bytes))
+        goto done;
+    /* Read an edge byte from every page, including pages unused by the bank. */
+    for (offset = 4095U; offset < ASB_MAX_BYTES; offset += 4096U)
+        (void)first[offset];
+    ferric_live_mark(1, "read-return");
+
+    ferric_live_mark(2, "read-enter");
+    for (offset = 4095U; offset < ASB_MAX_BYTES; offset += 4096U)
+        (void)second[offset];
+    ferric_live_mark(2, "read-return");
+
+    /* Prove slot 2 can be populated without invalidating slot 1. */
+    if (ferric_xms_copy(&ferric_note_ring,ferric_alt_ring.handle,ferric_bank_bytes) &&
+        asb_validate((const uint8_t *)second,ferric_bank_bytes) &&
+        !memcmp((const uint8_t *)first,(const uint8_t *)second,ferric_bank_bytes))
+        ok = 1;
+done:
+    if (ferric_alt_ring.state == FXMS_PINNED && ferric_xms_unpin(&ferric_alt_ring))
+        ok = 0;
+    if (ferric_note_ring.state == FXMS_PINNED && ferric_xms_unpin(&ferric_note_ring))
+        ok = 0;
+    if (ferric_ali_ring.state == FXMS_PINNED && ferric_xms_unpin(&ferric_ali_ring))
+        ok = 0;
+    printf("ALIPAIR: two-window startup %s\n", ok ? "PASS" : "refused");
+    return ok ? 0 : 1;
+}

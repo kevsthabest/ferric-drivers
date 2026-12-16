@@ -229,6 +229,12 @@ static int ferric_bank_disjoint(const struct ferric_xms_ring *a,
 }
 
 /* Allocation, file reads and SF2 compilation occur before any audio IRQ. */
+static void ferric_live_mark(unsigned slot, const char *step)
+{
+    printf("ALIPAIR: slot=%u %s\\n",slot,step);
+    fflush(stdout);
+}
+
 static uint8_t *ferric_alloc_bank(uint32_t size)
 {
     struct ferric_xms_ring *r = ferric_loading_bank;
@@ -236,8 +242,12 @@ static uint8_t *ferric_alloc_bank(uint32_t size)
     if (size < ASB_HEADER || size > ASB_MAX_BYTES)
         return 0;
     /* Two small adjacent banks must not share an HDPMI mapping page. */
-    rc = ferric_xms_pin_size(r, ferric_live_requested ? ASB_MAX_BYTES / 1024U :
-                             ((size + 4095U) / 4096U) * 4U);
+    if (ferric_live_requested)
+        rc = ferric_xms_pin_size_report(r, ASB_MAX_BYTES / 1024U,
+                                       ferric_live_mark,
+                                       r == &ferric_alt_ring ? 2U : 1U);
+    else
+        rc = ferric_xms_pin_size(r, ((size + 4095U) / 4096U) * 4U);
     if (rc) {
         printf("ALIBANK: slot %u XMS refusal %d\\n",
                r == &ferric_alt_ring ? 2U : 1U,rc);
@@ -471,6 +481,10 @@ static int ferric_int31_installed;
     if (argc == 2 && !strncmp(argv[1], "/FLOAD:", 7)) {
         bOMode = OM_DOS;
         return ferric_foreground_bank(argv[1] + 7);
+    }
+    if (argc == 2 && !strncmp(argv[1], "/FLIVEPAIR:", 11)) {
+        bOMode = OM_DOS;
+        return ferric_live_pair_probe(argv[1] + 11);
     }
     if (argc == 2 && !strncmp(argv[1], "/FLIVECHECK:", 12)) {
         bOMode = OM_DOS;

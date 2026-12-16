@@ -67,7 +67,7 @@ def soundfont_fixture():
     return chunk(b"RIFF", b"sfbk" + info + sdta + pdta)
 
 
-def run(base, files, commands, fixtures=()):
+def run(base, files, commands, fixtures=(), memory_mib=64):
     with tempfile.TemporaryDirectory(prefix="aliaud-qemu-") as temp:
         temp = Path(temp)
         image, log, batch = (temp / name for name in ("audio.img", "qemu.log", "AUTOEXEC.BAT"))
@@ -84,7 +84,7 @@ def run(base, files, commands, fixtures=()):
             subprocess.run(["mcopy", "-o", "-i", str(image), str(path), "::/" + name], check=True)
         proc = subprocess.Popen([
             "qemu-system-i386", "-machine", "pc", "-cpu", "pentium3", "-accel", "tcg",
-            "-m", "64", "-display", "none", "-no-reboot", "-monitor", "none", "-nic", "none",
+            "-m", str(memory_mib), "-display", "none", "-no-reboot", "-monitor", "none", "-nic", "none",
             "-drive", f"file={image},format=raw,if=floppy", "-boot", "a",
             "-serial", f"file:{log}",
         ], stdin=subprocess.DEVNULL)
@@ -272,6 +272,32 @@ def main():
             "JLOAD -u ALIASET.JLM > COM1", "IF ERRORLEVEL 1 GOTO BAD", vsb,
             *COMMANDS[-6:],
         ]
+        if args.require_loader_guard:
+            # Fresh 256 MiB boot, no FRES/ALIASET/audio device. Keep the PCM
+            # window and both 24 MiB bank mappings alive in one HDPMI client.
+            pair = run(args.base, [
+                (qpiemu, "QPIEMU.DLL"), (hdpmi, "HDPMI32I.EXE"),
+                (drop / "VSBHDA.EXE", "VSBHDA.EXE"),
+            ], [
+                "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "HDPMI32I -r > COM1",
+                "VSBHDA /FLIVEPAIR:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                *COMMANDS[-6:],
+            ], fixtures=sf_files[:1], memory_mib=256)
+            expected = [
+                "slot=0 map-enter", "slot=0 map-return",
+                "slot=1 load-enter", "slot=1 map-enter", "slot=1 map-return", "slot=1 load-return",
+                "slot=2 map-enter", "slot=2 map-return",
+                "slot=1 read-enter", "slot=1 read-return",
+                "slot=2 read-enter", "slot=2 read-return",
+                "two-window startup PASS",
+            ]
+            markers = [line.strip()[len("ALIPAIR: "):]
+                       for line in pair.splitlines() if line.startswith("ALIPAIR: ")]
+            if markers != expected:
+                raise SystemExit("Two-window HDPMI startup trace mismatch")
+
+
         serial = run(args.base, [
             (ROOT / "out/ALIAUD.JLM", "ALIAUD.JLM"), (ROOT / "out/ALIASET.JLM", "ALIASET.JLM"),
             (qpiemu, "QPIEMU.DLL"), (hdpmi, "HDPMI32I.EXE"),
