@@ -83,18 +83,22 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
         "GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
         "IF NOT ERRORLEVEL 1 GOTO BAD",
         "GUSPROBE /FGUSPIO /I5 /D1 /H5 /T6 /P0 /F48000 /B2 /PS2048 > COM1",
-        "IF ERRORLEVEL 1 GOTO BAD","GF1PAIR > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "IF ERRORLEVEL 1 GOTO BAD",
+        "GUSALI /FGUSALI /I5 /D1 /H5 /T6 /P0 > COM1","IF NOT ERRORLEVEL 1 GOTO BAD",
+        "GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
+        "IF NOT ERRORLEVEL 1 GOTO BAD","GF1PAIR > COM1","IF ERRORLEVEL 1 GOTO BAD",
         "ECHO ALIAUD-SMOKE-PASS > COM1","GOTO DONE",":BAD","ECHO ALIAUD-SMOKE-FAIL > COM1",
         ":DONE","ECHO ALIAUD-SMOKE-DONE > COM1"
     ],fixtures=[("HDPMI32I.EXE",host)])
     assert "GUSALI: explicit /FGUSALI required" in serial
-    assert "GUSALI: requires native ALi" in serial
-    assert "GUSALI: checking native ALi admission" in serial
+    assert serial.count("GUSALI: requires native ALi")==2
+    assert serial.count("GUSALI: checking native ALi admission")==2
     assert serial.count("resident shared-DMA mixer armed")==1
     markers=["both voices","left only","both stopped"]
     offsets=[serial.index("GF1PAIR: "+m) for m in markers]
     assert sorted(offsets)==offsets
     evidence=qualify(wav)
     print(evidence,flush=True)
+    (base.parent/"GF1PAIR.COM").write_bytes(guest.read_bytes())
     (base.parent/"GF1PAIR.WAV").write_bytes(wav.read_bytes())
     (base.parent/"GF1PAIR.TXT").write_text(serial+"\n"+evidence+"\n")
