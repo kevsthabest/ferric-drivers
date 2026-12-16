@@ -106,6 +106,8 @@ static void out_byte(unsigned, unsigned);
 #pragma aux out_byte = "out dx,al" parm [edx] [eax] modify exact []
 static void out_word(unsigned, unsigned);
 #pragma aux out_word = "out dx,ax" parm [edx] [eax] modify exact []
+static unsigned in_byte(unsigned);
+#pragma aux in_byte = "xor eax,eax" "in al,dx" parm [edx] value [eax] modify exact [eax]
 static unsigned in_word(unsigned);
 #pragma aux in_word = "xor eax,eax" "in ax,dx" parm [edx] value [eax] modify exact [eax]
 
@@ -172,6 +174,108 @@ static int play_dma3_fixture(void)
         pcm[4]==500 && pcm[5]==32767 && pcm[6]==700 && pcm[7]==800;
 }
 
+static uint32_t probe_ind(unsigned);
+#pragma aux probe_ind = "in eax,dx" parm [edx] value [eax] modify exact [eax]
+static void probe_outd(unsigned, uint32_t);
+#pragma aux probe_outd = "out dx,eax" parm [edx] [eax] modify exact []
+
+void ferric_gus_card_probe(const char *stage, unsigned reason)
+{
+    printf("GUSWAV backend %s reason %x\n",stage,reason);
+}
+
+static uint16_t backend_bm;
+
+static void observe_backend_pci(void)
+{
+    __dpmi_regs r;
+    uint32_t saved=probe_ind(0xcf8);
+    unsigned devfn;
+    memset(&r,0,sizeof(r));
+    r.x.ax=0xb101;
+    r.x.flags=0x203;
+    r.x.ss=(uint16_t)(_linear_rmstack>>4);
+    r.x.sp=0x400;
+    __dpmi_simulate_real_mode_interrupt(0x1a,&r);
+    printf("GUSWAV PCI BIOS: AX=%x FLAGS=%x SIG=%x\n",
+           r.x.ax,r.x.flags,(unsigned)r.d.edx);
+    for (devfn=0; devfn<256; ++devfn) {
+        uint32_t base=UINT32_C(0x80000000)|((uint32_t)devfn<<8);
+        uint32_t id, cls, a, b;
+        probe_outd(0xcf8,base);
+        id=probe_ind(0xcfc);
+        if ((id & 0xffff)==0xffff) continue;
+        probe_outd(0xcf8,base|8); cls=probe_ind(0xcfc);
+        if ((cls>>24)!=4) continue;
+        probe_outd(0xcf8,base|0x10); a=probe_ind(0xcfc);
+        probe_outd(0xcf8,base|0x14); b=probe_ind(0xcfc);
+        if (id==UINT32_C(0x24158086) && (b&1)) backend_bm=(uint16_t)(b&0xfffc);
+        printf("GUSWAV PCI multimedia: %x ID=%x CLASS=%x BAR0=%x BAR1=%x\n",
+               devfn,(unsigned)id,(unsigned)cls,(unsigned)a,(unsigned)b);
+    }
+    probe_outd(0xcf8,saved);
+}
+
+static void observe_ring(const char *stage)
+{
+    unsigned b=backend_bm;
+    if (b) printf("GUSWAV %s CIV=%x LVI=%x SR=%x PICB=%x CR=%x BDBAR=%x\n",
+                  stage,in_byte(b+0x14),in_byte(b+0x15),in_word(b+0x16),
+                  in_word(b+0x18),in_byte(b+0x1b),(unsigned)probe_ind(b+0x10));
+}
+
+static void capture_backend(void *ctx, int16_t *pcm, unsigned samples)
+{
+    AU_writedata(ctx,pcm,samples);
+}
+
+/* This writer is entered only by the opt-in QEMU fixture. It does not
+ * install a hardware ISR; it services the normal VSBHDA ring in foreground. */
+static int play_to_backend(void)
+{
+    void *au;
+    volatile const uint32_t *bios_ticks=NearPtr(0x46c);
+    uint32_t start, loops=0, frames=0;
+    int16_t pcm[256];
+    int ok=0;
+    gvars.freq=48000;
+    /* Give foreground polls enough lead time; keep AU's default safety gap. */
+    gvars.buffers=16;
+    gvars.period_size=512;
+    observe_backend_pci();
+    au=AU_init(&gvars);
+    if (!au) {
+        printf("GUSPROBE: backend missing (rate %d)\n",gvars.freq);
+        return 0;
+    }
+    if (AU_setrate(au,48000,2,16)!=48000) goto close;
+    AU_setmixer_init(au);
+    AU_setmixer_outs(au,MIXER_SETMODE_ABSOLUTE,70);
+    /* Repeat the three DMA-loaded samples at 500 Hz. At 48k output,
+     * 0x20 selects 32 output frames per source byte in this test slice. */
+    probe_reg(0x01,0x20);
+    probe_reg(0x00,0x0800); /* GF1 wave control lives in the high byte. */
+    if (!dma.gf1.sample.playing || !dma.gf1.sample.loop) goto close;
+    observe_ring("prepared");
+    AU_start(au);
+    observe_ring("started");
+    start=*bios_ticks;
+    while ((uint32_t)(*bios_ticks-start)<12 && ++loops<5000000UL) {
+        if (AU_cardbuf_space(au)<sizeof(pcm)) continue;
+        memset(pcm,0,sizeof(pcm));
+        FerricGUS_OutputMix(pcm,128,capture_backend,au);
+        frames+=128;
+    }
+    observe_ring("before stop");
+    AU_stop(au);
+    printf("GUSPROBE: backend %s submitted %u frames\n",
+           AU_getshortname(au),(unsigned)frames);
+    ok=frames>=4800;
+close:
+    AU_close(au);
+    return ok;
+}
+
 static int ferric_gus_rehearse(int rm, int dma_request)
 {
     int stack_sel=-1, code_sel=-1, source_sel=-1, active=0, stage=1;
@@ -206,6 +310,7 @@ static int ferric_gus_rehearse(int rm, int dma_request)
     stage=4;
     if (dma_mode) {
         if (!play_dma3_fixture()) goto done;
+        if (dma_request==2 && !play_to_backend()) { stage=6; goto done; }
     } else if (rm) {
         lin=probe_alloc(&code_sel);
         if (!lin) goto done;
@@ -234,6 +339,6 @@ done:
     if (stack_sel>=0 && __dpmi_free_dos_memory(stack_sel)) stage=5;
     if (stage) printf("GUSPROBE: %s stage=%d words=%u FAIL\n",
                      rm?"QPI":"HDPMI",stage,rm?rm_words:pm_words);
-    else printf("GUSPROBE: %s PASS\n",dma_mode?"HDPMI DMA3 and V86 IRQ7 through PCM seam":rm?"QPI word":"HDPMI word");
+    else printf("GUSPROBE: %s PASS\n",dma_request==2?"GUS backend WAV submission":dma_mode?"HDPMI DMA3 and V86 IRQ7 through PCM seam":rm?"QPI word":"HDPMI word");
     return stage!=0;
 }

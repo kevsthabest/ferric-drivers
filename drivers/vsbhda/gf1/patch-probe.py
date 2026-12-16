@@ -19,9 +19,9 @@ Path("src/gf1/probe_blob.h").write_text(
 edit("MAIN.C", [
     ('uint8_t bOMode;', '#include "gf1/probe.inc"\nuint8_t bOMode;'),
     ('    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;',
-     '''    if (argc == 2 && (!strcmp(argv[1], "/FGUSPM") || !strcmp(argv[1], "/FGUSRM") || !strcmp(argv[1], "/FGUSDMA"))) {
+     '''    if (argc == 2 && (!strcmp(argv[1], "/FGUSPM") || !strcmp(argv[1], "/FGUSRM") || !strcmp(argv[1], "/FGUSDMA") || !strcmp(argv[1], "/FGUSWAV"))) {
         bOMode = OM_DOS;
-        return ferric_gus_rehearse(!strcmp(argv[1], "/FGUSRM"), !strcmp(argv[1], "/FGUSDMA"));
+        return ferric_gus_rehearse(!strcmp(argv[1], "/FGUSRM"), !strcmp(argv[1], "/FGUSWAV") ? 2 : !strcmp(argv[1], "/FGUSDMA"));
     }
     puts("GUSPROBE: disposable test commands only");
     return 1;
@@ -74,4 +74,12 @@ static void gus_au_write(void *ctx, int16_t *pcm, unsigned samples)
 static int SNDISR_Interrupt( void )'''),
     ("    AU_writedata( isr.hAU, isr.pPCM, nSamples * 2 );",
      "    FerricGUS_OutputMix(isr.pPCM,nSamples,gus_au_write,isr.hAU);"),
+])
+
+edit("AU_CARDS.C", [
+    ('int i, err = 0;', 'extern void ferric_gus_card_probe(const char *, unsigned);\n\tint i, err = 0;'),
+    ('if ( (err = aui->card_handler->card_detect(aui)) > 0) {',
+     '''err = aui->card_handler->card_detect(aui);
+            ferric_gus_card_probe(aui->card_handler->shortname,(unsigned)err);
+            if (err > 0) {'''),
 ])
