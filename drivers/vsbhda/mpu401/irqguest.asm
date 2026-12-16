@@ -50,6 +50,10 @@ org 100h
     out dx, al
     mov al, 100
     out dx, al
+%ifdef MPU_SB_TEST
+    call sb_begin
+    jc failed
+%endif
     mov dx, 332h
     mov al, 2
     out dx, al
@@ -76,12 +80,34 @@ org 100h
     cmp al, 5ah
     jne failed
     call restore
+%ifdef MPU_SB_TEST
+    ; Check SB completion only after the MPU IRQ. Passing requires that
+    ; the digital DMA hadn't completed at the point MPU was delivered.
+    cmp byte [sb_at_mpu], 0
+    jne .sb_bad
+    mov ax, [sb_dma_at_mpu]
+    or ax, ax
+    jz .sb_bad
+    cmp ax, 12287     ; strictly below the programmed starting count
+    jae .sb_bad
+    call sb_wait
+    jc .sb_bad
+    call sb_restore
+    jmp .sb_ok
+.sb_bad:
+    call sb_restore
+    jmp failed_unowned
+.sb_ok:
+%endif
     mov dx, pass_msg
     mov ah, 9
     int 21h
     mov ax, 4c00h
     int 21h
 failed:
+%ifdef MPU_SB_TEST
+    call sb_restore
+%endif
     call restore
 failed_unowned:
     mov dx, fail_msg
@@ -107,6 +133,17 @@ irq9:
     mov dx, 330h
     in al, dx
     mov [cs:reply], al
+%ifdef MPU_SB_TEST
+    mov al, [cs:sb_done]
+    mov [cs:sb_at_mpu], al
+    xor al, al
+    out 0ch, al
+    in al, 03h
+    mov ah, al
+    in al, 03h
+    xchg al, ah
+    mov [cs:sb_dma_at_mpu], ax
+%endif
     inc byte [cs:seen]
     pop dx
     pop ax
@@ -116,5 +153,13 @@ old_offset dw 0
 old_segment dw 0
 seen db 0
 reply db 0
+%ifdef MPU_SB_TEST
+pass_msg db 'MPUSB: timed IRQ9 during SB16 DMA, followed by IRQ5 PASS',13,10,'$'
+%else
 pass_msg db 'MPUGUEST: separate DOS program received timed IRQ9 PASS',13,10,'$'
+%endif
 fail_msg db 'MPUGUEST: FAIL',13,10,'$'
+
+%ifdef MPU_SB_TEST
+%include "sbvoice.inc"
+%endif

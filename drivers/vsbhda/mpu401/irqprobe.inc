@@ -125,6 +125,51 @@ static unsigned probe_word(unsigned byte)
     return irq_blob[byte] | ((unsigned)irq_blob[byte+1] << 8);
 }
 
+/* Shared-trap CI fixture. Own only the MPU pair and fixture gate;
+ * VSBHDA configures its regular SB16 trap table and backend as usual. */
+static int probe_coex, probe_coex_sel = -1, probe_coex_timer;
+static uint32_t probe_coex_linear;
+static __dpmi_raddr probe_coex_old_timer;
+
+static int probe_coex_prepare(void)
+{
+    volatile uint8_t *code;
+    if (!dwDS) dwDS = probe_stack_selector();
+    if (!dwDS || !__djgpp_stack_top || sizeof(irq_blob)>256) return 0;
+    probe_coex_linear = probe_alloc(&probe_coex_sel);
+    if (!probe_coex_linear) return 0;
+    code = NearPtr(probe_coex_linear);
+    memcpy(NearPtr(probe_coex_linear),irq_blob,sizeof(irq_blob));
+    probe_live = code+probe_word(16);
+    mpu401_bus_init(&probe_bus,0x330,probe_sink,NULL);
+    return PTRAP_AddRange(0x330,7,probe_ports);
+}
+
+static int probe_coex_start(void)
+{
+    __dpmi_raddr hook;
+    if (probe_vector_get(&probe_coex_old_timer,0x1c) ||
+        !probe_coex_old_timer.v86.segment ||
+        probe_coex_old_timer.v86.segment==(probe_coex_linear>>4)) return 0;
+    WriteLinearD(probe_coex_linear+probe_word(12),probe_coex_old_timer.segofs);
+    hook.v86.segment = (uint16_t)(probe_coex_linear>>4);
+    hook.v86.offset = (uint16_t)probe_word(10);
+    if (probe_vector_set(&hook,0x1c)) return 0;
+    probe_coex_timer = 1;
+    probe_resident = 1;
+    return 1;
+}
+
+static void probe_coex_restore(void)
+{
+    if (probe_live) *probe_live = 0;
+    if (probe_coex_timer && probe_vector_set(&probe_coex_old_timer,0x1c)) {
+        printf("MPUSB: timer restore failed; halt disposable VM\n");
+        for (;;) {}
+    }
+    if (probe_coex_sel>=0) __dpmi_free_dos_memory(probe_coex_sel);
+}
+
 static int ferric_mpu_rehearse(int mode)
 {
     int sel = -1, code_sel = -1, trap_cleanup = 0, vector_set = 0, rm_setup = 0;

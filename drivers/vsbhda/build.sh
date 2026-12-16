@@ -125,6 +125,7 @@ if [ "${FERRIC_VSBHDA_MPU_REHEARSAL:-0}" = 1 ]; then
     cp "$src/mpu401/"*.h "$src/mpu401/intelligent.c" "$src/mpu401/guest_bus.c" "$src/mpu401/irqprobe.inc" src/mpu401/
     nasm -f bin "$src/mpu401/irqprobe.asm" -o mpuirq.bin
     nasm -f bin "$src/mpu401/irqguest.asm" -o "$out/MPUGUEST.COM"
+    nasm -f bin -I"$src/mpu401/" -DMPU_SB_TEST=1 "$src/mpu401/irqguest.asm" -o "$out/MPUSB.COM"
     python3 - <<'PYBLOB'
 from pathlib import Path
 blob = Path("mpuirq.bin").read_bytes()
@@ -145,9 +146,35 @@ s = s.replace(slot, """    if (argc == 2 && !strcmp(argv[1], "/FMPURESID")) {
         bOMode = OM_DOS;
         return ferric_mpu_rehearse(!strcmp(argv[1], "/FMPUASYNC") ? 2 : !strcmp(argv[1], "/FMPURM"));
     }
-    printf("MPUIRQ: test commands only\\n");
-    return 1;
+    if (argc > 1 && !strcmp(argv[1], "/FMPUSB")) {
+        probe_coex = 1;
+        memmove(&argv[1], &argv[2], (argc-1)*sizeof(*argv));
+        --argc;
+    } else {
+        printf("MPUIRQ: test commands only\\n");
+        return 1;
+    }
 """ + slot)
+install = "    if (( PTRAP_Install_PortTraps( gvars.rm, gvars.pm ) ) == 0 ) {"
+assert s.count(install) == 1
+s = s.replace(install, """    if (probe_coex && (!gvars.rm || gvars.mpu || gvars.base!=0x220 ||
+                       gvars.irq!=5 || gvars.dma!=1 || gvars.type!=6 ||
+                       !probe_coex_prepare())) {
+        printf("MPUSB: shared-port setup refused\\n");
+        goto errexit;
+    }
+""" + install)
+start = "        if (bOMode & OM_DOS ) bOMode = OM_DIRECT;"
+assert s.count(start) == 1
+s = s.replace(start, """        if (probe_coex) {
+            if (!probe_coex_start()) goto errexit;
+            printf("MPUSB: shared SB16/MPU fixture armed\\n");
+        }
+""" + start)
+failure = "errexit:\n"
+assert s.count(failure) == 1
+s = s.replace(failure,failure + "    if (probe_coex) probe_coex_restore();\n")
+
 release = "        __dpmi_free_dos_memory( rmstksel ); /* free _linear_rmstack */"
 assert s.count(release) == 1
 s = s.replace(release,"        if (!probe_resident)\n" + release)

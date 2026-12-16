@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Prove VSBHDA's real SB DMA/IRQ and timer delivery with an emulated HDA backend."""
+from array import array
+from math import cos, sin, pi
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+import wave
+
+root = Path(__file__).resolve().parents[3]
+smoke = runpy.run_path(str(root / "crates/ferric-audio-provider/qemu-smoke.py"))
+base, executable, qpi = map(Path, sys.argv[1:])
+
+
+def verify_wave(path):
+    with wave.open(str(path), "rb") as wav:
+        assert wav.getsampwidth() == 2 and wav.getnchannels() == 2, "expected signed 16-bit stereo"
+        rate = wav.getframerate()
+        data = array("h", wav.readframes(wav.getnframes()))
+    if sys.byteorder != "little":
+        data.byteswap()
+    left = data[::2]
+    tone = 22050 / 32
+    n = 4096
+    ref = [(cos(2*pi*tone*i/rate), sin(2*pi*tone*i/rate)) for i in range(n)]
+    # A square wave has harmonics. Require strong energy at the intended
+    # fundamental in two non-overlapping windows, not just mixer noise.
+    hits = 0
+    for start in range(0, len(left)-n+1, n):
+        span = left[start:start+n]
+        avg = sum(span)/n
+        a = b = energy = 0
+        for sample, (c, s) in zip(span, ref):
+            v = sample-avg
+            energy += v*v
+            a += v*c
+            b += v*s
+        if energy/n > 250**2 and 2*(a*a+b*b)/(n*energy) > 0.25:
+            hits += 1
+    if hits < 2:
+        raise SystemExit("MPUSB: missing expected 689 Hz SB tone in backend capture")
+    print(f"MPUSB: backend WAV PASS tone={tone:.2f}Hz blocks={hits}", flush=True)
+
+
+with tempfile.TemporaryDirectory(prefix="mpusb-wav-") as tmp:
+    wav = Path(tmp) / "SB.WAV"
+    serial = smoke["run"](base,
+        [(executable, "MPUIRQ.EXE"), (qpi, "QPIEMU.DLL"),
+         (executable.with_name("MPUSB.COM"), "MPUSB.COM")], [
+        "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        "HDPMI32I -r > COM1",
+        "SET BLASTER=A220 I5 D1 H5 T6",
+        "MPUIRQ /FMPUSB /I5 /D1 /H5 /T6 /P0 /F48000 /B2 /PS2048 > COM1",
+        "MPUSB.COM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO DONE",
+        ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1",
+        ":DONE", "ECHO ALIAUD-SMOKE-DONE > COM1",
+    ], fixtures=[smoke["pair_host"]()], memory_mib=256,
+       extra_qemu=["-audiodev", f"wav,id=mpusink,path={wav}",
+                   "-device", "intel-hda", "-device", "hda-output,audiodev=mpusink"])
+    for marker in ("MPUSB: shared SB16/MPU fixture armed",
+                   "MPUSB: timed IRQ9 during SB16 DMA, followed by IRQ5 PASS"):
+        if marker not in serial:
+            raise SystemExit("Missing MPU/SB coexistence result: " + marker)
+    verify_wave(wav)

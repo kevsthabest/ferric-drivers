@@ -124,6 +124,11 @@ jobs:
           docker run --rm -v "$PWD:/work" -w /work ferric-audio-check sh -ec '
             python3 drivers/vsbhda/mpu401/probe-dos.py out/audio-freedos.img out/vsbhda/MPUIRQ.EXE /opt/freedos/jemm/QPIEMU.DLL
           '
+      - name: Verify MPU IRQ9 and active SB16 audio on a common VSBHDA client
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work ferric-audio-check sh -ec '
+            python3 drivers/vsbhda/mpu401/probe-coex.py out/audio-freedos.img out/vsbhda/MPUIRQ.EXE /opt/freedos/jemm/QPIEMU.DLL
+          '
       - name: Replay MPU-401 transcripts in FreeDOS
         run: |
           docker run --rm -v "$PWD:/work" -w /work ferric-audio-check sh -ec '
