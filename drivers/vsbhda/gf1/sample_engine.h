@@ -9,7 +9,8 @@
 struct gf1_sample_engine {
     struct gf1 *dev;
     uint32_t dest, copied, bytes;
-    uint32_t first, end, cursor, fraction, step, gain_q16;
+    uint32_t first, end, cursor, fraction, step, gain_q16, volume32, ramp_target;
+    int32_t ramp_delta;
     uint8_t active, complete, playing, loop, pan;
 };
 
@@ -30,5 +31,8 @@ int gf1_sample_start(struct gf1_sample_engine *, uint32_t first, uint32_t end,
                      uint32_t step, unsigned pan, int loop);
 /* GF1 direct 4.8 logarithmic current-volume value, in register position. */
 void gf1_sample_direct_gain(struct gf1_sample_engine *, uint16_t);
+/* One-shot envelope, no looping/ramp IRQ. */
+void gf1_sample_ramp(struct gf1_sample_engine *, uint8_t, uint8_t, uint8_t,
+                     unsigned, int);
 unsigned gf1_sample_mix(struct gf1_sample_engine *, int16_t *, unsigned frames);
 #endif
