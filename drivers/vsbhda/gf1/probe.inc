@@ -254,8 +254,8 @@ static int play_to_backend(void)
     /* Repeat the three DMA-loaded samples at 500 Hz. At 48k output,
      * 0x20 selects 32 output frames per source byte in this test slice. */
     probe_reg(0x01,0x20);
-    probe_reg(0x00,8);
-    if (!dma.gf1.sample.playing) goto close;
+    probe_reg(0x00,0x0800); /* GF1 wave control lives in the high byte. */
+    if (!dma.gf1.sample.playing || !dma.gf1.sample.loop) goto close;
     observe_ring("prepared");
     AU_start(au);
     observe_ring("started");
