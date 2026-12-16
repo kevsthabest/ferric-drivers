@@ -53,8 +53,8 @@ repeat the existing DOOM UART/SB16 test before any default boot changes.
 ## Disposable VSBHDA trap rehearsal
 
 `MPUIRQ.EXE` is a CI-only foreground build, never included in the native
-game audio kit. Its normal install path is disabled. In separate program
-invocations in a scratch FreeDOS boot with Jemm/QPIEMU and the pinned
+game audio kit. Its normal install path is disabled. In separate scratch
+FreeDOS boots with Jemm/QPIEMU and the pinned
 HDPMI 3.24, the runner:
 
 1. Issues protected-mode IN/OUT instructions to 330h/331h through HDPMI

@@ -5,6 +5,13 @@
 #include "mpu401/guest_bus.c"
 #include "mpu401/irqblob.h"
 
+/* STACKISR's sound IRQ installation normally records SS here. This
+ * audio-free fixture calls the same stack switchers without that install. */
+extern uint32_t dwDS;
+static unsigned probe_stack_selector(void);
+#pragma aux probe_stack_selector = \
+    "xor eax,eax" "mov ax,ss" value [eax] modify exact [eax]
+
 static struct mpu401_bus probe_bus;
 static unsigned probe_in, probe_out, probe_note;
 static uint8_t probe_pcm[3];
@@ -75,6 +82,8 @@ static int ferric_mpu_rehearse(int real_mode)
     unsigned long spins;
     _linear_psp = _get_linear_psp();
     __djgpp_stack_top = _get_stack_top();
+    dwDS = probe_stack_selector();
+    if (!dwDS || !__djgpp_stack_top) goto done;
     _linear_rmstack = probe_alloc(&sel);
     if (!_linear_rmstack) goto done;
     mpu401_bus_init(&probe_bus,0x330,probe_sink,NULL);
@@ -155,7 +164,8 @@ done:
     }
     if (code_sel >= 0 && __dpmi_free_dos_memory(code_sel)) stage = 8;
     if (sel >= 0 && _linear_rmstack && __dpmi_free_dos_memory(sel)) stage = 8;
-    if (stage) printf("MPUIRQ: %s stage=%d FAIL\n",real_mode ? "RM" : "PM",stage);
+    if (stage) printf("MPUIRQ: %s stage=%d in=%u out=%u note=%u FAIL\n",
+                      real_mode ? "RM" : "PM",stage,probe_in,probe_out,probe_note);
     else puts(real_mode ? "MPUIRQ: RM QPI timed vector 71h PASS" :
                           "MPUIRQ: PM HDPMI port traps PASS");
     return stage != 0;
