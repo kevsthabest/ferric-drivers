@@ -52,7 +52,9 @@ static struct gf1_dma3 dma;
 static uint32_t source, irq_code;
 static volatile uint8_t *resident_sleep;
 static unsigned shared_mode, coex_mode, coex_armed;
-static int coex_source_sel=-1;
+static int coex_source_sel=-1, coex_code_sel=-1;
+static __dpmi_raddr coex_old_timer;
+static unsigned coex_timer_live, coex_virtual_isr, coex_virtual_eois;
 static unsigned resident_mode, client_phase, client_completed;
 static unsigned irq_mode, delivery_pending, irq_pumps, irq_eois;
 static unsigned dma_mode, dma_ports_done, output_calls, output_samples;
@@ -140,12 +142,29 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
             if (port==0x33d && (*value & 0xff)==0x51 && !coex_armed &&
                 gf1_register_pump(&dma.gf1,3)==3) {
                 coex_armed=1;
+                if (resident_sleep) *resident_sleep=0;
             }
         } else if (port<0x33d) {
             reply=(source>>((port-0x33a)*8))&0xff;
-        } else reply=coex_armed ? 0x5a : 0xa7;
+        } else reply=coex_virtual_eois==1 ? 0x5a : coex_armed ? 0 : 0xa7;
         if (!(flags & TRAPF_OUT)) *value=(*value & ~UINT32_C(0xff))|reply;
         return 1;
+    }
+    if (coex_mode && rm && width==1 && port==0x33e) {
+        if (!(flags & TRAPF_OUT)) {
+            unsigned reply=0;
+            if (coex_armed && !coex_virtual_isr && !coex_virtual_eois &&
+                dma.gf1.terminal) {
+                coex_virtual_isr=1;
+                reply=0xa7;
+            }
+            *value=(*value & ~UINT32_C(0xff))|reply;
+        } else if ((*value & 0xff)==0x67 && coex_virtual_isr && !dma.gf1.terminal) {
+            coex_virtual_isr=0;
+            ++coex_virtual_eois;
+            if (resident_sleep) *resident_sleep=1;
+        }
+        return 1; /* Virtual GUS EOI never reaches the physical PIC. */
     }
     if (shared_mode==6) return 0; /* stock VDMA only; no GF1 claims */
     if (shared_mode==5) {
@@ -273,16 +292,39 @@ static int shared_dma_byte(void *unused,uint32_t offset,uint8_t *value)
 static int gus_coex_prepare(void)
 {
     source=probe_alloc(&coex_source_sel);
-    if (!source || (source&0xffff)>0xfffd ||
+    irq_code=probe_alloc(&coex_code_sel);
+    if (!irq_code || !source || (source&0xffff)>0xfffd ||
         !gf1_guest_init(&gus,1,no_claim,NULL,sample_ram,sizeof(sample_ram)) ||
-        !PTRAP_AddRange(0x342,0x2f,ports) || !PTRAP_AddRange(0x33a,0x0f,ports))
+        !PTRAP_AddRange(0x342,0x2f,ports) || !PTRAP_AddRange(0x33a,0x1f,ports))
         return 0;
     memcpy(NearPtr(source),"\x18\xe8\x28",3);
+    memcpy(NearPtr(irq_code),gus_blob,sizeof(gus_blob));
     gf1_register_engine_init(&dma.gf1,&gus,shared_dma_byte,NULL,3);
     FerricGus_SharedDMA_Enable();
     shared_mode=5;
     dma_mode=1;
     return 1;
+}
+
+static int gus_coex_timer_start(void)
+{
+    __dpmi_raddr v;
+    if (probe_timer_vector_get(&coex_old_timer) || !coex_old_timer.v86.segment) return 0;
+    memcpy(NearPtr(irq_code+blob_word(8)),&coex_old_timer,4);
+    resident_sleep=NearPtr(irq_code+blob_word(14));
+    *resident_sleep=1;
+    v.v86.segment=(uint16_t)(irq_code>>4);
+    v.v86.offset=(uint16_t)blob_word(6);
+    coex_timer_live=!probe_timer_vector_set(&v);
+    return coex_timer_live;
+}
+
+static void gus_coex_restore(void)
+{
+    if (resident_sleep) *resident_sleep=1;
+    if (coex_timer_live && probe_timer_vector_set(&coex_old_timer)) for (;;) {}
+    if (coex_code_sel>=0) __dpmi_free_dos_memory(coex_code_sel);
+    if (coex_source_sel>=0) __dpmi_free_dos_memory(coex_source_sel);
 }
 
 static void dma_pair(unsigned port,unsigned value)

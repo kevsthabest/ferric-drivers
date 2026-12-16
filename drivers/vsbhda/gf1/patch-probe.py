@@ -46,9 +46,12 @@ edit("MAIN.C", [
     }
     VSB_Init( gvars.base, gvars.irq, gvars.dma, gvars.hdma, gvars.type, gm.hAU );'''),
     ('        if (bOMode & OM_DOS ) bOMode = OM_DIRECT;',
-     'ferric_gus_tsr:\n        if (coex_mode) printf("GUSSB: %s\\n","resident shared-DMA mixer armed");\n        if (bOMode & OM_DOS ) bOMode = OM_DIRECT;'),
+     'ferric_gus_tsr:\n        if (coex_mode) { if (!gus_coex_timer_start()) goto errexit; printf("GUSSB: %s\\n","resident shared-DMA mixer armed"); }\n        if (bOMode & OM_DOS ) bOMode = OM_DIRECT;'),
     ('        __dpmi_free_dos_memory( rmstksel ); /* free _linear_rmstack */',
-     '        if (!resident_mode) __dpmi_free_dos_memory( rmstksel ); /* free _linear_rmstack */'),
+     '        if (!resident_mode && !coex_mode) __dpmi_free_dos_memory( rmstksel ); /* free _linear_rmstack */'),
+])
+edit("MAIN.C", [
+    ('errexit:\n', 'errexit:\n    if (coex_mode) gus_coex_restore();\n'),
 ])
 edit("PTRAP.C", [
     ('static void RM_TrapHandler( __dpmi_regs * regs)',
