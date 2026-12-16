@@ -177,3 +177,6 @@ with tempfile.TemporaryDirectory(prefix="mpusplit-wav-") as tmp:
     gap = arrivals[1]-arrivals[0]
     assert 144 <= gap <= 336, f"MPUSPLIT: expected separation near 240 frames, measured {gap}"
     print(f"MPUSPLIT: captured distinct tone onsets {gap} frames apart (requested 240) PASS")
+
+if errors:
+    raise SystemExit("MPUSB: " + "; ".join(errors))
