@@ -396,7 +396,7 @@ static int ferric_gus_rehearse(int rm, int dma_request)
         dma_mode=1;
         irq_mode=dma_request>=3;
         resident_mode=dma_request==4;
-        if (irq_mode && !PTRAP_AddRange(resident_mode?0x33a:0x33e,resident_mode?5:1,ports))
+        if (irq_mode && !PTRAP_AddRange(resident_mode?0x33a:0x33e,resident_mode?0x1f:1,ports))
             goto done;
     }
     stage=2;
