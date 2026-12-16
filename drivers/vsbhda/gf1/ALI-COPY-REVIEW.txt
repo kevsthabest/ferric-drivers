@@ -18,7 +18,7 @@ For a separately authorized attended run only:
    force bus mastering, the DMA aperture, routing, or a lease. Power off
    completely, then use the unchanged working profile.
 6. Only after successful resident startup, run GF1PAIR. Expected: two
-   alternating-frequency stereo tones overlap; the right tone stops first;
+   distinct stereo tones overlap; the right tone stops first;
    the left continues briefly; then silence and a clean DOS prompt.
    ALITRACE may be captured if /FALITRACE was used at startup; report the
    actual heard result separately. Power off before returning to Option 6.

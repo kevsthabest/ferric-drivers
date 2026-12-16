@@ -12,8 +12,8 @@ assert "GF1PAIR: 500/750Hz stereo overlap=" in check
 assert check.count("GUSALI: checking native ALi admission")==2
 with ZipFile(out/"ali-native-release/ALI-NATIVE-GAME.zip") as z:
     members={n:z.read(n) for n in ("ALIASET.JLM","FRES.JLM","QPIEMU.DLL","ALITRACE.COM")}
-    members["NATIVE.TXT"]=z.read("SOURCE.TXT")
-    assert os.environ["FERRIC_SOURCE_HEAD"].encode() in members["NATIVE.TXT"]
+    members["NATIVE.TXT"]=z.read("PROVENANCE.TXT")
+    assert (f'source_head={os.environ["FERRIC_SOURCE_HEAD"]}\r\n').encode() in members["NATIVE.TXT"]
 members["GUSALI.EXE"]=(out/"vsbhda/GUSALI.EXE").read_bytes()
 members["GF1PAIR.COM"]=(out/"GF1PAIR.COM").read_bytes()
 b=members["GUSALI.EXE"]
@@ -38,3 +38,4 @@ with ZipFile(archive,"w") as z:
 with ZipFile(archive) as z:
     assert z.testzip() is None and all(z.read(n)==d for n,d in members.items())
 (archive.with_suffix(".zip.sha256")).write_text(f"{sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
+print(f"GUSALI review ZIP SHA256 {sha256(archive.read_bytes()).hexdigest()}")
