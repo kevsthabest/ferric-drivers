@@ -169,7 +169,7 @@ static int probe_pm_rehearse(volatile const uint32_t *clock)
     for (spin=0; spin<50000000UL && start==*clock; ++spin) {}
     if (start==*clock || probe_pm_seen ||
         mpu401_bus_advance_us(&probe_bus,54925)!=10 ||
-        probe_note!=1 || memcmp(probe_pcm,"\\x90\\x3c\\x64",3) ||
+        probe_note!=1 || memcmp(probe_pcm,"\x90\x3c\x64",3) ||
         !mpu401_bus_take_irq(&probe_bus,0,0,1)) goto done;
     probe_pm_dispatch();
     pass = probe_pm_seen==1 && probe_pm_reply==0xf0 &&
@@ -178,10 +178,10 @@ static int probe_pm_rehearse(volatile const uint32_t *clock)
         !mpu401_bus_take_irq(&probe_bus,0,0,1);
 done:
     if (probe_pm_set(old_offset,old_selector)) {
-        printf("MPUIRQ: protected-mode vector restore failed; halt disposable VM\\n");
+        printf("MPUIRQ: protected-mode vector restore failed; halt disposable VM\n");
         for (;;) {}
     }
-    if (pass) printf("MPUIRQ: cooperative timed protected-mode INT 71h PASS\\n");
+    if (pass) printf("MPUIRQ: cooperative timed protected-mode INT 71h PASS\n");
     return pass;
 }
 
