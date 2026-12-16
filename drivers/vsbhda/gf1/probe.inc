@@ -24,7 +24,21 @@ static uint8_t sample_ram[GF1_RAM_BYTES];
 static unsigned pm_words, rm_words;
 static struct gf1_dma3 dma;
 static uint32_t source;
-static unsigned dma_mode, dma_ports_done;
+static unsigned dma_mode, dma_ports_done, output_calls, output_samples;
+typedef void (*gus_pcm_writer)(void *, int16_t *, unsigned);
+extern void FerricGUS_OutputMix(int16_t *, unsigned, gus_pcm_writer, void *);
+
+unsigned ferric_gus_render(int16_t *pcm, unsigned frames)
+{
+    return dma_mode ? gf1_sample_mix(&dma.gf1.sample,pcm,frames) : 0;
+}
+static void check_output(void *ctx, int16_t *pcm, unsigned samples)
+{
+    if (ctx==pcm) {
+        ++output_calls;
+        output_samples=samples;
+    }
+}
 static int guest_byte(void *unused, uint32_t address, uint8_t *value)
 {
     (void)unused;
@@ -91,7 +105,7 @@ static void probe_reg(unsigned reg, unsigned value)
 
 static int play_dma3_fixture(void)
 {
-    int16_t pcm[6]={0};
+    int16_t pcm[8]={100,200,300,400,500,600,700,800};
     out_byte(0x0a,7);
     out_byte(0x0c,0);
     out_byte(0x06,(unsigned)source & 0xff);
@@ -114,9 +128,10 @@ static int play_dma3_fixture(void)
     probe_reg(0x04,4); probe_reg(0x05,0x0600);
     probe_reg(0x0a,4); probe_reg(0x0b,0);
     probe_reg(0x0c,0x0f00); probe_reg(0x09,0xfff0); probe_reg(0x00,0);
-    return gf1_sample_mix(&dma.gf1.sample,pcm,3)==3 &&
-        pcm[0]==0 && pcm[1]==8192 && pcm[2]==0 && pcm[3]==-8192 &&
-        pcm[4]==0 && pcm[5]==32512;
+    FerricGUS_OutputMix(pcm,4,check_output,pcm);
+    return output_calls==1 && output_samples==8 &&
+        pcm[0]==100 && pcm[1]==8392 && pcm[2]==300 && pcm[3]==-7792 &&
+        pcm[4]==500 && pcm[5]==32767 && pcm[6]==700 && pcm[7]==800;
 }
 
 static int ferric_gus_rehearse(int rm, int dma_request)
@@ -176,6 +191,6 @@ done:
     if (stack_sel>=0 && __dpmi_free_dos_memory(stack_sel)) stage=5;
     if (stage) printf("GUSPROBE: %s stage=%d words=%u FAIL\n",
                      rm?"QPI":"HDPMI",stage,rm?rm_words:pm_words);
-    else printf("GUSPROBE: %s PASS\n",dma_mode?"HDPMI DMA3 to PCM":rm?"QPI word":"HDPMI word");
+    else printf("GUSPROBE: %s PASS\n",dma_mode?"HDPMI DMA3 through PCM seam":rm?"QPI word":"HDPMI word");
     return stage!=0;
 }
