@@ -9,7 +9,7 @@ reads through +104h, and direct byte access to a caller-owned 1 MiB RAM window.
 The RAM port does not advance the address, reset does not erase sample contents,
 and the model represents a fully populated Classic card with a 20-bit RAM address.
 Unmodeled register reads return all ones; unclaimed offsets or access sizes are
-reported separately for the future adapter. There is no playback engine, DMA,
+reported separately for the future adapter. The register-only core does not itself implement playback, DMA,
 IRQ, timer or UART behavior. It uses the register descriptions in the
 [Gravis UltraSound SDK](https://www.infania.net/misc1/GUS/docs/UltraSound%20Lowlevel%20ToolKit%20v2.22%20%2821%20December%201994%29.pdf)
 and uses [DOSBox-X](https://github.com/joncampbell123/dosbox-x/blob/master/src/hardware/gus.cpp)
@@ -39,3 +39,15 @@ ASAN_OPTIONS=detect_leaks=0 /tmp/test-gf1
   PCM output before adding timers, loops, and game tests. Keep physical IRQ 11
   ownership and Voice 0 unchanged. Treat ALi voice offload as a later
   measured optimization.
+
+## Sample engine rehearsal
+
+The additive host test covers a bounded virtual DMA source callback to the
+GF1 sample RAM, including backpressure, transfer-completion acknowledgement,
+maximum pump size, and rejecting an out-of-range destination. The caller
+must still supply the DOS guest DMA controller and forward completion as a
+virtual GF1 interrupt. The test then renders the uploaded 8-bit sample with
+one mono voice into signed stereo PCM, including pitch step, pan, saturation,
+stop and looping. It compares the PCM values exactly. It does not program
+voice registers yet or install a VSBHDA mixer callback, and nothing is audible
+in DOS from this draft.

@@ -20,3 +20,9 @@ jobs:
           cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
             drivers/vsbhda/gf1/gf1.c drivers/vsbhda/gf1/test_gf1.c -o /tmp/test-gf1
           ASAN_OPTIONS=detect_leaks=0 /tmp/test-gf1
+      - name: Replay virtual DMA and sample-to-stereo PCM
+        run: |
+          cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
+            drivers/vsbhda/gf1/gf1.c drivers/vsbhda/gf1/sample_engine.c \
+            drivers/vsbhda/gf1/test_sample_engine.c -o /tmp/test-gf1-sample
+          ASAN_OPTIONS=detect_leaks=0 /tmp/test-gf1-sample
