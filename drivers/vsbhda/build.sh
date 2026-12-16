@@ -126,6 +126,11 @@ if [ "${FERRIC_VSBHDA_MPU_REHEARSAL:-0}" = 1 ]; then
     # reuse the separately built ALi support library or ship it to DOS.
     sed -i 's/@jwlink format dos/@$(LINK) format dos/' LinuxDrv.mak
     mkdir -p owmpudrv
+    # These five tiny-model objects were already assembled as required
+    # by the external DOS ABI. Keep the rest of the ICH helper build separate.
+    for obj in LIBMAIN32 DPRINTF VIOOUT MALLOC SBRK; do
+        cp "owdrv/$obj.obj" "owmpudrv/$obj.obj"
+    done
     make -s -f LinuxDrv.mak OUTD=owmpudrv owmpudrv/ICH.DRV CC=wcc386 CPP=wpp386 ASM="$asm -Isrcdrv/startup" LIB=wlib LINK=wlink
     cp owmpudrv/ICH.DRV "$out/"
     mkdir -p src/mpu401
