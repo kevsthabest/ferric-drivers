@@ -1,0 +1,64 @@
+# Native real-mode polling review manifest
+
+**Decision: HOLD. No test executable or hardware staging order exists.**
+
+This is the minimal proposed first review target: opt-in, real-mode-only
+standard-port MPU polling, with the guarded Ferric native M5451 audio route.
+Preserve existing standalone SB16, SoundFont, Option 1, and Option 6.
+Do not include game IRQ9, protected-mode helper, RTC/PIT ownership, ICH fixture,
+private fixture commands, predeclared score, or the folded test callback in a
+DynaBook kit. A stock or ordinary DOS boot must be unchanged.
+
+## Why even a clean bench package is not yet qualified
+
+- [Native ALi backend](../ferric_native.c) uses a 4096-byte Voice 0 ring and a
+  2048-byte half. At S16 stereo/48 kHz this is a 1024-frame lap (21.333 ms),
+  whereas a BIOS tick is 54.925 ms. A modulo CSO and an observed accepted
+  interrupt do not distinguish missed laps or coalesced flags. ICH's
+  independently bounded 32-descriptor observation cannot certify this ring.
+- `native_position` deliberately returns producer + one frame as a fallback
+  on invalid/stopped/wrong-voice reads. That is a refill hint, never evidence
+  that hardware progressed. `native_interrupt` reports a handled interrupt,
+  not a count of elapsed half-ring events.
+- [Pinned build patch](../patch_guarded_loader.py) applies
+  `native_refill_limit` **inside** `AU_writedata`. It can clip a write to a
+  smaller whole-frame count or skip it entirely, after the current synth
+  renderer has mutated its timeline and voice state. The outside return is
+  only success/zero, not a frame-commit receipt. Reusing the experimental
+  ICH callback here can therefore play notes late or skip them while audio
+  is stopped, ambiguous, or short. Do not weaken the native DMA safety gap.
+
+## Minimum extraction and review gates
+
+1. Separate the protocol core from fixture globals. Keep default UART and SB
+   unchanged; a new explicit option owns only the standard MPU port pair in
+   real mode and refuses incumbents, duplicate ownership, and unsupported
+   modes/resources. Preserve status semantics on queue full; enqueue complete
+   channel messages or backpressure without leaking a partial prefix.
+2. Provide a backend-owned, separately audited native progress witness
+   with explicit valid/started, confirmed Voice 0, stop/reset generation,
+   and a no-lap bound short enough for this native ring. A stale position,
+   startup fallback, stopped engine, equality, generation change or ambiguity
+   refuses timeline advancement. If no trustworthy independent elapsed marker
+   exists, hold the high-resolution route; it is not fixed by polling faster.
+3. Reserve a verified whole-frame room window *before* mutating synth state
+   and report actual committed frames. Emit/render only that reservation, or
+   choose an explicitly rollback-safe model; no second producer may race.
+   Preserve the existing DMA safety gap and no write while unowned/invalid.
+   Test mocked short/zero commits, producer equality, false cursor, wrap/lap,
+   stale/duplicate interrupts, pause/resume, reset and busy refusal. Keep
+   protocol and synth all-or-nothing on stop or pending events.
+4. In disposable FreeDOS, prove standard-port polling plus live refills
+   without private application-side gates, clean reset/stop/exit and re-entry,
+   no stuck notes, and stock UART/SB16 and observable audio controls.
+   Separately confirm the real backend clock/lease contract; a host mock
+   plus QEMU ICH tone does not attest native M5451 progress.
+5. Only then publish a pinned, default-off, copy-only bench review kit with
+   source-head seal, exact compatible HDPMI/Jemm/QPI and ALi module pins,
+   checksums, staged path, refusal markers and cold-boot fallback cues.
+   Packaging, boot-profile edits, physical validation and any game/synthetic
+   compatibility claims require separate evidence.
+
+For a future original DOS game lead see the separate SQ3 demo provenance
+notes. An original demo pass would only characterize its actual polling and
+timing behavior; it would not certify IRQ9 or general game compatibility.
