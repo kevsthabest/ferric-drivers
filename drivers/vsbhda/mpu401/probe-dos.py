@@ -48,3 +48,29 @@ for marker in ("HDPMI32 now resident", "MPUIRQ: resident V86 test installed",
                "MPUGUEST: separate DOS program received timed IRQ9 PASS"):
     if marker not in serial:
         raise SystemExit("Missing resident MPU probe evidence: " + marker)
+
+
+# The app clocks only its observation via BDA, and uses exclusively the
+# normal MPU command/data ports. Four fresh boots make phase repeatable.
+import re
+arrivals = {}
+for case, lo, hi in [("S", 9, 11), ("F", 3, 5), ("A", 1, 2), ("B", 1, 2)]:
+    serial = smoke["run"](base, [
+        (executable, "MPUIRQ.EXE"), (qpi, "QPIEMU.DLL"),
+        (executable.with_name("MPUCLOCK.COM"), "MPUCLOCK.COM"),
+    ], [
+        "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        "HDPMI32I -r > COM1",
+        "MPUIRQ /FMPUCLOCK > COM1",
+        f"MPUCLOCK /{case} > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+        "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO DONE",
+        ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1",
+        ":DONE", "ECHO ALIAUD-SMOKE-DONE > COM1",
+    ], fixtures=[host], memory_mib=256)
+    match = re.search(rf"MPUCLOCK: case={case} BIOS ticks=(\d\d)", serial)
+    if not match or not lo <= int(match[1]) <= hi:
+        raise SystemExit(f"MPUCLOCK: {case} out of BIOS tick bound {lo}..{hi}")
+    arrivals[case] = int(match[1])
+if arrivals["S"] <= arrivals["F"] or arrivals["A"] != arrivals["B"]:
+    raise SystemExit(f"MPUCLOCK: unexpected tempo ordering or short-event quantization {arrivals}")
+print(f"MPUCLOCK: standard-port tempo separates slower/faster, short delays share one observable deadline {arrivals} PASS")

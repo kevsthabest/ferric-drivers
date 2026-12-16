@@ -18,7 +18,7 @@ static unsigned probe_ticks, probe_delivery, probe_closed, probe_async_error;
 static uint8_t probe_pcm[3];
 static volatile uint8_t *probe_live;
 static uint8_t probe_query, probe_armed;
-static int probe_resident, probe_music, probe_standard, probe_pic, probe_masks;
+static int probe_resident, probe_music, probe_standard, probe_pic, probe_masks, probe_clock;
 static uint8_t probe_shadow[2], probe_physical[2];
 static unsigned probe_blocked_master, probe_blocked_slave;
 
@@ -170,6 +170,11 @@ static uint8_t probe_timer_gate(uint16_t port, uint8_t value, uint16_t flags)
         probe_in = probe_out = probe_note = 0;
         probe_ticks = probe_delivery = probe_closed = 0;
         return 0x5a;
+    }
+    if (probe_clock) {
+        (void)mpu401_bus_advance_us(&probe_bus,54925);
+        if (probe_note || ++probe_ticks==24) *probe_live = 0;
+        return 0; /* polling-only rehearsal, never inject IRQ9 */
     }
     if (++probe_ticks > (probe_masks ? 10 : 4)) {
         probe_async_error = 1;
