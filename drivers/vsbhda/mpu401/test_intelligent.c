@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-struct output { uint8_t bytes[32]; unsigned count; int block; };
+struct output { uint8_t bytes[MPU401_DIRECT_CAP + 32]; unsigned count; int block; };
 static int sink(void *ctx, const uint8_t *bytes, unsigned n)
 {
     struct output *out = ctx;
@@ -19,6 +19,68 @@ static void command(struct mpu401 *m, unsigned cmd)
 {
     assert(mpu401_command(m,(uint8_t)cmd));
     assert(mpu401_read(m)==0xfe);
+}
+
+static void clock_replay(void)
+{
+    struct mpu401 m;
+    struct output o = {{0},0,0};
+    unsigned i, ticks = 0;
+    mpu401_init(&m,sink,&o);
+    command(&m,0xec); assert(mpu401_data(&m,1));
+    command(&m,0x08); assert(mpu401_read(&m)==0xf0);
+    assert(mpu401_data(&m,2) && mpu401_data(&m,0x90) &&
+           mpu401_data(&m,60) && mpu401_data(&m,127));
+    assert(!mpu401_advance_us(&m,4999));
+    assert(!mpu401_advance_us(&m,MPU401_MAX_STEP_US+1));
+    assert(mpu401_advance_us(&m,1)==1 && o.count==0);
+    assert(mpu401_advance_us(&m,4999)==0 && o.count==0);
+    assert(mpu401_advance_us(&m,1)==1 && o.count==3);
+    assert(mpu401_read(&m)==0xf0);
+    command(&m,0xe0); assert(mpu401_data(&m,123));
+    command(&m,0xc4);
+    for (i=0;i<1000;++i) ticks += mpu401_advance_us(&m,1000);
+    assert(ticks==196 && m.phase==48000000UL);
+    command(&m,0x04); assert(!m.phase && !mpu401_advance_us(&m,100000));
+    command(&m,0xe0); assert(mpu401_data(&m,255));
+    command(&m,0xc8);
+    command(&m,0x08);
+    assert(mpu401_advance_us(&m,100000)==81 && m.phase==36000000UL);
+    assert(mpu401_advance_us(&m,100000)==82 && m.phase==12000000UL);
+    command(&m,0xff); assert(!m.phase && !m.playing);
+}
+
+static void direct_replay(void)
+{
+    struct mpu401 m;
+    struct output o = {{0},0,0};
+    unsigned i;
+    mpu401_init(&m,sink,&o);
+    command(&m,0xd2);
+    assert(!mpu401_data(&m,60));
+    assert(mpu401_data(&m,0x92) && mpu401_data(&m,60));
+    o.block=1;
+    assert(!mpu401_data(&m,127) && !o.count);
+    o.block=0;
+    assert(mpu401_data(&m,127) && o.count==3);
+    command(&m,0xd2);
+    assert(mpu401_data(&m,60) && mpu401_data(&m,0));
+    assert(o.count==6 && o.bytes[3]==0x92 && o.bytes[5]==0);
+    command(&m,0xdf);
+    assert(mpu401_data(&m,0xf2) && mpu401_data(&m,1) && mpu401_data(&m,2));
+    assert(o.count==9 && o.bytes[6]==0xf2);
+    command(&m,0xdf);
+    assert(mpu401_data(&m,0xf0));
+    for (i=0;i<MPU401_DIRECT_CAP-2;++i) assert(mpu401_data(&m,0x10));
+    assert(mpu401_data(&m,0xf7) && o.count==9+MPU401_DIRECT_CAP);
+    assert(o.bytes[9]==0xf0 && o.bytes[o.count-1]==0xf7);
+    command(&m,0xdf);
+    assert(mpu401_data(&m,0xf0));
+    for (i=0;i<MPU401_DIRECT_CAP-2;++i) assert(mpu401_data(&m,0x10));
+    assert(!mpu401_data(&m,0x10) && o.count==9+MPU401_DIRECT_CAP);
+    command(&m,0xff);
+    command(&m,0xd2);
+    assert(!mpu401_data(&m,60));
 }
 
 int main(void)
@@ -67,5 +129,7 @@ int main(void)
         assert(mpu401_read(&m)==0x15);
     }
     assert(mpu401_status(&m)==0xbf);
+    clock_replay();
+    direct_replay();
     puts("MPU401: handshake, routing, timing and FIFO tests PASS");
 }

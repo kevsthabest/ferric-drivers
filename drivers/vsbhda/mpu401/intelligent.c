@@ -49,6 +49,7 @@ static void clear_playback(struct mpu401 *m)
     memset(m->track,0,sizeof(m->track));
     m->head = m->count = m->used = m->length = m->cursor = 0;
     m->requests = 0;
+    m->phase = 0;
     m->offered = m->receive = NO_TRACK;
 }
 
@@ -79,7 +80,7 @@ int mpu401_command(struct mpu401 *m, uint8_t cmd)
         reply(m,ACK);
         return 1;
     }
-    if (m->uart || m->argument || m->count >= 15) return 0;
+    if (m->uart || m->argument || m->direct_command || m->count >= 15) return 0;
     switch (cmd) {
     case 0x04: /* stop internal playback */
         m->playing = 0;
@@ -103,6 +104,11 @@ int mpu401_command(struct mpu401 *m, uint8_t cmd)
     case 0xc6: case 0xc7: case 0xc8:
         m->timebase = (uint8_t)((cmd - 0xc0u) * 24u);
         break;
+    case 0xd0: case 0xd1: case 0xd2: case 0xd3:
+    case 0xd4: case 0xd5: case 0xd6: case 0xd7: case 0xdf:
+        m->direct_command = cmd;
+        m->direct_count = m->direct_length = 0;
+        break;
     case 0xe0: case 0xec:
         m->argument = cmd;
         break;
@@ -113,6 +119,25 @@ int mpu401_command(struct mpu401 *m, uint8_t cmd)
     if (response == 2) reply(m,result);
     track_request(m);
     return 1;
+}
+
+unsigned mpu401_advance_us(struct mpu401 *m, uint32_t elapsed_us)
+{
+    /* A quarter note is 60,000,000 microseconds at one BPM.
+     * Reject oversized spans without advancing state; the caller must
+     * supply chronological slices. At maximum tempo/timebase one call
+     * performs at most 82 ticks, including carried fractional phase. */
+    unsigned ticks = 0;
+    uint64_t phase;
+    if (elapsed_us > MPU401_MAX_STEP_US || !m->playing) return 0;
+    phase = m->phase + (uint64_t)elapsed_us * m->tempo * m->timebase;
+    while (phase >= 60000000UL && m->playing) {
+        phase -= 60000000UL;
+        mpu401_tick(m);
+        ++ticks;
+    }
+    m->phase = m->playing ? (uint32_t)phase : 0;
+    return ticks;
 }
 
 void mpu401_tick(struct mpu401 *m)
@@ -136,6 +161,58 @@ void mpu401_tick(struct mpu401 *m)
     track_request(m);
 }
 
+static uint8_t channel_length(uint8_t status)
+{
+    return (status & 0xe0u) == 0xc0u ? 2u : 3u;
+}
+
+static int direct_data(struct mpu401 *m, uint8_t value)
+{
+    unsigned count = m->direct_count, length = m->direct_length;
+    unsigned track = m->direct_command & 7u;
+    int system = m->direct_command == 0xdf, done;
+    if (!count) {
+        if (system) {
+            switch (value) {
+            case 0xf0: length = 0; break; /* terminates on EOX */
+            case 0xf1: case 0xf3: length = 2; break;
+            case 0xf2: length = 3; break;
+            case 0xf6: length = 1; break;
+            default: return 0;
+            }
+        } else if (value < 0x80) {
+            uint8_t status = m->direct_running[track];
+            if (!status) return 0;
+            length = channel_length(status);
+            m->direct[count++] = status;
+        } else {
+            if (value >= 0xf0) return 0;
+            length = channel_length(value);
+        }
+    } else if (value >= 0x80 && (length || value != 0xf7)) {
+        return 0;
+    }
+    if (!length && count == MPU401_DIRECT_CAP-1 && value != 0xf7) {
+        /* Refuse the entire oversized SysEx, never send a prefix. */
+        m->direct_command = 0;
+        m->direct_count = 0;
+        return 0;
+    }
+    m->direct[count++] = value;
+    done = length ? count == length : value == 0xf7;
+    if (done) {
+        /* A refused byte may be retried; no complete packet is lost. */
+        if (!m->sink || !m->sink(m->context,m->direct,count)) return 0;
+        if (!system) m->direct_running[track] = m->direct[0];
+        m->direct_command = 0;
+        m->direct_count = m->direct_length = 0;
+    } else {
+        m->direct_count = (uint16_t)count;
+        m->direct_length = (uint16_t)length;
+    }
+    return 1;
+}
+
 int mpu401_data(struct mpu401 *m, uint8_t value)
 {
     struct mpu401_track *t;
@@ -149,6 +226,7 @@ int mpu401_data(struct mpu401 *m, uint8_t value)
         } else m->selected = value;
         return 1;
     }
+    if (m->direct_command) return direct_data(m,value);
     if (m->receive == NO_TRACK) return 0;
     t = &m->track[m->receive];
     if (!m->used) {
@@ -166,7 +244,7 @@ int mpu401_data(struct mpu401 *m, uint8_t value)
             uint8_t status = value & 0x80 ? value : t->running;
             if (status < 0x80 || status >= 0xf0) return 0;
             t->running = t->midi[0] = status;
-            m->length = (status & 0xe0) == 0xc0 ? 2 : 3;
+            m->length = channel_length(status);
             ++m->used;
             if (value < 0x80) t->midi[m->used++ - 1u] = value;
         }

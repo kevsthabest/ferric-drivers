@@ -119,6 +119,25 @@ jobs:
               --rehearse --require-standalone-refusal --require-loader-guard --require-route-evidence \
               --model-vsbhda-dir out/vsbhda --hdpmi /opt/freedos/hdpmi/hdpmi32i.exe
           '
+      - name: Replay MPU-401 transcripts in FreeDOS
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work ferric-audio-check sh -ec '
+            mkdir -p out/mpu401-replay
+            cd out/mpu401-replay
+            wcl -q -bt=dos -ms -fe=MPUREPLY.EXE /work/drivers/vsbhda/mpu401/intelligent.c /work/drivers/vsbhda/mpu401/test_intelligent.c
+            cp /work/drivers/vsbhda/mpu401/README.md README.md
+            sha256sum MPUREPLY.EXE README.md >SHA256SUMS
+            cd /work
+            python3 drivers/vsbhda/mpu401/replay-dos.py out/audio-freedos.img out/mpu401-replay/MPUREPLY.EXE
+          '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpu401-freedos-replay
+          path: |
+            out/mpu401-replay/MPUREPLY.EXE
+            out/mpu401-replay/README.md
+            out/mpu401-replay/SHA256SUMS
+          if-no-files-found: error
       - name: Seal the observation-only package
         env:
           FERRIC_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}

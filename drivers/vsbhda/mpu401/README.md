@@ -9,14 +9,24 @@ revision queries, tempo/timebase settings, track-mask setup, and start/stop
 of up to eight timed tracks. Tracks request one event at a time, support
 channel-message running status, and retire on an end marker. A sink must
 accept whole events or report backpressure; a due event is kept for retry.
-Reset is immediate in this prototype and replies are polling-only.
+The caller can advance elapsed microseconds in slices up to 100 ms using
+an independent monotonic clock; the accumulator preserves fractional ticks
+across slices and tempo changes. Direct channel messages (D0–D7), selected
+system-common messages, and complete SysEx packets up to 256 bytes (DF)
+also reach the sink. Oversized SysEx is refused without emitting a partial
+packet. Reset is immediate in this prototype and replies are polling-only.
 Command/data behavior is checked against the
 [SoftMPU reference](https://github.com/bjt42/softmpu/blob/master/SRC/MPU401.C).
 The [Roland setup guide](https://cdn.roland.com/assets/media/pdf/MPU401_Setup.pdf)
 documents the common MPU port and IRQ convention.
 
-Next, add a test clock with tempo/timebase conversion, reset-busy timing,
-conductor commands, direct MIDI and SysEx. Add virtual IRQ routing and
+The CI artifact `mpu401-freedos-replay` contains `MPUREPLY.EXE`, a
+non-resident, self-contained DOS test of these transcripts with a synthetic
+clock and capture sink. It does not probe or control an MPU port, require a
+game, emit audio, or test IRQ delivery. Running it at a DOS prompt should
+print `MPU401: handshake, routing, timing and FIFO tests PASS`.
+
+Next, add reset-busy timing and conductor commands. Add virtual IRQ routing and
 acknowledgment only after the real-mode and protected-mode trap paths can pass
 the same transcripts. Do not use the ALi shared hardware IRQ as the guest MPU
 IRQ, and do not use a buffer refill as a substitute for the MPU clock without
