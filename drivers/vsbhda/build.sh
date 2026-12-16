@@ -124,6 +124,7 @@ if [ "${FERRIC_VSBHDA_MPU_REHEARSAL:-0}" = 1 ]; then
     mkdir -p src/mpu401
     cp "$src/mpu401/"*.h "$src/mpu401/intelligent.c" "$src/mpu401/guest_bus.c" "$src/mpu401/irqprobe.inc" src/mpu401/
     nasm -f bin "$src/mpu401/irqprobe.asm" -o mpuirq.bin
+    nasm -f bin "$src/mpu401/irqguest.asm" -o "$out/MPUGUEST.COM"
     python3 - <<'PYBLOB'
 from pathlib import Path
 blob = Path("mpuirq.bin").read_bytes()
@@ -134,13 +135,22 @@ main = Path("src/MAIN.C")
 s = main.read_bytes().decode("ascii").replace("\r\n", "\n")
 slot = "    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;"
 assert s.count(slot) == 1
-s = s.replace(slot, """    if (argc == 2 && (!strcmp(argv[1], "/FMPUPM") || !strcmp(argv[1], "/FMPURM") || !strcmp(argv[1], "/FMPUASYNC"))) {
+s = s.replace(slot, """    if (argc == 2 && !strcmp(argv[1], "/FMPURESID")) {
+        bOMode = OM_DOS;
+        if (ferric_mpu_rehearse(3))
+            return 1;
+        goto ferric_pair_tsr;
+    }
+    if (argc == 2 && (!strcmp(argv[1], "/FMPUPM") || !strcmp(argv[1], "/FMPURM") || !strcmp(argv[1], "/FMPUASYNC"))) {
         bOMode = OM_DOS;
         return ferric_mpu_rehearse(!strcmp(argv[1], "/FMPUASYNC") ? 2 : !strcmp(argv[1], "/FMPURM"));
     }
     printf("MPUIRQ: test commands only\\n");
     return 1;
 """ + slot)
+release = "        __dpmi_free_dos_memory( rmstksel ); /* free _linear_rmstack */"
+assert s.count(release) == 1
+s = s.replace(release,"        if (!probe_resident)\n" + release)
 slot = "uint8_t bOMode;"
 assert s.count(slot) == 1
 s = s.replace(slot, '#include "mpu401/irqprobe.inc"\n' + slot)
