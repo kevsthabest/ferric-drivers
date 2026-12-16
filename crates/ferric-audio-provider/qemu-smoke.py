@@ -29,7 +29,7 @@ COMMANDS = [
 
 
 
-def soundfont_fixture():
+def soundfont_fixture(zones=1):
     """One self-authored looped triangle-wave piano preset, no bundled bank."""
     import struct
 
@@ -58,10 +58,10 @@ def soundfont_fixture():
         chunk(b"pbag", rec("HHHH", 0, 0, 1, 0)),
         chunk(b"pmod", bytes(10)),
         chunk(b"pgen", rec("HHHH", 41, 0, 60, 0)),
-        chunk(b"inst", rec("20sH20sH", b"Triangle", 0, b"EOI", 1)),
-        chunk(b"ibag", rec("HHHH", 0, 0, 2, 0)),
+        chunk(b"inst", rec("20sH20sH", b"Triangle", 0, b"EOI", zones)),
+        chunk(b"ibag", b"".join(rec("HH", i * 2, 0) for i in range(zones + 1))),
         chunk(b"imod", bytes(10)),
-        chunk(b"igen", rec("HHHHHH", 54, 1, 53, 0, 60, 0)),
+        chunk(b"igen", rec("HHHH", 54, 1, 53, 0) * zones + rec("HH", 60, 0)),
         chunk(b"shdr", sample(b"Triangle", 0, 512, 64, 448) + sample(b"EOS", 512, 512, 512, 512)),
     )
     return chunk(b"RIFF", b"sfbk" + info + sdta + pdta)

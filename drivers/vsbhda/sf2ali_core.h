@@ -15,26 +15,31 @@ job_order(const void *a, const void *b)
     uint32_t x = asb_id(((const struct job *)a)->row), y = asb_id(((const struct job *)b)->row);
     return x < y ? -1 : x != y;
 }
-static int asb_plan(const tsf *font, struct job *jobs, unsigned *count, uint32_t *bytes)
+/* Shared by the converter and inspector so size and layout rules agree. */
+static const char *asb_plan_checked(const tsf *font, struct job *jobs,
+                                    unsigned capacity, uint32_t byte_limit,
+                                    unsigned *count, uint32_t *bytes)
 {
     unsigned n = 0, j, k, i;
     uint32_t size;
     int p, r;
     for (p = 0; p < font->presetNum; ++p) {
         const struct tsf_preset *preset = &font->presets[p];
-        if (preset->bank > 128 || preset->preset > 127) return 0;
+        if (preset->bank > 128 || preset->preset > 127) return "unsupported preset number";
         for (r = 0; r < preset->regionNum; ++r) {
             const struct tsf_region *z = &preset->regions[r];
             int loop = z->loop_mode != TSF_LOOPMODE_NONE;
             uint32_t start = loop ? z->loop_start : z->offset;
             uint32_t end = loop ? z->loop_end + 1U : z->end;
             struct job *a;
-            if (n == ASB_MAX_ROWS || z->offset > start || end > z->end ||
-                end <= start || end - start < 4 ||
-                z->lokey > z->hikey || z->hikey > 127 || z->lovel > z->hivel ||
-                z->hivel > 127 || !z->sample_rate ||
-                z->pitch_keycenter < 0 || z->pitch_keycenter > 127)
-                return 0;
+            if (n == capacity) return "bank region limit";
+            if (z->offset > start || end > z->end || end <= start || end - start < 4)
+                return "unsupported sample or loop extent";
+            if (z->lokey > z->hikey || z->hikey > 127 ||
+                z->lovel > z->hivel || z->hivel > 127)
+                return "unsupported key or velocity range";
+            if (!z->sample_rate || z->pitch_keycenter < 0 || z->pitch_keycenter > 127)
+                return "unsupported sample rate or root key";
             a = &jobs[n++];
             a->start = start; a->end = end; a->step = 1;
             while ((end - start - 1U) / a->step >= 65536UL)
@@ -48,13 +53,13 @@ static int asb_plan(const tsf *font, struct job *jobs, unsigned *count, uint32_t
                 double cents = ((double)k - z->pitch_keycenter) * z->pitch_keytrack +
                                100.0 * z->transpose + z->tune;
                 double v = (double)z->sample_rate / a->step * (4096.0 / 48000.0) * pow(2.0,cents / 1200.0);
-                if (!(v >= 0.0 && v <= 1.0e50)) return 0;
+                if (!(v >= 0.0 && v <= 1.0e50)) return "unsupported pitch calculation";
                 v = v < 1.0 ? 1.0 : v > 65535.0 ? 65535.0 : v;
                 u16(a->row + 16 + k * 2, (unsigned)(v + 0.5));
             }
         }
     }
-    if (!n) return 0;
+    if (!n) return "no playable regions";
     qsort(jobs, n, sizeof(jobs[0]), job_order);
     size = ASB_HEADER + (uint32_t)n * ASB_ROW;
     for (i = 0; i < n; ++i) {
@@ -63,14 +68,21 @@ static int asb_plan(const tsf *font, struct job *jobs, unsigned *count, uint32_t
                 jobs[i].step == jobs[j].step) break;
         if (j < i) u32(jobs[i].row + 8, asb_u32(jobs[j].row + 8));
         else {
+            uint32_t sample_bytes = ((jobs[i].frames * 2UL + 3UL) & ~3UL) + ASB_PAD;
+            if (size > byte_limit || sample_bytes > byte_limit - size)
+                return "compiled bank byte limit";
             u32(jobs[i].row + 8, size);
-            size += ((jobs[i].frames * 2U + 3U) & ~3U) + ASB_PAD;
-            if (size > ASB_MAX_BYTES) return 0;
+            size += sample_bytes;
         }
     }
     *count = n;
     *bytes = size;
-    return 1;
+    return NULL;
+}
+
+static int asb_plan(const tsf *font, struct job *jobs, unsigned *count, uint32_t *bytes)
+{
+    return !asb_plan_checked(font,jobs,ASB_MAX_ROWS,ASB_MAX_BYTES,count,bytes);
 }
 
 static int asb_emit(const tsf *font, const struct job *jobs, unsigned n,
