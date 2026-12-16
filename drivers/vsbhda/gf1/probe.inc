@@ -460,6 +460,10 @@ static int ferric_gus_rehearse(int rm, int dma_request)
         if (!PTRAP_DetectHDPMI()) goto done;
         stage=3;
         active=1;
+        /* VDMA forwards shared control bytes exactly like stock VSBHDA.
+         * Use HDPMI's untrapped passthrough rather than recursing on OUT. */
+        UntrappedIO_OUT_Handler=&PTRAP_UntrappedIO_OUT;
+        UntrappedIO_IN_Handler=&PTRAP_UntrappedIO_IN;
         if (!PTRAP_Install_PortTraps(0,1)) goto done;
         stage=4;
         if (!shared_fixture()) goto done;
