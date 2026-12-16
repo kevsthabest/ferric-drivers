@@ -195,10 +195,17 @@ irq9:
 %endif
 %ifdef MPU_PIC_TEST
     ; Real, specific PIC commands. There is no private gate call in this client.
+%ifdef MPU_PIC_REVERSED
+    mov al, 62h
+    out 20h, al
+    mov al, 61h
+    out 0a0h, al
+%else
     mov al, 61h
     out 0a0h, al
     mov al, 62h
     out 20h, al
+%endif
 %endif
     inc byte [cs:seen]
     pop dx
