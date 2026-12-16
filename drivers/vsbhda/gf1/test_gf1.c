@@ -1,4 +1,5 @@
 #include "gf1.h"
+#include "guest.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -27,6 +28,32 @@ static void address(struct gf1 *dev, uint32_t value, int byte_io)
     }
     put(dev, GF1_REGISTER_SELECT, 1, GF1_DRAM_HIGH);
     put(dev, GF1_DATA_HIGH, 1, (uint8_t)(value >> 16));
+}
+
+static int other_port(void *ctx, unsigned port)
+{
+    return port == *(const unsigned *)ctx;
+}
+
+static void test_guest(void)
+{
+    struct gf1_guest g;
+    unsigned occupied = 0x345;
+    uint16_t v = 0xaabb;
+    assert(!gf1_guest_init(&g,1,other_port,&occupied,ram+1,GF1_RAM_BYTES));
+    assert(!gf1_guest_access(&g,0x344,2,1,&v));
+    occupied = 0x346; /* gap is not claimed */
+    assert(!gf1_guest_init(&g,0,other_port,&occupied,ram+1,GF1_RAM_BYTES));
+    assert(gf1_guest_init(&g,1,other_port,&occupied,ram+1,GF1_RAM_BYTES));
+    assert(!gf1_guest_access(&g,0x330,1,0,&v) && v==0xaabb);
+    assert(!gf1_guest_access(&g,0x346,1,0,&v) && v==0xaabb);
+    v=0x4c; assert(gf1_guest_access(&g,0x343,1,1,&v));
+    v=0x700; assert(gf1_guest_access(&g,0x344,2,1,&v));
+    assert(gf1_guest_access(&g,0x344,2,0,&v) && v==0x100);
+    v=0; assert(gf1_guest_access(&g,0x344,1,1,&v));
+    v=7; assert(gf1_guest_access(&g,0x345,1,1,&v));
+    assert(gf1_guest_access(&g,0x344,2,0,&v) && v==0x700);
+    assert(!gf1_guest_access(&g,0x345,2,0,&v));
 }
 
 int main(void)
@@ -70,6 +97,7 @@ int main(void)
     assert(get(&dev, GF1_DATA_HIGH, 1) == 0);
     assert(get(&dev, GF1_DRAM_DATA, 1) == 0x51); /* Reset preserves RAM. */
     assert(ram[0] == 0xa5 && ram[GF1_RAM_BYTES + 1] == 0x5a);
+    test_guest();
     puts("GF1 probe: reset, split/word I/O, and 1 MiB DRAM readback PASS");
     return 0;
 }
