@@ -106,6 +106,8 @@ static void out_byte(unsigned, unsigned);
 #pragma aux out_byte = "out dx,al" parm [edx] [eax] modify exact []
 static void out_word(unsigned, unsigned);
 #pragma aux out_word = "out dx,ax" parm [edx] [eax] modify exact []
+static unsigned in_byte(unsigned);
+#pragma aux in_byte = "xor eax,eax" "in al,dx" parm [edx] value [eax] modify exact [eax]
 static unsigned in_word(unsigned);
 #pragma aux in_word = "xor eax,eax" "in ax,dx" parm [edx] value [eax] modify exact [eax]
 
