@@ -80,3 +80,12 @@ service; there is no physical EOI or PIT reprogramming. The test restores
 both vectors and uninstalls the traps. This is asynchronous V86 delivery
 inside a disposable guest run, **not** a resident timer, full-resolution
 sequencing, protected-mode game IRQ injection, or concurrent SB playback.
+
+A fourth disposable boot invokes `MPUIRQ /FMPURESID` and returns to
+COMMAND.COM through the existing VSBHDA TSR exit. The separate
+`MPUGUEST.COM` process installs its own real-mode IRQ9 vector, programs
+the MPU ports, and waits for the interrupt without polling them. The
+fixture requires the same two-tick/one-dispatch/one-EOI receipt and expected
+MIDI bytes. The guest restores IRQ9 before exit; discard the VM to reclaim
+the fixture's other resident resources. This probe still selects no
+sound card and is not a staging artifact or a proof of SB16 coexistence.

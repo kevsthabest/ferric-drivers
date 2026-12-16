@@ -2,7 +2,7 @@
 ; Disposable V86 clients. The host copies this blob into a DOS paragraph.
 bits 16
 org 0
-dw arm, irq9, seen, request, wait_guest, timer, old_timer, witnessed
+dw arm, irq9, seen, request, wait_guest, timer, old_timer, witnessed, active
 arm:
     mov dx, 331h
     mov al, 0FFh

@@ -29,3 +29,22 @@ for mode, marker in [("PM", "MPUIRQ: PM HDPMI port traps PASS"),
         failed.append(mode)
 if failed:
     raise SystemExit("MPU rehearsal failed: " + ", ".join(failed))
+
+# Different PSP, after the VSBHDA test fixture has returned to COMMAND.COM.
+# Deliberately leave the resident fixture in place until this VM is discarded.
+serial = smoke["run"](base, [(executable, "MPUIRQ.EXE"), (qpi, "QPIEMU.DLL"),
+                            (executable.with_name("MPUGUEST.COM"), "MPUGUEST.COM")], [
+    "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+    "HDPMI32I -r > COM1",
+    # HDPMI may set a nonzero shell error level on a successful TSR.
+    # Require both the install marker and the independent guest result.
+    "MPUIRQ /FMPURESID > COM1",
+    "MPUGUEST > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+    "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO DONE",
+    ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1",
+    ":DONE", "ECHO ALIAUD-SMOKE-DONE > COM1",
+], fixtures=[host], memory_mib=256)
+for marker in ("HDPMI32 now resident", "MPUIRQ: resident V86 test installed",
+               "MPUGUEST: separate DOS program received timed IRQ9 PASS"):
+    if marker not in serial:
+        raise SystemExit("Missing resident MPU probe evidence: " + marker)

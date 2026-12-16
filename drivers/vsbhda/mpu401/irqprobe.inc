@@ -16,6 +16,9 @@ static struct mpu401_bus probe_bus;
 static unsigned probe_in, probe_out, probe_note;
 static unsigned probe_ticks, probe_delivery, probe_closed, probe_async_error;
 static uint8_t probe_pcm[3];
+static volatile uint8_t *probe_live;
+static uint8_t probe_query, probe_armed;
+static int probe_resident;
 
 /* Use DPMI vector services rather than assuming the host reads the IVT
  * directly. The test VM has no MPU or sound card. */
@@ -65,12 +68,41 @@ static uint8_t probe_timer_gate(uint16_t port, uint8_t value, uint16_t flags)
 {
     (void)port;
     if (flags & TRAPF_OUT) {
+        if (probe_live && value==2) {
+            if (probe_armed || probe_in!=4 || probe_out!=8 || !probe_bus.core.playing)
+                probe_async_error = 1;
+            else {
+                probe_armed = 1;
+                *probe_live = 1;
+            }
+            return value;
+        }
+        if (probe_live && value==3) {
+            *probe_live = 0;
+            return value;
+        }
+        if (probe_live && value==5) {
+            *probe_live = 0;
+            probe_query = 1;
+            return value;
+        }
         if (value!=1 || probe_delivery!=1 || probe_closed ||
             !mpu401_bus_eoi(&probe_bus,MPU401_EOI_SLAVE) ||
             !mpu401_bus_eoi(&probe_bus,MPU401_EOI_MASTER))
             probe_async_error = 1;
-        else ++probe_closed;
+        else {
+            ++probe_closed;
+            if (probe_live) *probe_live = 0;
+        }
         return value;
+    }
+    if (probe_live && !*probe_live) {
+        if (!probe_query) return 0xa7;
+        probe_query = 0;
+        return probe_armed && !probe_async_error &&
+            probe_ticks==2 && probe_delivery==1 && probe_closed==1 &&
+            probe_in==5 && probe_out==8 && probe_note==1 &&
+            !memcmp(probe_pcm,"\x90\x3c\x64",3) ? 0x5a : 0;
     }
     if (++probe_ticks > 4) {
         probe_async_error = 1;
@@ -112,7 +144,7 @@ static int ferric_mpu_rehearse(int mode)
     _linear_rmstack = probe_alloc(&sel);
     if (!_linear_rmstack) goto done;
     mpu401_bus_init(&probe_bus,0x330,probe_sink,NULL);
-    if (!PTRAP_AddRange(0x330,mode==2 ? 7 : 3,probe_ports)) goto done;
+    if (!PTRAP_AddRange(0x330,mode>=2 ? 7 : 3,probe_ports)) goto done;
 
     stage = 2;
     if (real_mode) {
@@ -139,6 +171,21 @@ static int ferric_mpu_rehearse(int mode)
     code = NearPtr(lin);
     if (sizeof(irq_blob) > 256) goto done;
     memcpy(NearPtr(lin),irq_blob,sizeof(irq_blob));
+    if (mode==3) {
+        stage = 11;
+        if (!PTRAP_DetectHDPMI() || probe_vector_get(&old_timer,0x1c) ||
+            !old_timer.v86.segment || old_timer.v86.segment==(lin>>4)) goto done;
+        WriteLinearD(lin+probe_word(12),old_timer.segofs);
+        hook.v86.segment = (uint16_t)(lin>>4);
+        hook.v86.offset = (uint16_t)probe_word(10);
+        probe_live = code+probe_word(16);
+        if (probe_vector_set(&hook,0x1c)) goto done;
+        /* Keep allocations and trap/vector ownership until the scratch
+         * VM powers off. The separate DOS client installs guest INT 71h. */
+        probe_resident = 1;
+        printf("MPUIRQ: %s\n","resident V86 test installed");
+        return 0;
+    }
     if (probe_vector_get(&old_vec,MPU401_GUEST_INT)) goto done;
     if (old_vec.v86.segment == (lin >> 4)) goto done;
     vec.v86.segment = (uint16_t)(lin >> 4);
