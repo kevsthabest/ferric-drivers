@@ -422,9 +422,11 @@ int main(int argc, char **argv)
         ferric_native_midi_tick(&a);
         assert(ferric_native_bank_read(&a,0xcb)==0xff && hw_midi.active==2);
         assert(hw_midi.physical==0x300000 && reg[0x80/4]==3 && reg[0xe4/4]==0x100000);
-        {
+        for (unsigned mib = 24; mib <= 32; mib += 8) {
             static uint8_t incoming[8192];
             unsigned i;
+            uint32_t capacity = (uint32_t)mib << 20;
+            uint32_t excessive = capacity + 2;
             memset(&hw_midi,0,sizeof(hw_midi));
             midi_test = midi_sticky_stop = 0;
             init(&a,&c); assert(native_detect(&a));
@@ -433,8 +435,9 @@ int main(int argc, char **argv)
             assert(ferric_native_arm(&a)==FERRIC_STARTED);
             midi_test=1;
             assert(ferric_native_sf_setup(&a,0x04000000,bank,bytes));
-            assert(!ferric_native_sf_live(&a,0x04800000,bank,70,incoming,71));
-            assert(ferric_native_sf_live(&a,0x08000000,bank,70,incoming,71));
+            assert(!ferric_native_sf_live(&a,0x04800000,bank,70,incoming,71,ASB_DEFAULT_BYTES));
+            assert(ferric_native_sf_live(&a,0x08000000,bank,70,incoming,71,capacity));
+            assert(ferric_native_bank_read(&a,0xda)==(int)mib);
             pic_masked=0;
             assert(ferric_native_bank_read(&a,0xd0)=='L');
             assert(ferric_native_bank_write(&a,0xcc,0x46));
@@ -442,10 +445,10 @@ int main(int argc, char **argv)
             assert(ferric_native_bank_write(&a,0xd5,1));
             assert(ferric_native_bank_read(&a,0xd1)==2);
             assert(ferric_native_bank_read(&a,0xd2)==71);
-            for (i=0;i<4;i++) assert(ferric_native_bank_write(&a,0xd6+i,(bytes>>(i*8))&255U));
+            for (i=0;i<4;i++) assert(ferric_native_bank_write(&a,0xd6+i,(excessive>>(i*8))&255U));
             assert(ferric_native_bank_write(&a,0xcc,0x46));
             assert(ferric_native_bank_write(&a,0xcd,0x42));
-            assert(ferric_native_bank_write(&a,0xd5,2)); /* invalid file */
+            assert(ferric_native_bank_write(&a,0xd5,2)); /* reject oversized length before touching slot */
             assert(ferric_native_bank_read(&a,0xcb)==1 && !hw_midi.receiving);
             assert(ferric_native_bank_write(&a,0xcc,0x46));
             assert(ferric_native_bank_write(&a,0xcd,0x42));

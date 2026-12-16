@@ -35,6 +35,7 @@ if (b"FALINATIVE" not in members["VSBHDA.EXE"]
         or b"direct SF2" not in members["VSBHDA.EXE"]
         or b"FSALT:" not in members["VSBHDA.EXE"]
         or b"FALIVE" not in members["VSBHDA.EXE"]
+        or b"FALIVE32" not in members["VSBHDA.EXE"]
         or b"FLOAD:" not in members["VSBHDA.EXE"]
         or b"active slot" not in members["ALIBANK.COM"]
         or b"ALITRACE v1:" not in members["ALITRACE.COM"]
@@ -65,7 +66,10 @@ DOS prompt after exiting your game, then relaunch the game. ALIBANK alone
 reports the active slot. Both banks stay locked until power-off. Do not
 launch a game on an unconfirmed switch; check ALIBANK status again.
 Alternatively add /FALIVE instead of /FSALT to load banks on demand.
-This reserves two 24 MiB XMS windows. At the DOS prompt in this package
+This reserves two 24 MiB XMS windows by default. Use /FALIVE32 instead
+to reserve two 32 MiB windows (64 MiB XMS plus temporary loading memory).
+Use the ALIFONT and VSBHDA binaries from this same bundle.
+At the DOS prompt in this package
 directory, ALIFONT lists C:\\SF2 SoundFonts; ALIFONT NAME.SF2 switches to
 that file. You can also use VSBHDA /FLOAD:C:\\SF2\\NAME.SF2 directly.
 A bad file or failed transfer leaves the old bank active. Only start

@@ -100,6 +100,7 @@ int ferric_native_trace_requested;
 static int ferric_native_note_requested, ferric_native_midi_requested;
 static const char *ferric_bank_path, *ferric_sf_path, *ferric_alt_path;
 static int ferric_live_requested;
+static uint32_t ferric_bank_limit = ASB_DEFAULT_BYTES;
 static const uint8_t *ferric_bank_data, *ferric_alt_data;
 static unsigned ferric_bank_bytes, ferric_alt_bytes;
 extern int ferric_native_selected(void *);
@@ -110,7 +111,7 @@ extern int ferric_native_midi_setup(void *, uint32_t);
 extern int ferric_native_sf_setup(void *, uint32_t, const void *, unsigned);
 extern int ferric_native_sf_second(void *, uint32_t, const void *, unsigned);
 extern int ferric_native_sf_live(void *, uint32_t, const void *, unsigned,
-                                 const void *, unsigned);
+                                 const void *, unsigned, uint32_t);
 extern int ferric_sf_compile(struct tsf_stream *, uint8_t *(*)(uint32_t), unsigned *);
 extern int ferric_native_playing(void *);
 extern void ferric_native_kick_capture(void *);
@@ -235,7 +236,7 @@ static void ferric_live_mark(unsigned slot, const char *step)
     fflush(stdout);
 }
 
-#define FERRIC_LIVE_KIB (ASB_MAX_BYTES / 1024U + FXMS_GAP_KIB)
+#define FERRIC_LIVE_KIB (ferric_bank_limit / 1024U + FXMS_GAP_KIB)
 static int ferric_pin_pcm(void)
 {
     return ferric_live_requested ?
@@ -248,11 +249,14 @@ static uint8_t *ferric_alloc_bank(uint32_t size)
 {
     struct ferric_xms_ring *r = ferric_loading_bank;
     int rc;
-    if (size < ASB_HEADER || size > ASB_MAX_BYTES)
+    if (size < ASB_HEADER || size > ferric_bank_limit) {
+        printf("ALISF: prepared bank needs %lu bytes, limit %lu\\n",
+               (unsigned long)size,(unsigned long)ferric_bank_limit);
         return 0;
+    }
     /* Two small adjacent banks must not share an HDPMI mapping page. */
     if (ferric_live_requested) {
-        rc = ferric_xms_pin_size_report(r, ASB_MAX_BYTES / 1024U, FXMS_GAP_KIB,
+        rc = ferric_xms_pin_size_report(r, ferric_bank_limit / 1024U, FXMS_GAP_KIB,
                                        ferric_live_mark,
                                        r == &ferric_alt_ring ? 2U : 1U);
     } else
@@ -302,8 +306,13 @@ static int ferric_load_bank(const char *path, int direct_sf2,
     if (!file)
         return 0;
     if (fseek(file,0L,SEEK_END) || (size = ftell(file)) < 12 ||
-        (unsigned long)size > ASB_MAX_BYTES || fseek(file,0L,SEEK_SET))
+        fseek(file,0L,SEEK_SET))
         goto done;
+    if ((unsigned long)size > ferric_bank_limit) {
+        printf("ALISF: input is %lu bytes, limit %lu\\n",
+               (unsigned long)size,(unsigned long)ferric_bank_limit);
+        goto done;
+    }
     if (direct_sf2) {
         struct ferric_sf_input input;
         struct tsf_stream stream;
@@ -493,15 +502,23 @@ static int ferric_int31_installed;
         return ferric_foreground_bank(argv[1] + 7);
     }
 #ifdef FERRIC_PAIR_TSR_TEST
-    if (argc == 2 && !strncmp(argv[1], "/FPAIRTSR:", 10)) {
+    if (argc == 2 && (!strncmp(argv[1], "/FPAIRTSR:", 10) ||
+                      !strncmp(argv[1], "/FPAIRTSR32:", 12))) {
+        unsigned prefix = argv[1][9] == ':' ? 10 : 12;
+        if (prefix == 12) ferric_bank_limit = ASB_MAX_BYTES;
         bOMode = OM_DOS;
         _linear_rmstack = _get_linear_rmstack(&rmstksel);
-        if (ferric_live_pair_probe(argv[1] + 10, 1))
+        if (ferric_live_pair_probe(argv[1] + prefix, 1))
             return 1;
         ferric_live_mark(0, "tsr-enter");
         goto ferric_pair_tsr;
     }
 #endif
+    if (argc == 2 && !strncmp(argv[1], "/FLIVEPAIR32:", 13)) {
+        bOMode = OM_DOS;
+        ferric_bank_limit = ASB_MAX_BYTES;
+        return ferric_live_pair_probe(argv[1] + 13, 0);
+    }
     if (argc == 2 && !strncmp(argv[1], "/FLIVEPAIR:", 11)) {
         bOMode = OM_DOS;
         return ferric_live_pair_probe(argv[1] + 11, 0);
@@ -668,11 +685,14 @@ static int ferric_int31_installed;
             }
             if (ferric_live_requested &&
                 (ferric_note_ring.kib != FERRIC_LIVE_KIB ||
+                 ferric_alt_ring.kib != FERRIC_LIVE_KIB ||
+                 ferric_note_ring.map.size != ferric_bank_limit ||
+                 ferric_alt_ring.map.size != ferric_bank_limit ||
                  ferric_alt_ring.state != FXMS_PINNED ||
                  !ferric_xms_info(&ferric_alt_ring.xms, ferric_alt_ring.handle, 1, FERRIC_LIVE_KIB) ||
                  !ferric_native_sf_live(gm.hAU, ferric_alt_ring.physical,
                       NearPtr(ferric_note_ring.map.address), ferric_note_ring.handle,
-                      NearPtr(ferric_alt_ring.map.address), ferric_alt_ring.handle))) {
+                      NearPtr(ferric_alt_ring.map.address), ferric_alt_ring.handle, ferric_bank_limit))) {
                 printf("ALIFONT: live bank admission refused\\n");
                 goto errexit;
             }
@@ -708,6 +728,11 @@ static int ferric_int31_installed;
     text = once(text, '            argv[i]++;\n            for( j = 0;', '''            argv[i]++;
             if (strlen(argv[i]) == 10 && !memicmp(argv[i], "FALINATIVE", 10)) {
                 ferric_native_requested = 1;
+                continue;
+            }
+            if (strlen(argv[i]) == 8 && !memicmp(argv[i], "FALIVE32", 8)) {
+                ferric_live_requested = 1;
+                ferric_bank_limit = ASB_MAX_BYTES;
                 continue;
             }
             if (strlen(argv[i]) == 6 && !memicmp(argv[i], "FALIVE", 6)) {
