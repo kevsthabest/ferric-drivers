@@ -62,3 +62,33 @@ DynaBook kit. A stock or ordinary DOS boot must be unchanged.
 For a future original DOS game lead see the separate SQ3 demo provenance
 notes. An original demo pass would only characterize its actual polling and
 timing behavior; it would not certify IRQ9 or general game compatibility.
+
+
+## Source audit: why a count-only wrapper is insufficient
+
+In pinned upstream [SNDISR.C](https://github.com/Baron-von-Riedesel/VSBHDA/blob/d14149613d26caa5680d65748c6b8ed0283a6d12/src/SNDISR.C#L294-L310),
+the handler can enable interrupts before choosing buffer space. The [mix and
+write sequence](https://github.com/Baron-von-Riedesel/VSBHDA/blob/d14149613d26caa5680d65748c6b8ed0283a6d12/src/SNDISR.C#L702-L714)
+consumes MIDI messages and advances synth voices before the guarded write
+knows the exact allowed length. Changing the return value would report loss
+after those irreversible changes, not prevent them. The native hardware MIDI
+patch also calls `ferric_native_midi_tick` immediately after accepting an
+audio IRQ; MMIO programmed hardware voices cannot be rolled back by a PCM
+transaction.
+
+Pinned [TinySoundFont](https://github.com/Baron-von-Riedesel/VSBHDA/blob/d14149613d26caa5680d65748c6b8ed0283a6d12/src/tsf/TSF.H)
+does not provide a checkpoint we can use in this interrupt. Its `tsf_copy`
+allocates a new object and intentionally clears its voice array, voice count
+and channel state, so copying it does not resume current playback. A
+transactional software option must preallocate and bound a faithful
+voice/channel/event-state checkpoint, render to private staging PCM, reverify
+epoch/ownership/forward progress immediately before an exact copy, and only
+then publish the committed synth state. Otherwise the backend must guarantee
+an exclusive, exact writable window for the **entire** effectful render and
+copy, including a trustworthy no-lap bound while a throttled CPU renders.
+Neither guarantee exists in current source. Keep hardware MIDI scheduling
+separate until its own safe timing/ownership contract is demonstrated.
+
+The host-only `native_frame_contract.h` demonstrates terminal refusal when
+the proposed exact-copy promise is violated; it is not a driver seam or a
+state checkpoint. Leave the existing API and working boot route untouched.
