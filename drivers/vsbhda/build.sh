@@ -101,6 +101,7 @@ if [ "${FERRIC_VSBHDA_STANDALONE:-0}" = 1 ]; then
 fi
 # This executable is for a disposable emulator, never for native packaging.
 if [ "${FERRIC_VSBHDA_GUS_REHEARSAL:-0}" = 1 ]; then
+    sed -i '/^$(OUTD)\/ICH.DRV:/,+1 s/@jwlink /@$(LINK) /' LinuxDrv.mak
     mkdir -p owgusdrv
     make -s -f LinuxDrv.mak OUTD=owgusdrv owgusdrv/ICH.DRV CC=wcc386 CPP=wpp386 ASM="$asm" LIB=wlib LINK=wlink
     cp owgusdrv/ICH.DRV "$out/"
