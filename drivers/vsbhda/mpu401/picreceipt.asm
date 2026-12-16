@@ -24,9 +24,19 @@ receipt:
     mov al, 5
     out dx, al
     in al, dx
+    cmp word [81h], 2f20h
+    jne expected_positive
+    cmp byte [83h], 'N'
+    jne expected_positive
+    test al, al
+    jne fail
+    mov dx, rejected
+    jmp print_pass
+expected_positive:
     cmp al, 5ah
     jne fail
     mov dx, passed
+print_pass:
     mov ah, 9
     int 21h
     mov ax, 4c00h
@@ -39,3 +49,4 @@ fail:
     int 21h
 passed db 'MPUPIC: both specific virtual EOIs and BIOS clock PASS',13,10,'$'
 failed db 'MPUPIC: virtual EOI or BIOS clock FAIL',13,10,'$'
+rejected db 'MPUPIC: reversed specific EOIs rejected; BIOS clock PASS',13,10,'$'
