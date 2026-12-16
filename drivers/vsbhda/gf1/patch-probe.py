@@ -51,3 +51,27 @@ edit("PTRAP.C", [
     uint8_t value = (uint8_t)payload;
     if (ferric_gus_transport(0, port, flags, &payload)) return payload;'''),
 ])
+
+edit("SNDISR.C", [
+    ("static int SNDISR_Interrupt( void )", '''/* Disposable GUS fixture. No change to the shipping VSBHDA. */
+typedef void (*gus_pcm_writer)(void *, int16_t *, unsigned);
+extern unsigned ferric_gus_render(int16_t *, unsigned);
+
+void FerricGUS_OutputMix(int16_t *pcm, unsigned frames, gus_pcm_writer write, void *ctx)
+{
+    unsigned offset=0, mixed;
+    while (offset<frames &&
+           (mixed=ferric_gus_render(pcm+offset*2,frames-offset))!=0)
+        offset+=mixed;
+    write(ctx,pcm,frames*2);
+}
+
+static void gus_au_write(void *ctx, int16_t *pcm, unsigned samples)
+{
+    AU_writedata(ctx,pcm,samples);
+}
+
+static int SNDISR_Interrupt( void )'''),
+    ("    AU_writedata( isr.hAU, isr.pPCM, nSamples * 2 );",
+     "    FerricGUS_OutputMix(isr.pPCM,nSamples,gus_au_write,isr.hAU);"),
+])
