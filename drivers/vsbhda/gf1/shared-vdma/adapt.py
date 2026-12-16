@@ -39,13 +39,13 @@ edit("    UntrappedIO_OUT(port, byte);", """    /* Private DMA3 mode/mask comman
     if (gus_enabled && channelbase==0 && (byte & 3)==3 &&
         (index==DMA_REG_SINGLEMASK || index==DMA_REG_MODE)) return;
     UntrappedIO_OUT(port, byte);""")
-edit("#ifdef DMAREADLOG\n        dbgprintf(", """        if (gus_enabled && port==DMA_REG_STATUS_CMD) {
+edit("        }\n#ifdef DMAREADLOG\n        dbgprintf((\"VDMA.Read080F(status", """        }\n        if (gus_enabled && port==DMA_REG_STATUS_CMD) {
             const uint8_t tc = 1<<3;
             result = (result & ~(0x11<<3)) | (vdma.Complete & tc);
             vdma.Complete &= ~tc;
         }
 #ifdef DMAREADLOG
-        dbgprintf(""")
+        dbgprintf(("VDMA.Read080F(status""")
 edit("static const PORT_TRAP_HANDLER DMAPG_ph[] = {", "static const PORT_TRAP_HANDLER DMAPG_ph[] = {\n        AccPage, /* optional DMA3 page */")
 edit("    PTRAP_AddRange( 0x81, portmappg, DMAPG_ph );", """    if (gus_enabled) {
         VDMA_Virtualize(3, true);
