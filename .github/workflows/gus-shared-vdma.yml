@@ -19,5 +19,5 @@ jobs:
           git -C "$d/upstream" show FETCH_HEAD:src/VDMA.C > "$d/upstream.c"
           python3 "$src/adapt.py" "$d/upstream.c" "$d/candidate.c"
           for f in CONFIG PLATFORM DPMI LINEAR DMA VDMA VSB PTRAP; do : > "$d/$f.H"; done
-          cc -std=c99 -Wall -Wextra -Wno-sign-compare -I"$d" -fsanitize=undefined -fno-sanitize-recover=all "$src/test.c" -o "$d/test"
+          cc -std=c99 -Wall -Wextra -Wno-sign-compare -I"$d" -I"$src/.." -fsanitize=undefined -fno-sanitize-recover=all "$src/test.c" "$src/../gf1.c" "$src/../sample_engine.c" -o "$d/test"
           "$d/test"

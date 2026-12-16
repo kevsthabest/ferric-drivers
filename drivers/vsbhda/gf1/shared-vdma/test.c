@@ -2,6 +2,7 @@
 #include <string.h>
 #include "shim.h"
 #include "candidate.c"
+#include "sample_engine.h"
 
 static PORT_TRAP_HANDLER handlers[256];
 static unsigned physical_writes;
@@ -28,6 +29,18 @@ static void out(unsigned p,unsigned v) { assert(handlers[p]); handlers[p](p,v,TR
 static uint8_t in(unsigned p) { assert(handlers[p]); return handlers[p](p,0,0); }
 static void pair(unsigned p,unsigned v) { out(p,v&255); out(p,v>>8); }
 
+static int dma3_to_gf1(void *ignored,uint32_t offset,uint8_t *value)
+{
+    uint32_t addr=VDMA_GetBase(3)+VDMA_GetPos(3);
+    (void)ignored;
+    if (offset!=VDMA_GetPos(3) || VDMA_GetCount(3)<=0 ||
+        VDMA_IsMasked(3) || vdma.Modes[3]!=0x48 ||
+        addr<0x23344 || addr>=0x23347) return 0;
+    *value=mem[addr];
+    VDMA_UpdatePos(3,1);
+    return 1;
+}
+
 /* Explicit fixture-owned state: never looks up a global vector or writes PIC. */
 enum { GUS_IRQ=7 };
 struct route { unsigned pending, in_service; };
@@ -52,6 +65,10 @@ static int eoi(struct route *r,unsigned command)
 int main(void)
 {
     unsigned phys;
+    static uint8_t dram[GF1_RAM_BYTES];
+    struct gf1 gf1;
+    struct gf1_sample_engine engine;
+    int16_t pcm[6]={0};
     struct route route = {0,0};
     assert(!admit(3,5,11,1) && !admit(1,7,11,1) && !admit(1,5,7,1));
     assert(!admit(1,5,11,0) && admit(1,5,11,1));
@@ -70,7 +87,22 @@ int main(void)
     pair(6,0x3344); pair(7,2); out(0x82,2);
     assert(VDMA_GetBase(1)==0x11122 && VDMA_GetBase(3)==0x23344);
     assert(VDMA_GetCount(1)==8 && VDMA_GetCount(3)==3);
-    assert(VDMA_UpdatePos(1,2)==2 && VDMA_UpdatePos(3,3)==3);
+    memcpy(mem+0x23344,"\x20\xe0\x7f",3);
+    assert(gf1_init(&gf1,dram,sizeof dram));
+    assert(gf1_write(&gf1,GF1_REGISTER_SELECT,1,GF1_RESET));
+    assert(gf1_write(&gf1,GF1_DATA_HIGH,1,7));
+    assert(gf1_write(&gf1,GF1_DATA_HIGH,1,7));
+    gf1_sample_init(&engine,&gf1);
+    assert(gf1_upload_begin(&engine,32,3));
+    assert(gf1_upload_pump(&engine,1,dma3_to_gf1,NULL)==1);
+    assert(VDMA_UpdatePos(1,2)==2);
+    assert(gf1_upload_pump(&engine,2,dma3_to_gf1,NULL)==2);
+    assert(gf1_upload_take_complete(&engine));
+    assert(VDMA_GetPos(3)==3);
+    assert(gf1_sample_start(&engine,32,35,0x10000,15,0));
+    assert(gf1_sample_mix(&engine,pcm,3)==3);
+    assert(pcm[0]==0 && pcm[1]==8192 && pcm[2]==0 &&
+           pcm[3]==-8192 && pcm[4]==0 && pcm[5]==32512);
     route.pending=1;
     assert(!deliver(&route,128,255) && !deliver(&route,0,5));
     assert(deliver(&route,0,255) && !deliver(&route,0,255));
@@ -84,5 +116,5 @@ int main(void)
     sb_running=0;
     assert(in(8)==6 && in(8)==4); /* stock SB still completes and clears its own TC */
     assert(!physical_pic_writes);
-    puts("GUS/SB16: shared low-DMA flipflop, independent addresses and TC, virtual IRQ7 admission PASS");
+    puts("GUS/SB16: shared low-DMA flipflop, independent addresses and TC, exact GF1 PCM, virtual IRQ7 admission PASS");
 }
