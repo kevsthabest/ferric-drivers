@@ -75,6 +75,34 @@ int main(void)
     reg(&e,0x00,0);
     pcm[0]=0; pcm[1]=0;
     assert(e.sample.step==60211 && gf1_sample_mix(&e.sample,pcm,1)==1 && pcm[1]==8175);
+    /* The unmodified upstream sequence sets the ramp before voice GO. */
+    reg(&e,0x0d,0x0300);
+    reg(&e,0x07,0);
+    reg(&e,0x08,0xff00);
+    reg(&e,0x06,0x3f00);
+    reg(&e,0x09,0);
+    reg(&e,0x0d,0); reg(&e,0x0d,0);
+    assert(e.sample.ramp_delta==14817);
+    reg(&e,0x00,0x0800);
+    pcm[0]=0; pcm[1]=0;
+    assert(gf1_sample_mix(&e.sample,pcm,1)==1 && pcm[1]==0);
+    assert(e.sample.volume32==14817);
+    for (unsigned i=0;i<160;i++) {
+        uint32_t before=e.sample.volume32;
+        assert(gf1_sample_mix(&e.sample,pcm,1)==1);
+        assert(e.sample.volume32>=before);
+    }
+    assert(e.sample.volume32==(0xffu<<13) && !e.sample.ramp_delta);
+    reg(&e,0x0d,0x4000);
+    assert(e.sample.ramp_delta==-14817);
+    for (unsigned i=0;i<160;i++) {
+        uint32_t before=e.sample.volume32;
+        assert(gf1_sample_mix(&e.sample,pcm,1)==1);
+        assert(e.sample.volume32<=before);
+    }
+    assert(e.sample.volume32==0 && !e.sample.ramp_delta);
+    reg(&e,0x0d,0x0800); /* unsupported loop safely stays stopped */
+    assert(!e.sample.ramp_delta);
     reg(&e,0x4c,0);
     assert(!e.sample.playing && !e.terminal && ram[0x200]==0x20);
     puts("GF1 guest DMA/voice registers to deterministic PCM PASS");

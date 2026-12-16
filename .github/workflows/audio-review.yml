@@ -150,6 +150,10 @@ jobs:
             out/GUSTONE-REF.TXT
             out/GUSTONE-FERRIC.WAV
             out/GUSTONE-FERRIC.TXT
+            out/GUSTONE-RAMP-REF.WAV
+            out/GUSTONE-RAMP-REF.TXT
+            out/GUSTONE-RAMP-FERRIC.WAV
+            out/GUSTONE-RAMP-FERRIC.TXT
           if-no-files-found: error
       - name: Seal the isolated GUS WAV evidence
         run: |

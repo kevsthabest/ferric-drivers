@@ -70,3 +70,8 @@ in [QEMU's pinned GF1 mixer](https://github.com/qemu/qemu/blob/ae35f033b874c627d
 normalized to unity at register value FFFh. Larger voice-count settings adjust
 the single modeled voice's playback cadence relative to the 48 kHz sink;
 this is not implementation of additional voices or of volume ramps.
+
+The default upstream ramp now has its own reference/candidate lanes. The model
+implements only the bounded single-voice one-shot volume envelope; loop/ramp
+IRQ and additional voices still need qualification. Direct volume remains a
+separate regression rather than standing in for the upstream default.

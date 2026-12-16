@@ -53,7 +53,7 @@ static unsigned pm_words, rm_words;
 static struct gf1_dma3 dma;
 static uint32_t source, irq_code;
 static volatile uint8_t *resident_sleep;
-static unsigned pio_review, pio_blocker, pio_requested;
+static unsigned pio_review, pio_blocker, pio_requested, pio_ramp_advanced;
 static uint8_t pio_mix, pio_irq_latch, pio_dma_latch;
 static unsigned shared_mode, coex_mode, coex_armed;
 static int coex_code_sel=-1;
@@ -82,6 +82,12 @@ unsigned ferric_gus_render(int16_t *pcm, unsigned frames)
 {
     /* The coexistence test requires positive receipt of ordinary PIC EOI. */
     if (coex_mode && !pio_review && coex_virtual_eois!=1) return 0;
+    if (pio_review) {
+        uint32_t before=dma.gf1.sample.volume32;
+        unsigned n=gf1_sample_mix(&dma.gf1.sample,pcm,frames);
+        if (before!=dma.gf1.sample.volume32) pio_ramp_advanced=1;
+        return n;
+    }
     return dma_mode ? gf1_sample_mix(&dma.gf1.sample,pcm,frames) : 0;
 }
 static void check_output(void *ctx, int16_t *pcm, unsigned samples)
@@ -165,7 +171,7 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
             }
         } else {
             v=port==0x240 ? pio_mix : port==0x24b ? (pio_mix&0x40 ? pio_dma_latch : pio_irq_latch)
-              : (pio_requested ? 0x80|pio_blocker : 0);
+              : (pio_requested ? 0x80|pio_blocker|(pio_ramp_advanced?0x10:0) : 0);
             *value=(*value & ~UINT32_C(0xff))|v;
         }
         return 1; /* No physical 240h/24Bh configuration writes. */

@@ -12,6 +12,7 @@ struct gf1_register_engine {
     uint32_t count, first, end, current;
     uint16_t dma_address, frequency, volume;
     uint8_t dma_control, wave_control, pan, terminal, active_voices;
+    uint8_t ramp_first, ramp_last, ramp_rate;
 };
 void gf1_register_engine_init(struct gf1_register_engine *, struct gf1_guest *,
                               gf1_dma_read_byte, void *, uint32_t source_bytes);

@@ -13,6 +13,7 @@ void gf1_register_engine_init(struct gf1_register_engine *e, struct gf1_guest *g
     e->count=source_bytes;
     e->wave_control=3;
     gf1_sample_init(&e->sample,&g->core);
+    gf1_sample_direct_gain(&e->sample,0);
 }
 
 static uint32_t high(uint32_t old, uint16_t value)
@@ -76,7 +77,6 @@ static void commit(struct gf1_register_engine *e)
             e->sample.playing=0;
         } else {
             e->wave_control=hi;
-            gf1_sample_direct_gain(&e->sample,e->volume);
         }
         break;
     case 0x01: e->frequency=v; break;
@@ -84,13 +84,21 @@ static void commit(struct gf1_register_engine *e)
     case 0x03: e->first=low(e->first,v); break;
     case 0x04: e->end=high(e->end,v); break;
     case 0x05: e->end=low(e->end,v); break;
+    case 0x06: e->ramp_rate=hi; break;
+    case 0x07: e->ramp_first=hi; break;
+    case 0x08: e->ramp_last=hi; break;
     case 0x09:
         e->volume=v & 0xfff0u;
-        if (e->sample.playing) gf1_sample_direct_gain(&e->sample,e->volume);
+        gf1_sample_direct_gain(&e->sample,e->volume);
         break;
     case 0x0a: e->current=high(e->current,v); break;
     case 0x0b: e->current=low(e->current,v); break;
     case 0x0c: e->pan=hi & 15; break;
+    case 0x0d:
+        if (hi & ~0x40u) e->sample.ramp_delta=0;
+        else gf1_sample_ramp(&e->sample,e->ramp_first,e->ramp_last,e->ramp_rate,
+                             e->active_voices ? e->active_voices : 14,hi & 0x40);
+        break;
     }
 }
 
