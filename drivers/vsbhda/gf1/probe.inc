@@ -53,6 +53,8 @@ static unsigned pm_words, rm_words;
 static struct gf1_dma3 dma;
 static uint32_t source, irq_code;
 static volatile uint8_t *resident_sleep;
+static unsigned pio_review, pio_blocker, pio_requested;
+static uint8_t pio_mix, pio_irq_latch, pio_dma_latch;
 static unsigned shared_mode, coex_mode, coex_armed;
 static int coex_code_sel=-1;
 static __dpmi_raddr coex_old_timer;
@@ -79,7 +81,7 @@ int ferric_gus_virtual_pic_eoi(uint16_t port,uint8_t command)
 unsigned ferric_gus_render(int16_t *pcm, unsigned frames)
 {
     /* The coexistence test requires positive receipt of ordinary PIC EOI. */
-    if (coex_mode && coex_virtual_eois!=1) return 0;
+    if (coex_mode && !pio_review && coex_virtual_eois!=1) return 0;
     return dma_mode ? gf1_sample_mix(&dma.gf1.sample,pcm,frames) : 0;
 }
 static void check_output(void *ctx, int16_t *pcm, unsigned samples)
@@ -153,6 +155,21 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
         }
         return 1; /* Guest EOI never changes physical PIC state. */
     }
+    if (pio_review && width==1 && (port==0x240 || port==0x24b || port==0x33e)) {
+        uint8_t v=(uint8_t)*value;
+        if (flags & TRAPF_OUT) {
+            if (port==0x240) pio_mix=v;
+            if (port==0x24b) {
+                if (pio_mix&0x40) pio_dma_latch=v;
+                else pio_irq_latch=v;
+            }
+        } else {
+            v=port==0x240 ? pio_mix : port==0x24b ? (pio_mix&0x40 ? pio_dma_latch : pio_irq_latch)
+              : (pio_requested ? 0x80|pio_blocker : 0);
+            *value=(*value & ~UINT32_C(0xff))|v;
+        }
+        return 1; /* No physical 240h/24Bh configuration writes. */
+    }
     if (coex_mode && rm && width==1 && port==0x33e && !(flags & TRAPF_OUT)) {
         unsigned reply=0;
         if (coex_armed && dma.gf1.sample.active)
@@ -181,6 +198,17 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
                 candidate<0x5000 || candidate>0x9fffd ||
                 (candidate&0xffff)>0xfffd) return 1;
             source=candidate;
+        }
+        if (pio_review && !pio_requested && write && gus.core.selected==0x00 &&
+            !gus.core.voice && ((port==0x344 && width==2 && !(pair&0x0300)) ||
+             (port==0x345 && width==1 && !(pair&3)))) {
+            unsigned flags_hi=width==2 ? pair>>8 : pair;
+            pio_requested=1;
+            if (dma.gf1.volume!=0xfff0) pio_blocker|=1;
+            if (flags_hi&~8u) pio_blocker|=2;
+            if ((dma.gf1.first|dma.gf1.end)&511u ||
+                dma.gf1.current!=dma.gf1.first || dma.gf1.first>=dma.gf1.end)
+                pio_blocker|=4;
         }
         if (!gf1_register_access(&dma.gf1,port,width,write,&pair)) return 0;
         if (start && dma.gf1.sample.active) {
@@ -306,6 +334,16 @@ static int shared_dma_byte(void *unused,uint32_t offset,uint8_t *value)
 
 static int gus_coex_prepare(void)
 {
+    if (pio_review) {
+        if (!gf1_guest_init(&gus,1,no_claim,NULL,sample_ram,sizeof(sample_ram)) ||
+            !PTRAP_AddRange(0x240,0x801,ports) ||
+            !PTRAP_AddRange(0x342,0x2f,ports) ||
+            !PTRAP_AddRange(0x33e,1,ports)) return 0;
+        gf1_register_engine_init(&dma.gf1,&gus,NULL,NULL,0);
+        shared_mode=5;
+        dma_mode=1;
+        return 1;
+    }
     irq_code=probe_alloc(&coex_code_sel);
     if (!irq_code ||
         !gf1_guest_init(&gus,1,no_claim,NULL,sample_ram,sizeof(sample_ram)) ||

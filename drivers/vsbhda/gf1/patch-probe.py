@@ -28,7 +28,8 @@ edit("MAIN.C", [
         bOMode = OM_DOS;
         return ferric_gus_rehearse(!strcmp(argv[1], "/FGUSRM"), !strcmp(argv[1], "/FGUSWAV") ? 2 : !strcmp(argv[1], "/FGUSIRQ") ? 3 : !strcmp(argv[1], "/FGUSSHARED") ? 5 : !strcmp(argv[1], "/FSBDMA") ? 6 : !strcmp(argv[1], "/FGUSDMA"));
     }
-    if (argc > 1 && !strcmp(argv[1], "/FGUSSB")) {
+    if (argc > 1 && (!strcmp(argv[1], "/FGUSSB") || !strcmp(argv[1], "/FGUSPIO"))) {
+        pio_review=!strcmp(argv[1], "/FGUSPIO");
         coex_mode=1;
         memmove(&argv[1], &argv[2], (argc-1)*sizeof(*argv));
         --argc;
@@ -46,7 +47,7 @@ edit("MAIN.C", [
     }
     VSB_Init( gvars.base, gvars.irq, gvars.dma, gvars.hdma, gvars.type, gm.hAU );'''),
     ('        if (bOMode & OM_DOS ) bOMode = OM_DIRECT;',
-     'ferric_gus_tsr:\n        if (coex_mode) { if (!gus_coex_timer_start()) goto errexit; printf("GUSSB: %s\\n","resident shared-DMA mixer armed"); }\n        if (bOMode & OM_DOS ) bOMode = OM_DIRECT;'),
+     'ferric_gus_tsr:\n        if (coex_mode) { if (!pio_review && !gus_coex_timer_start()) goto errexit; printf("GUSSB: %s\\n","resident shared-DMA mixer armed"); }\n        if (bOMode & OM_DOS ) bOMode = OM_DIRECT;'),
     ('        __dpmi_free_dos_memory( rmstksel ); /* free _linear_rmstack */',
      '        if (!resident_mode && !coex_mode) __dpmi_free_dos_memory( rmstksel ); /* free _linear_rmstack */'),
 ])
