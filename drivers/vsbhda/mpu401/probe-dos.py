@@ -10,7 +10,8 @@ base, executable, qpi = map(Path, sys.argv[1:])
 host = smoke["pair_host"]()
 failed = []
 for mode, marker in [("PM", "MPUIRQ: PM HDPMI port traps PASS"),
-                     ("RM", "MPUIRQ: RM QPI timed vector 71h PASS")]:
+                     ("RM", "MPUIRQ: RM QPI timed vector 71h PASS"),
+                     ("ASYNC", "MPUIRQ: RM active timer vector 71h PASS")]:
     # Isolate both legs so a trap fault or incomplete teardown in one
     # run does not suppress evidence from the other.
     try:
