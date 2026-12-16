@@ -48,6 +48,7 @@ static uint8_t sample_ram[GF1_RAM_BYTES];
 static unsigned pm_words, rm_words;
 static struct gf1_dma3 dma;
 static uint32_t source, irq_code;
+static volatile uint8_t *resident_sleep;
 static unsigned resident_mode, client_phase, client_completed;
 static unsigned irq_mode, delivery_pending, irq_pumps, irq_eois;
 static unsigned dma_mode, dma_ports_done, output_calls, output_samples;
@@ -89,6 +90,7 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
                 gf1_dma3_init(&dma,&gus,guest_byte,NULL);
                 dma_ports_done=irq_pumps=irq_eois=0;
                 client_phase=1;
+                if (resident_sleep) *resident_sleep=0;
             }
         } else if (port<0x33d) {
             reply=(source >> ((port-0x33a)*8)) & 0xff;
@@ -121,7 +123,10 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
         delivery_pending=0;
         if (gf1_dma3_eoi(&dma,7)) {
             ++irq_eois;
-            if (resident_mode) client_phase=2;
+            if (resident_mode) {
+                client_phase=2;
+                if (resident_sleep) *resident_sleep=1;
+            }
         }
         return 1; /* Guest EOI never changes physical PIC state. */
     }
@@ -408,6 +413,8 @@ static int ferric_gus_rehearse(int rm, int dma_request)
         memcpy(NearPtr(irq_code+blob_word(8)),&old_timer,4);
         v.v86.segment=(uint16_t)(irq_code>>4);
         v.v86.offset=(uint16_t)blob_word(6);
+        resident_sleep=NearPtr(irq_code+blob_word(14));
+        *resident_sleep=1;
         if (probe_timer_vector_set(&v)) goto done;
         printf("GUSPROBE: %s\n","resident V86 IRQ7 test installed");
         return 0; /* Scratch VM owns DOS allocations and traps until power-off. */
