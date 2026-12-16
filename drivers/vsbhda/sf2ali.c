@@ -37,10 +37,11 @@ done:
 
 static const char *inspect_reason(unsigned long long input, unsigned long long total,
                                   unsigned long long largest, uint32_t projected,
-                                  const char *layout, uint32_t limit)
+                                  const char *layout, uint32_t limit,
+                                  const char *bank_limit)
 {
     if (input > limit) return "input file byte limit";
-    if (total > ASB_MAX_ROWS) return "bank region limit (2048)";
+    if (total > ASB_MAX_ROWS) return bank_limit;
     if (layout) return layout;
     if (projected > limit) return "compiled bank byte limit";
     if (largest > 128) return "preset region limit (128)";
@@ -57,6 +58,7 @@ static int inspect_font(const char *path)
     unsigned bank = 0, program = 0, n = 0;
     uint32_t size = 0;
     const char *layout = NULL, *r24, *r32;
+    char bank_limit[48];
     int i, complete_ids = 1;
     struct job *jobs = NULL;
     uint8_t *encoded = NULL;
@@ -99,8 +101,9 @@ static int inspect_font(const char *path)
     }
     if (layout) printf("Projected ASB: unavailable (%s)\n",layout);
     else printf("Projected ASB: %lu bytes\n",(unsigned long)size);
-    r24 = inspect_reason((unsigned long long)input,total,largest,size,layout,ASB_DEFAULT_BYTES);
-    r32 = inspect_reason((unsigned long long)input,total,largest,size,layout,ASB_MAX_BYTES);
+    snprintf(bank_limit,sizeof(bank_limit),"bank region limit (%u)",ASB_MAX_ROWS);
+    r24 = inspect_reason((unsigned long long)input,total,largest,size,layout,ASB_DEFAULT_BYTES,bank_limit);
+    r32 = inspect_reason((unsigned long long)input,total,largest,size,layout,ASB_MAX_BYTES,bank_limit);
     if (!r32) {
         encoded = malloc(size);
         if (!encoded || !asb_emit(font,jobs,n,encoded,size)) {

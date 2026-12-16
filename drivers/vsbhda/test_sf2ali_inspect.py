@@ -30,8 +30,13 @@ with tempfile.TemporaryDirectory() as tmp:
     bank.unlink()
     inspect(fixture(129), 1, "Flattened regions: 129", "Largest preset: 129 regions",
             "Projected ASB: 35932 bytes", "preset region limit (128)")
-    inspect(fixture(2049), 1, "Flattened regions: 2049", "Largest preset: 2049 regions",
-            "Projected ASB: 558172 bytes", "bank region limit (2048)")
+    inspect(fixture(128, 32), 0, "Flattened regions: 4096", "Largest preset: 128 regions",
+            "24 MiB mode: PASS", "32 MiB mode: PASS")
+    subprocess.run([tool, font, bank], check=True)
+    bank.unlink()
+    inspect(fixture(128, 33), 1, "Flattened regions: 4224", "Largest preset: 128 regions",
+            "24 MiB mode: REFUSED: bank region limit (4096)",
+            "32 MiB mode: REFUSED: bank region limit (4096)")
     # Pad with an unknown RIFF chunk, leaving all actual samples identical.
     # The host parser can prepare the bank; DOS still caps input file bytes.
     tiny = fixture()

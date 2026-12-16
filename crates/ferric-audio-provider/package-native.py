@@ -68,7 +68,8 @@ launch a game on an unconfirmed switch; check ALIBANK status again.
 Alternatively add /FALIVE instead of /FSALT to load banks on demand.
 This reserves two 24 MiB XMS windows by default. Use /FALIVE32 instead
 to reserve two 32 MiB windows (64 MiB XMS plus temporary loading memory).
-Use the ALIFONT and VSBHDA binaries from this same bundle.
+This build accepts up to 4096 regions per bank; the per-preset and per-note
+limits are unchanged. Use ALIFONT and VSBHDA from this same bundle.
 At the DOS prompt in this package
 directory, ALIFONT lists C:\\SF2 SoundFonts; ALIFONT NAME.SF2 switches to
 that file. You can also use VSBHDA /FLOAD:C:\\SF2\\NAME.SF2 directly.

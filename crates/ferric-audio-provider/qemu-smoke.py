@@ -29,8 +29,8 @@ COMMANDS = [
 
 
 
-def soundfont_fixture(zones=1):
-    """One self-authored looped triangle-wave piano preset, no bundled bank."""
+def soundfont_fixture(zones=1, presets=1):
+    """Self-authored looped triangle; optionally reuse it in many regions."""
     import struct
 
     def rec(fmt, *values):
@@ -42,8 +42,8 @@ def soundfont_fixture(zones=1):
     def group(tag, *parts):
         return chunk(b"LIST", tag + b"".join(parts))
 
-    def preset(name, bag):
-        return rec("20sHHHIII", name, 0, 0, bag, 0, 0, 0)
+    def preset(name, bag, program=0):
+        return rec("20sHHHIII", name, program, 0, bag, 0, 0, 0)
 
     def sample(name, start, end, loop_start, loop_end):
         return rec("20sIIIIIBbHH", name, start, end, loop_start, loop_end, 22050, 60, 0, 0, 1)
@@ -52,16 +52,26 @@ def soundfont_fixture(zones=1):
     sdta = group(b"sdta", chunk(b"smpl", wave + b"\0" * 92))
     info = group(b"INFO", chunk(b"ifil", rec("HH", 2, 1)), chunk(b"isng", b"EMU8000\0"),
                  chunk(b"INAM", b"Ferric QEMU tone\0"))
+    # Assign disjoint notes for valid multi-region banks. Keep the original
+    # single-region fixture byte-for-byte identical.
+    if zones == 1:
+        instrument_gens = rec("HHHH", 54, 1, 53, 0)
+        stride = 2
+    else:
+        instrument_gens = b"".join(
+            rec("HHHHHH", 43, (i % 128) * 257, 54, 1, 53, 0) for i in range(zones)
+        )
+        stride = 3
     pdta = group(
         b"pdta",
-        chunk(b"phdr", preset(b"Ferric test", 0) + preset(b"EOP", 1)),
-        chunk(b"pbag", rec("HHHH", 0, 0, 1, 0)),
+        chunk(b"phdr", b"".join(preset(b"Ferric test", i, i) for i in range(presets)) + preset(b"EOP", presets)),
+        chunk(b"pbag", b"".join(rec("HH", i, 0) for i in range(presets + 1))),
         chunk(b"pmod", bytes(10)),
-        chunk(b"pgen", rec("HHHH", 41, 0, 60, 0)),
+        chunk(b"pgen", rec("HH", 41, 0) * presets + rec("HH", 60, 0)),
         chunk(b"inst", rec("20sH20sH", b"Triangle", 0, b"EOI", zones)),
-        chunk(b"ibag", b"".join(rec("HH", i * 2, 0) for i in range(zones + 1))),
+        chunk(b"ibag", b"".join(rec("HH", i * stride, 0) for i in range(zones + 1))),
         chunk(b"imod", bytes(10)),
-        chunk(b"igen", rec("HHHH", 54, 1, 53, 0) * zones + rec("HH", 60, 0)),
+        chunk(b"igen", instrument_gens + rec("HH", 60, 0)),
         chunk(b"shdr", sample(b"Triangle", 0, 512, 64, 448) + sample(b"EOS", 512, 512, 512, 512)),
     )
     return chunk(b"RIFF", b"sfbk" + info + sdta + pdta)
@@ -298,9 +308,9 @@ def main():
             ], [
                 "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                 "HDPMI32I -r > COM1",
-                "VSBHDA /FLIVEPAIR:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "VSBHDA /FLIVEPAIR:G4096.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
                 *COMMANDS[-6:],
-            ], fixtures=[*sf_files[:1], host], memory_mib=256)
+            ], fixtures=[("G4096.SF2", soundfont_fixture(128, 32)), host], memory_mib=256)
             expected = [
                 "slot=0 map-enter", "slot=0 map-return",
                 "slot=1 load-enter", "slot=1 map-enter", "slot=1 map-return", "slot=1 load-return",
@@ -312,7 +322,21 @@ def main():
             markers = [line.strip()[len("ALIPAIR: "):]
                        for line in pair.splitlines() if line.startswith("ALIPAIR: ")]
             if markers != expected:
-                raise SystemExit("Two-window HDPMI startup trace mismatch")
+                raise SystemExit("4096-region two-window HDPMI startup trace mismatch")
+
+            # Keep negative controls separate from the resident test.
+            rejects = run(args.base, [
+                (qpiemu, "QPIEMU.DLL"), (drop / "VSBHDA.EXE", "VSBHDA.EXE"),
+            ], [
+                "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+                "HDPMI32I -r > COM1",
+                "VSBHDA /FASFCHECK:G4224.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+                "VSBHDA /FASFCHECK:P129.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+                *COMMANDS[-6:],
+            ], fixtures=[("G4224.SF2", soundfont_fixture(128, 33)),
+                         ("P129.SF2", soundfont_fixture(129)), host], memory_mib=256)
+            if rejects.count("ALISF: direct load refused") != 2:
+                raise SystemExit("Bank or preset region limit negative control failed")
 
             # Separate disposable boot. Exit through MAIN.C's real TSR tail
             # with both XMS locks held, then enter HDPMI from another client.
