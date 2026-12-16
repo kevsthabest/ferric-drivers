@@ -155,7 +155,9 @@ def run_split(mode,target,stream=False,live=False):
         ], fixtures=[smoke["pair_host"](),("TONE.SF2",smoke["soundfont_fixture"]())], memory_mib=256,
            extra_qemu=["-audiodev", f"wav,id=mpusplit,path={wav},out.frequency=48000", "-device", "AC97,audiodev=mpusplit"])
         assert "MPUSPLIT: scratch synthesis reached all exact PCM frame deadlines PASS" in serial
-        if stream:
+        if live:
+            assert "MPULIVE: both standard track requests refilled during audio playback PASS" in serial
+        elif stream:
             assert "MPUSTRM: two complete timed track events via ordinary MPU ports PASS" in serial
         with wave.open(str(wav),"rb") as f:
             assert (f.getsampwidth(),f.getnchannels(),f.getframerate()) == (2,2,48000)
