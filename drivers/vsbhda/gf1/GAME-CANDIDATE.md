@@ -62,3 +62,11 @@ Then try the publicly distributed [DOSkutsu game and SETUP](https://github.com/e
 Gravis sound-effects test with its game assets. The full game's GUS music
 also needs user-supplied Gravis `.PAT` instruments, which are not necessary
 for the first upstream tone gate.
+
+## Direct-volume and rate reference for this gate
+
+The bounded direct-gain conversion follows the GF1 exponent/mantissa law
+in [QEMU's pinned GF1 mixer](https://github.com/qemu/qemu/blob/ae35f033b874c627d81d51070187fbf55f0bf1a7/hw/audio/gusemu_mixer.c),
+normalized to unity at register value FFFh. Larger voice-count settings adjust
+the single modeled voice's playback cadence relative to the 48 kHz sink;
+this is not implementation of additional voices or of volume ramps.

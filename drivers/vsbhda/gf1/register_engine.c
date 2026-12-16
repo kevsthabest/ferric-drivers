@@ -24,6 +24,16 @@ static uint32_t low(uint32_t old, uint16_t value)
     return (old & UINT32_C(0x1fff0000)) | value;
 }
 
+static uint32_t output_step(const struct gf1_register_engine *e)
+{
+    uint32_t freq=e->frequency>>1;
+    /* A programmed voice count sets the native GF1 DAC cadence
+     * (44.1 kHz at 14 voices); the disposable sink renders at 48 kHz.
+     * 617400*128/48000 simplifies to 8232/5 without a wide multiply.
+     * Unprogrammed fixture cadence remains unchanged. */
+    return e->active_voices ? freq*UINT32_C(8232)/(5u*e->active_voices) : freq<<7;
+}
+
 static void commit(struct gf1_register_engine *e)
 {
     struct gf1 *g=&e->guest->core;
@@ -34,6 +44,11 @@ static void commit(struct gf1_register_engine *e)
         return;
     }
     switch (g->selected) {
+    case 0x0e:
+        e->active_voices=(hi&31)+1;
+        if (e->active_voices<14) e->active_voices=14;
+        if (e->sample.playing) e->sample.step=output_step(e);
+        return;
     case 0x41:
         if (!(hi & 1)) {
             e->sample.active=0;
@@ -53,20 +68,26 @@ static void commit(struct gf1_register_engine *e)
     switch (g->selected) {
     case 0x00:
         e->wave_control=3;
-        if ((hi & ~8u) || e->volume!=0xfff0 ||
+        if ((hi & ~8u) ||
             (e->first & 511) || (e->end & 511) ||
             e->current!=e->first ||
             !gf1_sample_start(&e->sample,e->first>>9,e->end>>9,
-                              (uint32_t)(e->frequency>>1)<<7,e->pan,hi & 8)) {
+                              output_step(e),e->pan,hi & 8)) {
             e->sample.playing=0;
-        } else e->wave_control=hi;
+        } else {
+            e->wave_control=hi;
+            gf1_sample_direct_gain(&e->sample,e->volume);
+        }
         break;
     case 0x01: e->frequency=v; break;
     case 0x02: e->first=high(e->first,v); break;
     case 0x03: e->first=low(e->first,v); break;
     case 0x04: e->end=high(e->end,v); break;
     case 0x05: e->end=low(e->end,v); break;
-    case 0x09: e->volume=v & 0xfff0u; break;
+    case 0x09:
+        e->volume=v & 0xfff0u;
+        if (e->sample.playing) gf1_sample_direct_gain(&e->sample,e->volume);
+        break;
     case 0x0a: e->current=high(e->current,v); break;
     case 0x0b: e->current=low(e->current,v); break;
     case 0x0c: e->pan=hi & 15; break;
