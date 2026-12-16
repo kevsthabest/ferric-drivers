@@ -62,6 +62,19 @@ int main(void)
            pcm[4]==0 && pcm[5]==32512 && pcm[6]==0 && pcm[7]==0);
     out(&e,0x343,1,0x80);
     assert(in(&e,0x345,1)==3);
+    reg(&e,0x09,0x0000);
+    reg(&e,0x00,0);
+    pcm[0]=0; pcm[1]=0;
+    assert(gf1_sample_mix(&e.sample,pcm,1)==1 && pcm[1]==0);
+    reg(&e,0x09,0xf000); /* half-ish logarithmic amplitude */
+    reg(&e,0x00,0);
+    pcm[0]=0; pcm[1]=0;
+    assert(gf1_sample_mix(&e.sample,pcm,1)==1 && pcm[1]==4104);
+    reg(&e,0x09,0xffe0); /* exact gain requested by upstream GUSTONE */
+    reg(&e,0x0e,0xcd00); /* 14 timed voices, still only voice 0 renders */
+    reg(&e,0x00,0);
+    pcm[0]=0; pcm[1]=0;
+    assert(e.sample.step==60211 && gf1_sample_mix(&e.sample,pcm,1)==1 && pcm[1]==8175);
     reg(&e,0x4c,0);
     assert(!e.sample.playing && !e.terminal && ram[0x200]==0x20);
     puts("GF1 guest DMA/voice registers to deterministic PCM PASS");

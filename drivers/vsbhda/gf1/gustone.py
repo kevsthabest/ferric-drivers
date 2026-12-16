@@ -87,13 +87,9 @@ for control in (True,False):
             assert di, "missing separate model observer"
             flags=int(di[1],16)
             assert flags&0x80, "upstream never reached a GF1 voice start"
-            if blocks<2:
-                assert flags&7, "silent despite no known rejected voice-start field"
-                print("GUSTONE: PIO detection/upload and voice-start stream reached; "
-                      f"first rejected fields: volume={bool(flags&1)} "
-                      f"control={bool(flags&2)} geometry={bool(flags&4)}",flush=True)
-            else:
-                print("GUSTONE: candidate produced the upstream tone",flush=True)
+            assert not (flags&7), "GF1 voice start still refused"
+            assert blocks>=2,"candidate did not produce the upstream tone"
+            print("GUSTONE: candidate produced the upstream tone",flush=True)
         out=base.parent/("GUSTONE-REF.WAV" if control else "GUSTONE-FERRIC.WAV")
         out.write_bytes(wav.read_bytes())
         out.with_suffix(".TXT").write_text(serial)

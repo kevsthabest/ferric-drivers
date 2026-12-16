@@ -204,7 +204,6 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
              (port==0x345 && width==1 && !(pair&3)))) {
             unsigned flags_hi=width==2 ? pair>>8 : pair;
             pio_requested=1;
-            if (dma.gf1.volume!=0xfff0) pio_blocker|=1;
             if (flags_hi&~8u) pio_blocker|=2;
             if ((dma.gf1.first|dma.gf1.end)&511u ||
                 dma.gf1.current!=dma.gf1.first || dma.gf1.first>=dma.gf1.end)
