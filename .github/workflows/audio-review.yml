@@ -30,7 +30,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Test passive audio PCI capture triage
-        run: python3 scripts/test_audit_audio_pcievid.py
+        run: |
+          python3 scripts/test_audit_audio_pcievid.py
+          cc -std=c99 -Wall -Wextra -Werror -pedantic drivers/vsbhda/mpu401/test_split_witness.c -o /tmp/ich-split-witness
+          /tmp/ich-split-witness
       - name: Build pinned audio CI image
         run: |
           if ! docker build -t ferric-audio-check .; then
