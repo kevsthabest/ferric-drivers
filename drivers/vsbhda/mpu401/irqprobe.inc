@@ -21,7 +21,12 @@ static volatile uint8_t *probe_live;
 static uint8_t probe_query, probe_armed;
 static int probe_resident, probe_music, probe_standard, probe_pic, probe_masks, probe_clock, probe_period, probe_split;
 unsigned Ferric_StreamMode;
-static unsigned probe_stream_refuse, probe_stream_retries;
+static unsigned probe_stream_refuse, probe_stream_retries, probe_stream_live;
+static unsigned probe_stream_off, probe_live_refills;
+static volatile unsigned probe_stream_lock;
+static unsigned probe_trylock(volatile unsigned *);
+#pragma aux probe_trylock = "mov eax,1" "xchg eax,[edx]" \
+    parm [edx] value [eax] modify exact [eax]
 volatile unsigned Ferric_SplitState; /* 0 off, 1 arm, 2 run, 3 done, 4 fault */
 static uint32_t probe_split_tick, probe_split_pos, probe_split_count;
 static void *probe_ich;
@@ -68,12 +73,19 @@ fail:
 }
 void Ferric_StreamTick(void)
 {
-    if (Ferric_StreamMode && Ferric_SplitState==2)
+    if (Ferric_StreamMode && Ferric_SplitState==2) {
+        if (probe_stream_live && probe_trylock(&probe_stream_lock)) {
+            Ferric_SplitState = 4;
+            return;
+        }
         (void)mpu401_bus_advance_us(&probe_bus,5000);
+        if (probe_stream_live) probe_stream_lock = 0;
+    }
 }
 int Ferric_StreamFinish(void)
 {
-    return probe_note==2 && probe_stream_retries==probe_stream_refuse;
+    return probe_note==2 && probe_stream_retries==probe_stream_refuse &&
+        (!probe_stream_live || (probe_stream_off==2 && probe_live_refills==2));
 }
 static void probe_ich_observe(unsigned finish)
 {
@@ -176,7 +188,13 @@ static int probe_sink(void *unused, const uint8_t *bytes, unsigned count)
 {
     (void)unused;
     if (Ferric_StreamMode) {
-        if (Ferric_SplitState!=2 || count!=3 || (bytes[0]&0xf0)!=0x90 || probe_note>=2) return 0;
+        if (Ferric_SplitState!=2 || count!=3) return 0;
+        if (probe_stream_live && (bytes[0]&0xf0)==0x80 && probe_stream_off<2) {
+            if (!Ferric_MPUQueueEvent(bytes,count)) return 0;
+            ++probe_stream_off;
+            return 1;
+        }
+        if ((bytes[0]&0xf0)!=0x90 || probe_note>=2) return 0;
         if (probe_stream_refuse && probe_note==1 && !probe_stream_retries) {
             ++probe_stream_retries;
             return 0; /* whole-event sink backpressure, never a partial enqueue */
@@ -192,13 +210,21 @@ static int probe_sink(void *unused, const uint8_t *bytes, unsigned count)
     return 1;
 }
 
-static uint8_t probe_port(uint16_t port, uint8_t value, uint16_t flags)
+static uint8_t probe_port_unlocked(uint16_t port, uint8_t value, uint16_t flags)
 {
-    if (Ferric_StreamMode && Ferric_SplitState) return (flags & TRAPF_OUT) ? value : 0xff;
+    if (Ferric_StreamMode && Ferric_SplitState &&
+        (!probe_stream_live || Ferric_SplitState>2)) return (flags & TRAPF_OUT) ? value : 0xff;
     if (flags & TRAPF_OUT) {
         ++probe_out;
-        (void)mpu401_bus_write(&probe_bus,port,value);
-        if (Ferric_StreamMode && port==0x330 && probe_bus.core.playing &&
+        {
+            unsigned track = probe_bus.core.receive;
+            (void)mpu401_bus_write(&probe_bus,port,value);
+            if (probe_stream_live && Ferric_SplitState==2 && port==0x330 &&
+                track<2 && probe_bus.core.receive==0xff &&
+                probe_bus.core.track[track].count==3 &&
+                (probe_bus.core.track[track].midi[0]&0xf0)==0x80) ++probe_live_refills;
+        }
+        if (!Ferric_SplitState && Ferric_StreamMode && port==0x330 && probe_bus.core.playing &&
             probe_bus.core.tempo==100 && probe_bus.core.timebase==120 &&
             probe_bus.core.active==3 && probe_bus.core.track[0].count==3 &&
             probe_bus.core.track[1].count==3 && probe_bus.core.track[0].delay &&
@@ -214,6 +240,18 @@ static uint8_t probe_port(uint16_t port, uint8_t value, uint16_t flags)
         (void)mpu401_bus_read(&probe_bus,port,&value);
     }
     return value;
+}
+static uint8_t probe_port(uint16_t port,uint8_t value,uint16_t flags)
+{
+    uint8_t result;
+    if (!probe_stream_live) return probe_port_unlocked(port,value,flags);
+    if (probe_trylock(&probe_stream_lock)) {
+        Ferric_SplitState = 4;
+        return 0xff;
+    }
+    result = probe_port_unlocked(port,value,flags);
+    probe_stream_lock = 0;
+    return result;
 }
 /* Only the disposable timer handler owns 332h. No PIT/PIC register is
  * touched by this gate. Dispatch happens in V86 after the callback returns. */
