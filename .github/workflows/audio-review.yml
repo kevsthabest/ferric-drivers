@@ -31,7 +31,15 @@ jobs:
           persist-credentials: false
       - name: Test passive audio PCI capture triage
         run: python3 scripts/test_audit_audio_pcievid.py
-      - run: docker build -t ferric-audio-check .
+      - name: Build pinned audio CI image
+        run: |
+          if ! docker build -t ferric-audio-check .; then
+            for prefix in mirror.gcr.io/library public.ecr.aws/docker/library; do
+              sed "s|^FROM debian:|FROM $prefix/debian:|" Dockerfile > "$RUNNER_TEMP/Dockerfile.audio"
+              if docker build -f "$RUNNER_TEMP/Dockerfile.audio" -t ferric-audio-check .; then exit 0; fi
+            done
+            exit 1
+          fi
       - name: Run host codec and claim-order tests
         run: |
           docker run --rm -v "$PWD:/work:ro" -w /tmp ferric-audio-check sh -ec '
