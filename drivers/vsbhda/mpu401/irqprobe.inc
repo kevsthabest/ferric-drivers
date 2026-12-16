@@ -154,19 +154,22 @@ static int ferric_mpu_rehearse(int real_mode)
 
 done:
     if (vector_set && probe_vector_set(&old_vec)) {
-        puts("MPUIRQ: vector restore failed; halt disposable VM");
+        printf("MPUIRQ: vector restore failed; halt disposable VM\n");
         for (;;) {}
     }
     if ((trap_cleanup || rm_setup) &&
         !PTRAP_Uninstall_PortTraps(rm_setup,!real_mode && trap_cleanup)) {
-        puts("MPUIRQ: trap restore failed; halt disposable VM");
+        printf("MPUIRQ: trap restore failed; halt disposable VM\n");
         for (;;) {}
     }
     if (code_sel >= 0 && __dpmi_free_dos_memory(code_sel)) stage = 8;
     if (sel >= 0 && _linear_rmstack && __dpmi_free_dos_memory(sel)) stage = 8;
     if (stage) printf("MPUIRQ: %s stage=%d in=%u out=%u note=%u FAIL\n",
                       real_mode ? "RM" : "PM",stage,probe_in,probe_out,probe_note);
-    else puts(real_mode ? "MPUIRQ: RM QPI timed vector 71h PASS" :
-                          "MPUIRQ: PM HDPMI port traps PASS");
+    /* VSBHDA's VIO printf honors DOS stdout redirection. libc puts does
+     * not use that channel, so a successful run can be invisible on COM1. */
+    else printf("MPUIRQ: %s PASS in=%u out=%u note=%u\n",
+                real_mode ? "RM QPI timed vector 71h" : "PM HDPMI port traps",
+                probe_in,probe_out,probe_note);
     return stage != 0;
 }
