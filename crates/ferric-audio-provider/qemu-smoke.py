@@ -29,7 +29,7 @@ COMMANDS = [
 
 
 
-def soundfont_fixture(zones=1):
+def soundfont_fixture(zones=1, presets=1, bad_loop=False):
     """One self-authored looped triangle-wave piano preset, no bundled bank."""
     import struct
 
@@ -42,8 +42,8 @@ def soundfont_fixture(zones=1):
     def group(tag, *parts):
         return chunk(b"LIST", tag + b"".join(parts))
 
-    def preset(name, bag):
-        return rec("20sHHHIII", name, 0, 0, bag, 0, 0, 0)
+    def preset(name, bag, program=0):
+        return rec("20sHHHIII", name, program, 0, bag, 0, 0, 0)
 
     def sample(name, start, end, loop_start, loop_end):
         return rec("20sIIIIIBbHH", name, start, end, loop_start, loop_end, 22050, 60, 0, 0, 1)
@@ -54,15 +54,15 @@ def soundfont_fixture(zones=1):
                  chunk(b"INAM", b"Ferric QEMU tone\0"))
     pdta = group(
         b"pdta",
-        chunk(b"phdr", preset(b"Ferric test", 0) + preset(b"EOP", 1)),
-        chunk(b"pbag", rec("HHHH", 0, 0, 1, 0)),
+        chunk(b"phdr", b"".join(preset(b"Ferric test", i, i) for i in range(presets)) + preset(b"EOP", presets)),
+        chunk(b"pbag", b"".join(rec("HH", i, 0) for i in range(presets + 1))),
         chunk(b"pmod", bytes(10)),
-        chunk(b"pgen", rec("HHHH", 41, 0, 60, 0)),
+        chunk(b"pgen", rec("HH", 41, 0) * presets + rec("HH", 60, 0)),
         chunk(b"inst", rec("20sH20sH", b"Triangle", 0, b"EOI", zones)),
         chunk(b"ibag", b"".join(rec("HH", i * 2, 0) for i in range(zones + 1))),
         chunk(b"imod", bytes(10)),
         chunk(b"igen", rec("HHHH", 54, 1, 53, 0) * zones + rec("HH", 60, 0)),
-        chunk(b"shdr", sample(b"Triangle", 0, 512, 64, 448) + sample(b"EOS", 512, 512, 512, 512)),
+        chunk(b"shdr", sample(b"Triangle", 0, 512, 64, 63 if bad_loop else 448) + sample(b"EOS", 512, 512, 512, 512)),
     )
     return chunk(b"RIFF", b"sfbk" + info + sdta + pdta)
 

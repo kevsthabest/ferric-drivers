@@ -30,7 +30,9 @@ Use the same pinned TinySoundFont header as the VSBHDA build
 With a C11 compiler, from the Ferric repository root:
 
 ```sh
-cc -std=c11 -O2 -I/path/to/VSBHDA/src/tsf drivers/vsbhda/sf2ali.c -lm -o sf2ali
+mkdir -p /tmp/sf2ali-tsf
+python3 drivers/vsbhda/prepare_sf2ali_tsf.py /path/to/VSBHDA/src/tsf/TSF.H /tmp/sf2ali-tsf/TSF.H
+cc -std=c11 -O2 -I/tmp/sf2ali-tsf drivers/vsbhda/sf2ali.c -lm -o sf2ali
 ./sf2ali MT32.SF2 GAME.ASB
 ```
 
@@ -46,6 +48,13 @@ It uses the actual converter's deduplication and projection rules. The
 2048-region and 128-region-per-preset limits apply in either mode. A pass
 does not guarantee that all notes fit the live voice budget or that DOS
 has enough free extended memory. Nothing is written by inspection.
+For an unsupported region, the host build also reports the preset, exact
+SF2 sample ID/name, and the sample and loop offsets seen by the converter.
+
+Use `./sf2ali --trial4096 YAMAHA.SF2` to encode and validate in memory under
+an experimental 4096-region cap. The per-preset and byte limits still apply.
+No ASB is written, and a trial pass does not imply the current DOS driver
+will accept the bank or that every note fits within its eight-layer limit.
 
 Only convert local banks you trust. The tool uses VSBHDA's TinySoundFont
 to resolve presets/instrument zones and won't overwrite an existing file.

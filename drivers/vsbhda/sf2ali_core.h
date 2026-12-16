@@ -15,16 +15,20 @@ job_order(const void *a, const void *b)
     uint32_t x = asb_id(((const struct job *)a)->row), y = asb_id(((const struct job *)b)->row);
     return x < y ? -1 : x != y;
 }
+struct asb_location { int preset, region; };
+
 /* Shared by the converter and inspector so size and layout rules agree. */
 static const char *asb_plan_checked(const tsf *font, struct job *jobs,
                                     unsigned capacity, uint32_t byte_limit,
-                                    unsigned *count, uint32_t *bytes)
+                                    unsigned *count, uint32_t *bytes,
+                                    struct asb_location *where)
 {
     unsigned n = 0, j, k, i;
     uint32_t size;
     int p, r;
     for (p = 0; p < font->presetNum; ++p) {
         const struct tsf_preset *preset = &font->presets[p];
+        if (where) { where->preset = p; where->region = -1; }
         if (preset->bank > 128 || preset->preset > 127) return "unsupported preset number";
         for (r = 0; r < preset->regionNum; ++r) {
             const struct tsf_region *z = &preset->regions[r];
@@ -32,6 +36,7 @@ static const char *asb_plan_checked(const tsf *font, struct job *jobs,
             uint32_t start = loop ? z->loop_start : z->offset;
             uint32_t end = loop ? z->loop_end + 1U : z->end;
             struct job *a;
+            if (where) where->region = r;
             if (n == capacity) return "bank region limit";
             if (z->offset > start || end > z->end || end <= start || end - start < 4)
                 return "unsupported sample or loop extent";
@@ -59,6 +64,7 @@ static const char *asb_plan_checked(const tsf *font, struct job *jobs,
             }
         }
     }
+    if (where) { where->preset = -1; where->region = -1; }
     if (!n) return "no playable regions";
     qsort(jobs, n, sizeof(jobs[0]), job_order);
     size = ASB_HEADER + (uint32_t)n * ASB_ROW;
@@ -82,11 +88,11 @@ static const char *asb_plan_checked(const tsf *font, struct job *jobs,
 
 static int asb_plan(const tsf *font, struct job *jobs, unsigned *count, uint32_t *bytes)
 {
-    return !asb_plan_checked(font,jobs,ASB_MAX_ROWS,ASB_MAX_BYTES,count,bytes);
+    return !asb_plan_checked(font,jobs,ASB_MAX_ROWS,ASB_MAX_BYTES,count,bytes,NULL);
 }
 
-static int asb_emit(const tsf *font, const struct job *jobs, unsigned n,
-                    uint8_t *bytes, uint32_t size)
+static int asb_emit_rows(const tsf *font, const struct job *jobs, unsigned n,
+                         uint8_t *bytes, uint32_t size, unsigned max_rows)
 {
     unsigned i,k;
     memset(bytes,0,size);
@@ -108,5 +114,11 @@ static int asb_emit(const tsf *font, const struct job *jobs, unsigned n,
             u16(pcm + k * 2,(uint16_t)(int16_t)(v * 32768.0f));
         }
     }
-    return asb_validate(bytes,size);
+    return asb_validate_rows(bytes,size,max_rows);
+}
+
+static int asb_emit(const tsf *font, const struct job *jobs, unsigned n,
+                    uint8_t *bytes, uint32_t size)
+{
+    return asb_emit_rows(font,jobs,n,bytes,size,ASB_MAX_ROWS);
 }
