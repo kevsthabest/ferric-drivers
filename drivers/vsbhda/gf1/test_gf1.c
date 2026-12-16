@@ -1,5 +1,5 @@
 #include "gf1.h"
-#include "guest.h"
+#include "trap_bridge.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -38,6 +38,7 @@ static int other_port(void *ctx, unsigned port)
 static void test_guest(void)
 {
     struct gf1_guest g;
+    uint32_t eax;
     unsigned occupied = 0x345;
     uint16_t v = 0xaabb;
     assert(!gf1_guest_init(&g,1,other_port,&occupied,ram+1,GF1_RAM_BYTES));
@@ -54,6 +55,17 @@ static void test_guest(void)
     v=7; assert(gf1_guest_access(&g,0x345,1,1,&v));
     assert(gf1_guest_access(&g,0x344,2,0,&v) && v==0x700);
     assert(!gf1_guest_access(&g,0x345,2,0,&v));
+    eax=UINT32_C(0xaabbcc4c);
+    assert(gf1_trap_bridge(&g,0x343,1,1,&eax) && eax==UINT32_C(0xaabbcc4c));
+    eax=UINT32_C(0xdead0500);
+    assert(gf1_trap_bridge(&g,0x344,2,1,&eax) && eax==UINT32_C(0xdead0500));
+    eax=UINT32_C(0xbeefcaf0);
+    assert(gf1_trap_bridge(&g,0x344,2,0,&eax) && eax==UINT32_C(0xbeef0500));
+    eax=UINT32_C(0xbeefcafe);
+    assert(gf1_trap_bridge(&g,0x345,1,0,&eax) && eax==UINT32_C(0xbeefca05));
+    assert(gf1_trap_bridge(&g,0x344,4,0,&eax) && eax==UINT32_C(0xffffffff));
+    eax=UINT32_C(0x11223344);
+    assert(!gf1_trap_bridge(&g,0x330,2,0,&eax) && eax==UINT32_C(0x11223344));
 }
 
 int main(void)
