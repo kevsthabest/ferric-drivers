@@ -167,6 +167,7 @@ PYICHCLOCK
     cp owmpudrv/ICH.DRV "$out/"
     mkdir -p src/mpu401
     cp "$src/mpu401/"*.h "$src/mpu401/intelligent.c" "$src/mpu401/guest_bus.c" "$src/mpu401/irqprobe.inc" src/mpu401/
+    nasm -f bin -DMPU_STREAM_LIVE=1 "$src/mpu401/streamguest.asm" -o "$out/MPULIVE.COM"
     nasm -f bin "$src/mpu401/streamguest.asm" -o "$out/MPUSTRM.COM"
     nasm -f bin -DMPU_STREAM_QUERY=1 "$src/mpu401/splitguest.asm" -o "$out/STRMCHK.COM"
     nasm -f bin "$src/mpu401/splitguest.asm" -o "$out/MPUSPLIT.COM"
@@ -288,10 +289,11 @@ static void Ferric_RenderSplit(void *renderer,short *pcm,unsigned frames)
                 offset+=take;
                 if (!(offset%240)) {
                     Ferric_StreamTick();
+                    if (Ferric_SplitState==4) break;
                     VMPU_Process_Messages();
                 }
             }
-            if (offset==4320) Ferric_SplitState = Ferric_StreamFinish() ? 3 : 4;
+            if (offset==4320 && Ferric_SplitState==2) Ferric_SplitState = Ferric_StreamFinish() ? 3 : 4;
         }
         if ((Ferric_SplitState==3 || Ferric_SplitState==4) && !next) {
             if (Ferric_MPUQueueEvent(kill,3)) VMPU_Process_Messages();
@@ -369,8 +371,9 @@ s = s.replace(slot, """    if (argc == 2 && (!strcmp(argv[1], "/FMPURESID") || !
         bOMode = OM_DOS;
         return ferric_mpu_rehearse(!strcmp(argv[1], "/FMPUASYNC") ? 2 : !strcmp(argv[1], "/FMPURM"));
     }
-    if (argc > 1 && (!strcmp(argv[1], "/FMPUSB") || !strcmp(argv[1], "/FMPUMUSIC") || !strcmp(argv[1], "/FMPUSTD") || !strcmp(argv[1], "/FMPUPIC") || !strcmp(argv[1], "/FMPUMASK") || !strcmp(argv[1], "/FMPUPERIOD") || !strcmp(argv[1], "/FMPUSPLIT") || !strcmp(argv[1], "/FMPUSTREAM") || !strcmp(argv[1], "/FMPUSTREAMBP"))) {
-        Ferric_StreamMode = !strcmp(argv[1], "/FMPUSTREAM") || !strcmp(argv[1], "/FMPUSTREAMBP");
+    if (argc > 1 && (!strcmp(argv[1], "/FMPUSB") || !strcmp(argv[1], "/FMPUMUSIC") || !strcmp(argv[1], "/FMPUSTD") || !strcmp(argv[1], "/FMPUPIC") || !strcmp(argv[1], "/FMPUMASK") || !strcmp(argv[1], "/FMPUPERIOD") || !strcmp(argv[1], "/FMPUSPLIT") || !strcmp(argv[1], "/FMPUSTREAM") || !strcmp(argv[1], "/FMPUSTREAMBP") || !strcmp(argv[1], "/FMPUCONT"))) {
+        probe_stream_live = !strcmp(argv[1], "/FMPUCONT");
+        Ferric_StreamMode = probe_stream_live || !strcmp(argv[1], "/FMPUSTREAM") || !strcmp(argv[1], "/FMPUSTREAMBP");
         probe_stream_refuse = !strcmp(argv[1], "/FMPUSTREAMBP");
         probe_split = Ferric_StreamMode || !strcmp(argv[1], "/FMPUSPLIT");
         probe_period = probe_split || !strcmp(argv[1], "/FMPUPERIOD");
