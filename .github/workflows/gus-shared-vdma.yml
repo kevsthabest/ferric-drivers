@@ -1,0 +1,23 @@
+name: GUS shared VDMA coexistence gate
+on:
+  pull_request:
+    paths:
+      - 'drivers/vsbhda/gf1/shared-vdma/**'
+      - '.github/workflows/gus-shared-vdma.yml'
+jobs:
+  coexist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Run shared VDMA test against pinned VSBHDA source
+        run: |
+          d="$(mktemp -d)"
+          src=drivers/vsbhda/gf1/shared-vdma
+          git init -q "$d/upstream"
+          git -C "$d/upstream" fetch -q --depth=1 https://github.com/Baron-von-Riedesel/VSBHDA d14149613d26caa5680d65748c6b8ed0283a6d12
+          test "$(git -C "$d/upstream" rev-parse FETCH_HEAD)" = d14149613d26caa5680d65748c6b8ed0283a6d12
+          git -C "$d/upstream" show FETCH_HEAD:src/VDMA.C > "$d/upstream.c"
+          python3 "$src/adapt.py" "$d/upstream.c" "$d/candidate.c"
+          for f in CONFIG PLATFORM DPMI LINEAR DMA VDMA VSB PTRAP; do : > "$d/$f.H"; done
+          cc -std=c99 -Wall -Wextra -Wno-sign-compare -I"$d" -fsanitize=undefined -fno-sanitize-recover=all "$src/test.c" -o "$d/test"
+          "$d/test"

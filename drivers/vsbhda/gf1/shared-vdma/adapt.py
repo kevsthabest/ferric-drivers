@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Build a test-only adapter around the exact pinned VSBHDA VDMA code."""
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+def edit(old, new):
+    global source
+    if source.count(old) != 1:
+        raise SystemExit(f"unexpected upstream VDMA anchor: {old}")
+    source = source.replace(old, new)
+
+# Preserve the stock 8-/16-bit SB slots; add one separate optional GUS slot.
+for slot in ["Base", "MaxPos", "CurPos", "PageRegs", "DelayUpdate"]:
+    edit(f"{slot}[2];", f"{slot}[3];")
+edit("PosCntRegs[4];", "PosCntRegs[6];")
+edit("static struct VDMA_Status vdma;", """static struct VDMA_Status vdma;
+static int gus_enabled;
+static int slot(int channel) {
+    return gus_enabled && channel==3 ? 2 : channel>>2;
+}
+static int controller(int index) {
+    return index==2 ? 0 : index;
+}""")
+source = source.replace("vdma.PageRegs[channel>>2]", "vdma.PageRegs[slot(channel)]")
+source = source.replace("vdma.Base[channel>>2]", "vdma.Base[slot(channel)]")
+source = source.replace("int idx = channel >> 2;", "int idx = slot(channel);")
+edit("int idx = slot(channel);\n    /* v1.8:", "int idx = slot(channel);\n    int shift = channel >> 2;\n    /* v1.8:")
+edit("+ 1 ) << idx);", "+ 1 ) << shift);")
+edit("return (vdma.CurPos[idx] << idx);", "return (vdma.CurPos[idx] << (channel >> 2));")
+edit("\n        base = 0;", "\n        base = slot(channel);")
+source = source.replace("vdma.FlipFlop[base]", "vdma.FlipFlop[controller(base)]")
+old = "    index += base*2;"
+if source.count(old) != 2:
+    raise SystemExit("unexpected VDMA position access")
+source = source.replace(old, """    if (gus_enabled && (port==6 || port==7)) base=slot(3);
+    index += base*2;""")
+edit("    UntrappedIO_OUT(port, byte);", """    /* Private DMA3 mode/mask commands have no physical side effect. */
+    if (gus_enabled && channelbase==0 && (byte & 3)==3 &&
+        (index==DMA_REG_SINGLEMASK || index==DMA_REG_MODE)) return;
+    UntrappedIO_OUT(port, byte);""")
+edit("#ifdef DMAREADLOG\n        dbgprintf(", """        if (gus_enabled && port==DMA_REG_STATUS_CMD) {
+            const uint8_t tc = 1<<3;
+            result = (result & ~(0x11<<3)) | (vdma.Complete & tc);
+            vdma.Complete &= ~tc;
+        }
+#ifdef DMAREADLOG
+        dbgprintf(""")
+edit("static const PORT_TRAP_HANDLER DMAPG_ph[] = {", "static const PORT_TRAP_HANDLER DMAPG_ph[] = {\n        AccPage, /* optional DMA3 page */")
+edit("    PTRAP_AddRange( 0x81, portmappg, DMAPG_ph );", """    if (gus_enabled) {
+        VDMA_Virtualize(3, true);
+        PTRAP_AddRange(6, 3, LDMA_ph); /* shared 08h-0Fh already registered */
+        portmappg |= 1 << (0x82 - 0x81);
+    }
+    PTRAP_AddRange( 0x81, portmappg, DMAPG_ph );""")
+Path(sys.argv[2]).write_text(source)
