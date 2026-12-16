@@ -36,6 +36,10 @@ org 100h
     int 21h
 
     mov byte [stage], '2'
+%ifdef MPU_MASK_TEST
+    call mask_hold
+    jc failed
+%endif
 %ifdef MPU_STANDARD_TEST
     call sb_begin
     jc failed
@@ -83,6 +87,11 @@ org 100h
     mov dx, 332h
     mov al, 2
     out dx, al
+%endif
+%ifdef MPU_MASK_TEST
+    mov byte [stage], 'M'
+    call mask_release_in_order
+    jc failed
 %endif
     ; Do not read the MPU while waiting. Only the real-mode ISR can
     ; set 'seen', while this independent program remains active.
@@ -164,6 +173,9 @@ failed_unowned:
     int 21h
 
 restore:
+%ifdef MPU_MASK_TEST
+    call mask_restore
+%endif
 %ifndef MPU_STANDARD_TEST
     mov dx, 332h
     mov al, 3
@@ -216,6 +228,95 @@ old_offset dw 0
 old_segment dw 0
 seen db 0
 reply db 0
+%ifdef MPU_MASK_TEST
+mask_hold:
+    in al, 21h
+    mov [saved_master], al
+    or al, 4
+    out 21h, al
+    in al, 0a1h
+    mov [saved_slave], al
+    or al, 2
+    out 0a1h, al
+    mov byte [mask_hooked], 1
+    in al, 21h
+    test al, 4
+    jz mask_bad
+    in al, 0a1h
+    test al, 2
+    jz mask_bad
+    clc
+    ret
+
+mask_release_in_order:
+    mov di, 3
+    call mask_wait
+    jc mask_bad
+    in al, 21h
+    and al, 0fbh
+    out 21h, al
+    in al, 21h
+    test al, 4
+    jnz mask_bad
+    mov di, 2
+    call mask_wait
+    jc mask_bad
+    in al, 0a1h
+    and al, 0fdh
+    out 0a1h, al
+    in al, 0a1h
+    test al, 2
+    jnz mask_bad
+    clc
+    ret
+
+mask_wait:
+    push es
+    xor ax, ax
+    mov es, ax
+    mov bp, [es:46ch]
+    mov bx, 8192
+    xor cx, cx
+    sti
+.wait:
+    cmp byte [seen], 0
+    jne .bad
+    mov ax, [es:46ch]
+    sub ax, bp
+    cmp ax, di
+    jae .good
+    loop .wait
+    dec bx
+    jnz .wait
+.bad:
+    pop es
+    stc
+    ret
+.good:
+    pop es
+    clc
+    ret
+
+mask_restore:
+    cmp byte [mask_hooked], 0
+    je .done
+    mov al, [saved_slave]
+    out 0a1h, al
+    mov al, [saved_master]
+    out 21h, al
+    mov byte [mask_hooked], 0
+.done:
+    ret
+
+mask_bad:
+    stc
+    ret
+
+mask_hooked db 0
+saved_slave db 0
+saved_master db 0
+%endif
+
 %ifdef MPU_STANDARD_TEST
 pass_msg db 'MPUSTD: standard MPU ports, timed IRQ9 during SB DMA, then IRQ5 PASS',13,10,'$'
 stock_probe:
