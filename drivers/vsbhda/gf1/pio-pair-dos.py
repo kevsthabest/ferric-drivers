@@ -63,6 +63,9 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
     guest=Path(tmp)/"GF1PAIR.COM"
     subprocess.run(["nasm","-f","bin",str(Path(__file__).with_suffix(".asm")),
                     "-o",str(guest)],check=True)
+    busy=Path(tmp)/"FD0DBUSY.COM"
+    subprocess.run(["nasm","-f","bin",str(Path(__file__).parent/"fd0d-busy.asm"),
+                    "-o",str(busy)],check=True)
     def launch(command,*args,**kwargs):
         assert command[0]=="qemu-system-i386"
         command=list(command)
@@ -74,7 +77,7 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
         "subprocess":types.SimpleNamespace(Popen=launch,run=subprocess.run,
             DEVNULL=subprocess.DEVNULL,TimeoutExpired=subprocess.TimeoutExpired)},
         argdefs=orig.__defaults__)
-    serial=runner(base,[(guest,"GF1PAIR.COM"),(drop/"GUSPROBE.EXE","GUSPROBE.EXE"),
+    serial=runner(base,[(busy,"FD0DBUSY.COM"),(guest,"GF1PAIR.COM"),(drop/"GUSPROBE.EXE","GUSPROBE.EXE"),
         (drop/"GUSALI.EXE","GUSALI.EXE"),(drop/"ICHIRQ.DRV","ICH.DRV"),(qpi,"QPIEMU.DLL")],[
         "JLOAD QPIEMU.DLL > COM1","IF ERRORLEVEL 1 GOTO BAD","HDPMI32I -r > COM1",
         "SET BLASTER=A220 I5 D1 H5 T6",
@@ -86,6 +89,9 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
         "IF ERRORLEVEL 1 GOTO BAD",
         "GUSALI /FGUSALI /I5 /D1 /H5 /T6 /P0 > COM1","IF NOT ERRORLEVEL 1 GOTO BAD",
         "GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
+        "IF NOT ERRORLEVEL 1 GOTO BAD",
+        "FD0DBUSY","IF ERRORLEVEL 1 GOTO BAD",
+        "GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
         "IF NOT ERRORLEVEL 1 GOTO BAD","GF1PAIR > COM1","IF ERRORLEVEL 1 GOTO BAD",
         "ECHO ALIAUD-SMOKE-PASS > COM1","GOTO DONE",":BAD","ECHO ALIAUD-SMOKE-FAIL > COM1",
         ":DONE","ECHO ALIAUD-SMOKE-DONE > COM1"
@@ -93,6 +99,7 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
     assert "GUSALI: explicit /FGUSALI required" in serial
     assert serial.count("GUSALI: FD0D provider absent; no SB probe or trap changes")==4
     assert "GUSALI: checking native ALi admission" not in serial
+    assert serial.count("GUSALI: FD0D readiness refused before trap checks (status=7)")==1
     assert serial.count("resident shared-DMA mixer armed")==1
     markers=["both voices","left only","both stopped"]
     offsets=[serial.index("GF1PAIR: "+m) for m in markers]

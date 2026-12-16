@@ -62,6 +62,29 @@ edit("MAIN.C", [
             printf("GUSALI: %s\\n","FD0D provider absent; no SB probe or trap changes");
             return 1;
         }
+        {
+            __dpmi_regs v = {0}, abi = {0}, ready = {0};
+            v.x.cs=abi.x.cs=ready.x.cs=presence.x.es;
+            v.x.ip=abi.x.ip=ready.x.ip=presence.x.di;
+            if (__dpmi_simulate_real_mode_procedure_retf(&v) || (v.x.flags&1) ||
+                v.x.ax!=0x0101 || v.x.bx!=0xfd0d || v.x.cx!=0x484c || v.x.dx!=0x414c) {
+                printf("GUSALI: %s\\n","FD0D identity refused before trap checks");
+                return 1;
+            }
+            abi.x.ax=ready.x.ax=8;
+            abi.x.cx=ready.x.cx=0x5052;
+            ready.x.si=5;
+            if (__dpmi_simulate_real_mode_procedure_retf(&abi) || (abi.x.flags&1) ||
+                abi.x.ax || abi.x.bx!=4 || abi.x.cx!=0x5052 || abi.x.dx!=0x414c) {
+                printf("GUSALI: %s\\n","FD0D preflight ABI refused before trap checks");
+                return 1;
+            }
+            if (__dpmi_simulate_real_mode_procedure_retf(&ready) || (ready.x.flags&1) ||
+                ready.x.ax || ready.x.bx!=1 || ready.x.cx!=0x5052 || ready.x.dx!=0x414c) {
+                printf("GUSALI: FD0D readiness refused before trap checks (status=%u)\\n",ready.x.ax);
+                return 1;
+            }
+        }
     }
 #else
     if ( IsInstalled() ) {
