@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "intelligent.h"
+#include "guest_bus.h"
 #ifdef NDEBUG
 #error MPU transcript replay requires assertions
 #endif
@@ -86,6 +87,69 @@ static void direct_replay(void)
     assert(!mpu401_data(&m,60));
 }
 
+static uint8_t port_in(struct mpu401_bus *bus, uint16_t port)
+{
+    uint8_t v = 0;
+    assert(mpu401_bus_read(bus,port,&v));
+    return v;
+}
+
+static void guest_irq_replay(void)
+{
+    struct mpu401_bus bus;
+    struct output o = {{0},0,0};
+    uint8_t v = 0x11;
+    unsigned i;
+    mpu401_bus_init(&bus,0x330,sink,&o);
+    assert(!mpu401_bus_write(&bus,0x220,0xff));
+    assert(!mpu401_bus_read(&bus,0x220,&v) && v==0x11);
+    assert(port_in(&bus,0x331)==0xbf);
+
+    assert(mpu401_bus_write(&bus,0x331,0xac));
+    assert(!mpu401_bus_take_irq(&bus,4,0,1));
+    assert(!mpu401_bus_take_irq(&bus,0,2,1));
+    assert(!mpu401_bus_take_irq(&bus,0,0,0));
+    assert(port_in(&bus,0x331)==0x3f);
+    assert(mpu401_bus_take_irq(&bus,0,0,1));
+    assert(mpu401_bus_eoi(&bus,MPU401_EOI_SLAVE));
+    assert(!mpu401_bus_eoi(&bus,MPU401_EOI_SLAVE));
+    assert(port_in(&bus,0x330)==0xfe && port_in(&bus,0x330)==0x15);
+    assert(mpu401_bus_write(&bus,0x331,0xad));
+    assert(!mpu401_bus_take_irq(&bus,0,0,1)); /* cascade still servicing */
+    assert(mpu401_bus_eoi(&bus,MPU401_EOI_MASTER));
+    assert(mpu401_bus_take_irq(&bus,0,0,1));
+    assert(mpu401_bus_eoi(&bus,MPU401_EOI_MASTER)); /* test reverse order */
+    assert(mpu401_bus_eoi(&bus,MPU401_EOI_SLAVE));
+    assert(!mpu401_bus_take_irq(&bus,0,0,1)); /* EOI isn't a fresh edge */
+    assert(port_in(&bus,0x330)==0xfe && port_in(&bus,0x330)==0x01);
+
+    assert(mpu401_bus_write(&bus,0x331,0xec));
+    assert(mpu401_bus_write(&bus,0x330,1));
+    assert(port_in(&bus,0x330)==0xfe);
+    assert(mpu401_bus_write(&bus,0x331,0x08));
+    assert(port_in(&bus,0x330)==0xfe && port_in(&bus,0x330)==0xf0);
+    assert(!mpu401_bus_take_irq(&bus,0,0,1)); /* polling drained the edge */
+    assert(mpu401_bus_write(&bus,0x330,2));
+    assert(mpu401_bus_write(&bus,0x330,0x90));
+    assert(mpu401_bus_write(&bus,0x330,0x3c));
+    assert(mpu401_bus_write(&bus,0x330,0x40));
+    for (i=0;i<9;++i) assert(mpu401_bus_advance_us(&bus,1000)==(unsigned)(i==4));
+    assert(!mpu401_bus_take_irq(&bus,0,0,1) && o.count==0);
+    assert(mpu401_bus_advance_us(&bus,1000)==1 && o.count==3);
+    assert(mpu401_bus_take_irq(&bus,0,0,1));
+    assert(port_in(&bus,0x330)==0xf0);
+    assert(mpu401_bus_write(&bus,0x331,0xff));
+    assert(!mpu401_bus_take_irq(&bus,0,0,1)); /* reset is not guest EOI */
+    assert(mpu401_bus_eoi(&bus,MPU401_EOI_MASTER));
+    assert(mpu401_bus_eoi(&bus,MPU401_EOI_SLAVE));
+    assert(port_in(&bus,0x330)==0xfe);
+    assert(!mpu401_bus_take_irq(&bus,0,0,1));
+    assert(mpu401_bus_write(&bus,0x331,0x3f));
+    assert(!mpu401_bus_take_irq(&bus,0,0,1)); /* UART ACK is polled */
+    assert(port_in(&bus,0x330)==0xfe);
+    assert(mpu401_bus_write(&bus,0x330,0xb0) && o.count==4);
+}
+
 int main(void)
 {
     struct mpu401 m;
@@ -134,6 +198,7 @@ int main(void)
     assert(mpu401_status(&m)==0xbf);
     clock_replay();
     direct_replay();
+    guest_irq_replay();
     puts("MPU401: handshake, routing, timing and FIFO tests PASS");
     return 0;
 }

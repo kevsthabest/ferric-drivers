@@ -3,6 +3,12 @@
 This is a host-tested core, not a DOS driver or a claim of game compatibility.
 It does not change VSBHDA's existing UART path, touch an I/O port, or install
 an IRQ/PIT hook. A caller serializes entries and supplies a clock and MIDI sink.
+The guest bus model adds handlers for the command/data pair (normally
+330h/331h) and a simulated IRQ9 (AT vector 71h). Polling still works: draining
+the response FIFO withdraws an undelivered request. Once delivered, the
+virtual IRQ stays in service until its slave and cascade EOIs both arrive.
+Status reads never consume data. Guest masking and interruptibility defer
+delivery, and UART mode uses polling without MPU IRQs.
 
 Implemented slice: reset and reply/status FIFO, UART transition, version and
 revision queries, tempo/timebase settings, track-mask setup, and start/stop
@@ -26,11 +32,17 @@ clock and capture sink. It does not probe or control an MPU port, require a
 game, emit audio, or test IRQ delivery. Running it at a DOS prompt should
 print `MPU401: handshake, routing, timing and FIFO tests PASS`.
 
-Next, add reset-busy timing and conductor commands. Add virtual IRQ routing and
-acknowledgment only after the real-mode and protected-mode trap paths can pass
-the same transcripts. Do not use the ALi shared hardware IRQ as the guest MPU
-IRQ, and do not use a buffer refill as a substitute for the MPU clock without
-measuring the resulting timing. The DynaBook target is an opt-in path beside
+The IRQ9 adapter is not connected to DOS yet. For the opt-in VSBHDA
+integration, keep a single owner for the MPU port pair and pass both the
+real-mode QPI and protected-mode trap paths through the adapter. Use an
+independent time source, not the ALi shared IRQ11 or audio buffer cadence as
+the MPU clock. Keep the existing guest SB interrupt path intact: the pinned
+VSBHDA dispatcher uses the SB vector and does not handle virtual slave EOIs.
+Deliver IRQ9 through a separate guest-vector path, and route only EOIs
+belonging to its virtual transaction to the adapter. Preserve real PIC
+traffic and SB IRQ behavior. Test masked/polled reads, vector 71h delivery,
+slave/master EOIs, and SB playback running alongside it before enabling it
+on hardware. Reset-busy timing and conductor commands are also pending. The DynaBook target is an opt-in path beside
 unchanged UART mode. Do not load SoftMPU on the same ports at the same time.
 
 Intelligent Mode is a way for games to talk to the MIDI interface. It does not
