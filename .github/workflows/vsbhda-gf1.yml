@@ -1,0 +1,22 @@
+name: VSBHDA GF1 model
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/vsbhda-gf1.yml'
+      - 'drivers/vsbhda/gf1/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gf1-model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run GF1 register and sample RAM probe
+        run: |
+          cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
+            drivers/vsbhda/gf1/gf1.c drivers/vsbhda/gf1/test_gf1.c -o /tmp/test-gf1
+          ASAN_OPTIONS=detect_leaks=0 /tmp/test-gf1
