@@ -117,11 +117,14 @@ def keys(qmp,log):
         select("Play a test sound effect to check the audio")
         time.sleep(2)
         print(f"DOSKUTSU: post-test VGA text {screen()!r}",flush=True)
-        key("y")
+        key("ret")  # actual shipped prompt says Enter Confirm, not Y/N hotkeys
         wait_text("Test sound effects")
         key("esc")
         wait_text("Auto-detect best settings")
-        key("f10")
+        select("Discard changes without saving and quit to DOS")
+        time.sleep(.4)
+        if "Quit" in screen() and "Yes" in screen():
+            key("ret")
 
 def energy(path):
     if not path.exists():
