@@ -21,10 +21,11 @@ serial = smoke["run"](base, [(program,"GUSPROBE.EXE"), (qpi,"QPIEMU.DLL")], [
     "HDPMI32I -r > COM1",
     "GUSPROBE /FGUSPM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
     "GUSPROBE /FGUSRM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+    "GUSPROBE /FGUSDMA > COM1", "IF ERRORLEVEL 1 GOTO BAD",
     "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO DONE",
     ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1",
     ":DONE", "ECHO ALIAUD-SMOKE-DONE > COM1",
 ], fixtures=[("HDPMI32I.EXE",host)])
-for marker in ("HDPMI32 now resident", "GUSPROBE: QPI word PASS", "GUSPROBE: HDPMI word PASS"):
+for marker in ("HDPMI32 now resident", "GUSPROBE: QPI word PASS", "GUSPROBE: HDPMI word PASS", "GUSPROBE: HDPMI DMA3 to PCM PASS"):
     if marker not in serial:
         raise SystemExit("Missing GUS probe evidence: " + marker)
