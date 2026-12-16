@@ -1,0 +1,41 @@
+# Gravis UltraSound Classic model for VSBHDA
+
+This is a host-tested GF1 detection prototype. It is not linked into VSBHDA
+and does not make a GUS available to DOS applications yet. It changes neither
+the existing VSBHDA executable nor the DynaBook boot profiles.
+
+The model exposes reset readback, selector/data byte lanes, word writes and
+reads through +104h, and direct byte access to a caller-owned 1 MiB RAM window.
+The RAM port does not advance the address, reset does not erase sample contents,
+and the model represents a fully populated Classic card with a 20-bit RAM address.
+Unmodeled register reads return all ones; unclaimed offsets or access sizes are
+reported separately for the future adapter. There is no playback engine, DMA,
+IRQ, timer or UART behavior. It uses the register descriptions in the
+[Gravis UltraSound SDK](https://www.infania.net/misc1/GUS/docs/UltraSound%20Lowlevel%20ToolKit%20v2.22%20%2821%20December%201994%29.pdf)
+and uses [DOSBox-X](https://github.com/joncampbell123/dosbox-x/blob/master/src/hardware/gus.cpp)
+as a behavioral reference for the reset-release sequence and register latches.
+
+Run the host probe from the repository root:
+
+```sh
+cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
+  drivers/vsbhda/gf1/gf1.c drivers/vsbhda/gf1/test_gf1.c -o /tmp/test-gf1
+ASAN_OPTIONS=detect_leaks=0 /tmp/test-gf1
+```
+
+## Next: opt-in DOS probe
+
+- Allocate and pin the model's RAM before installing any traps. Guard the
+  adapter behind an opt-in flag. Use 240h as a candidate base, reject any
+  overlap with the active SB/OPL/MPU traps, and register the exact owned ports
+  in both real-mode and protected-mode paths. Check how each API delivers
+  word I/O; support both an atomic word and a low/high byte pair. Unwind any
+  partial registration; do not expose RAM to a live callback after freeing it.
+- Boot FreeDOS without a QEMU GUS. Run the same reset/DRAM transaction from
+  both execution modes. Require failure/absence with GUS disabled, success
+  when opted in, and unchanged SB/MPU probes. Do not advertise a usable card
+  to games until sample playback and interrupt handling land.
+- Implement virtual DMA upload/completion and one voice through the existing
+  PCM output before adding timers, loops, and game tests. Keep physical IRQ 11
+  ownership and Voice 0 unchanged. Treat ALi voice offload as a later
+  measured optimization.
