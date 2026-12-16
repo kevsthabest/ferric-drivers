@@ -139,7 +139,7 @@ b[off+1] = ord("X")
 Path(sys.argv[1]).write_bytes(b)
 PYGUS
     if [ "${FERRIC_VSBHDA_GUARDED_REVIEW:-0}" = 1 ]; then
-        sed -i 's/^#define GUS_NATIVE_LAUNCHER 0$/#define GUS_NATIVE_LAUNCHER 1/' src/MAIN.C
+        python3 -c 'from pathlib import Path; p=Path("src/MAIN.C"); b=p.read_bytes(); old=b"#define GUS_NATIVE_LAUNCHER 0"; assert b.count(old)==1; p.write_bytes(b.replace(old,b"#define GUS_NATIVE_LAUNCHER 1"))'
         grep -F '#define GUS_NATIVE_LAUNCHER 1' src/MAIN.C
         make -s -f Linux.mak -W src/MAIN.C ow/VSBHDA.EXE CC=wcc386 CPP=wpp386 LIB=wlib LINK=wlink ASM="$asm" USEJWL=0
         python3 - "$out/GUSALI.EXE" <<'PYGUSALI'
