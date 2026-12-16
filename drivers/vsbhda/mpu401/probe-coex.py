@@ -150,7 +150,7 @@ with tempfile.TemporaryDirectory(prefix="mpusplit-wav-") as tmp:
         ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1",
         ":DONE", "ECHO ALIAUD-SMOKE-DONE > COM1",
     ], fixtures=[smoke["pair_host"](),("TONE.SF2",smoke["soundfont_fixture"]())], memory_mib=256,
-       extra_qemu=["-audiodev", f"wav,id=mpusplit,path={wav}", "-device", "AC97,audiodev=mpusplit"])
+       extra_qemu=["-audiodev", f"wav,id=mpusplit,path={wav},out.frequency=48000", "-device", "AC97,audiodev=mpusplit"])
     assert "MPUSPLIT: scratch synthesis reached all exact PCM frame deadlines PASS" in serial
     with wave.open(str(wav),"rb") as f:
         assert (f.getsampwidth(),f.getnchannels(),f.getframerate()) == (2,2,48000)
