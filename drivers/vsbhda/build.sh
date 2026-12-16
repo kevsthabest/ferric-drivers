@@ -127,6 +127,36 @@ if [ "${FERRIC_VSBHDA_MPU_REHEARSAL:-0}" = 1 ]; then
     sed -i 's/@jwlink format dos/@$(LINK) format dos/' LinuxDrv.mak
     # The pinned tree supplies the split DPMI helpers, not DPMIDRV.ASM.
     sed -i 's@$(OUTD)/DPMIDRV.obj @@' LinuxDrv.mak
+    python3 - <<'PYICHCLOCK'
+from pathlib import Path
+p = Path("srcdrv/SC_ICH.C")
+s = p.read_bytes().decode("ascii").replace("\r\n","\n")
+needle = "static unsigned long ICH_readMIXER("
+assert s.count(needle)==1
+s = s.replace(needle,"static volatile unsigned long ferric_ich_ioc;\n" + needle)
+needle = "#ifdef _DEBUG\n\tunsigned int tmp = ich_codec_read(card,reg);"
+assert s.count(needle)==1
+s = s.replace(needle, """    if (reg==0xfff1) return ferric_ich_ioc;
+    if (reg==0xfff0) {
+        unsigned status = ich_read_8(card,card->sr_reg);
+        unsigned first = ich_read_8(card,ICH_PO_CIV), left = readpicb(card);
+        if ((status & (ICH_PO_SR_DCH | ICH_PO_SR_FIFO)) ||
+            !(ich_read_8(card,ICH_PO_CR) & ICH_PO_CR_START) ||
+            first >= 32 || first != ich_read_8(card,ICH_PO_CIV) ||
+            !left || left > card->period_size || (left & 3)) return 0xffffffffUL;
+        return first*card->period_size + card->period_size - left;
+    }
+""" + needle)
+needle = "\tstatus &= ICH_PO_SR_LVBCI | ICH_PO_SR_BCIS | ICH_PO_SR_FIFO;"
+assert s.count(needle)==1
+s = s.replace(needle, """    if ((status & (ICH_PO_SR_BCIS | ICH_PO_SR_DCH | ICH_PO_SR_FIFO)) == ICH_PO_SR_BCIS &&
+        (ich_read_8(card,ICH_PO_CR) & ICH_PO_CR_START)) ++ferric_ich_ioc;
+""" + needle)
+needle = "ICH_sndcard_info.shortname = card->pci_dev.device_name;"
+assert s.count(needle)==1
+s = s.replace(needle, 'ICH_sndcard_info.shortname = "ICH-PROGRESS-FIXTURE";')
+p.write_bytes(s.replace("\n","\r\n").encode("ascii"))
+PYICHCLOCK
     mkdir -p owmpudrv
     # These five tiny-model objects were already assembled as required
     # by the external DOS ABI. Keep the rest of the ICH helper build separate.
@@ -137,6 +167,7 @@ if [ "${FERRIC_VSBHDA_MPU_REHEARSAL:-0}" = 1 ]; then
     cp owmpudrv/ICH.DRV "$out/"
     mkdir -p src/mpu401
     cp "$src/mpu401/"*.h "$src/mpu401/intelligent.c" "$src/mpu401/guest_bus.c" "$src/mpu401/irqprobe.inc" src/mpu401/
+    nasm -f bin "$src/mpu401/ichprogress.asm" -o "$out/MPUPROG.COM"
     nasm -f bin "$src/mpu401/clockguest.asm" -o "$out/MPUCLOCK.COM"
     nasm -f bin "$src/mpu401/irqprobe.asm" -o mpuirq.bin
     nasm -f bin "$src/mpu401/irqguest.asm" -o "$out/MPUGUEST.COM"
@@ -225,6 +256,26 @@ v = v.replace(slot, slot + """
     if (!(flags & TRAPF_OUT) && (port==0x21 || port==0xA1))
         return Ferric_MPU_MaskRead(port,VPIC_Read(port));""")
 pic.write_bytes(v.replace("\n","\r\n").encode("ascii"))
+au = Path("src/AU_CARDS.C")
+v = au.read_bytes().decode("ascii").replace("\r\n","\n")
+v += """
+/* Scratch probe only. MAIN's normal audio handle remains opaque. */
+int Ferric_ICH_Check(void *handle)
+{
+    struct audioout_info_s *aui = handle;
+    return aui && aui->card_handler && aui->card_handler->card_readmixer &&
+        !strcmp(aui->card_handler->shortname,"ICH-PROGRESS-FIXTURE") &&
+        aui->freq_card==48000 && aui->card_period_size==2048 &&
+        aui->card_dmasize==4096 && aui->card_bytespersign==4;
+}
+uint32_t Ferric_ICH_Read(void *handle,unsigned index)
+{
+    struct audioout_info_s *aui = handle;
+    if (!Ferric_ICH_Check(handle) || (index!=0xfff0 && index!=0xfff1)) return 0xffffffffUL;
+    return aui->card_handler->card_readmixer(aui,index);
+}
+"""
+au.write_bytes(v.replace("\n","\r\n").encode("ascii"))
 main = Path("src/MAIN.C")
 s = main.read_bytes().decode("ascii").replace("\r\n", "\n")
 slot = "    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;"
@@ -240,8 +291,9 @@ s = s.replace(slot, """    if (argc == 2 && (!strcmp(argv[1], "/FMPURESID") || !
         bOMode = OM_DOS;
         return ferric_mpu_rehearse(!strcmp(argv[1], "/FMPUASYNC") ? 2 : !strcmp(argv[1], "/FMPURM"));
     }
-    if (argc > 1 && (!strcmp(argv[1], "/FMPUSB") || !strcmp(argv[1], "/FMPUMUSIC") || !strcmp(argv[1], "/FMPUSTD") || !strcmp(argv[1], "/FMPUPIC") || !strcmp(argv[1], "/FMPUMASK"))) {
-        probe_music = !strcmp(argv[1], "/FMPUMUSIC");
+    if (argc > 1 && (!strcmp(argv[1], "/FMPUSB") || !strcmp(argv[1], "/FMPUMUSIC") || !strcmp(argv[1], "/FMPUSTD") || !strcmp(argv[1], "/FMPUPIC") || !strcmp(argv[1], "/FMPUMASK") || !strcmp(argv[1], "/FMPUPERIOD"))) {
+        probe_period = !strcmp(argv[1], "/FMPUPERIOD");
+        probe_music = probe_period || !strcmp(argv[1], "/FMPUMUSIC");
         probe_masks = !strcmp(argv[1], "/FMPUMASK");
         probe_pic = probe_masks || !strcmp(argv[1], "/FMPUPIC");
         probe_standard = probe_pic || !strcmp(argv[1], "/FMPUSTD");
@@ -265,6 +317,7 @@ s = s.replace(install, """    if (probe_coex && (!gvars.rm || gvars.mpu || gvars
 start = "        if (bOMode & OM_DOS ) bOMode = OM_DIRECT;"
 assert s.count(start) == 1
 s = s.replace(start, """        if (probe_coex) {
+            if (probe_period && !probe_ich_attach(gm.hAU)) goto errexit;
             if (!probe_coex_start()) goto errexit;
             printf("MPUSB: shared SB16/MPU fixture armed\\n");
         }

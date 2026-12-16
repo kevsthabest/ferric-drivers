@@ -18,7 +18,52 @@ static unsigned probe_ticks, probe_delivery, probe_closed, probe_async_error;
 static uint8_t probe_pcm[3];
 static volatile uint8_t *probe_live;
 static uint8_t probe_query, probe_armed;
-static int probe_resident, probe_music, probe_standard, probe_pic, probe_masks, probe_clock;
+static int probe_resident, probe_music, probe_standard, probe_pic, probe_masks, probe_clock, probe_period;
+static void *probe_ich;
+static uint32_t probe_ich_tick, probe_ich_pos, probe_ich_count;
+static uint8_t probe_ich_started, probe_ich_reply;
+extern int Ferric_ICH_Check(void *);
+extern uint32_t Ferric_ICH_Read(void *,unsigned);
+static int probe_ich_attach(void *aui)
+{
+    if (!Ferric_ICH_Check(aui)) return 0;
+    probe_ich = aui;
+    return 1;
+}
+static uint32_t probe_ich_read(unsigned index)
+{
+    return Ferric_ICH_Read(probe_ich,index);
+}
+static void probe_ich_observe(unsigned finish)
+{
+    volatile const uint32_t *clock = NearPtr(0x46c);
+    uint32_t tick = *clock, count = probe_ich_read(0xfff1);
+    uint32_t pos = probe_ich_read(0xfff0), after = probe_ich_read(0xfff1);
+    uint32_t elapsed, delta, descriptors;
+    probe_ich_reply = 0;
+    if (tick!=*clock || count!=after || pos>=65536UL || (pos&3)) {
+        probe_ich_started = 0;
+        return;
+    }
+    if (!finish) {
+        probe_ich_tick = tick;
+        probe_ich_pos = pos;
+        probe_ich_count = count;
+        probe_ich_started = 1;
+        probe_ich_reply = 0xa6;
+        return;
+    }
+    if (!probe_ich_started) return;
+    probe_ich_started = 0;
+    elapsed = tick-probe_ich_tick;
+    /* Three BIOS ticks span between two and four periods of 54.925ms,
+     * strictly below one lap of 32 hardware descriptors at 10.667ms. */
+    if (elapsed!=3 || count<=probe_ich_count) return;
+    delta = (pos-probe_ich_pos)&65535UL;
+    descriptors = ((probe_ich_pos&2047U)+delta)/2048U;
+    if (delta<18000UL || delta>45000UL || count-probe_ich_count>descriptors+1) return;
+    probe_ich_reply = 0x5b;
+}
 static uint8_t probe_shadow[2], probe_physical[2];
 static unsigned probe_blocked_master, probe_blocked_slave;
 
@@ -118,6 +163,10 @@ static uint8_t probe_timer_gate(uint16_t port, uint8_t value, uint16_t flags)
 {
     (void)port;
     if (flags & TRAPF_OUT) {
+        if (probe_period && probe_ich && (value==7 || value==8)) {
+            probe_ich_observe(value==8);
+            return value;
+        }
         if (probe_live && value==2) {
             if (probe_armed || probe_in!=4 || probe_out!=8 || !probe_bus.core.playing)
                 probe_async_error = 1;
@@ -153,6 +202,11 @@ static uint8_t probe_timer_gate(uint16_t port, uint8_t value, uint16_t flags)
             if (probe_live) *probe_live = 0;
         }
         return value;
+    }
+    if (probe_period && probe_ich_reply) {
+        uint8_t reply = probe_ich_reply;
+        probe_ich_reply = 0;
+        return reply;
     }
     if (probe_live && !*probe_live) {
         if (!probe_query) return 0xa7;
