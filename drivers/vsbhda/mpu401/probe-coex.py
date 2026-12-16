@@ -59,6 +59,10 @@ def run_voice(control):
             "SET BLASTER=A220 I5 D1 H5 T6",
             f"VSBDOS{mode} /I5 /D1 /H5 /T6 /P0 /F48000 /B2 /PS2048 > COM1",
             f"MPUSB.COM{guest} > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            *([] if control else [
+                "ECHO MPUSB: launching second independent client > COM1",
+                "MPUSB.COM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            ]),
             "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO DONE",
             ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1",
             ":DONE", "ECHO ALIAUD-SMOKE-DONE > COM1",
@@ -72,6 +76,11 @@ def run_voice(control):
         for marker in markers:
             if marker not in serial:
                 raise SystemExit("Missing " + name + " result: " + marker)
+        if not control:
+            first, sep, second = serial.partition("MPUSB: launching second independent client")
+            marker = markers[-1]
+            if not sep or first.count(marker) != 1 or second.count(marker) != 1:
+                raise SystemExit("MPUSB: expected fresh IRQ9 and IRQ5 in both clients")
         verify_wave(wav)
         print(f"MPUSB: {name} control and WAV PASS", flush=True)
 
