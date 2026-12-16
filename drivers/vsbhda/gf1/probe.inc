@@ -101,6 +101,6 @@ done:
     if (stack_sel>=0 && __dpmi_free_dos_memory(stack_sel)) stage=5;
     if (stage) printf("GUSPROBE: %s stage=%d words=%u FAIL\n",
                      rm?"QPI":"HDPMI",stage,rm?rm_words:pm_words);
-    else puts(rm?"GUSPROBE: QPI word PASS":"GUSPROBE: HDPMI word PASS");
+    else printf("GUSPROBE: %s word PASS\n",rm?"QPI":"HDPMI");
     return stage!=0;
 }
