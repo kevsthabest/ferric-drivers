@@ -1,0 +1,22 @@
+name: VSBHDA MPU-401 protocol
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/vsbhda-mpu401.yml'
+      - 'drivers/vsbhda/mpu401/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify MPU replies, timestamped tracks and direct MIDI packets
+        run: |
+          cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
+            drivers/vsbhda/mpu401/intelligent.c drivers/vsbhda/mpu401/test_intelligent.c -o /tmp/test-mpu401
+          ASAN_OPTIONS=detect_leaks=0 /tmp/test-mpu401
