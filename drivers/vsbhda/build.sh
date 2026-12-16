@@ -189,16 +189,21 @@ static uint8_t Ferric_MPU_SlaveCommand(uint16_t port,uint8_t value,uint16_t flag
     if (!Ferric_MPU_PicWrite(port,value)) UntrappedIO_OUT(port,value);
     return value;
 }
-static const PORT_TRAP_HANDLER Ferric_MPU_Slave[] = { Ferric_MPU_SlaveCommand };
+static uint8_t VPIC_Acc(uint16_t port, uint8_t val, uint16_t flags);
+static const PORT_TRAP_HANDLER Ferric_MPU_Slave[] = { Ferric_MPU_SlaveCommand, VPIC_Acc };
 """ + slot)
 slot = "    return (flags & TRAPF_OUT) ? (VPIC_Write(port, val), val) : VPIC_Read(port);"
 assert v.count(slot)==1
 v = v.replace(slot, """    if ((flags & TRAPF_OUT) && port==0x20 && Ferric_MPU_PicWrite(port,val)) return val;
 """ + slot)
-slot = "    PTRAP_AddRange( 0x20, 0x0003, MPIC_ph );"
+slot = """    if ( hwirq >= 8 )
+        PTRAP_AddRange( 0xA1, 0x0001, SPIC_ph );"""
 assert v.count(slot)==1
-v = v.replace(slot, slot + """
-    if (Ferric_MPU_PICEnabled()) Ferric_MPU_PICReady(PTRAP_AddRange(0xA0,0x0001,Ferric_MPU_Slave));""")
+v = v.replace(slot, """    if (Ferric_MPU_PICEnabled()) {
+        /* Keep the existing slave-mask owner at A1 within the same range. */
+        Ferric_MPU_PICReady(PTRAP_AddRange(0xA0,hwirq >= 8 ? 0x0003 : 0x0001,Ferric_MPU_Slave));
+    } else if ( hwirq >= 8 )
+        PTRAP_AddRange( 0xA1, 0x0001, SPIC_ph );""")
 pic.write_bytes(v.replace("\n","\r\n").encode("ascii"))
 main = Path("src/MAIN.C")
 s = main.read_bytes().decode("ascii").replace("\r\n", "\n")
