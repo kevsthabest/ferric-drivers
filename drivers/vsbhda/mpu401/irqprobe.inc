@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Included only in the disposable MPUIRQ executable, after the upstream
  * Watcom DPMI/linear-memory declarations and PSP/stack helpers. */
+#include "AUISTRUC.H" /* declared opaque at the stock MAIN boundary */
 #include "mpu401/intelligent.c"
 #include "mpu401/guest_bus.c"
 #include "mpu401/irqblob.h"
