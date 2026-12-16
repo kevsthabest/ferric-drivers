@@ -46,10 +46,19 @@ edit("        }\n#ifdef DMAREADLOG\n        dbgprintf((\"VDMA.Read080F(status", 
         }
 #ifdef DMAREADLOG
         dbgprintf(("VDMA.Read080F(status""")
+edit("    PTRAP_AddRange( ldma << 1, portmap, LDMA_ph );", """    if (gus_enabled) {
+        static const PORT_TRAP_HANDLER combined_low[] = {
+            AccPosCnt, AccPosCnt, AccPosCnt, AccPosCnt,
+            Acc080F, Acc080F, Acc080F, Acc080F, Acc080F, Acc080F, Acc080F, Acc080F
+        };
+        /* HDPMI reserves the entire interval even when the mask has holes. */
+        portmap |= 3u << (6 - (ldma << 1));
+        PTRAP_AddRange(ldma << 1, portmap, combined_low);
+    } else
+        PTRAP_AddRange(ldma << 1, portmap, LDMA_ph);""")
 edit("static const PORT_TRAP_HANDLER DMAPG_ph[] = {", "static const PORT_TRAP_HANDLER DMAPG_ph[] = {\n        AccPage, /* optional DMA3 page */")
 edit("    PTRAP_AddRange( 0x81, portmappg, DMAPG_ph );", """    if (gus_enabled) {
         VDMA_Virtualize(3, true);
-        PTRAP_AddRange(6, 3, LDMA_ph); /* shared 08h-0Fh already registered */
         portmappg |= 1 << (0x82 - 0x81);
     }
     PTRAP_AddRange( 0x81, portmappg, DMAPG_ph );""")
