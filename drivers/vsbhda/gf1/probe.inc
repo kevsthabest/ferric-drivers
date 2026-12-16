@@ -177,6 +177,11 @@ static uint32_t probe_ind(unsigned);
 static void probe_outd(unsigned, uint32_t);
 #pragma aux probe_outd = "out dx,eax" parm [edx] [eax] modify exact []
 
+void ferric_gus_card_probe(const char *stage, unsigned reason)
+{
+    printf("GUSWAV backend %s reason %x\n",stage,reason);
+}
+
 static void observe_backend_pci(void)
 {
     __dpmi_regs r;
@@ -188,8 +193,8 @@ static void observe_backend_pci(void)
     r.x.ss=(uint16_t)(_linear_rmstack>>4);
     r.x.sp=0x400;
     __dpmi_simulate_real_mode_interrupt(0x1a,&r);
-    printf("GUSWAV PCI BIOS: AX=%04x FLAGS=%04x SIG=%08lx\n",
-           r.x.ax,r.x.flags,r.d.edx);
+    printf("GUSWAV PCI BIOS: AX=%x FLAGS=%x SIG=%x\n",
+           r.x.ax,r.x.flags,(unsigned)r.d.edx);
     for (devfn=0; devfn<256; ++devfn) {
         uint32_t base=UINT32_C(0x80000000)|((uint32_t)devfn<<8);
         uint32_t id, cls, a, b;
@@ -200,8 +205,8 @@ static void observe_backend_pci(void)
         if ((cls>>24)!=4) continue;
         probe_outd(0xcf8,base|0x10); a=probe_ind(0xcfc);
         probe_outd(0xcf8,base|0x14); b=probe_ind(0xcfc);
-        printf("GUSWAV PCI multimedia: %02x ID=%08lx CLASS=%08lx BAR0=%08lx BAR1=%08lx\n",
-               devfn,(unsigned long)id,(unsigned long)cls,(unsigned long)a,(unsigned long)b);
+        printf("GUSWAV PCI multimedia: %x ID=%x CLASS=%x BAR0=%x BAR1=%x\n",
+               devfn,(unsigned)id,(unsigned)cls,(unsigned)a,(unsigned)b);
     }
     probe_outd(0xcf8,saved);
 }
@@ -246,8 +251,8 @@ static int play_to_backend(void)
         frames+=128;
     }
     AU_stop(au);
-    printf("GUSPROBE: backend %s submitted %lu frames\n",
-           AU_getshortname(au),(unsigned long)frames);
+    printf("GUSPROBE: backend %s submitted %u frames\n",
+           AU_getshortname(au),(unsigned)frames);
     ok=frames>=4800;
 close:
     AU_close(au);
