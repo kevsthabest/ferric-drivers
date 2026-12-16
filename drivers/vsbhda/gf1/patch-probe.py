@@ -109,3 +109,11 @@ edit("AU_CARDS.C", [
             ferric_gus_card_probe(aui->card_handler->shortname,(unsigned)err);
             if (err > 0) {'''),
 ])
+
+edit("VIRQ.C", [
+    ('static void VPIC_Write(uint16_t port, uint8_t value)',
+     'extern int ferric_gus_virtual_pic_eoi(uint16_t, uint8_t);\n\n'
+     'static void VPIC_Write(uint16_t port, uint8_t value)'),
+    ('    /* port 0x21/0xA1? */',
+     '    if (ferric_gus_virtual_pic_eoi(port,value)) return;\n    /* port 0x21/0xA1? */'),
+])

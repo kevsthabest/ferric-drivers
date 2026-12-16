@@ -8,6 +8,7 @@
 #include "VDMA.H"
 extern void FerricGus_SharedDMA_Enable(void);
 extern int FerricGus_SharedDMA_Ready(void);
+extern int8_t VIRQ_Irq;
 extern uint32_t dwDS;
 static unsigned probe_stack_selector(void);
 #pragma aux probe_stack_selector = \
@@ -62,8 +63,23 @@ static unsigned dma_mode, dma_ports_done, output_calls, output_samples;
 typedef void (*gus_pcm_writer)(void *, int16_t *, unsigned);
 extern void FerricGUS_OutputMix(int16_t *, unsigned, gus_pcm_writer, void *);
 
+int ferric_gus_virtual_pic_eoi(uint16_t port,uint8_t command)
+{
+    if (!coex_mode || port!=0x20 || command!=0x67 || !coex_virtual_isr ||
+        VIRQ_Irq!=-1) return 0;
+    if (!dma.gf1.terminal) {
+        coex_virtual_isr=0;
+        ++coex_virtual_eois;
+        if (resident_sleep) *resident_sleep=1;
+        PTRAP_SetPICPortTrap(0);
+    }
+    return 1; /* Explicit guest IRQ7 EOI is consumed, even if TC is still owed. */
+}
+
 unsigned ferric_gus_render(int16_t *pcm, unsigned frames)
 {
+    /* The coexistence test requires positive receipt of ordinary PIC EOI. */
+    if (coex_mode && coex_virtual_eois!=1) return 0;
     return dma_mode ? gf1_sample_mix(&dma.gf1.sample,pcm,frames) : 0;
 }
 static void check_output(void *ctx, int16_t *pcm, unsigned samples)
@@ -137,23 +153,18 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
         }
         return 1; /* Guest EOI never changes physical PIC state. */
     }
-    if (coex_mode && rm && width==1 && port==0x33e) {
-        if (!(flags & TRAPF_OUT)) {
-            unsigned reply=coex_virtual_eois ? 0x5a : 0;
-            if (coex_armed && dma.gf1.sample.active)
-                gf1_register_pump(&dma.gf1,3);
-            if (coex_armed && !coex_virtual_isr && !coex_virtual_eois &&
-                dma.gf1.terminal) {
-                coex_virtual_isr=1;
-                reply=0xa7;
-            }
-            *value=(*value & ~UINT32_C(0xff))|reply;
-        } else if ((*value & 0xff)==0x67 && coex_virtual_isr && !dma.gf1.terminal) {
-            coex_virtual_isr=0;
-            ++coex_virtual_eois;
-            if (resident_sleep) *resident_sleep=1;
+    if (coex_mode && rm && width==1 && port==0x33e && !(flags & TRAPF_OUT)) {
+        unsigned reply=0;
+        if (coex_armed && dma.gf1.sample.active)
+            gf1_register_pump(&dma.gf1,3);
+        if (coex_armed && !coex_virtual_isr && !coex_virtual_eois &&
+            dma.gf1.terminal && VIRQ_Irq==-1) {
+            coex_virtual_isr=1;
+            PTRAP_SetPICPortTrap(1); /* Reuse stock QPI PIC owner for the V86 ISR only. */
+            reply=0xa7;
         }
-        return 1; /* Virtual GUS EOI never reaches the physical PIC. */
+        *value=(*value & ~UINT32_C(0xff))|reply;
+        return 1; /* BIOS timer gateway only; no app handshake/ACK. */
     }
     if (shared_mode==6) return 0; /* stock VDMA only; no GF1 claims */
     if (shared_mode==5) {

@@ -140,10 +140,6 @@ combined:
     jz failure
     cmp ax,SB_SAMPLE_COUNT-1
     jae failure
-    mov dx,33eh
-    in al,dx
-    cmp al,5ah
-    jne failure
     mov byte [stage],'5'
     mov bl,02h
     mov ax,4
@@ -234,9 +230,8 @@ gus_irq:
     xchg al,ah
     mov [cs:gus_sb_count],ax
     inc byte [cs:gus_seen]
-    mov dx,33eh
     mov al,67h
-    out dx,al
+    out 20h,al ; ordinary master PIC specific EOI for IRQ7
     pop dx
     pop ax
     iret
@@ -250,7 +245,7 @@ gus_sb_count dw 0ffffh
 gus_sample db 18h,0e8h,28h
 dma3_addr dw 0
 dma3_page db 0
-passed db 'GUSSB: normal GF1 DMA triggered IRQ7 during stock SB16 DMA, then IRQ5 PASS',13,10,'$'
+passed db 'GUSSB: normal GF1 DMA and PIC IRQ7 EOI during SB16 DMA, then IRQ5 PASS',13,10,'$'
 fail_text db 'GUSSB: FAIL stage='
 stage db '0',13,10,'$'
 %include "sb-coex-voice.inc"
