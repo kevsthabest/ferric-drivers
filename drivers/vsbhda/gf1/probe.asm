@@ -61,7 +61,7 @@ await_irq:
     xor ax,ax
     mov es,ax
     mov bx,[es:46ch]
-    mov cx,80
+    mov cx,4096
     xor dx,dx
     sti
 .wait:
