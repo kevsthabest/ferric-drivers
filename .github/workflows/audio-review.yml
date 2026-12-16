@@ -100,7 +100,7 @@ jobs:
           out/sf2ali/sf2ali /tmp/ali-sf-fixture.sf2 /tmp/ali-sf-fixture.asb
           /tmp/test-ferric-native /tmp/ali-sf-fixture.asb
           mkdir -p out/vsbhda
-          docker run --rm -e FERRIC_VSBHDA_MODEL=1 -e FERRIC_VSBHDA_STANDALONE=1 -e FERRIC_VSBHDA_GUARDED_REVIEW=1 -v "$PWD:/src:ro" \
+          docker run --rm -e FERRIC_VSBHDA_GUS_REHEARSAL=1 -e FERRIC_VSBHDA_MODEL=1 -e FERRIC_VSBHDA_STANDALONE=1 -e FERRIC_VSBHDA_GUARDED_REVIEW=1 -v "$PWD:/src:ro" \
             -v "$PWD/out/vsbhda:/drop" -v "$RUNNER_TEMP/audio-vsbhda:/vsbhda:ro" \
             -v "$RUNNER_TEMP/audio-jwasm:/jwasm:ro" ferric-audio-check sh /src/drivers/vsbhda/build.sh /drop
       - name: Verify real DOS ABI and refusals in QEMU
@@ -118,6 +118,11 @@ jobs:
               --review-fres /fres/FRES.JLM --review-fres-sha256 "$(cat /fres/FRES.sha256)" \
               --rehearse --require-standalone-refusal --require-loader-guard --require-route-evidence \
               --model-vsbhda-dir out/vsbhda --hdpmi /opt/freedos/hdpmi/hdpmi32i.exe
+          '
+      - name: Rehearse disposable GUS scalar word traps in FreeDOS
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work ferric-audio-check sh -ec '
+            python3 drivers/vsbhda/gf1/run-probe.py out/audio-freedos.img out/vsbhda/GUSPROBE.EXE /opt/freedos/jemm/QPIEMU.DLL
           '
       - name: Seal the observation-only package
         env:
