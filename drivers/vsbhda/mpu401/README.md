@@ -70,3 +70,13 @@ vector call if the rehearsal passes. It does **not** claim asynchronous
 delivery to another running game, a resident clock, protected-mode vector
 delivery, live PIC EOI interception, or simultaneous SB16 audio. There
 are no physical PIC configuration writes and no audio backend is selected.
+
+The separate `/FMPUASYNC` run chains the BIOS INT 1Ch timer hook while
+a V86 workload is still running. The workload never polls the MPU. The
+first tick must not dispatch; the second must deliver exactly one INT 71h
+request, with the IRQ handler witnessing the foreground workload active.
+A test-only QPI gateway at 332h advances the model and closes virtual
+service; there is no physical EOI or PIT reprogramming. The test restores
+both vectors and uninstalls the traps. This is asynchronous V86 delivery
+inside a disposable guest run, **not** a resident timer, full-resolution
+sequencing, protected-mode game IRQ injection, or concurrent SB playback.

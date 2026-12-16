@@ -14,21 +14,22 @@ static unsigned probe_stack_selector(void);
 
 static struct mpu401_bus probe_bus;
 static unsigned probe_in, probe_out, probe_note;
+static unsigned probe_ticks, probe_delivery, probe_closed, probe_async_error;
 static uint8_t probe_pcm[3];
 
 /* Use DPMI vector services rather than assuming the host reads the IVT
  * directly. The test VM has no MPU or sound card. */
-static int probe_vector_get(__dpmi_raddr *);
+static int probe_vector_get(__dpmi_raddr *, unsigned);
 #pragma aux probe_vector_get = \
-    "mov ax,0200h" "mov bl,71h" "int 31h" \
+    "mov ax,0200h" "int 31h" \
     "mov [esi],dx" "mov [esi+2],cx" "sbb eax,eax" \
-    parm [esi] value [eax] modify exact [eax ebx ecx edx]
+    parm [esi] [ebx] value [eax] modify exact [eax ebx ecx edx]
 
-static int probe_vector_set(const __dpmi_raddr *);
+static int probe_vector_set(const __dpmi_raddr *, unsigned);
 #pragma aux probe_vector_set = \
-    "mov ax,0201h" "mov bl,71h" "mov dx,[esi]" "mov cx,[esi+2]" \
+    "mov ax,0201h" "mov dx,[esi]" "mov cx,[esi+2]" \
     "int 31h" "sbb eax,eax" \
-    parm [esi] value [eax] modify exact [eax ebx ecx edx]
+    parm [esi] [ebx] value [eax] modify exact [eax ebx ecx edx]
 
 static uint32_t probe_alloc(int *);
 #pragma aux probe_alloc = \
@@ -58,7 +59,29 @@ static uint8_t probe_port(uint16_t port, uint8_t value, uint16_t flags)
     }
     return value;
 }
-static const PORT_TRAP_HANDLER probe_ports[] = {probe_port, probe_port};
+/* Only the disposable timer handler owns 332h. No PIT/PIC register is
+ * touched by this gate. Dispatch happens in V86 after the callback returns. */
+static uint8_t probe_timer_gate(uint16_t port, uint8_t value, uint16_t flags)
+{
+    (void)port;
+    if (flags & TRAPF_OUT) {
+        if (value!=1 || probe_delivery!=1 || probe_closed ||
+            !mpu401_bus_eoi(&probe_bus,MPU401_EOI_SLAVE) ||
+            !mpu401_bus_eoi(&probe_bus,MPU401_EOI_MASTER))
+            probe_async_error = 1;
+        else ++probe_closed;
+        return value;
+    }
+    if (++probe_ticks > 4) {
+        probe_async_error = 1;
+        return 0;
+    }
+    (void)mpu401_bus_advance_us(&probe_bus,54925);
+    if (!mpu401_bus_take_irq(&probe_bus,0,0,1)) return 0;
+    ++probe_delivery;
+    return 1;
+}
+static const PORT_TRAP_HANDLER probe_ports[] = {probe_port, probe_port, probe_timer_gate};
 
 static void probe_outb(unsigned, unsigned);
 #pragma aux probe_outb = "out dx,al" parm [edx] [eax] modify exact []
@@ -70,11 +93,13 @@ static unsigned probe_word(unsigned byte)
     return irq_blob[byte] | ((unsigned)irq_blob[byte+1] << 8);
 }
 
-static int ferric_mpu_rehearse(int real_mode)
+static int ferric_mpu_rehearse(int mode)
 {
     int sel = -1, code_sel = -1, trap_cleanup = 0, vector_set = 0, rm_setup = 0;
-    int stage = 1;
-    __dpmi_raddr old_vec, vec;
+    int stage = 1, timer_set = 0, real_mode = mode != 0;
+    __dpmi_raddr old_vec, vec, old_timer, hook;
+    const char *label = mode==2 ? "RM active timer vector 71h" :
+                                   real_mode ? "RM QPI timed vector 71h" : "PM HDPMI port traps";
     __dpmi_regs r;
     uint32_t lin = 0, tick;
     volatile const uint32_t *bios_ticks = NearPtr(0x46c);
@@ -87,7 +112,7 @@ static int ferric_mpu_rehearse(int real_mode)
     _linear_rmstack = probe_alloc(&sel);
     if (!_linear_rmstack) goto done;
     mpu401_bus_init(&probe_bus,0x330,probe_sink,NULL);
-    if (!PTRAP_AddRange(0x330,3,probe_ports)) goto done;
+    if (!PTRAP_AddRange(0x330,mode==2 ? 7 : 3,probe_ports)) goto done;
 
     stage = 2;
     if (real_mode) {
@@ -114,21 +139,46 @@ static int ferric_mpu_rehearse(int real_mode)
     code = NearPtr(lin);
     if (sizeof(irq_blob) > 256) goto done;
     memcpy(NearPtr(lin),irq_blob,sizeof(irq_blob));
-    if (probe_vector_get(&old_vec)) goto done;
+    if (probe_vector_get(&old_vec,MPU401_GUEST_INT)) goto done;
     if (old_vec.v86.segment == (lin >> 4)) goto done;
     vec.v86.segment = (uint16_t)(lin >> 4);
     vec.v86.offset = (uint16_t)probe_word(2);
-    if (probe_vector_set(&vec)) goto done;
+    if (probe_vector_set(&vec,MPU401_GUEST_INT)) goto done;
     vector_set = 1;
 
     stage = 5;
     memset(&r,0,sizeof(r));
     r.x.cs = vec.v86.segment;
     r.x.ip = (uint16_t)probe_word(0);
+    r.h.bl = mode==2 ? 12 : 2;
     r.x.flags = 0x202;
     if (__dpmi_simulate_real_mode_procedure_retf(&r) ||
         r.x.ax != 0x4d50 || probe_in!=4 || probe_out!=8 ||
         code[probe_word(4)] || probe_note) goto done;
+
+    if (mode==2) {
+        stage = 9;
+        if (probe_vector_get(&old_timer,0x1c) || !old_timer.v86.segment ||
+            old_timer.v86.segment==vec.v86.segment) goto done;
+        WriteLinearD(lin+probe_word(12),old_timer.segofs);
+        hook.v86.segment = vec.v86.segment;
+        hook.v86.offset = (uint16_t)probe_word(10);
+        if (probe_vector_set(&hook,0x1c)) goto done;
+        timer_set = 1;
+        stage = 10;
+        memset(&r,0,sizeof(r));
+        r.x.cs = vec.v86.segment;
+        r.x.ip = (uint16_t)probe_word(8);
+        r.x.flags = 0x202;
+        if (__dpmi_simulate_real_mode_procedure_retf(&r) ||
+            r.x.ax!=0x4d41 || code[probe_word(4)]!=1 ||
+            code[probe_word(6)]!=0xf0 || code[probe_word(14)]!=1 ||
+            probe_ticks!=2 || probe_delivery!=1 || probe_closed!=1 ||
+            probe_async_error || probe_note!=1 || probe_in!=5 || probe_out!=8 ||
+            memcmp(probe_pcm,"\x90\x3c\x64",3)) goto done;
+        stage = 0;
+        goto done;
+    }
 
     /* Observe an independent BIOS tick. No guest MPU poll after arming.
      * This deliberately coarse foreground clock is not a resident timer. */
@@ -153,7 +203,11 @@ static int ferric_mpu_rehearse(int real_mode)
     stage = 0;
 
 done:
-    if (vector_set && probe_vector_set(&old_vec)) {
+    if (timer_set && probe_vector_set(&old_timer,0x1c)) {
+        printf("MPUIRQ: timer restore failed; halt disposable VM\n");
+        for (;;) {}
+    }
+    if (vector_set && probe_vector_set(&old_vec,MPU401_GUEST_INT)) {
         printf("MPUIRQ: vector restore failed; halt disposable VM\n");
         for (;;) {}
     }
@@ -164,12 +218,11 @@ done:
     }
     if (code_sel >= 0 && __dpmi_free_dos_memory(code_sel)) stage = 8;
     if (sel >= 0 && _linear_rmstack && __dpmi_free_dos_memory(sel)) stage = 8;
-    if (stage) printf("MPUIRQ: %s stage=%d in=%u out=%u note=%u FAIL\n",
-                      real_mode ? "RM" : "PM",stage,probe_in,probe_out,probe_note);
+    if (stage) printf("MPUIRQ: %s stage=%d in=%u out=%u note=%u ticks=%u dispatch=%u eoi=%u FAIL\n",
+                      label,stage,probe_in,probe_out,probe_note,probe_ticks,probe_delivery,probe_closed);
     /* VSBHDA's VIO printf honors DOS stdout redirection. libc puts does
      * not use that channel, so a successful run can be invisible on COM1. */
-    else printf("MPUIRQ: %s PASS in=%u out=%u note=%u\n",
-                real_mode ? "RM QPI timed vector 71h" : "PM HDPMI port traps",
-                probe_in,probe_out,probe_note);
+    else printf("MPUIRQ: %s PASS in=%u out=%u note=%u ticks=%u dispatch=%u eoi=%u\n",
+                label,probe_in,probe_out,probe_note,probe_ticks,probe_delivery,probe_closed);
     return stage != 0;
 }
