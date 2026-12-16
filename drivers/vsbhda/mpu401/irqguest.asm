@@ -14,10 +14,18 @@ org 100h
     je capture_tail
 .with_mpu:
 %endif
+%ifdef MPU_STANDARD_TEST
+    cmp word [81h], 2f20h
+    jne .normal
+    cmp byte [83h], 'N'
+    je stock_probe
+.normal:
+%else
     mov dx, 332h
     in al, dx
     cmp al, 0a7h
     jne failed_unowned
+%endif
     mov byte [stage], '1'
     mov ax, 3571h
     int 21h
@@ -28,6 +36,10 @@ org 100h
     int 21h
 
     mov byte [stage], '2'
+%ifdef MPU_STANDARD_TEST
+    call sb_begin
+    jc failed
+%endif
     mov dx, 331h
     mov al, 0ffh
     out dx, al
@@ -63,6 +75,7 @@ org 100h
     mov al, 100
     out dx, al
     mov byte [stage], '3'
+%ifndef MPU_STANDARD_TEST
 %ifdef MPU_SB_TEST
     call sb_begin
     jc failed
@@ -70,6 +83,7 @@ org 100h
     mov dx, 332h
     mov al, 2
     out dx, al
+%endif
     ; Do not read the MPU while waiting. Only the real-mode ISR can
     ; set 'seen', while this independent program remains active.
     mov byte [stage], '4'
@@ -100,6 +114,7 @@ org 100h
     jne failed
     cmp byte [reply], 0f0h
     jne failed
+%ifndef MPU_STANDARD_TEST
     mov dx, 332h
     mov byte [stage], '6'
     mov al, 5
@@ -107,6 +122,7 @@ org 100h
     in al, dx
     cmp al, 5ah
     jne failed
+%endif
     call restore
 %ifdef MPU_SB_TEST
     mov byte [stage], '7'
@@ -148,9 +164,11 @@ failed_unowned:
     int 21h
 
 restore:
+%ifndef MPU_STANDARD_TEST
     mov dx, 332h
     mov al, 3
     out dx, al
+%endif
     push ds
     lds dx, [old_offset]
     mov ax, 2571h
@@ -184,7 +202,86 @@ old_offset dw 0
 old_segment dw 0
 seen db 0
 reply db 0
+%ifdef MPU_STANDARD_TEST
+pass_msg db 'MPUSTD: standard MPU ports, timed IRQ9 during SB DMA, then IRQ5 PASS',13,10,' 'MPUSB: timed IRQ9 during SB16 DMA, followed by IRQ5 PASS',13,10,'$'
+%else
+pass_msg db 'MPUGUEST: separate DOS program received timed IRQ9 PASS',13,10,'$'
+%endif
+fail_msg db 'MPUGUEST: FAIL stage='
+stage db '0',13,10,'$'
+
 %ifdef MPU_SB_TEST
+capture_tail:
+    ; Leave time for the queued sample to reach the WAV sink after SB DMA
+    ; finishes. Wait on BIOS time only; do not touch MPU or DSP ports.
+    xor ax, ax
+    mov es, ax
+    mov bp, [es:46ch]
+    mov bx, 8192
+    xor cx, cx
+    sti
+.wait:
+    mov ax, [es:46ch]
+    sub ax, bp
+    cmp ax, 18
+    jae .ok
+    loop .wait
+    dec bx
+    jne .wait
+    mov ax, 4c01h
+    int 21h
+.ok:
+    mov ax, 4c00h
+    int 21h
+
+%include "sbvoice.inc"
+%endif
+
+stock_probe:
+    mov dx, 331h
+    in al, dx
+    cmp al, 0ffh
+    jne failed_unowned
+    mov dx, stock_msg
+    mov ah, 9
+    int 21h
+    mov ax, 4c00h
+    int 21h
+stock_msg db 'MPUSTD: stock MPU port unowned PASS',13,10,' 'MPUSB: timed IRQ9 during SB16 DMA, followed by IRQ5 PASS',13,10,'$'
+%else
+pass_msg db 'MPUGUEST: separate DOS program received timed IRQ9 PASS',13,10,'$'
+%endif
+fail_msg db 'MPUGUEST: FAIL stage='
+stage db '0',13,10,'$'
+
+%ifdef MPU_SB_TEST
+capture_tail:
+    ; Leave time for the queued sample to reach the WAV sink after SB DMA
+    ; finishes. Wait on BIOS time only; do not touch MPU or DSP ports.
+    xor ax, ax
+    mov es, ax
+    mov bp, [es:46ch]
+    mov bx, 8192
+    xor cx, cx
+    sti
+.wait:
+    mov ax, [es:46ch]
+    sub ax, bp
+    cmp ax, 18
+    jae .ok
+    loop .wait
+    dec bx
+    jne .wait
+    mov ax, 4c01h
+    int 21h
+.ok:
+    mov ax, 4c00h
+    int 21h
+
+%include "sbvoice.inc"
+%endif
+
+%elifdef MPU_SB_TEST
 pass_msg db 'MPUSB: timed IRQ9 during SB16 DMA, followed by IRQ5 PASS',13,10,'$'
 %else
 pass_msg db 'MPUGUEST: separate DOS program received timed IRQ9 PASS',13,10,'$'
