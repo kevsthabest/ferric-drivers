@@ -20,6 +20,8 @@ static uint8_t probe_pcm[3];
 static volatile uint8_t *probe_live;
 static uint8_t probe_query, probe_armed;
 static int probe_resident, probe_music, probe_standard, probe_pic, probe_masks, probe_clock, probe_period, probe_split;
+unsigned Ferric_StreamMode;
+static unsigned probe_stream_refuse, probe_stream_retries;
 volatile unsigned Ferric_SplitState; /* 0 off, 1 arm, 2 run, 3 done, 4 fault */
 static uint32_t probe_split_tick, probe_split_pos, probe_split_count;
 static void *probe_ich;
@@ -63,6 +65,15 @@ int Ferric_SplitPermit(void)
 fail:
     Ferric_SplitState = 4;
     return 0;
+}
+void Ferric_StreamTick(void)
+{
+    if (Ferric_StreamMode && Ferric_SplitState==2)
+        (void)mpu401_bus_advance_us(&probe_bus,5000);
+}
+int Ferric_StreamFinish(void)
+{
+    return probe_note==2 && probe_stream_retries==probe_stream_refuse;
 }
 static void probe_ich_observe(unsigned finish)
 {
@@ -164,6 +175,16 @@ static uint32_t probe_alloc(int *);
 static int probe_sink(void *unused, const uint8_t *bytes, unsigned count)
 {
     (void)unused;
+    if (Ferric_StreamMode) {
+        if (Ferric_SplitState!=2 || count!=3 || (bytes[0]&0xf0)!=0x90 || probe_note>=2) return 0;
+        if (probe_stream_refuse && probe_note==1 && !probe_stream_retries) {
+            ++probe_stream_retries;
+            return 0; /* whole-event sink backpressure, never a partial enqueue */
+        }
+        if (!Ferric_MPUQueueEvent(bytes,count)) return 0;
+        ++probe_note;
+        return 1;
+    }
     if (count != 3 || probe_note) return 0;
     if (probe_music && !Ferric_MPUQueueEvent(bytes,count)) return 0;
     memcpy(probe_pcm,bytes,3);
@@ -173,9 +194,16 @@ static int probe_sink(void *unused, const uint8_t *bytes, unsigned count)
 
 static uint8_t probe_port(uint16_t port, uint8_t value, uint16_t flags)
 {
+    if (Ferric_StreamMode && Ferric_SplitState) return (flags & TRAPF_OUT) ? value : 0xff;
     if (flags & TRAPF_OUT) {
         ++probe_out;
         (void)mpu401_bus_write(&probe_bus,port,value);
+        if (Ferric_StreamMode && port==0x330 && probe_bus.core.playing &&
+            probe_bus.core.tempo==100 && probe_bus.core.timebase==120 &&
+            probe_bus.core.active==3 && probe_bus.core.track[0].count==3 &&
+            probe_bus.core.track[1].count==3 && probe_bus.core.track[0].delay &&
+            probe_bus.core.track[1].delay && probe_bus.core.track[0].delay<8 &&
+            probe_bus.core.track[1].delay<8) Ferric_SplitState = 1;
         if (probe_standard && probe_live && !probe_armed && port==0x330 &&
             probe_bus.core.playing && probe_bus.core.track[0].count==3) {
             probe_armed = 1;
@@ -193,7 +221,7 @@ static uint8_t probe_timer_gate(uint16_t port, uint8_t value, uint16_t flags)
 {
     (void)port;
     if (flags & TRAPF_OUT) {
-        if (probe_split && probe_ich && value==11 && !Ferric_SplitState) {
+        if (probe_split && !Ferric_StreamMode && probe_ich && value==11 && !Ferric_SplitState) {
             Ferric_SplitState = 1;
             return value;
         }
