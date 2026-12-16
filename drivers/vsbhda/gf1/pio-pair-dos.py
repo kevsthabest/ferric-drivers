@@ -91,8 +91,8 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
         ":DONE","ECHO ALIAUD-SMOKE-DONE > COM1"
     ],fixtures=[("HDPMI32I.EXE",host)])
     assert "GUSALI: explicit /FGUSALI required" in serial
-    assert serial.count("GUSALI: requires native ALi")==2
-    assert serial.count("GUSALI: checking native ALi admission")==2
+    assert serial.count("GUSALI: FD0D provider absent; no SB probe or trap changes")==4
+    assert "GUSALI: checking native ALi admission" not in serial
     assert serial.count("resident shared-DMA mixer armed")==1
     markers=["both voices","left only","both stopped"]
     offsets=[serial.index("GF1PAIR: "+m) for m in markers]

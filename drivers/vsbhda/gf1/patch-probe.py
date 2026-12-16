@@ -49,6 +49,26 @@ edit("MAIN.C", [
     }
 #endif
     bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;'''),
+    ('    if ( IsInstalled() ) {\n        printf("SB found - probably VSBHDA already installed\\n" );\n        return(0);\n    }',
+     '''#if GUS_NATIVE_LAUNCHER
+    /* Never touch the SB DSP reset port to decide whether to proceed. If
+     * changing this gate, preserve refusal BEFORE QPI/HDPMI trap probing. */
+    {
+        __dpmi_regs presence = {0};
+        presence.x.ax = 0x1684;
+        presence.x.bx = 0xfd0d;
+        if (__dpmi_simulate_real_mode_interrupt(0x2f,&presence) ||
+            !(presence.x.es | presence.x.di)) {
+            printf("GUSALI: %s\\n","FD0D provider absent; no SB probe or trap changes");
+            return 1;
+        }
+    }
+#else
+    if ( IsInstalled() ) {
+        printf("SB found - probably VSBHDA already installed\\n" );
+        return(0);
+    }
+#endif'''),
     ('    if ( (gm.hAU = AU_init( &gvars ) ) == 0 ) {',
      '''#if GUS_NATIVE_LAUNCHER
     if (!ferric_native_requested || ferric_native_note_requested || gvars.mpu || !gvars.rm ||

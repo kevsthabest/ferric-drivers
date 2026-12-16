@@ -1,9 +1,10 @@
 GUSALI two-voice PIO preview for DynaBook SS 2000M
-COPY ONLY. Not a DOS game build. Do not modify CONFIG.SYS or AUTOEXEC.BAT,
+OFF-MACHINE REVIEW ONLY. HOLD FOR HARDWARE until incumbent admission is solved.
+This archive is for review, not staging. Not a DOS game build. Do not modify CONFIG.SYS or AUTOEXEC.BAT,
 overwrite installed files, or add this to Option 6. No automatic reboot.
 Keep both working boot options untouched.
 
-For a separately authorized attended run only:
+Proposed first test, pending review of the remaining incumbent gate:
 1. Verify the archive and every SHA256SUMS member; use a fresh directory.
 2. Cold boot a clean JemmEx bench profile with no Ferric core, no resident
    FRES/FD0B, no FD0D provider, no other VSBHDA/SB emulator, and no already
