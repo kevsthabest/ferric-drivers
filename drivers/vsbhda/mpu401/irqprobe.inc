@@ -18,7 +18,7 @@ static unsigned probe_ticks, probe_delivery, probe_closed, probe_async_error;
 static uint8_t probe_pcm[3];
 static volatile uint8_t *probe_live;
 static uint8_t probe_query, probe_armed;
-static int probe_resident, probe_music;
+static int probe_resident, probe_music, probe_standard;
 extern int Ferric_MPUQueueEvent(const uint8_t *, unsigned);
 
 /* Use DPMI vector services rather than assuming the host reads the IVT
@@ -58,6 +58,11 @@ static uint8_t probe_port(uint16_t port, uint8_t value, uint16_t flags)
     if (flags & TRAPF_OUT) {
         ++probe_out;
         (void)mpu401_bus_write(&probe_bus,port,value);
+        if (probe_standard && probe_live && !probe_armed && port==0x330 &&
+            probe_bus.core.playing && probe_bus.core.track[0].count==3) {
+            probe_armed = 1;
+            *probe_live = 1;
+        }
     } else {
         ++probe_in;
         (void)mpu401_bus_read(&probe_bus,port,&value);
@@ -114,6 +119,7 @@ static uint8_t probe_timer_gate(uint16_t port, uint8_t value, uint16_t flags)
     }
     if (++probe_ticks > 4) {
         probe_async_error = 1;
+        if (probe_standard && probe_live) *probe_live = 0;
         return 0;
     }
     (void)mpu401_bus_advance_us(&probe_bus,54925);
