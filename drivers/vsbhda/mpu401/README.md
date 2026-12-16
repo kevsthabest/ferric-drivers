@@ -49,3 +49,24 @@ Intelligent Mode is a way for games to talk to the MIDI interface. It does not
 turn a SoundFont into an MT-32 LA synthesizer; custom Roland SysEx patches
 need a compatible synth backend. Test a representative early Roland game and
 repeat the existing DOOM UART/SB16 test before any default boot changes.
+
+## Disposable VSBHDA trap rehearsal
+
+`MPUIRQ.EXE` is a CI-only foreground build, never included in the native
+game audio kit. Its normal install path is disabled. In separate program
+invocations in a scratch FreeDOS boot with Jemm/QPIEMU and the pinned
+HDPMI 3.24, the runner:
+
+1. Issues protected-mode IN/OUT instructions to 330h/331h through HDPMI
+   and checks that the VSBHDA trap callback received them.
+2. Runs a V86 client that arms a timed MIDI track via QPIEMU. After that
+   client returns, the fixture observes one BIOS timer tick (no MPU poll),
+   advances the model, checks the emitted MIDI bytes and services the virtual
+   IRQ9 through DPMI's simulated real-mode INT 71h. Only the V86 handler reads
+   the resulting track request. The fixture restores the vector and traps.
+
+This proves the two actual port transport paths and a foreground real-mode
+vector call if the rehearsal passes. It does **not** claim asynchronous
+delivery to another running game, a resident clock, protected-mode vector
+delivery, live PIC EOI interception, or simultaneous SB16 audio. There
+are no physical PIC configuration writes and no audio backend is selected.
