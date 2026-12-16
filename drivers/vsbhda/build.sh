@@ -99,3 +99,22 @@ fi
 if [ "${FERRIC_VSBHDA_STANDALONE:-0}" = 1 ]; then
     cp ALISTAND.DRV "$out/"
 fi
+# This executable is for a disposable emulator, never for native packaging.
+if [ "${FERRIC_VSBHDA_GUS_REHEARSAL:-0}" = 1 ]; then
+    mkdir -p src/gf1
+    cp "$src/gf1/"*.h "$src/gf1/gf1.c" "$src/gf1/probe.inc" src/gf1/
+    nasm -f bin "$src/gf1/probe.asm" -o gusprobe.bin
+    python3 "$src/gf1/patch-probe.py"
+    make -s -f Linux.mak -W src/MAIN.C -W src/PTRAP.C ow/VSBHDA.EXE CC=wcc386 CPP=wpp386 LIB=wlib LINK=wlink ASM="$asm" USEJWL=0
+    python3 - "$out/GUSPROBE.EXE" <<'PYGUS'
+from pathlib import Path
+from struct import unpack_from
+import sys
+b = bytearray(Path("ow/VSBHDA.EXE").read_bytes())
+off, = unpack_from("<I", b, 0x3c)
+assert b[off:off+4] == b"PE\0\0" and b"FGUSRM" in b
+assert b"FGUSRM" not in (Path(sys.argv[1]).parent / "VSBHDA.EXE").read_bytes()
+b[off+1] = ord("X")
+Path(sys.argv[1]).write_bytes(b)
+PYGUS
+fi
