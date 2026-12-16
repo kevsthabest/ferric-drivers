@@ -47,24 +47,31 @@ def verify_tone(left, rate, tone, required):
     print(f"MPUSB: backend WAV PASS tone={tone:.2f}Hz blocks={hits} required={required}", flush=True)
 
 
-def run_voice(control, music):
+def run_voice(control, music, standard=False):
     name = "SB16+MPU+MIDI" if music else ("SB16-only" if control else "SB16+MPU")
+    if standard:
+        name = "standard-port RM client"
     with tempfile.TemporaryDirectory(prefix="mpusb-wav-") as tmp:
         wav = Path(tmp) / "SB.WAV"
         driver = executable.with_name("VSBHDA.EXE") if control else executable
         mode = " /FMPUMUSIC" if music else ("" if control else " /FMPUSB")
+        if standard:
+            mode = " /FMPUSTD"
         font = " /SF:TONE.SF2" if music else ""
+        client = "MPUSTD.COM" if standard else "MPUSB.COM"
         guest = " /C" if control else ""
         serial = smoke["run"](base,
             [(driver, "VSBDOS.EXE"), (qpi, "QPIEMU.DLL"),
              (executable.with_name("MPUSB.COM"), "MPUSB.COM"),
-             (executable.with_name("ICH.DRV"), "ICH.DRV")], [
+             (executable.with_name("ICH.DRV"), "ICH.DRV"),
+             (executable.with_name("MPUSTD.COM"), "MPUSTD.COM")], [
             "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "HDPMI32I -r > COM1",
             "SET BLASTER=A220 I5 D1 H5 T6",
             f"VSBDOS{mode} /I5 /D1 /H5 /T6 /P0 /F48000 /B2 /PS2048{font} > COM1",
-            f"MPUSB.COM{guest} > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-            *([] if control else [
+            *(["MPUSTD.COM /N > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if control else []),
+            f"{client}{guest} > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            *([] if control or standard else [
                 "ECHO MPUSB: launching second independent client > COM1",
                 "MPUSB.COM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             ]),
@@ -79,10 +86,14 @@ def run_voice(control, music):
             "MPUSB: shared SB16/MPU fixture armed",
             "MPUSB: timed IRQ9 during SB16 DMA, followed by IRQ5 PASS",
         )
+        if standard:
+            markers = ("MPUSTD: standard MPU ports, timed IRQ9 during SB DMA, then IRQ5 PASS",)
+        elif control:
+            markers += ("MPUSTD: stock MPU port unowned PASS",)
         for marker in markers:
             if marker not in serial:
                 raise SystemExit("Missing " + name + " result: " + marker)
-        if not control:
+        if not control and not standard:
             first, sep, second = serial.partition("MPUSB: launching second independent client")
             marker = markers[-1]
             if not sep or first.count(marker) != 1 or second.count(marker) != 1:
@@ -94,9 +105,9 @@ def run_voice(control, music):
 
 
 errors = []
-for control, music in ((True, False), (False, False), (False, True)):
+for control, music, standard in ((True, False, False), (False, False, False), (False, True, False), (False, False, True)):
     try:
-        run_voice(control, music)
+        run_voice(control, music, standard)
     except (SystemExit, OSError, AssertionError, wave.Error) as exc:
         errors.append(f"{'music' if music else ('SB16-only' if control else 'SB16+MPU')}: {exc}")
 if errors:
