@@ -115,16 +115,15 @@ def keys(qmp,log):
         select("Setup sound card, music, sound effects and volume")
         wait_text("Test sound effects")
         select("Play a test sound effect to check the audio")
-        time.sleep(2)
-        print(f"DOSKUTSU: post-test VGA text {screen()!r}",flush=True)
-        key("ret")  # actual shipped prompt says Enter Confirm, not Y/N hotkeys
-        wait_text("Test sound effects")
-        key("esc")
-        wait_text("Auto-detect best settings")
-        select("Discard changes without saving and quit to DOS")
-        time.sleep(.4)
-        if "Quit" in screen() and "Yes" in screen():
-            key("ret")
+        # The answer popup is the final observation. No need to answer a
+        # subjective prompt or to drive unrelated save/quit UI.
+        until=time.monotonic()+12
+        while time.monotonic()<until:
+            txt=screen()
+            if "Did you hear the sound effect?" in txt or "Could not play the test" in txt:
+                return txt
+            time.sleep(.35)
+        raise RuntimeError(f"setup did not finish audio test: {screen()!r}")
 
 def energy(path):
     if not path.exists():
@@ -148,13 +147,19 @@ with tempfile.TemporaryDirectory(prefix="doskutsu-setup-") as tmp:
         medium=tmp/(name+".img")
         medium.write_bytes(base_media.read_bytes())
         input_errors=[]
+        witnessed=[]
         def launch(command,*args,**kwargs):
             command=list(command)
             assert command[0]=="qemu-system-i386"
             command[command.index("-m")+1]="256"
             serial_path=Path(command[command.index("-serial")+1].split(":",1)[1])
             def drive():
-                try: keys(qmp,serial_path)
+                try:
+                    witness=keys(qmp,serial_path)
+                    witnessed.append(witness)
+                    print(f"DOSKUTSU: {name} test popup reached",flush=True)
+                    time.sleep(.5)
+                    if proc.poll() is None: proc.terminate()
                 except (OSError,ValueError,RuntimeError,AssertionError) as exc:
                     input_errors.append(str(exc))
             devices=["-device","gus,audiodev=st"] if control else ["-device","AC97,audiodev=st"]
@@ -185,12 +190,16 @@ with tempfile.TemporaryDirectory(prefix="doskutsu-setup-") as tmp:
             ":DONE","ECHO ALIAUD-SMOKE-DONE > COM1"
             ],fixtures=[("HDPMI32I.EXE",host)])
         except SystemExit:
-            print(f"DOSKUTSU: {name} visual driver errors={input_errors}",flush=True)
-            trace=subprocess.run(["mtype","-i",f"{medium}@@1048576","::/LOGS/SETUPDBG.LOG"],
-                                 capture_output=True,text=True)
-            print(trace.stdout or trace.stderr,flush=True)
-            raise
-        assert not input_errors,input_errors
+            if not witnessed:
+                print(f"DOSKUTSU: {name} visual driver errors={input_errors}",flush=True)
+                raise
+            serial=""
+        assert witnessed and not input_errors,input_errors
+        trace=subprocess.run(["mtype","-i",f"{medium}@@1048576","::/LOGS/SETUPDBG.LOG"],
+                             capture_output=True,text=True)
+        assert trace.returncode==0,trace.stderr
+        serial+=trace.stdout+"\\n"+witnessed[0]
+        print(trace.stdout,flush=True)
         assert "gus pcm: ENTER" in serial and "gus sfx: real Polar Star unavailable" in serial
         active,peak=energy(wav)
         print(f"DOSKUTSU: {name} builtin Gravis SFX active samples={active}, peak={peak}",flush=True)
