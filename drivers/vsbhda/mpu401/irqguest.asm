@@ -4,6 +4,14 @@ bits 16
 org 100h
     push cs
     pop ds
+%ifdef MPU_SB_TEST
+    ; CI invokes this same binary as "MPUSB.COM /C" in the no-MPU boot.
+    cmp word [81h], 2f20h
+    jne .with_mpu
+    cmp byte [83h], 'C'
+    je sb_control
+.with_mpu:
+%endif
     mov dx, 332h
     in al, dx
     cmp al, 0a7h
@@ -104,11 +112,13 @@ org 100h
     ; the digital DMA hadn't completed at the point MPU was delivered.
     cmp byte [sb_at_mpu], 0
     jne .sb_bad
+    mov byte [stage], '8'
     mov ax, [sb_dma_at_mpu]
     or ax, ax
     jz .sb_bad
     cmp ax, 12287     ; strictly below the programmed starting count
     jae .sb_bad
+    mov byte [stage], '9'
     call sb_wait
     jc .sb_bad
     call sb_restore

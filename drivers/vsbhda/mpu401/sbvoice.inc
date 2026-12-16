@@ -2,6 +2,23 @@
 ; Source-only scratch VM test. The VM has a PCI audio device but no ISA
 ; SB card, so all these accesses must be serviced by resident VSBHDA.
 %define SB_SAMPLE_COUNT 12288
+sb_control:
+    mov byte [stage], '3'
+    call sb_begin
+    jc .bad
+    mov byte [stage], '9'
+    call sb_wait
+    jc .bad
+    call sb_restore
+    mov dx, sb_control_msg
+    mov ah, 9
+    int 21h
+    mov ax, 4c00h
+    int 21h
+.bad:
+    call sb_restore
+    jmp failed_unowned
+
 sb_begin:
     mov dx, 226h
     mov al, 1
@@ -115,17 +132,28 @@ sb_send:
     ret
 
 sb_wait:
-    mov bx, 4096
+    push es
+    xor ax, ax
+    mov es, ax
+    mov bp, [es:46ch]
+    mov bx, 8192
     xor cx, cx
 .wait:
     cmp byte [sb_done], 1
     je .ok
     loop .wait
+    mov ax, [es:46ch]
+    sub ax, bp
+    cmp ax, 54
+    jae .expired
     dec bx
     jnz .wait
+.expired:
+    pop es
     stc
     ret
 .ok:
+    pop es
     clc
     ret
 
@@ -163,5 +191,6 @@ sb_hooked db 0
 sb_done db 0
 sb_at_mpu db 0ffh
 sb_dma_at_mpu dw 0ffffh
+sb_control_msg db 'MPUSB: SB16-only DMA and IRQ5 PASS',13,10,'$'
 sample_space:
     times (16384 + SB_SAMPLE_COUNT) db 0

@@ -43,25 +43,44 @@ def verify_wave(path):
     print(f"MPUSB: backend WAV PASS tone={tone:.2f}Hz blocks={hits}", flush=True)
 
 
-with tempfile.TemporaryDirectory(prefix="mpusb-wav-") as tmp:
-    wav = Path(tmp) / "SB.WAV"
-    serial = smoke["run"](base,
-        [(executable, "MPUIRQ.EXE"), (qpi, "QPIEMU.DLL"),
-         (executable.with_name("MPUSB.COM"), "MPUSB.COM"),
-         (executable.with_name("ICH.DRV"), "ICH.DRV")], [
-        "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-        "HDPMI32I -r > COM1",
-        "SET BLASTER=A220 I5 D1 H5 T6",
-        "MPUIRQ /FMPUSB /I5 /D1 /H5 /T6 /P0 /F48000 /B2 /PS2048 > COM1",
-        "MPUSB.COM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-        "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO DONE",
-        ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1",
-        ":DONE", "ECHO ALIAUD-SMOKE-DONE > COM1",
-    ], fixtures=[smoke["pair_host"]()], memory_mib=256,
-       extra_qemu=["-audiodev", f"wav,id=mpusink,path={wav}",
-                   "-device", "AC97,audiodev=mpusink"])
-    for marker in ("MPUSB: shared SB16/MPU fixture armed",
-                   "MPUSB: timed IRQ9 during SB16 DMA, followed by IRQ5 PASS"):
-        if marker not in serial:
-            raise SystemExit("Missing MPU/SB coexistence result: " + marker)
-    verify_wave(wav)
+def run_voice(control):
+    name = "SB16-only" if control else "SB16+MPU"
+    with tempfile.TemporaryDirectory(prefix="mpusb-wav-") as tmp:
+        wav = Path(tmp) / "SB.WAV"
+        driver = executable.with_name("VSBHDA.EXE") if control else executable
+        mode = "" if control else " /FMPUSB"
+        guest = " /C" if control else ""
+        serial = smoke["run"](base,
+            [(driver, "VSBDOS.EXE"), (qpi, "QPIEMU.DLL"),
+             (executable.with_name("MPUSB.COM"), "MPUSB.COM"),
+             (executable.with_name("ICH.DRV"), "ICH.DRV")], [
+            "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "HDPMI32I -r > COM1",
+            "SET BLASTER=A220 I5 D1 H5 T6",
+            f"VSBDOS{mode} /I5 /D1 /H5 /T6 /P0 /F48000 /B2 /PS2048 > COM1",
+            f"MPUSB.COM{guest} > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO DONE",
+            ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1",
+            ":DONE", "ECHO ALIAUD-SMOKE-DONE > COM1",
+        ], fixtures=[smoke["pair_host"]()], memory_mib=256,
+           extra_qemu=["-audiodev", f"wav,id=mpusink,path={wav}",
+                       "-device", "AC97,audiodev=mpusink"])
+        markers = ("MPUSB: SB16-only DMA and IRQ5 PASS",) if control else (
+            "MPUSB: shared SB16/MPU fixture armed",
+            "MPUSB: timed IRQ9 during SB16 DMA, followed by IRQ5 PASS",
+        )
+        for marker in markers:
+            if marker not in serial:
+                raise SystemExit("Missing " + name + " result: " + marker)
+        verify_wave(wav)
+        print(f"MPUSB: {name} control and WAV PASS", flush=True)
+
+
+errors = []
+for control in (True, False):
+    try:
+        run_voice(control)
+    except (SystemExit, OSError, AssertionError, wave.Error) as exc:
+        errors.append(f"{'SB16-only' if control else 'SB16+MPU'}: {exc}")
+if errors:
+    raise SystemExit("MPUSB: " + "; ".join(errors))
