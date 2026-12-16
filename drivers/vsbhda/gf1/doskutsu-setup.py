@@ -88,8 +88,8 @@ def keys(qmp,log):
                     raise RuntimeError(obj["error"])
         cmd("qmp_capabilities")
         def key(k):
-            cmd("human-monitor-command",{"command-line":"sendkey "+k})
-            time.sleep(.18)
+            cmd("send-key",{"keys":[{"type":"qcode","data":k}],"hold-time":22})
+            time.sleep(.30)
         def screen():
             dump=qmp.with_suffix(".vram")
             cmd("pmemsave",{"val":0xb8000,"size":4000,"filename":str(dump)})
@@ -102,16 +102,26 @@ def keys(qmp,log):
                 if fragment.lower() in txt.lower(): return
                 time.sleep(.35)
             raise RuntimeError(f"screen never showed {fragment!r}: {screen()!r}")
+        def select(help_text):
+            key("home")
+            for direction in ("down","up"):
+                for _ in range(11):
+                    if help_text.lower() in screen().lower():
+                        key("ret")
+                        return
+                    key(direction)
+            raise RuntimeError(f"could not highlight {help_text!r}: {screen()!r}")
         wait_text("Auto-detect best settings")
-        for k in ["home","down","ret"]:
-            key(k)
+        select("Setup sound card, music, sound effects and volume")
         wait_text("Test sound effects")
-        for k in ["home",*["down"]*6,"ret"]:
-            key(k)
+        select("Play a test sound effect to check the audio")
         time.sleep(2)
         print(f"DOSKUTSU: post-test VGA text {screen()!r}",flush=True)
-        for k in ["y","esc","f10"]:
-            key(k)
+        key("y")
+        wait_text("Test sound effects")
+        key("esc")
+        wait_text("Auto-detect best settings")
+        key("f10")
 
 def energy(path):
     if not path.exists():
