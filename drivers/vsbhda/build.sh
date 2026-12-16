@@ -116,3 +116,46 @@ b[offset+1] = ord("X")
 Path(sys.argv[1]).write_bytes(b)
 PY
 fi
+
+# Foreground emulator fixture only. The normal VSBHDA and PAIRTSR were already
+# built and sealed above, before any MPU test code entered their workspace.
+if [ "${FERRIC_VSBHDA_MPU_REHEARSAL:-0}" = 1 ]; then
+    test "${FERRIC_VSBHDA_GUARDED_REVIEW:-0}" = 1
+    mkdir -p src/mpu401
+    cp "$src/mpu401/"*.h "$src/mpu401/intelligent.c" "$src/mpu401/guest_bus.c" "$src/mpu401/irqprobe.inc" src/mpu401/
+    nasm -f bin "$src/mpu401/irqprobe.asm" -o mpuirq.bin
+    python3 - <<'PYBLOB'
+from pathlib import Path
+blob = Path("mpuirq.bin").read_bytes()
+assert 8 < len(blob) <= 256
+Path("src/mpu401/irqblob.h").write_text(
+    "static const uint8_t irq_blob[] = {" + ",".join(map(str, blob)) + "};\n")
+main = Path("src/MAIN.C")
+s = main.read_bytes().decode("ascii").replace("\r\n", "\n")
+slot = "    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;"
+assert s.count(slot) == 1
+s = s.replace(slot, """    if (argc == 2 && (!strcmp(argv[1], "/FMPUPM") || !strcmp(argv[1], "/FMPURM"))) {
+        bOMode = OM_DOS;
+        return ferric_mpu_rehearse(!strcmp(argv[1], "/FMPURM"));
+    }
+    puts("MPUIRQ: test commands only");
+    return 1;
+""" + slot)
+slot = "uint8_t bOMode;"
+assert s.count(slot) == 1
+s = s.replace(slot, '#include "mpu401/irqprobe.inc"\n' + slot)
+main.write_bytes(s.replace("\n","\r\n").encode("ascii"))
+PYBLOB
+    make -s -f Linux.mak -W src/MAIN.C ow/VSBHDA.EXE CC=wcc386 CPP=wpp386 LIB=wlib LINK=wlink ASM="$asm" USEJWL=0
+    python3 - "$out/MPUIRQ.EXE" <<'PYPX'
+from pathlib import Path
+from struct import unpack_from
+import sys
+b = bytearray(Path("ow/VSBHDA.EXE").read_bytes())
+offset, = unpack_from("<I", b, 0x3c)
+assert b[offset:offset+4] == b"PE\0\0" and b"FMPURM" in b
+assert b"FMPURM" not in (Path(sys.argv[1]).parent / "VSBHDA.EXE").read_bytes()
+b[offset+1] = ord("X")
+Path(sys.argv[1]).write_bytes(b)
+PYPX
+fi
