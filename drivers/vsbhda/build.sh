@@ -142,6 +142,7 @@ if [ "${FERRIC_VSBHDA_MPU_REHEARSAL:-0}" = 1 ]; then
     nasm -f bin -I"$src/mpu401/" -DMPU_SB_TEST=1 "$src/mpu401/irqguest.asm" -o "$out/MPUSB.COM"
     nasm -f bin -I"$src/mpu401/" -DMPU_SB_TEST=1 -DMPU_STANDARD_TEST=1 "$src/mpu401/irqguest.asm" -o "$out/MPUSTD.COM"
     nasm -f bin -I"$src/mpu401/" -DMPU_SB_TEST=1 -DMPU_STANDARD_TEST=1 -DMPU_PIC_TEST=1 "$src/mpu401/irqguest.asm" -o "$out/MPUPIC.COM"
+    nasm -f bin -I"$src/mpu401/" -DMPU_SB_TEST=1 -DMPU_STANDARD_TEST=1 -DMPU_PIC_TEST=1 -DMPU_PIC_REVERSED=1 "$src/mpu401/irqguest.asm" -o "$out/PICBAD.COM"
     nasm -f bin "$src/mpu401/picreceipt.asm" -o "$out/PICCHECK.COM"
     python3 - <<'PYBLOB'
 from pathlib import Path
