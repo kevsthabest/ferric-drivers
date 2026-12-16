@@ -68,6 +68,7 @@ def run_voice(control, music):
                 "ECHO MPUSB: launching second independent client > COM1",
                 "MPUSB.COM > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             ]),
+            *(["MPUSB.COM /W > COM1", "IF ERRORLEVEL 1 GOTO BAD"] if music else []),
             "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO DONE",
             ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1",
             ":DONE", "ECHO ALIAUD-SMOKE-DONE > COM1",
