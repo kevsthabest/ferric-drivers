@@ -92,3 +92,22 @@ separate until its own safe timing/ownership contract is demonstrated.
 The host-only `native_frame_contract.h` demonstrates terminal refusal when
 the proposed exact-copy promise is violated; it is not a driver seam or a
 state checkpoint. Leave the existing API and working boot route untouched.
+
+
+### Ranked implementation choices
+
+1. **Prefer a backend-owned exact render-and-commit reservation**, if a
+   qualified ALi progress/generation witness and a provable upper bound on
+   effectful rendering can protect the full window. This is the smaller
+   resident-memory and real-time cost for the DynaBook; require proof under
+   the supported throttled CPU budget, not a nominal period calculation.
+2. **Otherwise prototype an allocation-free transactional software synth**:
+   isolate the complete MIDI/parser/channel/voice state in preallocated
+   staging, copy an exact revalidated PCM block, then publish the staged
+   state. Benchmark memory and interrupt cost. Refuse if it cannot meet the
+   hardware's copy/no-lap conditions or if it cannot faithfully replay
+   active voices. This is not a solution for already-issued M5451 hardware
+   MIDI writes, which require a separate qualified scheduling contract.
+
+If neither scope can prove these prerequisites, keep native MPU bench
+packaging on HOLD rather than stage a fallback that advances uncommitted time.
