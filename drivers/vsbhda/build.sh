@@ -137,6 +137,7 @@ if [ "${FERRIC_VSBHDA_MPU_REHEARSAL:-0}" = 1 ]; then
     cp owmpudrv/ICH.DRV "$out/"
     mkdir -p src/mpu401
     cp "$src/mpu401/"*.h "$src/mpu401/intelligent.c" "$src/mpu401/guest_bus.c" "$src/mpu401/irqprobe.inc" src/mpu401/
+    nasm -f bin "$src/mpu401/clockguest.asm" -o "$out/MPUCLOCK.COM"
     nasm -f bin "$src/mpu401/irqprobe.asm" -o mpuirq.bin
     nasm -f bin "$src/mpu401/irqguest.asm" -o "$out/MPUGUEST.COM"
     nasm -f bin -I"$src/mpu401/" -DMPU_SB_TEST=1 "$src/mpu401/irqguest.asm" -o "$out/MPUSB.COM"
@@ -228,8 +229,9 @@ main = Path("src/MAIN.C")
 s = main.read_bytes().decode("ascii").replace("\r\n", "\n")
 slot = "    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;"
 assert s.count(slot) == 1
-s = s.replace(slot, """    if (argc == 2 && !strcmp(argv[1], "/FMPURESID")) {
+s = s.replace(slot, """    if (argc == 2 && (!strcmp(argv[1], "/FMPURESID") || !strcmp(argv[1], "/FMPUCLOCK"))) {
         bOMode = OM_DOS;
+        probe_standard = probe_clock = !strcmp(argv[1], "/FMPUCLOCK");
         if (ferric_mpu_rehearse(3))
             return 1;
         goto ferric_pair_tsr;
