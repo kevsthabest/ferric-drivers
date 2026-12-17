@@ -21,6 +21,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   codec:
     runs-on: ubuntu-latest
@@ -225,17 +226,17 @@ jobs:
             out/ali-native-release/ALI-NATIVE-GAME.zip
             out/ali-native-release/ALI-NATIVE-GAME.zip.sha256
           if-no-files-found: error
-      - name: Seal copy-only GF1 ALi review package
+      - name: Verify and seal exact base with the wide PIO executable
         env:
+          GH_TOKEN: ${{ github.token }}
           FERRIC_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          python3 drivers/vsbhda/gf1/package-ali-review.py
-          cd out/gus-ali-copy-review
-          sha256sum --check GUS-ALI-COPY-REVIEW.zip.sha256
+          gh api "/repos/kevsthabest/ferric-drivers/actions/artifacts/17082150733/zip" > "$RUNNER_TEMP/gus258.zip"
+          python3 drivers/vsbhda/gf1/seal-ali-wide-review.py "$RUNNER_TEMP/gus258.zip"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: gus-ali-copy-review
-          path: out/gus-ali-copy-review/
+          name: gus-ali-wide-off-machine-review
+          path: out/gus-ali-wide-review/
           if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
