@@ -1,11 +1,17 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Disposable FreeDOS fixture, included exclusively in GUSXFER.EXE. */
 #include "gf1/gf1_transfer.h"
+#include "gf1/xfer-timer-blob.h"
 
 extern unsigned FerricGus_XferFlip(void);
 extern unsigned FerricGus_XferMode(void);
 extern unsigned FerricGus_XferTC(void);
-static unsigned xfer_review, xfer_written;
+enum { XFER_MANUAL=1, XFER_AUTO, XFER_NEGATIVE };
+static unsigned xfer_review, xfer_written, xfer_services;
+static uint32_t xfer_last_tick;
+static __dpmi_raddr xfer_previous_tick;
+static int xfer_tick_sel=-1;
+static unsigned xfer_timer_live, xfer_servicing;
 static uint32_t xfer_base, xfer_epoch;
 static uint16_t xfer_dst;
 static uint8_t xfer_control;
@@ -50,8 +56,43 @@ static int xfer_prepare(void)
     FerricGus_SharedDMA_Enable();
     return 1;
 }
+static int xfer_timer_start(void)
+{
+    __dpmi_raddr v;
+    uint32_t code;
+    unsigned entry=xfer_timer_blob[0] | ((unsigned)xfer_timer_blob[1]<<8);
+    unsigned old_ptr=xfer_timer_blob[2] | ((unsigned)xfer_timer_blob[3]<<8);
+    if (xfer_review!=XFER_AUTO) return 1;
+    if (probe_timer_vector_get(&xfer_previous_tick) ||
+        !xfer_previous_tick.v86.segment || entry>=sizeof xfer_timer_blob ||
+        old_ptr>sizeof xfer_timer_blob-4)
+        return 0;
+    code=probe_alloc(&xfer_tick_sel);
+    if (!code || code<GF1T_WINDOW_MIN ||
+        code>GF1T_WINDOW_END-0x400)
+        return 0;
+    memcpy(NearPtr(code),xfer_timer_blob,sizeof xfer_timer_blob);
+    memcpy(NearPtr(code+old_ptr),&xfer_previous_tick,4);
+    v.v86.segment=(uint16_t)(code>>4);
+    v.v86.offset=(uint16_t)entry;
+    xfer_last_tick=*(volatile const uint32_t *)NearPtr(0x46c);
+    if (probe_timer_vector_set(&v)) return 0;
+    xfer_timer_live=1;
+    return 1;
+}
 static void xfer_cleanup(void)
 {
+    if (xfer_timer_live) {
+        if (probe_timer_vector_set(&xfer_previous_tick)) {
+            puts("GUSXFER: timer restore failed; retain fixture");
+            for (;;) {}
+        }
+        xfer_timer_live=0;
+    }
+    if (xfer_tick_sel>=0) {
+        __dpmi_free_dos_memory(xfer_tick_sel);
+        xfer_tick_sel=-1;
+    }
     if (xfer_selector>=0) {
         __dpmi_free_dos_memory(xfer_selector);
         xfer_selector=-1;
@@ -87,10 +128,23 @@ static int xfer_transport(unsigned rm, uint16_t port, unsigned width,
         if (port<0x33d)
             answer=(xfer_base>>((port-0x33a)*8))&255u;
         else {
-            gf1t_pump(&xfer_tx,xfer_epoch,VDMA_IsMasked(3)!=0,false,GF1T_SLICE);
+            uint32_t now=*(volatile const uint32_t *)NearPtr(0x46c);
+            if (!xfer_servicing && (xfer_review==XFER_MANUAL ||
+                (xfer_timer_live && xfer_review==XFER_AUTO && now!=xfer_last_tick))) {
+                xfer_last_tick=now;
+                xfer_servicing=1;
+                if (gf1t_pump(&xfer_tx,xfer_epoch,VDMA_IsMasked(3)!=0,false,GF1T_SLICE))
+                    ++xfer_services;
+                xfer_servicing=0;
+            }
             answer=xfer_tx.state==GF1T_ACTIVE ? 1 : xfer_tx.state==GF1T_DONE ? 2 : 0;
         }
         *value=(*value&~UINT32_C(255))|answer;
+        return 1;
+    }
+    /* Read-only slice receipt, independent of the private service gateway. */
+    if (rm && width==1 && !write && port==0x33e && xfer_review!=XFER_MANUAL) {
+        *value=(*value&~UINT32_C(255))|(xfer_services&255u);
         return 1;
     }
     if (reg==GF1_RESET && write && committed && !(high&1)) {

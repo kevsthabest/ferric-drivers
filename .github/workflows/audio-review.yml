@@ -169,6 +169,8 @@ jobs:
           docker run --rm -v "$PWD:/work" -w /work ferric-audio-check sh -ec '
             python3 drivers/vsbhda/gf1/transfer-model/run-dma-dos.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL 1
             python3 drivers/vsbhda/gf1/transfer-model/run-dma-dos.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL 31
+            python3 drivers/vsbhda/gf1/transfer-model/run-dma-dos.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL 31 auto
+            python3 drivers/vsbhda/gf1/transfer-model/run-dma-dos.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL 31 none
           '
       - name: Verify simultaneous GF1 voices and independent stop in FreeDOS
         run: |

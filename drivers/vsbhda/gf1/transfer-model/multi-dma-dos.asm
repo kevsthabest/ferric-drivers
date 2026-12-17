@@ -4,6 +4,13 @@
 bits 16
 org 100h
 
+%ifdef AUTO_DMA
+    %define CLOCK_TEST 1
+%endif
+%ifdef NO_DMA
+    %define CLOCK_TEST 1
+%endif
+
 %ifndef RIGHT_SLOT
 %define RIGHT_SLOT 1
 %endif
@@ -84,6 +91,14 @@ start:
     transfer tone_right,1024,512,0600h,2,0
     mov dx,checks_msg
     call print
+%ifdef AUTO_DMA
+    mov dx,33eh
+    in al,dx
+    cmp al,4                  ; 384 and 512 bytes each required two service slices
+    jne bad
+    mov dx,clock_msg
+    call print
+%endif
     voice 0,0200h,0380h,0
     voice RIGHT_SLOT,0600h,0800h,15
     mov dx,both_msg
@@ -156,6 +171,51 @@ upload_readback:
     mov ax,2100h
     out dx,ax
 .started:
+%ifdef CLOCK_TEST
+%ifdef NO_DMA
+    call dma3_count
+    mov [count_before],ax
+    mov ax,bp
+    dec ax
+    cmp ax,[count_before]
+    jne .bad
+%else
+    cmp byte [mask_test],0
+    je .background_wait
+    mov al,7
+    out 0ah,al
+    call dma3_count
+    mov [count_before],ax
+%endif
+    call wait_preserved       ; only BIOS time, never the private service port
+    call dma3_count
+    cmp ax,[count_before]
+    jne .bad
+    mov dx,343h
+    mov al,41h
+    out dx,al
+    add dx,2
+    in al,dx
+    and al,41h
+    cmp al,1                  ; still pending and not terminal
+    jne .bad
+    in al,8
+    test al,8
+    jnz .bad
+%ifdef NO_DMA
+    reg 41h,0
+    mov dx,no_clock_msg
+    call print
+    mov ax,4c00h
+    int 21h
+%else
+    mov al,3
+    out 0ah,al
+.background_wait:
+    call wait_preserved
+    jmp short .done
+%endif
+%else
     mov dx,33dh
     in al,dx
     cmp al,1                  ; first bounded slice must leave work pending
@@ -179,6 +239,7 @@ upload_readback:
     jne .bad
     loop .wait
     jmp short .bad
+%endif
 .done:
     mov dx,343h
     mov al,41h
@@ -219,6 +280,26 @@ bad:
     mov ax,4c01h
     int 21h
 
+%ifdef CLOCK_TEST
+dma3_count:
+    xor al,al
+    out 0ch,al
+    in al,7
+    mov ah,al
+    in al,7
+    xchg al,ah
+    ret
+wait_preserved:
+    push bx
+    push cx
+    push dx
+    call wait_phase
+    pop dx
+    pop cx
+    pop bx
+    ret
+%endif
+
 wait_phase:
     mov ah,0
     int 1ah
@@ -240,6 +321,9 @@ linear dd 0
 source dd 0
 start_width db 0
 mask_test db 0
+count_before dw 0
+clock_msg db 'GF1DMA: four bounded BIOS service slices before either voice started PASS',13,10,'$'
+no_clock_msg db 'GF1DMA: BIOS ticked; ordinary status polls did not advance an unserviced transfer PASS',13,10,'$'
 checks_msg db 'GF1DMA: two uploads, masked wait, TC and complete DRAM readback PASS',13,10,'$'
 both_msg db 'GF1DMA: both voices',13,10,'$'
 left_msg db 'GF1DMA: left only',13,10,'$'
