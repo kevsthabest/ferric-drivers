@@ -158,6 +158,7 @@ PYGUSALI
         if [ "${FERRIC_VSBHDA_GUS_DMA_DOS:-0}" = 1 ]; then
             cp "$src/gf1/transfer-model/transfer.h" src/gf1/gf1_transfer.h
             cp "$src/gf1/transfer-model/dma-dos.inc" src/gf1/
+            cp "$src/../../out/gf1-wide-pinned/register_engine.c" "$src/../../out/gf1-wide-pinned/register_engine.h" src/gf1/
             python3 "$src/gf1/transfer-model/patch-dma-dos.py"
             make -s -f Linux.mak -W src/MAIN.C -W src/VDMA.C ow/VSBHDA.EXE CC=wcc386 CPP=wpp386 LIB=wlib LINK=wlink ASM="$asm" USEJWL=0
             python3 - "$out/GUSXFER.EXE" <<'PYGUSDMA'
