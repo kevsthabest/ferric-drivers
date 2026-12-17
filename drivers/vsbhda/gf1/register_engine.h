@@ -19,6 +19,13 @@ void gf1_register_engine_init(struct gf1_register_engine *, struct gf1_guest *,
 int gf1_register_access(struct gf1_register_engine *, unsigned port, unsigned width,
                         int write, uint16_t *);
 void gf1_register_set_voice_count(struct gf1_register_engine *, unsigned);
+enum { GF1_PIO_MAX_EXTRA = 31 };
+void gf1_pio_init(struct gf1_register_engine *, unsigned, struct gf1_guest *);
+int gf1_pio_access(struct gf1_register_engine *, struct gf1_register_engine *,
+                   unsigned extra_count, unsigned port, unsigned width,
+                   int write, uint16_t *);
+unsigned gf1_pio_mix(struct gf1_register_engine *, struct gf1_register_engine *,
+                     unsigned extra_count, int16_t *, unsigned frames);
 void gf1_pio_voice1_init(struct gf1_register_engine *, struct gf1_guest *);
 int gf1_pio_pair_access(struct gf1_register_engine *, struct gf1_register_engine *,
                         unsigned, unsigned, int, uint16_t *);

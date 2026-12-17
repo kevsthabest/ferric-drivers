@@ -51,7 +51,14 @@ static struct gf1_guest gus;
 static uint8_t sample_ram[GF1_RAM_BYTES];
 static unsigned pm_words, rm_words;
 static struct gf1_dma3 dma;
-static struct gf1_register_engine pio_voice1;
+/* Expand the disposable emulator probe only; keep the qualified native
+ * two-voice launcher unchanged in scope and bounded IRQ rendering cost. */
+#if GUS_NATIVE_LAUNCHER
+enum { PIO_EXTRA = 1 };
+#else
+enum { PIO_EXTRA = GF1_PIO_MAX_EXTRA };
+#endif
+static struct gf1_register_engine pio_extra[PIO_EXTRA];
 static uint32_t source, irq_code;
 static volatile uint8_t *resident_sleep;
 static unsigned pio_review, pio_blocker, pio_requested, pio_ramp_advanced;
@@ -85,7 +92,7 @@ unsigned ferric_gus_render(int16_t *pcm, unsigned frames)
     if (coex_mode && !pio_review && coex_virtual_eois!=1) return 0;
     if (pio_review) {
         uint32_t before=dma.gf1.sample.volume32;
-        unsigned n=gf1_pio_pair_mix(&dma.gf1,&pio_voice1,pcm,frames);
+        unsigned n=gf1_pio_mix(&dma.gf1,pio_extra,PIO_EXTRA,pcm,frames);
         if (before!=dma.gf1.sample.volume32) pio_ramp_advanced=1;
         return n;
     }
@@ -216,7 +223,7 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
                 dma.gf1.current!=dma.gf1.first || dma.gf1.first>=dma.gf1.end)
                 pio_blocker|=4;
         }
-        if (!(pio_review ? gf1_pio_pair_access(&dma.gf1,&pio_voice1,port,width,write,&pair)
+        if (!(pio_review ? gf1_pio_access(&dma.gf1,pio_extra,PIO_EXTRA,port,width,write,&pair)
                          : gf1_register_access(&dma.gf1,port,width,write,&pair))) return 0;
         if (start && dma.gf1.sample.active) {
             coex_armed=1;
@@ -347,7 +354,7 @@ static int gus_coex_prepare(void)
             !PTRAP_AddRange(0x342,0x2f,ports) ||
             !PTRAP_AddRange(0x33e,1,ports)) return 0;
         gf1_register_engine_init(&dma.gf1,&gus,NULL,NULL,0);
-        gf1_pio_voice1_init(&pio_voice1,&gus);
+        gf1_pio_init(pio_extra,PIO_EXTRA,&gus);
         shared_mode=5;
         dma_mode=1;
         return 1;
