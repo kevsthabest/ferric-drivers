@@ -3,8 +3,7 @@ IF "%1"=="CHECK" GOTO MODE
 IF "%1"=="PAIR" GOTO MODE
 IF "%1"=="GAMEON" GOTO MODE
 IF "%1"=="GAMEOFF" GOTO MODE
-ECHO HOLD: Only separately approved local CHECK, PAIR, GAMEON or GAMEOFF.
-GOTO END
+GOTO HOLD
 :MODE
 IF NOT "%2"=="" GOTO HOLD
 IF NOT EXIST OWNER.OK GOTO HOLD
@@ -121,4 +120,5 @@ ECHO STOP: preserve the logs and power off. Do not retry in this boot.
 GOTO END
 :HOLD
 ECHO HOLD: missing owner authorization or prerequisites, or attempt already used.
+ECHO HOLD: %1 > HOLD.LOG
 :END
