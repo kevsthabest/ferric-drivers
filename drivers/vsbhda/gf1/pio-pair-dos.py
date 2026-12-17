@@ -119,7 +119,10 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
         "JLOAD QPIEMU.DLL > COM1","IF ERRORLEVEL 1 GOTO BAD",
         "HDPMI32I -r > COM1","IF ERRORLEVEL 1 GOTO BAD",
         "ALISCHK /G > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "SET BLASTER=","GUSALI /FGUSCHECK > COM1","IF NOT ERRORLEVEL 1 GOTO BAD",
+        "SET BLASTER=A220 I99 D9 H9 T9",
         "GUSALI /FGUSCHECK > COM1","IF NOT ERRORLEVEL 1 GOTO BAD",
+        "SET BLASTER=A220 I5 D1 H5 T6",
         "GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
         "IF NOT ERRORLEVEL 1 GOTO BAD",
         "ALISCHK /G > COM1","IF ERRORLEVEL 1 GOTO BAD",
@@ -129,7 +132,7 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
     ],fixtures=[("HDPMI32I.EXE",host)])
     assert "FD0D provider absent" not in discovery
     assert "GUSALI: checking native ALi admission" not in discovery
-    assert discovery.count("GUSALI: FD0D readiness refused before trap checks (status=1)")==2
+    assert discovery.count("GUSALI: FD0D readiness refused before trap checks (status=1)")==3
     marker="GUSALI: real ALIASET V86 identity and ABI verified; no native route as expected PASS"
     print(marker,flush=True)
     (base.parent/"GF1PAIR.TXT").write_text(serial+"\n"+evidence+"\n"+discovery+"\n"+marker+"\n")
