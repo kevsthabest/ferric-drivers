@@ -4,6 +4,7 @@ from array import array
 import hashlib
 from io import BytesIO
 from pathlib import Path, PurePosixPath
+import re
 import runpy
 import struct
 import subprocess
@@ -121,7 +122,7 @@ def run(base, tmp, game, mute):
         "SET DOSKUTSU_WARP_STAGE=12", "SET DOSKUTSU_WARP_X=37",
         "SET DOSKUTSU_WARP_Y=11", "SET DOSKUTSU_WARP_LOADOUT=1",
         "SET DOSKUTSU_TAS_PRNG_SEED=0", "SET DOSKUTSU_TAS_REPLAY=PLAY.TAS",
-        "SET DOSKUTSU_LOG_TAG=PLAY",
+        "SET DOSKUTSU_LOG_TAG=PLY",
         "C:", "ECHO DOSKUTSU-GAMEPLAY-START > COM1", "DOSKUTSU.EXE",
         "IF ERRORLEVEL 1 GOTO BAD", "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO END",
         ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1", ":END",
@@ -133,14 +134,24 @@ def run(base, tmp, game, mute):
     except SystemExit as e:
         failure = e
     visits = []
-    for path in ("::/LOGS/PLAY.LOG", "::/DOSKUTSU/LOGS/PLAY.LOG", "::/PLAY.LOG",
-                 "::/LOGS/DEBUG.LOG", "::/DOSKUTSU/LOGS/DEBUG.LOG"):
-        result = subprocess.run(["mtype", "-i", part, path], capture_output=True)
-        if result.returncode == 0:
-            visits.append(result.stdout.decode("cp437", "replace"))
+    for folder in ("::/", "::/LOGS/", "::/DOSKUTSU/", "::/DOSKUTSU/LOGS/"):
+        listing = subprocess.run(["mdir", "-b", "-i", part, folder + "*.LOG"], capture_output=True)
+        for path in listing.stdout.decode("ascii", "ignore").splitlines():
+            path = path.strip()
+            if not path.upper().endswith(".LOG"):
+                continue
+            result = subprocess.run(["mtype", "-i", part, path], capture_output=True)
+            if result.returncode == 0:
+                print(f"DOSKUTSU {name}: reviewed guest log {PurePosixPath(path).name}", flush=True)
+                visits.append(result.stdout.decode("cp437", "replace"))
     trace = "\n".join(visits)
-    # Only emit game-independent trace lines, no data, assets or audio capture.
-    stage = "Entering stage 12:" in trace
+    # Expose normalized protocol metadata only; no transcript, assets or capture.
+    stages = [int(n) for n in re.findall(r"entering\s+stage\s*[=:>#( ]*([0-9]+)", trace, re.I)]
+    warp = bool(re.search(r"warp.{0,64}\b12\b", trace, re.I))
+    replay_opened = "replay opened" in trace.lower()
+    print(f"DOSKUTSU {name}: stages={stages}, warp12={warp}, replay_opened={replay_opened}",
+          flush=True)
+    stage = 12 in stages
     end = "end-of-replay auto-exit" in trace
     frames, audible, peak = wav_stats(capture)
     print(f"DOSKUTSU {name}: First Cave={stage} TAS exit={end}, "
@@ -187,9 +198,17 @@ def main():
                            stdout=subprocess.DEVNULL)
         source.unlink()
         (game / "PLAY.TAS").write_bytes(replay())
+        for path in (game / "LOGS", game / "DOSKUTSU" / "LOGS"):
+            path.mkdir(parents=True)
+        failures = []
         for mute in (False, True):
-            with tempfile.TemporaryDirectory(dir=tmp) as run_dir:
-                run(base, Path(run_dir), game, mute)
+            try:
+                with tempfile.TemporaryDirectory(dir=tmp) as run_dir:
+                    run(base, Path(run_dir), game, mute)
+            except (ValueError, SystemExit) as error:
+                failures.append(str(error))
+        if failures:
+            raise SystemExit("; ".join(failures))
 
 
 if __name__ == "__main__":
