@@ -14,6 +14,7 @@ static int xfer_tick_sel=-1;
 static unsigned xfer_timer_live, xfer_servicing;
 static uint32_t xfer_original_irq7, xfer_irq_epoch;
 static unsigned xfer_irq_mask=1, xfer_irq_inflight, xfer_irq_acked;
+static struct gf1t_transfer xfer_tx;
 static int xfer_eoi(uint16_t port, uint8_t cmd)
 {
     if (xfer_review!=XFER_IRQ || !xfer_irq_inflight || port!=0x20 ||
@@ -30,7 +31,6 @@ static uint32_t xfer_base, xfer_epoch;
 static uint16_t xfer_dst;
 static uint8_t xfer_control;
 static int xfer_selector=-1;
-static struct gf1t_transfer xfer_tx;
 
 static uint32_t xfer_alloc(int *);
 #pragma aux xfer_alloc = \
