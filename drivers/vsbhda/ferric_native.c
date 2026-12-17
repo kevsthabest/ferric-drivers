@@ -7,6 +7,7 @@
 #include "ali_voice0.c"
 #include "ali_voice0_pm.c"
 #include "ali_synth_probe.h"
+#include "ferric_fd0d_probe.h"
 
 #define NATIVE_BASE 0xed00U
 #define NATIVE_BYTES 4096U
@@ -35,20 +36,7 @@ struct native_card {
 static int native_request(struct native_card *c, uint16_t op, uint16_t token,
                           uint16_t *reply)
 {
-    __dpmi_regs r = {0};
-    r.x.cs = c->segment;
-    r.x.ip = c->entry;
-    r.x.ax = 8;
-    r.x.cx = 0x5052;
-    r.x.si = op;
-    r.x.di = token;
-    if (__dpmi_simulate_real_mode_procedure_retf(&r) ||
-        (r.x.flags & 1) || r.x.cx != 0x5052 || r.x.dx != 0x414c)
-        return -1;
-    if (r.x.ax)
-        return r.x.bx == 0 ? r.x.ax : -1;
-    *reply = r.x.bx;
-    return 0;
+    return ferric_fd0d_request(c->segment, c->entry, op, token, reply);
 }
 
 static int native_token_op(struct native_card *c, unsigned op)
@@ -58,46 +46,9 @@ static int native_token_op(struct native_card *c, unsigned op)
         c->token == reply;
 }
 
-/* HDPMI 3.24 may invoke the saved real-mode handler directly for 0300h.
- * Use an actual V86 INT 2Fh so Jemm's multiplex hook sees the request.
- * Restore the scratch bytes immediately; no resident transfer buffer use. */
 static const char *native_fd0d_probe(struct native_card *c, int *status)
 {
-    __dpmi_regs r = {0}, v = {0};
-    uint16_t reply = 0;
-    volatile unsigned char *scratch;
-    unsigned char saved[3];
-    int error;
-    *status = 0;
-    if (_linear_rmstack < 0x500UL || _linear_rmstack > 0x9fffdUL)
-        return "FD0D V86 lookup unavailable; no SB probe or trap changes";
-    scratch = NearPtr(_linear_rmstack);
-    saved[0] = scratch[0]; saved[1] = scratch[1]; saved[2] = scratch[2];
-    scratch[0] = 0xcd; scratch[1] = 0x2f; scratch[2] = 0xcb;
-    r.x.cs = _linear_rmstack >> 4;
-    r.x.ip = _linear_rmstack & 15;
-    r.x.ax = 0x1684;
-    r.x.bx = 0xfd0d;
-    error = __dpmi_simulate_real_mode_procedure_retf(&r);
-    scratch[0] = saved[0]; scratch[1] = saved[1]; scratch[2] = saved[2];
-    if (error)
-        return "FD0D V86 lookup failed; no SB probe or trap changes";
-    if (!(r.x.es | r.x.di))
-        return "FD0D provider absent; no SB probe or trap changes";
-    c->segment = v.x.cs = r.x.es;
-    c->entry = v.x.ip = r.x.di;
-    if (__dpmi_simulate_real_mode_procedure_retf(&v) || (v.x.flags & 1) ||
-        v.x.ax != 0x0101 || v.x.bx != 0xfd0d || v.x.cx != 0x484c || v.x.dx != 0x414c)
-        return "FD0D identity refused before trap checks";
-    if (native_request(c, 0, 0, &reply) || reply != 4)
-        return "FD0D preflight ABI refused before trap checks";
-    *status = native_request(c, 5, 0, &reply);
-    if (*status || reply != 1) {
-        if (!*status)
-            *status = -1;
-        return "FD0D readiness refused before trap checks";
-    }
-    return 0;
+    return ferric_fd0d_probe(_linear_rmstack, &c->segment, &c->entry, status);
 }
 
 /* Called by the native GUS launcher and its check-only command. This
