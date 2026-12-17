@@ -51,8 +51,8 @@ static struct gf1_guest gus;
 static uint8_t sample_ram[GF1_RAM_BYTES];
 static unsigned pm_words, rm_words;
 static struct gf1_dma3 dma;
-/* Expand the disposable emulator probe only; keep the qualified native
- * two-voice launcher unchanged in scope and bounded IRQ rendering cost. */
+/* Wide PIO slots share the same bounded mixer. Native is review-only;
+ * provider admission and DMA policy are unchanged. */
 enum { PIO_EXTRA = GF1_PIO_MAX_EXTRA };
 static struct gf1_register_engine pio_extra[PIO_EXTRA];
 static uint32_t source, irq_code;
