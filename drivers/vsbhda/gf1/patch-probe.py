@@ -17,7 +17,7 @@ assert 0 < len(blob) <= 256
 Path("src/gf1/probe_blob.h").write_text(
     "static const uint8_t gus_blob[] = {" + ",".join(map(str,blob)) + "};\n")
 edit("MAIN.C", [
-    ('uint8_t bOMode;', '#define GUS_NATIVE_LAUNCHER 0\n#include "gf1/probe.inc"\nuint8_t bOMode;'),
+    ('uint8_t bOMode;', '#define GUS_NATIVE_LAUNCHER 0\n#if GUS_NATIVE_LAUNCHER\nstatic int gus_check_only;\n#endif\n#include "gf1/probe.inc"\nuint8_t bOMode;'),
     ('    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;',
      '''#if GUS_NATIVE_LAUNCHER
     bOMode = OM_DOS;
@@ -27,9 +27,10 @@ edit("MAIN.C", [
         return 1;
     }
     pio_review=coex_mode=1;
-    if (strcmp(argv[1], "/FGUSCHECK")) {
-    memmove(&argv[1], &argv[2], (argc-1)*sizeof(*argv));
-    --argc;
+    gus_check_only = !strcmp(argv[1], "/FGUSCHECK");
+    if (!gus_check_only) {
+        memmove(&argv[1], &argv[2], (argc-1)*sizeof(*argv));
+        --argc;
     }
 #else
     if (argc == 2 && !strcmp(argv[1], "/FGUSRES")) {
@@ -67,7 +68,7 @@ edit("MAIN.C", [
                 printf("GUSALI: %s\\n",reason);
             return 1;
         }
-        if (argc == 2 && !strcmp(argv[1], "/FGUSCHECK")) {
+        if (gus_check_only) {
             printf("GUSALI: %s\\n","FD0D passive readiness confirmed; no SB probe or trap changes");
             return 0;
         }
