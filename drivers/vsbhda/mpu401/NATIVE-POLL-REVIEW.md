@@ -221,3 +221,25 @@ validated ring producer across the whole copy, a non-reusable hardware
 lifetime epoch, stable MIDI FIFO head/ticket, and a single combined SB/MIDI
 output path. The hardware retirement and actual playback gates from
 above remain separate; do not stage this as a native MPU candidate.
+
+
+### Offline real-sink coordinator
+
+The guarded ALi source and pinned TinySoundFont now run together in
+`test_native_mpu_pcm.c`: the real counted writer operates on an
+instrumented in-memory ring with mocked ports. A sole caller-owned slot
+and non-reusable epoch reject a competing/stale owner. A bounded FIFO
+pins complete events until the canonical block's final committed prefix;
+late events stay queued and a partial STOP cannot publish stale state.
+Zero or short writes do not reuse old Sound Blaster samples. The next
+call mixes the pending MIDI-only suffix with fresh pre-rendered SB input.
+
+This evidence proves the driver-facing boundary and absence of added
+hardware IRQ acknowledgments in the host harness, not the product's
+actual interrupt entry or single-producer arbitration. The unmodified
+stock SNDISR/SB guest regressions continue separately. A real opt-in route
+must put this coordinator under the existing native writer, with one
+slot per actual ring, serialized guest command ingress, verified
+hardware ownership/lifetime, and no second PCM or IRQ schedule. The
+current FIFO tests complete MIDI channel events already parsed; they do
+not activate an MPU-401 port, user application timing, or hardware playback.

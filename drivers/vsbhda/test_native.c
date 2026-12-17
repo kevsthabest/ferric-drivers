@@ -26,7 +26,7 @@ static unsigned reserved, promoted, released, did_start, codec_writes, io_writes
 static unsigned reads, timer_acks;
 static int sticky_target, unmask_on_promotion, mix_on_promotion;
 static int stuck_timer, reserve_status, route_changed;
-static int invalid_cursor;
+static int invalid_cursor, force_cursor = -1;
 static int moving_cursor, sticky_global, sticky_volume, defaults_drift;
 static unsigned defaults_writes, config_calls;
 static int refuse_config, reset_latches_timer;
@@ -79,7 +79,7 @@ unsigned long inpd(unsigned int p)
     }
     return reg[(p-0xed00)/4];
 }
-unsigned inpw(unsigned int p) { assert(p==0xede2); return invalid_cursor ? 0xffff : moving_cursor ? (timer & 1023) : 256; }
+unsigned inpw(unsigned int p) { assert(p==0xede2); return invalid_cursor ? 0xffff : force_cursor >= 0 ? (unsigned)force_cursor : moving_cursor ? (timer & 1023) : 256; }
 int inp(unsigned int p) { assert(p==0xa1); return pic_masked?8:0; }
 unsigned long outpd(unsigned int p,unsigned long v)
 {
@@ -122,7 +122,7 @@ static void init(struct audioout_info_s *a,struct native_card *c)
     memset(a,0,sizeof(*a));memset(c,0,sizeof(*c));memset(reg,0,sizeof(reg));
     memset(codec,0,sizeof(codec)); codec[0x26]=0xf; codec[0x7c]=0x4144; codec[0x7e]=0xa6;
     reserved=promoted=released=did_start=codec_writes=io_writes=0;
-    invalid_cursor=0;
+    invalid_cursor=0; force_cursor=-1;
     reg[0xa8/4]=0x8080;
     reads=timer_acks=defaults_writes=config_calls=0; refuse_config=reset_latches_timer=0; moving_cursor=sticky_global=sticky_volume=defaults_drift=0; sticky_target=unmask_on_promotion=mix_on_promotion=0;
     stuck_timer=reserve_status=route_changed=absent=busy=bad_codec=mismatch=0; pic_masked=1;
