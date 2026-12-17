@@ -2,6 +2,7 @@
  * Included in the pinned review build's AU_CARDS.C. Never autodetected. */
 #include <conio.h>
 #include <stdio.h>
+#include <string.h>
 #include "DPMI.H"
 #include "LINEAR.H"
 #include "ali_voice0.c"
@@ -227,6 +228,44 @@ static void ferric_native_trace_pcm(void *h, const char *pcm, unsigned bytes)
             c->trace_nonzero++;
             break;
         }
+}
+
+/* Counted native submission primitive for an explicit future sole
+ * producer. The caller must own this ring/epoch for the entire call and
+ * supply a nonoverlapping private PCM buffer. Keep the existing refill
+ * protection and legacy AU_writedata route untouched. A receipt counts
+ * software copies, never elapsed samples, DAC output or PCI retirement. */
+unsigned ferric_native_copy_prefix(void *h, const short *pcm, unsigned frames)
+{
+    struct audioout_info_s *aui = h;
+    struct native_card *c;
+    uint32_t running;
+    unsigned accepted, bytes, put, first;
+    const char *source = (const char *)pcm;
+    if (!ferric_native_selected(h) || !pcm || !frames ||
+        frames > NATIVE_BYTES / 4)
+        return 0;
+    c = aui->card_private_data;
+    if (!c || !c->mapped || !c->adapter.started || c->adapter.stop_attempted ||
+        c->lease.phase != ALI_ARMED || !aui->card_pDmaBuffer)
+        return 0;
+    running = inpd(NATIVE_BASE + START);
+    if (running == UINT32_MAX || !(running & 1U)) return 0;
+    accepted = native_refill_limit(aui, frames * 2U) / 2U;
+    if (!accepted) return 0;
+
+    /* The guard validated the 4 KiB geometry, whole-frame producer
+     * offset and real selected Voice 0 CSO. Finish both segments before
+     * committing the producer or returning the copied-prefix receipt. */
+    bytes = accepted * 4U;
+    put = aui->card_dmalastput;
+    first = NATIVE_BYTES - put;
+    if (first > bytes) first = bytes;
+    memcpy(aui->card_pDmaBuffer + put, source, first);
+    if (first < bytes) memcpy(aui->card_pDmaBuffer, source + first, bytes - first);
+    aui->card_dmalastput = (put + bytes) % NATIVE_BYTES;
+    ferric_native_trace_pcm(h, source, bytes);
+    return accepted;
 }
 
 static void trace_dword(uint8_t *dst, uint32_t val)

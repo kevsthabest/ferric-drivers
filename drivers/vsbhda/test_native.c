@@ -26,6 +26,7 @@ static unsigned reserved, promoted, released, did_start, codec_writes, io_writes
 static unsigned reads, timer_acks;
 static int sticky_target, unmask_on_promotion, mix_on_promotion;
 static int stuck_timer, reserve_status, route_changed;
+static int invalid_cursor;
 static int moving_cursor, sticky_global, sticky_volume, defaults_drift;
 static unsigned defaults_writes, config_calls;
 static int refuse_config, reset_latches_timer;
@@ -78,7 +79,7 @@ unsigned long inpd(unsigned int p)
     }
     return reg[(p-0xed00)/4];
 }
-unsigned inpw(unsigned int p) { assert(p==0xede2); return moving_cursor ? (timer & 1023) : 256; }
+unsigned inpw(unsigned int p) { assert(p==0xede2); return invalid_cursor ? 0xffff : moving_cursor ? (timer & 1023) : 256; }
 int inp(unsigned int p) { assert(p==0xa1); return pic_masked?8:0; }
 unsigned long outpd(unsigned int p,unsigned long v)
 {
@@ -121,6 +122,7 @@ static void init(struct audioout_info_s *a,struct native_card *c)
     memset(a,0,sizeof(*a));memset(c,0,sizeof(*c));memset(reg,0,sizeof(reg));
     memset(codec,0,sizeof(codec)); codec[0x26]=0xf; codec[0x7c]=0x4144; codec[0x7e]=0xa6;
     reserved=promoted=released=did_start=codec_writes=io_writes=0;
+    invalid_cursor=0;
     reg[0xa8/4]=0x8080;
     reads=timer_acks=defaults_writes=config_calls=0; refuse_config=reset_latches_timer=0; moving_cursor=sticky_global=sticky_volume=defaults_drift=0; sticky_target=unmask_on_promotion=mix_on_promotion=0;
     stuck_timer=reserve_status=route_changed=absent=busy=bad_codec=mismatch=0; pic_masked=1;
@@ -170,6 +172,63 @@ int main(int argc, char **argv)
     assert(ferric_native_arm(&a)==FERRIC_STARTED && did_start==1 && !released);
     assert(defaults_writes==2 && reg[0xd4/4]==0x80000001UL && !reg[0xa8/4]);
     assert(ferric_native_playing(&a) && native_position(&a)==1024);
+    {
+        static unsigned char dest[4096], expected[4096];
+        static const short pcm[] = {1, 2, 3, 4, 5, 6, 7, 8};
+        void *saved = a.card_pDmaBuffer;
+        unsigned writes = io_writes, saved_bytespersign = a.card_bytespersign;
+        memset(dest, 0xa5, sizeof(dest));
+        memset(expected, 0xa5, sizeof(expected));
+        a.card_pDmaBuffer = (char *)dest;
+        a.sampleshift_card = 1;
+        a.card_bytespersign = 4;
+        a.card_buffer_protection = 64;
+        a.card_dmalastput = 0;
+        assert(ferric_native_copy_prefix(&a, pcm, 4) == 4 && a.card_dmalastput == 16);
+        memcpy(expected, pcm, 16);
+        assert(memcmp(dest, expected, sizeof(dest)) == 0);
+
+        /* 72 bytes to cursor; only 8 fit outside the 64-byte guard. */
+        a.card_dmalastput = 952;
+        assert(ferric_native_copy_prefix(&a, pcm, 4) == 2 && a.card_dmalastput == 960);
+        memcpy(expected + 952, pcm, 8);
+        assert(memcmp(dest, expected, sizeof(dest)) == 0);
+        assert(!ferric_native_copy_prefix(&a, pcm, 1) && a.card_dmalastput == 960);
+        assert(memcmp(dest, expected, sizeof(dest)) == 0);
+
+        a.card_dmalastput = 4092;
+        assert(ferric_native_copy_prefix(&a, pcm, 3) == 3 && a.card_dmalastput == 8);
+        memcpy(expected + 4092, pcm, 4);
+        memcpy(expected, (const char *)pcm + 4, 8);
+        assert(memcmp(dest, expected, sizeof(dest)) == 0);
+
+        /* Legacy position may synthesize progress; the receipt never does. */
+        invalid_cursor = 1;
+        assert(native_position(&a) == 12);
+        assert(!ferric_native_copy_prefix(&a, pcm, 1) && a.card_dmalastput == 8);
+        invalid_cursor = 0;
+        reg[0xa0/4] = 1;
+        assert(!ferric_native_copy_prefix(&a, pcm, 1) && a.card_dmalastput == 8);
+        reg[0xa0/4] = 0;
+        reg[0x80/4] = 0;
+        assert(!ferric_native_copy_prefix(&a, pcm, 1) && a.card_dmalastput == 8);
+        reg[0x80/4] = 1;
+        c.adapter.stop_attempted = 1;
+        assert(!ferric_native_copy_prefix(&a, pcm, 1) && a.card_dmalastput == 8);
+        c.adapter.stop_attempted = 0;
+        c.lease.phase = ALI_BOUND;
+        assert(!ferric_native_copy_prefix(&a, pcm, 1) && a.card_dmalastput == 8);
+        c.lease.phase = ALI_ARMED;
+        assert(!ferric_native_copy_prefix(&a, 0, 1));
+        assert(!ferric_native_copy_prefix(&a, pcm, 0));
+        assert(!ferric_native_copy_prefix(&a, pcm, 1025));
+        assert(io_writes == writes && a.card_dmalastput == 8);
+        assert(memcmp(dest, expected, sizeof(dest)) == 0);
+        a.card_pDmaBuffer = saved;
+        a.card_dmalastput = 0;
+        a.card_bytespersign = saved_bytespersign;
+        puts("MPUCOUNT: native whole-frame prefix, wrap, guard and bogus/stopped cursor refusal PASS");
+    }
     {
         unsigned cursor = UINT32_MAX, writes = io_writes;
         a.sampleshift_card = 1;
