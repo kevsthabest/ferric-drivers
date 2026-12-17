@@ -202,3 +202,22 @@ DMA cursor speculatively. The host sink only supplies those witnesses
 synthetically. Retaining existing refill safety does not prove PCI
 drain, wall-clock/per-game MPU timing, arbitrary IRQ9, or M5451
 acceptance on the actual DynaBook. No runtime entry is enabled.
+
+
+### Count-returning ALi component (not enabled)
+
+`ferric_native_copy_prefix` is the separately audited driver-side receipt
+component. It preserves the existing native refill guard, rejects an
+invalid physical CSO instead of using the stock position fallback, and
+returns whole stereo frames copied into the existing DMA space. Both
+wrap segments are copied before updating the producer. No actual MPU
+caller, new timer, or new native ownership entry is enabled. Host tests
+exercise exact and guarded short writes, wrap, invalid or stopped
+cursor, stale local adapter state, and unchanged producer/ring on refusal.
+The stock AU API, fallback semantics, and hardware writes are unchanged.
+
+This is not an owner or progress clock. Activation still requires one
+validated ring producer across the whole copy, a non-reusable hardware
+lifetime epoch, stable MIDI FIFO head/ticket, and a single combined SB/MIDI
+output path. The hardware retirement and actual playback gates from
+above remain separate; do not stage this as a native MPU candidate.
