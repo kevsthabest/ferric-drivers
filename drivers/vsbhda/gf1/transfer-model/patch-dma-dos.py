@@ -49,8 +49,8 @@ edit("MAIN.C", [
                "negative control: no transfer service armed" : "resident polling-transfer mixer armed");'''),
 ])
 edit("gf1/probe.inc", [
-    ("int ferric_gus_virtual_pic_eoi(uint16_t port,uint8_t command)\\n{",
-     "static int xfer_eoi(uint16_t, uint8_t);\\nint ferric_gus_virtual_pic_eoi(uint16_t port,uint8_t command)\\n{\\n    if (xfer_eoi(port,command)) return 1;"),
+    ("int ferric_gus_virtual_pic_eoi(uint16_t port,uint8_t command)\n{",
+     "static int xfer_eoi(uint16_t, uint8_t);\nint ferric_gus_virtual_pic_eoi(uint16_t port,uint8_t command)\n{\n    if (xfer_eoi(port,command)) return 1;"),
     ("static struct gf1_register_engine pio_voice1;",
      "static struct gf1_register_engine pio_extra[GF1_PIO_MAX_EXTRA];"),
     ("gf1_pio_pair_mix(&dma.gf1,&pio_voice1,pcm,frames)",
