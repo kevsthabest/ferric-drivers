@@ -10,6 +10,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import types
 import wave
 import zipfile
@@ -85,14 +87,18 @@ def medium(tmp, game):
     return disk, part
 
 
-def wav_stats(path):
+def wav_stats(path, after_bytes=0):
     if not path.exists():
         return 0, 0, 0
     with wave.open(str(path), "rb") as src:
         if src.getsampwidth() != 2:
             raise ValueError("expected PCM16 capture")
         frames = src.getnframes()
-        pcm = array("h", src.readframes(frames))
+        # Byte watermark includes the header, conservatively treating it as
+        # PCM data. Exclude another half second for host/device buffering.
+        skip = after_bytes // (2 * src.getnchannels()) + (src.getframerate() // 2 if after_bytes else 0)
+        src.setpos(min(frames, skip))
+        pcm = array("h", src.readframes(frames - src.tell()))
     if sys.byteorder != "little":
         pcm.byteswap()
     return frames, sum(abs(x) > 300 for x in pcm), max((abs(x) for x in pcm), default=0)
@@ -104,12 +110,31 @@ def run(base, tmp, game, mute):
     (game / "DOSKUTSU.CFG").write_bytes(cfg.encode("ascii"))
     disk, part = medium(tmp, game)
     capture = tmp / "native.wav"
+    live = []
+    watchers = []
     def launch(command, *args, **kwargs):
         command = list(command)
         command[command.index("-m") + 1] = "256"
-        return subprocess.Popen(command + ["-drive", f"file={disk},format=raw,if=ide,index=0",
+        proc = subprocess.Popen(command + ["-drive", f"file={disk},format=raw,if=ide,index=0",
                                "-audiodev", f"wav,id=st,path={capture}",
                                "-device", "gus,audiodev=st"], *args, **kwargs)
+        def observe():
+            # Read-only FAT snapshots from the host. A marker only counts if
+            # observed while QEMU is actually running, never at cleanup.
+            paths = ("::/LOGS/PLY.LOG", "::/DOSKUTSU/LOGS/PLY.LOG",
+                     "::/DOSKUTSU/PLY.LOG", "::/PLY.LOG")
+            while proc.poll() is None:
+                for path in paths:
+                    result = subprocess.run(["mtype", "-i", part, path], capture_output=True)
+                    if (re.search(rb"entering\s+stage\s+13\s*:", result.stdout, re.I)
+                            and proc.poll() is None and capture.exists()):
+                        live.append(capture.stat().st_size)
+                        return
+                time.sleep(.10)
+        thread = threading.Thread(target=observe, daemon=True)
+        watchers.append(thread)
+        thread.start()
+        return proc
     orig = SMOKE["run"]
     runner = types.FunctionType(orig.__code__, {**orig.__globals__,
         "subprocess": types.SimpleNamespace(Popen=launch, run=subprocess.run,
@@ -133,6 +158,8 @@ def run(base, tmp, game, mute):
         runner(base, [], commands)
     except SystemExit as e:
         failure = e
+    for thread in watchers:
+        thread.join(timeout=2)
     visits = []
     for folder in ("::/", "::/LOGS/", "::/DOSKUTSU/", "::/DOSKUTSU/LOGS/"):
         listing = subprocess.run(["mdir", "-b", "-i", part, folder + "*.LOG"], capture_output=True)
@@ -156,17 +183,22 @@ def run(base, tmp, game, mute):
     # not title/startup audio, and do not claim that stage 12 ran.
     gameplay = any(stages[i:i + 2] == [13, 18] for i in range(len(stages) - 1))
     end = "end-of-replay auto-exit" in trace
-    frames, audible, peak = wav_stats(capture)
+    frames, total_audible, peak = wav_stats(capture)
+    gameplay_audible = wav_stats(capture, max(1, live[0]))[1] if live else None
     print(f"DOSKUTSU {name}: gameplay={gameplay} TAS exit={end}, "
-          f"frames={frames} active_samples={audible} peak={peak}", flush=True)
+          f"frames={frames} total_active={total_audible} peak={peak} "
+          f"live_stage13_wav_bytes={live[0] if live else None} "
+          f"post_stage_guard_active={gameplay_audible}", flush=True)
     if failure:
         raise failure
     if not gameplay or not replay_opened or not end:
         raise SystemExit("required gameplay stage transition or replay completion not established")
-    if mute and audible:
+    if not live:
+        raise SystemExit("real-time gameplay marker unavailable; whole-capture PCM is inconclusive")
+    if mute and total_audible:
         raise SystemExit("SFX-off control not silent")
-    if not mute and audible < 300:
-        raise SystemExit("native GUS gameplay did not produce enough PCM")
+    if not mute and gameplay_audible < 300:
+        raise SystemExit("native GUS did not produce PCM after the live gameplay marker and guard")
     return stages
 
 
