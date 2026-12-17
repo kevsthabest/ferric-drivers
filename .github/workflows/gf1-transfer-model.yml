@@ -1,0 +1,19 @@
+name: GF1 repeatable sample transfer model
+on:
+  pull_request:
+    paths:
+      - 'drivers/vsbhda/gf1/transfer-model/**'
+      - '.github/workflows/gf1-transfer-model.yml'
+
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Validate isolated transfer and polling completion
+        run: |
+          d="$(mktemp -d)"
+          cc -std=c99 -Wall -Wextra -Wconversion -Werror -pedantic -O1 -g \
+            -fsanitize=address,undefined -fno-sanitize-recover=all \
+            drivers/vsbhda/gf1/transfer-model/test.c -o "$d/gf1-transfer-test"
+          "$d/gf1-transfer-test"
