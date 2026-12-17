@@ -77,6 +77,13 @@ def main(root):
     if hashlib.sha256(raw).hexdigest() != VSBHDA_MAIN_SHA:
         raise SystemExit("VSBHDA MAIN.C is not the pinned preimage")
     text = raw.decode("ascii").replace("\r\n", "\n")
+    # DPMI allocation CF=1 returns an error in AX, not a DOS segment.
+    # Clear both values in that case before an early V86 lookup can use them.
+    alloc = '"mov ax, 100h" \\\n\t"int 31h" \\\n\t"mov [ecx], dx"'
+    checked = ('"mov ax, 100h" \\\n\t"int 31h" \\\n\t"sbb bx, bx" \\\n\t'
+               '"not bx" \\\n\t"and ax, bx" \\\n\t"and dx, bx" \\\n\t"mov [ecx], dx"')
+    text = once(text, alloc, checked)
+    text = once(text, "    int rmstksel;", "    int rmstksel = 0;")
     text = once(text, '#include "AU_CARDS.H"\n', '''#include "AU_CARDS.H"
 #include "ferric_loader_test.h"
 #include "ferric_xms_probe.h"
