@@ -7,6 +7,9 @@ org 100h
 %ifdef AUTO_DMA
     %define CLOCK_TEST 1
 %endif
+%ifdef IRQ_DMA
+    %define CLOCK_TEST 1
+%endif
 %ifdef NO_DMA
     %define CLOCK_TEST 1
 %endif
@@ -78,6 +81,21 @@ start:
     cmp eax,09c000h
     ja bad
     shr eax,4
+%ifdef IRQ_DMA
+    push ax
+    mov ax,350fh
+    int 21h
+    mov [irq_old],bx
+    mov [irq_old+2],es
+    mov dx,irq7
+    mov ax,250fh
+    int 21h
+    in al,21h
+    mov [irq_mask],al
+    or al,80h
+    out 21h,al
+    pop ax
+%endif
     mov es,ax
 
     reg 4ch,0000h
@@ -87,6 +105,20 @@ start:
 
     ; First transfer exercises byte high lane and one masked pump.
     transfer tone_left,0,384,0200h,1,1
+%ifdef IRQ_DMA
+    call wait_preserved
+    cmp byte [irq_seen],1
+    jne bad
+    mov dx,33eh
+    in al,dx
+    cmp al,1
+    jne bad
+    call restore_irq
+    mov dx,irq_pass
+    call print
+    mov ax,4c00h
+    int 21h
+%endif
     ; Second exercises low word lane with a distinct source and destination.
     transfer tone_right,1024,512,0600h,2,0
     mov dx,checks_msg
@@ -171,6 +203,29 @@ upload_readback:
     mov ax,2100h
     out dx,ax
 .started:
+%ifdef IRQ_DMA
+    ; No GF1 port read, dispatch or pump until the real BIOS ticks advance.
+    call wait_preserved
+    cmp byte [irq_seen],0
+    jne .bad
+    in al,8
+    test al,8
+    jz .bad
+    in al,8
+    test al,8
+    jnz .bad
+    in al,21h
+    test al,80h
+    jz .bad
+    and al,7fh
+    out 21h,al
+    call wait_preserved
+    cmp byte [irq_seen],1
+    jne .bad
+    test byte [irq_status],40h
+    jz .bad
+    jmp .readback_entry
+%endif
 %ifdef CLOCK_TEST
 %ifdef NO_DMA
     call dma3_count
@@ -257,6 +312,7 @@ upload_readback:
     in al,8
     test al,8
     jnz .bad
+.readback_entry:
     mov cx,bp
 .readback:
     reg 43h,bx
@@ -275,6 +331,9 @@ upload_readback:
     ret
 
 bad:
+%ifdef IRQ_DMA
+    call restore_irq
+%endif
     mov dx,bad_msg
     call print
     mov ax,4c01h
@@ -312,6 +371,40 @@ wait_phase:
     jb .next
     ret
 
+%ifdef IRQ_DMA
+irq7:
+    push ax
+    push dx
+    mov dx,343h
+    mov al,41h
+    out dx,al
+    add dx,2
+    in al,dx
+    mov [cs:irq_status],al
+    inc byte [cs:irq_seen]
+    mov al,67h
+    out 20h,al
+    pop dx
+    pop ax
+    iret
+restore_irq:
+    cmp word [irq_old+2],0
+    je .done
+    mov al,[irq_mask]
+    out 21h,al
+    push ds
+    lds dx,[irq_old]
+    mov ax,250fh
+    int 21h
+    pop ds
+.done:
+    ret
+irq_old dd 0
+irq_seen db 0
+irq_status db 0
+irq_mask db 0
+irq_pass db 'GF1IRQ7: masked completion, exactly one ordinary IRQ7, exact bytes and specific EOI PASS',13,10,36
+%endif
 print:
     mov ah,9
     int 21h
