@@ -322,38 +322,8 @@ source dd 0
 start_width db 0
 mask_test db 0
 count_before dw 0
-clock_msg db 'GF1DMA: four bounded BIOS service slices before either voice started PASS',13,10,'checks_msg db 'GF1DMA: two uploads, masked wait, TC and complete DRAM readback PASS',13,10,'$'
-both_msg db 'GF1DMA: both voices',13,10,'$'
-left_msg db 'GF1DMA: left only',13,10,'$'
-stop_msg db 'GF1DMA: both stopped',13,10,'$'
-bad_msg db 'GF1DMA: upload, TC or DRAM mismatch',13,10,'$'
-tone_left:
-%rep 4
-    times 48 db 32
-    times 48 db -32
-%endrep
-tone_right:
-%rep 8
-    times 32 db 32
-    times 32 db -32
-%endrep
-
-no_clock_msg db 'GF1DMA: BIOS ticked; ordinary status polls did not advance an unserviced transfer PASS',13,10,'checks_msg db 'GF1DMA: two uploads, masked wait, TC and complete DRAM readback PASS',13,10,'$'
-both_msg db 'GF1DMA: both voices',13,10,'$'
-left_msg db 'GF1DMA: left only',13,10,'$'
-stop_msg db 'GF1DMA: both stopped',13,10,'$'
-bad_msg db 'GF1DMA: upload, TC or DRAM mismatch',13,10,'$'
-tone_left:
-%rep 4
-    times 48 db 32
-    times 48 db -32
-%endrep
-tone_right:
-%rep 8
-    times 32 db 32
-    times 32 db -32
-%endrep
-
+clock_msg db 'GF1DMA: four bounded BIOS service slices before either voice started PASS',13,10,'$'
+no_clock_msg db 'GF1DMA: BIOS ticked; ordinary status polls did not advance an unserviced transfer PASS',13,10,'$'
 checks_msg db 'GF1DMA: two uploads, masked wait, TC and complete DRAM readback PASS',13,10,'$'
 both_msg db 'GF1DMA: both voices',13,10,'$'
 left_msg db 'GF1DMA: left only',13,10,'$'
