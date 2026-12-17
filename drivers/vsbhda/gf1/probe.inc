@@ -53,11 +53,7 @@ static unsigned pm_words, rm_words;
 static struct gf1_dma3 dma;
 /* Expand the disposable emulator probe only; keep the qualified native
  * two-voice launcher unchanged in scope and bounded IRQ rendering cost. */
-#if GUS_NATIVE_LAUNCHER
-enum { PIO_EXTRA = 1 };
-#else
 enum { PIO_EXTRA = GF1_PIO_MAX_EXTRA };
-#endif
 static struct gf1_register_engine pio_extra[PIO_EXTRA];
 static uint32_t source, irq_code;
 static volatile uint8_t *resident_sleep;
