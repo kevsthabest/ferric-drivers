@@ -12,17 +12,27 @@ def edit(path, replacements):
         src = src.replace(old, new)
     path.write_bytes(src.replace("\n", "\r\n").encode("ascii") if b"\r\n" in start else src.encode("ascii"))
 
+tick = Path("gf1-xfer-tick.bin").read_bytes()
+assert 8 <= len(tick) <= 128
+Path("src/gf1/xfer-timer-blob.h").write_text(
+    "static const uint8_t xfer_timer_blob[] = {" +
+    ",".join(map(str,tick)) + "};\n")
+
 edit("MAIN.C", [
     ("#define GUS_NATIVE_LAUNCHER 1", "#define GUS_NATIVE_LAUNCHER 0"),
     ("#else\n    if (argc == 2 && !strcmp(argv[1], \"/FGUSRES\")) {",
      """#else
-    if (argc < 2 || strcmp(argv[1], "/FGUSXFER")) {
+    if (argc < 2 || (strcmp(argv[1], "/FGUSXFER") && strcmp(argv[1], "/FGUSAUTO") &&\n        strcmp(argv[1], "/FGUSNP"))) {
         puts("GUSXFER: disposable FreeDOS transfer fixture only");
         return 1;
     }
     if (argc == 2 && !strcmp(argv[1], "/FGUSRES")) {"""),
     ('if (argc > 1 && (!strcmp(argv[1], "/FGUSSB") || !strcmp(argv[1], "/FGUSPIO"))) {\n        pio_review=!strcmp(argv[1], "/FGUSPIO");',
-     'if (argc > 1 && !strcmp(argv[1], "/FGUSXFER")) {\n        xfer_review=pio_review=1;'),
+     '''if (argc > 1 && (!strcmp(argv[1], "/FGUSXFER") ||
+        !strcmp(argv[1], "/FGUSAUTO") || !strcmp(argv[1], "/FGUSNP"))) {
+        pio_review=1;
+        xfer_review=!strcmp(argv[1], "/FGUSAUTO") ? XFER_AUTO :
+                    !strcmp(argv[1], "/FGUSNP") ? XFER_NEGATIVE : XFER_MANUAL;'''),
     ("    if ( (gm.hAU = AU_init( &gvars ) ) == 0 ) {",
      """    if (ferric_native_requested || ferric_native_note_requested) {
         puts("GUSXFER: native audio backend refused");
@@ -30,7 +40,13 @@ edit("MAIN.C", [
     }
     if ( (gm.hAU = AU_init( &gvars ) ) == 0 ) {"""),
     ('printf("GUSSB: %s\\n","resident shared-DMA mixer armed");',
-     'printf("GUSXFER: %s\\n","resident polling-transfer mixer armed");'),
+     '''if (!xfer_timer_start()) {
+            puts("GUSXFER: resident BIOS callback refused");
+            goto errexit;
+        }
+        printf("GUSXFER: %s\\n",xfer_review==XFER_AUTO ?
+               "resident BIOS-clock transfer mixer armed" : xfer_review==XFER_NEGATIVE ?
+               "negative control: no transfer service armed" : "resident polling-transfer mixer armed");'''),
 ])
 edit("gf1/probe.inc", [
     ("static struct gf1_register_engine pio_voice1;",
