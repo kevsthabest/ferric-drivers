@@ -171,6 +171,7 @@ jobs:
             python3 drivers/vsbhda/gf1/transfer-model/run-dma-dos.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL 31
             python3 drivers/vsbhda/gf1/transfer-model/run-dma-dos.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL 31 auto
             python3 drivers/vsbhda/gf1/transfer-model/run-dma-dos.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL 31 none
+            python3 drivers/vsbhda/gf1/transfer-model/run-dma-dos.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL 31 irq
           '
       - name: Verify simultaneous GF1 voices and independent stop in FreeDOS
         run: |
