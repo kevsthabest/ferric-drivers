@@ -1,0 +1,47 @@
+name: Exact wide GUS inert quarantine
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/gus-ali-quarantine.yml'
+      - 'drivers/vsbhda/gf1/GUSTEST.BAT'
+      - 'drivers/vsbhda/gf1/ALI-QUARANTINE.txt'
+      - 'drivers/vsbhda/gf1/quarantine-ali-wide.py'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  wrap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Download immutable exact review artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api /repos/kevsthabest/ferric-drivers/actions/artifacts/17165330998/zip > "$RUNNER_TEMP/review.zip"
+      - name: Build pinned FreeDOS reference image and check fail-closed batch paths
+        run: |
+          if ! docker build -t ferric-gus-quarantine .; then
+            ok=
+            for prefix in mirror.gcr.io/library public.ecr.aws/docker/library; do
+              sed "s|^FROM debian:|FROM $prefix/debian:|" Dockerfile > "$RUNNER_TEMP/Dockerfile.quarantine"
+              if docker build -f "$RUNNER_TEMP/Dockerfile.quarantine" -t ferric-gus-quarantine .; then ok=yes; break; fi
+            done
+            test "$ok" = yes
+          fi
+          mkdir -p "$RUNNER_TEMP/quarantine"
+          docker run --rm -v "$PWD:/work:ro" -v "$RUNNER_TEMP/review.zip:/tmp/review.zip:ro" -v "$RUNNER_TEMP/quarantine:/drop" -w /work ferric-gus-quarantine sh -ec '
+            sh scripts/build-freedos-qemu-floppy.sh /tmp/boot.img
+            printf "FILES=20\r\nBUFFERS=10\r\nSHELL=COMMAND.COM /P\r\n" >/tmp/CONFIG.SYS
+            mcopy -i /tmp/boot.img /tmp/CONFIG.SYS ::/
+            python3 drivers/vsbhda/gf1/quarantine-ali-wide.py /tmp/review.zip /tmp/boot.img /drop/GUS271-Q.ZIP
+            cd /drop
+            sha256sum GUS271-Q.ZIP > GUS271-Q.SHA
+          '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gus271-inert-copy-only-quarantine
+          path: ${{ runner.temp }}/quarantine/
+          if-no-files-found: error
