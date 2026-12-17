@@ -6,17 +6,31 @@
 extern unsigned FerricGus_XferFlip(void);
 extern unsigned FerricGus_XferMode(void);
 extern unsigned FerricGus_XferTC(void);
-enum { XFER_MANUAL=1, XFER_AUTO, XFER_NEGATIVE };
+enum { XFER_MANUAL=1, XFER_AUTO, XFER_NEGATIVE, XFER_IRQ };
 static unsigned xfer_review, xfer_written, xfer_services;
 static uint32_t xfer_last_tick;
 static __dpmi_raddr xfer_previous_tick;
 static int xfer_tick_sel=-1;
 static unsigned xfer_timer_live, xfer_servicing;
+static uint32_t xfer_original_irq7, xfer_irq_epoch;
+static unsigned xfer_irq_mask=1, xfer_irq_inflight, xfer_irq_acked;
+static struct gf1t_transfer xfer_tx;
+static int xfer_eoi(uint16_t port, uint8_t cmd)
+{
+    if (xfer_review!=XFER_IRQ || !xfer_irq_inflight || port!=0x20 ||
+        cmd!=0x67 || VIRQ_Irq!=-1)
+        return 0;
+    if (xfer_tx.state!=GF1T_DONE) {
+        xfer_irq_inflight=0;
+        ++xfer_irq_acked;
+        PTRAP_SetPICPortTrap(0);
+    }
+    return 1;  /* Specific virtual IRQ7 EOI never reaches the physical PIC. */
+}
 static uint32_t xfer_base, xfer_epoch;
 static uint16_t xfer_dst;
 static uint8_t xfer_control;
 static int xfer_selector=-1;
-static struct gf1t_transfer xfer_tx;
 
 static uint32_t xfer_alloc(int *);
 #pragma aux xfer_alloc = \
@@ -62,7 +76,8 @@ static int xfer_timer_start(void)
     uint32_t code;
     unsigned entry=xfer_timer_blob[0] | ((unsigned)xfer_timer_blob[1]<<8);
     unsigned old_ptr=xfer_timer_blob[2] | ((unsigned)xfer_timer_blob[3]<<8);
-    if (xfer_review!=XFER_AUTO) return 1;
+    if (xfer_review!=XFER_AUTO && xfer_review!=XFER_IRQ) return 1;
+    xfer_original_irq7=*(volatile const uint32_t *)NearPtr(0x3c);
     if (probe_timer_vector_get(&xfer_previous_tick) ||
         !xfer_previous_tick.v86.segment || entry>=sizeof xfer_timer_blob ||
         old_ptr>sizeof xfer_timer_blob-4)
@@ -107,6 +122,15 @@ static int xfer_transport(unsigned rm, uint16_t port, unsigned width,
     unsigned high= width==2 ? (*value>>8)&255u : *value&255u;
     unsigned committed= (width==1 && port==0x345) || (width==2 && port==0x344);
     unsigned relevant = (port==0x344 && width==2) || (port==0x345 && width==1);
+    if (xfer_review==XFER_IRQ && rm && width==1 && port==0x21) {
+        unsigned physical=UntrappedIO_IN(0x21);
+        if (write) {
+            /* Sole test scope: change only our virtual bit; never write the PIC. */
+            if (((physical^*value)&0x7f)==0)
+                xfer_irq_mask=(*value>>7)&1u;
+        } else *value=(*value&~UINT32_C(255))|(physical&0x7f)|(xfer_irq_mask<<7);
+        return 1;
+    }
     /* Watch before stock VDMA mutates its shared flip-flop and DMA3 slot.
      * Only the stock trap handles those ports. Never hook IRQ7 or PIC. */
     if (width==1 && write) {
@@ -130,7 +154,7 @@ static int xfer_transport(unsigned rm, uint16_t port, unsigned width,
         else {
             uint32_t now=*(volatile const uint32_t *)NearPtr(0x46c);
             if (!xfer_servicing && (xfer_review==XFER_MANUAL ||
-                (xfer_timer_live && xfer_review==XFER_AUTO && now!=xfer_last_tick))) {
+                (xfer_timer_live && (xfer_review==XFER_AUTO || xfer_review==XFER_IRQ) && now!=xfer_last_tick))) {
                 xfer_last_tick=now;
                 xfer_servicing=1;
                 if (gf1t_pump(&xfer_tx,xfer_epoch,VDMA_IsMasked(3)!=0,false,GF1T_SLICE))
@@ -138,13 +162,24 @@ static int xfer_transport(unsigned rm, uint16_t port, unsigned width,
                 xfer_servicing=0;
             }
             answer=xfer_tx.state==GF1T_ACTIVE ? 1 : xfer_tx.state==GF1T_DONE ? 2 : 0;
+            if (xfer_review==XFER_IRQ && xfer_timer_live && !xfer_irq_mask &&
+                !xfer_irq_inflight && VIRQ_Irq==-1 && answer==2 &&
+                (xfer_control&0x20) && xfer_irq_epoch!=xfer_tx.generation) {
+                uint32_t vector=*(volatile const uint32_t *)NearPtr(0x3c);
+                if ((vector>>16) && vector!=xfer_original_irq7) {
+                    xfer_irq_epoch=xfer_tx.generation;
+                    xfer_irq_inflight=1;
+                    PTRAP_SetPICPortTrap(1);
+                    answer=0xa7;
+                }
+            }
         }
         *value=(*value&~UINT32_C(255))|answer;
         return 1;
     }
     /* Read-only slice receipt, independent of the private service gateway. */
     if (rm && width==1 && !write && port==0x33e && xfer_review!=XFER_MANUAL) {
-        *value=(*value&~UINT32_C(255))|(xfer_services&255u);
+        *value=(*value&~UINT32_C(255))|((xfer_review==XFER_IRQ ? xfer_irq_acked : xfer_services)&255u);
         return 1;
     }
     if (reg==GF1_RESET && write && committed && !(high&1)) {

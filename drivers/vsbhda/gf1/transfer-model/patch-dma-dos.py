@@ -22,17 +22,17 @@ edit("MAIN.C", [
     ("#define GUS_NATIVE_LAUNCHER 1", "#define GUS_NATIVE_LAUNCHER 0"),
     ("#else\n    if (argc == 2 && !strcmp(argv[1], \"/FGUSRES\")) {",
      """#else
-    if (argc < 2 || (strcmp(argv[1], "/FGUSXFER") && strcmp(argv[1], "/FGUSAUTO") &&\n        strcmp(argv[1], "/FGUSNP"))) {
+    if (argc < 2 || (strcmp(argv[1], "/FGUSXFER") && strcmp(argv[1], "/FGUSAUTO") &&\n        strcmp(argv[1], "/FGUSNP") && strcmp(argv[1], "/FGUSIRQ7"))) {
         puts("GUSXFER: disposable FreeDOS transfer fixture only");
         return 1;
     }
     if (argc == 2 && !strcmp(argv[1], "/FGUSRES")) {"""),
     ('if (argc > 1 && (!strcmp(argv[1], "/FGUSSB") || !strcmp(argv[1], "/FGUSPIO"))) {\n        pio_review=!strcmp(argv[1], "/FGUSPIO");',
      '''if (argc > 1 && (!strcmp(argv[1], "/FGUSXFER") ||
-        !strcmp(argv[1], "/FGUSAUTO") || !strcmp(argv[1], "/FGUSNP"))) {
+        !strcmp(argv[1], "/FGUSAUTO") || !strcmp(argv[1], "/FGUSNP") ||\n        !strcmp(argv[1], "/FGUSIRQ7"))) {
         pio_review=1;
         xfer_review=!strcmp(argv[1], "/FGUSAUTO") ? XFER_AUTO :
-                    !strcmp(argv[1], "/FGUSNP") ? XFER_NEGATIVE : XFER_MANUAL;'''),
+                    !strcmp(argv[1], "/FGUSNP") ? XFER_NEGATIVE :\n                    !strcmp(argv[1], "/FGUSIRQ7") ? XFER_IRQ : XFER_MANUAL;'''),
     ("    if ( (gm.hAU = AU_init( &gvars ) ) == 0 ) {",
      """    if (ferric_native_requested || ferric_native_note_requested) {
         puts("GUSXFER: native audio backend refused");
@@ -49,6 +49,8 @@ edit("MAIN.C", [
                "negative control: no transfer service armed" : "resident polling-transfer mixer armed");'''),
 ])
 edit("gf1/probe.inc", [
+    ("int ferric_gus_virtual_pic_eoi(uint16_t port,uint8_t command)\n{",
+     "static int xfer_eoi(uint16_t, uint8_t);\nint ferric_gus_virtual_pic_eoi(uint16_t port,uint8_t command)\n{\n    if (xfer_eoi(port,command)) return 1;"),
     ("static struct gf1_register_engine pio_voice1;",
      "static struct gf1_register_engine pio_extra[GF1_PIO_MAX_EXTRA];"),
     ("gf1_pio_pair_mix(&dma.gf1,&pio_voice1,pcm,frames)",

@@ -171,7 +171,7 @@ b = bytearray(Path("ow/VSBHDA.EXE").read_bytes())
 off, = unpack_from("<I", b, 0x3c)
 assert b[off:off+4] == b"PE\0\0" and b"/FGUSXFER" in b and b"/FGUSALI" not in b
 for released in ("GUSALI.EXE", "GUSPROBE.EXE", "VSBHDA.EXE"):
-    assert all(mode not in (p.parent/released).read_bytes() for mode in (b"/FGUSXFER", b"/FGUSAUTO", b"/FGUSNP"))
+    assert all(mode not in (p.parent/released).read_bytes() for mode in (b"/FGUSXFER", b"/FGUSAUTO", b"/FGUSNP", b"/FGUSIRQ7"))
 b[off+1] = ord("X")
 p.write_bytes(b)
 PYGUSDMA

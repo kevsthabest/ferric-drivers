@@ -10,6 +10,10 @@ clock:
     push dx
     mov dx,33dh
     in al,dx
+    cmp al,0a7h
+    jne .chain
+    int 0fh                     ; virtual IRQ7; no hardware assertion
+.chain:
     pop dx
     pop ax
     popf
