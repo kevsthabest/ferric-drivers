@@ -676,17 +676,45 @@ int ferric_native_note_probe(void *h, uint32_t physical)
 /* Snapshot hardware after START, while IRQ11 is still masked. The
  * emulated DSP does not need to be active for the physical ring to run.
  * This opt-in report never acknowledges interrupts or writes a port. */
+#define NATIVE_FENCE_SAMPLES 8U
+struct native_fence_point {
+    uint32_t before, after, run_before, run_after;
+    uint8_t voice_before, voice_after, usable;
+    uint16_t cursor;
+};
+
 struct native_kick {
     uint32_t running, enabled, pending, misc, cir, global, volume, ticks;
     uint32_t lba, eso_delta;
     uint16_t first, last;
-    unsigned cursor_moved;
+    unsigned cursor_moved, fence_count;
+    struct native_fence_point fence[NATIVE_FENCE_SAMPLES];
 };
+
+/* Existing /FALITRACE startup sampling only. This bracket assumes
+ * neither one timer tick per frame nor an acknowledged PCI drain. */
+static void native_fence_point(struct native_fence_point *p, uint32_t before)
+{
+    p->before = before;
+    p->run_before = inpd(NATIVE_BASE + START);
+    p->voice_before = (uint8_t)(inpd(NATIVE_BASE + CIR) & 0x1fU);
+    p->cursor = p->voice_before == 0 ? inpw(NATIVE_BASE + CSO + 2) : 0xffffU;
+    p->voice_after = (uint8_t)(inpd(NATIVE_BASE + CIR) & 0x1fU);
+    p->run_after = inpd(NATIVE_BASE + START);
+    p->after = inpd(NATIVE_BASE + STIMER);
+    p->usable = p->before != UINT32_MAX && p->after != UINT32_MAX &&
+        p->after - p->before < 256U && p->run_before != UINT32_MAX &&
+        p->run_before == p->run_after && (p->run_after & 1U) &&
+        p->voice_before == 0 && p->voice_after == 0 &&
+        p->cursor < NATIVE_BYTES / 4;
+}
 
 static void native_kick_sample(struct native_kick *k)
 {
     uint32_t start = inpd(NATIVE_BASE + STIMER);
     unsigned i;
+    uint32_t next_sample = 0;
+    k->fence_count = 0;
     k->first = k->last = 0xffff;
     if ((inpd(NATIVE_BASE + CIR) & 0x1f) == 0)
         k->first = k->last = inpw(NATIVE_BASE + CSO + 2);
@@ -706,6 +734,10 @@ static void native_kick_sample(struct native_kick *k)
         }
         if (k->ticks >= 2048)
             break;
+        if (k->fence_count < NATIVE_FENCE_SAMPLES && k->ticks >= next_sample) {
+            native_fence_point(&k->fence[k->fence_count++], now);
+            next_sample = k->ticks + 256U;
+        }
     }
     k->cir = inpd(NATIVE_BASE + CIR);
     k->lba = k->eso_delta = UINT32_MAX;
@@ -743,19 +775,28 @@ void ferric_native_kick_capture(void *h)
 
 void ferric_native_kick_report(void)
 {
-    const struct native_kick k = native_kick_snapshot;
+    const struct native_kick *k = &native_kick_snapshot;
+    unsigned i;
     if (!native_kick_captured)
         return;
     printf("ALIKICK: cso=%04x/%04x moved=%u ticks=%04x%04x run=%04x%04x\n",
-           (unsigned)k.first, (unsigned)k.last, k.cursor_moved,
-           KICK_WORDS(k.ticks), KICK_WORDS(k.running));
+           (unsigned)k->first, (unsigned)k->last, k->cursor_moved,
+           KICK_WORDS(k->ticks), KICK_WORDS(k->running));
     printf("ALIKICK: irq-enable=%04x%04x pending=%04x%04x misc=%04x%04x cir=%04x%04x\n",
-           KICK_WORDS(k.enabled), KICK_WORDS(k.pending),
-           KICK_WORDS(k.misc), KICK_WORDS(k.cir));
+           KICK_WORDS(k->enabled), KICK_WORDS(k->pending),
+           KICK_WORDS(k->misc), KICK_WORDS(k->cir));
     printf("ALIKICK: global=%04x%04x volume=%04x%04x\n",
-           KICK_WORDS(k.global), KICK_WORDS(k.volume));
+           KICK_WORDS(k->global), KICK_WORDS(k->volume));
     printf("ALIKICK: lba=%04x%04x eso_delta=%04x%04x\n",
-           KICK_WORDS(k.lba), KICK_WORDS(k.eso_delta));
+           KICK_WORDS(k->lba), KICK_WORDS(k->eso_delta));
+    for (i = 0; i < k->fence_count; ++i) {
+        const struct native_fence_point *p = &k->fence[i];
+        printf("ALIFENCE: n=%u t=%04x%04x/%04x%04x cso=%04x sel=%u/%u run=%04x%04x/%04x%04x valid=%u\n",
+               i, KICK_WORDS(p->before), KICK_WORDS(p->after), (unsigned)p->cursor,
+               (unsigned)p->voice_before, (unsigned)p->voice_after,
+               KICK_WORDS(p->run_before), KICK_WORDS(p->run_after),
+               (unsigned)p->usable);
+    }
 }
 #undef KICK_WORDS
 
