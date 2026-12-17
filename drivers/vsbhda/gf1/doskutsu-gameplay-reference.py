@@ -151,19 +151,23 @@ def run(base, tmp, game, mute):
     replay_opened = "replay opened" in trace.lower()
     print(f"DOSKUTSU {name}: stages={stages}, warp12={warp}, replay_opened={replay_opened}",
           flush=True)
-    stage = 12 in stages
+    # On this exact release the authored replay reports stages 72 -> 13 -> 18,
+    # not the requested First Cave warp. Require both gameplay map loads,
+    # not title/startup audio, and do not claim that stage 12 ran.
+    gameplay = any(stages[i:i + 2] == [13, 18] for i in range(len(stages) - 1))
     end = "end-of-replay auto-exit" in trace
     frames, audible, peak = wav_stats(capture)
-    print(f"DOSKUTSU {name}: First Cave={stage} TAS exit={end}, "
+    print(f"DOSKUTSU {name}: gameplay={gameplay} TAS exit={end}, "
           f"frames={frames} active_samples={audible} peak={peak}", flush=True)
     if failure:
         raise failure
-    if not stage or not end:
-        raise SystemExit("First Cave gameplay or deterministic completion not established")
+    if not gameplay or not replay_opened or not end:
+        raise SystemExit("required gameplay stage transition or replay completion not established")
     if mute and audible:
         raise SystemExit("SFX-off control not silent")
     if not mute and audible < 300:
         raise SystemExit("native GUS gameplay did not produce enough PCM")
+    return stages
 
 
 def main():
@@ -200,15 +204,19 @@ def main():
         (game / "PLAY.TAS").write_bytes(replay())
         for path in (game / "LOGS", game / "DOSKUTSU" / "LOGS"):
             path.mkdir(parents=True)
-        failures = []
+        failures, sequences = [], []
         for mute in (False, True):
             try:
                 with tempfile.TemporaryDirectory(dir=tmp) as run_dir:
-                    run(base, Path(run_dir), game, mute)
+                    sequences.append(run(base, Path(run_dir), game, mute))
             except (ValueError, SystemExit) as error:
                 failures.append(str(error))
         if failures:
             raise SystemExit("; ".join(failures))
+        if sequences[0] != sequences[1]:
+            raise SystemExit("SFX-enabled and muted runs reached different stages")
+        print(f"DOSKUTSU NATIVE REFERENCE PASS: matching gameplay stages {sequences[0]}, "
+              "native GUS SFX audible, SFX-off silent", flush=True)
 
 
 if __name__ == "__main__":
