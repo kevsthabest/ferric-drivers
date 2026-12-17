@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native QEMU GUS gameplay reference only. No assets escape scratch."""
+"""Native QEMU GUS reference and optional disposable Ferric comparison."""
 from array import array
 import hashlib
 from io import BytesIO
@@ -104,8 +104,8 @@ def wav_stats(path, after_bytes=0):
     return frames, sum(abs(x) > 300 for x in pcm), max((abs(x) for x in pcm), default=0)
 
 
-def run(base, tmp, game, mute):
-    name = "MUTED" if mute else "GUS"
+def run(base, tmp, game, mute, candidate=None):
+    name = "FERRIC" if candidate else ("MUTED" if mute else "GUS")
     cfg = ("AUDIO_BACKEND=gus\r\nMUSIC_OFF=1\r\n" + ("SFX_OFF=1\r\n" if mute else ""))
     (game / "DOSKUTSU.CFG").write_bytes(cfg.encode("ascii"))
     disk, part = medium(tmp, game)
@@ -117,7 +117,7 @@ def run(base, tmp, game, mute):
         command[command.index("-m") + 1] = "256"
         proc = subprocess.Popen(command + ["-drive", f"file={disk},format=raw,if=ide,index=0",
                                "-audiodev", f"wav,id=st,path={capture}",
-                               "-device", "gus,audiodev=st"], *args, **kwargs)
+                               "-device", "AC97,audiodev=st" if candidate else "gus,audiodev=st"], *args, **kwargs)
         def observe():
             # Read-only FAT snapshots from the host. A marker only counts if
             # observed while QEMU is actually running, never at cleanup.
@@ -140,6 +140,23 @@ def run(base, tmp, game, mute):
         "subprocess": types.SimpleNamespace(Popen=launch, run=subprocess.run,
         DEVNULL=subprocess.DEVNULL, TimeoutExpired=subprocess.TimeoutExpired)},
         argdefs=orig.__defaults__)
+    files = []
+    setup = []
+    observe_after = []
+    if candidate:
+        drop, qpi, dpmi = candidate
+        files = [(drop / "GUSXFER.EXE", "GUSXFER.EXE"), (drop / "ICHIRQ.DRV", "ICH.DRV"),
+                 (drop / "GUSSTAT.COM", "GUSSTAT.COM"), (qpi, "QPIEMU.DLL"), (dpmi, "HDPMI32I.EXE")]
+        setup = [
+            "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "HDPMI32I -r > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "SET BLASTER=A220 I5 D1 H5 T6",
+            "GUSXFER /FGUSIRQ7 /I5 /D1 /H5 /T6 /P0 /F48000 /B2 /PS2048 > COM1",
+            "IF ERRORLEVEL 1 GOTO BAD", "ECHO FERRIC-DOSKUTSU-RESIDENT > COM1",
+        ]
+        # This existing read-only observer runs after the game has exited.
+        # The game itself never invokes a private port or the test transfer pump.
+        observe_after = ["A:\\GUSSTAT.COM > COM1"]
     commands = [
         "IF '%1'=='GO' GOTO RUN",
         "COMMAND /E:2048 /C A:\\AUTOEXEC.BAT GO", "GOTO END", ":RUN",
@@ -148,14 +165,17 @@ def run(base, tmp, game, mute):
         "SET DOSKUTSU_WARP_Y=11", "SET DOSKUTSU_WARP_LOADOUT=1",
         "SET DOSKUTSU_TAS_PRNG_SEED=0", "SET DOSKUTSU_TAS_REPLAY=PLAY.TAS",
         "SET DOSKUTSU_LOG_TAG=PLY",
-        "C:", "ECHO DOSKUTSU-GAMEPLAY-START > COM1", "DOSKUTSU.EXE",
-        "IF ERRORLEVEL 1 GOTO BAD", "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO END",
+        *setup, "C:", "ECHO DOSKUTSU-GAMEPLAY-START > COM1", "DOSKUTSU.EXE",
+        "IF ERRORLEVEL 1 GOTO GAMEBAD", *observe_after,
+        "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO END",
+        ":GAMEBAD", *observe_after, "GOTO BAD",
         ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1", ":END",
         "ECHO ALIAUD-SMOKE-DONE > COM1",
     ]
     failure = None
+    serial = ""
     try:
-        runner(base, [], commands)
+        serial = runner(base, files, commands)
     except SystemExit as e:
         failure = e
     for thread in watchers:
@@ -197,13 +217,28 @@ def run(base, tmp, game, mute):
         raise SystemExit("real-time gameplay marker unavailable; whole-capture PCM is inconclusive")
     if mute and total_audible:
         raise SystemExit("SFX-off control not silent")
-    if not mute and gameplay_audible < 300:
+    if candidate:
+        if "FERRIC-DOSKUTSU-RESIDENT" not in serial or "GUSSTAT:" not in serial:
+            raise SystemExit("Ferric residency or post-run GF1 observer not confirmed")
+        # Report compatibility honestly rather than silently calling no audio good.
+        # Comparing stock game output does not involve a private pump.
+        print(f"DOSKUTSU FERRIC {'AUDIBLE' if gameplay_audible >= 300 else 'SILENT'} "
+              f"after gameplay guard, samples={gameplay_audible}", flush=True)
+    elif not mute and gameplay_audible < 300:
         raise SystemExit("native GUS did not produce PCM after the live gameplay marker and guard")
     return stages
 
 
 def main():
     base = Path(sys.argv[1]).resolve()
+    comparison = tuple(Path(x).resolve() for x in sys.argv[2:])
+    if len(comparison) not in (0, 4):
+        raise SystemExit("usage: doskutsu-gameplay-reference.py native.img [ferric.img drop QPIEMU HDPMI]")
+    if comparison:
+        assert hashlib.sha256(comparison[3].read_bytes()).hexdigest() ==             "5289ec1bab63d82b1ded2ce84be53534c6eca9f1c7d1f3d45f40e7e4d39b1058"
+        for binary in (comparison[1] / "GUSXFER.EXE", comparison[1] / "ICHIRQ.DRV"):
+            print(f"DOSKUTSU FERRIC {binary.name} SHA256={hashlib.sha256(binary.read_bytes()).hexdigest()}",
+                  flush=True)
     with tempfile.TemporaryDirectory(prefix="doskutsu-gameplay-") as d:
         tmp = Path(d)
         game = tmp / "game"
@@ -249,6 +284,11 @@ def main():
             raise SystemExit("SFX-enabled and muted runs reached different stages")
         print(f"DOSKUTSU NATIVE REFERENCE PASS: matching gameplay stages {sequences[0]}, "
               "native GUS SFX audible, SFX-off silent", flush=True)
+        if comparison:
+            with tempfile.TemporaryDirectory(dir=tmp) as run_dir:
+                candidate_stages = run(comparison[0], Path(run_dir), game, False, comparison[1:])
+            if candidate_stages != sequences[0]:
+                raise SystemExit("Ferric and native GUS observed different game stages")
 
 
 if __name__ == "__main__":
