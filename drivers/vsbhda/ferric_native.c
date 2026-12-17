@@ -58,17 +58,19 @@ static int native_token_op(struct native_card *c, unsigned op)
         c->token == reply;
 }
 
-/* No DOS transfer-buffer use after returning from detect. */
-static int native_detect(struct audioout_info_s *aui)
+/* HDPMI 3.24 may invoke the saved real-mode handler directly for 0300h.
+ * Use an actual V86 INT 2Fh so Jemm's multiplex hook sees the request.
+ * Restore the scratch bytes immediately; no resident transfer buffer use. */
+static const char *native_fd0d_probe(struct native_card *c, int *status)
 {
-    struct native_card *c = aui->card_private_data;
     __dpmi_regs r = {0}, v = {0};
     uint16_t reply = 0;
     volatile unsigned char *scratch;
     unsigned char saved[3];
     int error;
-    if (!_linear_rmstack || _linear_rmstack < 0x500UL || _linear_rmstack > 0x9fffdUL)
-        return 0;
+    *status = 0;
+    if (_linear_rmstack < 0x500UL || _linear_rmstack > 0x9fffdUL)
+        return "FD0D V86 lookup unavailable; no SB probe or trap changes";
     scratch = NearPtr(_linear_rmstack);
     saved[0] = scratch[0]; saved[1] = scratch[1]; saved[2] = scratch[2];
     scratch[0] = 0xcd; scratch[1] = 0x2f; scratch[2] = 0xcb;
@@ -78,16 +80,42 @@ static int native_detect(struct audioout_info_s *aui)
     r.x.bx = 0xfd0d;
     error = __dpmi_simulate_real_mode_procedure_retf(&r);
     scratch[0] = saved[0]; scratch[1] = saved[1]; scratch[2] = saved[2];
-    if (error || !(r.x.es | r.x.di))
-        return 0;
+    if (error)
+        return "FD0D V86 lookup failed; no SB probe or trap changes";
+    if (!(r.x.es | r.x.di))
+        return "FD0D provider absent; no SB probe or trap changes";
     c->segment = v.x.cs = r.x.es;
     c->entry = v.x.ip = r.x.di;
     if (__dpmi_simulate_real_mode_procedure_retf(&v) || (v.x.flags & 1) ||
-        v.x.ax != 0x0101 || v.x.bx != 0xfd0d || v.x.cx != 0x484c || v.x.dx != 0x414c ||
-        native_request(c, 0, 0, &reply) || reply != 4)
-        return 0;
-    if (native_request(c, 5, 0, &reply) || reply != 1) {
-        printf("ALINATIVE: pre-routed ALi audio unavailable\n");
+        v.x.ax != 0x0101 || v.x.bx != 0xfd0d || v.x.cx != 0x484c || v.x.dx != 0x414c)
+        return "FD0D identity refused before trap checks";
+    if (native_request(c, 0, 0, &reply) || reply != 4)
+        return "FD0D preflight ABI refused before trap checks";
+    *status = native_request(c, 5, 0, &reply);
+    if (*status || reply != 1) {
+        if (!*status)
+            *status = -1;
+        return "FD0D readiness refused before trap checks";
+    }
+    return 0;
+}
+
+/* Called by the native GUS launcher and its check-only command. This
+ * performs only identity, ABI and operation 5; it acquires no lease. */
+const char *ferric_native_check_fd0d(int *status)
+{
+    struct native_card probe = {0};
+    return native_fd0d_probe(&probe, status);
+}
+
+static int native_detect(struct audioout_info_s *aui)
+{
+    struct native_card *c = aui->card_private_data;
+    int status;
+    const char *reason = native_fd0d_probe(c, &status);
+    if (reason) {
+        if (status)
+            printf("ALINATIVE: pre-routed ALi audio unavailable\n");
         return 0;
     }
     aui->card_irq = 11;
