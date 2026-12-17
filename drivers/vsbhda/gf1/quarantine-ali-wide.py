@@ -31,11 +31,12 @@ log = smoke["run"](Path(sys.argv[2]), [], [
     "CALL GUSTEST.BAT GAME > COM1", "IF EXIST RUN.LCK GOTO BAD",
     "CALL GUSTEST.BAT PAIR > COM1", "IF EXIST RUN.LCK GOTO BAD",
     "ECHO fixture > OWNER.OK", "CALL GUSTEST.BAT CHECK > COM1",
+    "CALL GUSTEST.BAT GAMEON > COM1", "CALL GUSTEST.BAT GAMEOFF > COM1",
     "IF EXIST RUN.LCK GOTO BAD",
     "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO END", ":BAD",
     "ECHO ALIAUD-SMOKE-FAIL > COM1", ":END", "ECHO ALIAUD-SMOKE-DONE > COM1",
 ], fixtures=[("GUSTEST.BAT",batch)])
-assert log.count("HOLD:")==3 and "loaded successfully" not in log
+assert log.count("HOLD:")==5 and "loaded successfully" not in log
 print("FreeCOM PASS: unsupported GAME, absent owner gate, absent prerequisites all stop before launch")
 notes = Path(__file__).with_name("ALI-QUARANTINE.txt").read_bytes()
 path = Path(sys.argv[3])
