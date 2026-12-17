@@ -1,0 +1,147 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Disposable FreeDOS fixture, included exclusively in GUSXFER.EXE. */
+#include "gf1/gf1_transfer.h"
+
+extern unsigned FerricGus_XferFlip(void);
+extern unsigned FerricGus_XferMode(void);
+extern unsigned FerricGus_XferTC(void);
+static unsigned xfer_review, xfer_written;
+static uint32_t xfer_base, xfer_epoch;
+static uint16_t xfer_dst;
+static uint8_t xfer_control;
+static int xfer_selector=-1;
+static struct gf1t_transfer xfer_tx;
+
+static uint32_t xfer_alloc(int *);
+#pragma aux xfer_alloc = \
+    "mov bx,0800h" "mov ax,0100h" "int 31h" "jnc short xfer_alloc_ok" \
+    "xor eax,eax" "jmp short xfer_alloc_end" \
+    "xfer_alloc_ok:" "movzx edx,dx" "mov [esi],edx" "movzx eax,ax" "shl eax,4" \
+    "xfer_alloc_end:" \
+    parm [esi] value [eax] modify exact [eax ebx edx]
+
+static bool xfer_read(void *unused, uint32_t offset, uint8_t *byte)
+{
+    uint32_t base=VDMA_GetBase(3), pos=VDMA_GetPos(3);
+    (void)unused;
+    if (offset>=0x4000 || base<xfer_base || base-xfer_base>=0x4000 ||
+        pos>=0x4000-(base-xfer_base) || offset!=base-xfer_base+pos ||
+        VDMA_GetCount(3)<=0 || VDMA_IsMasked(3))
+        return false;
+    *byte=*(const uint8_t *)NearPtr(xfer_base+offset);
+    VDMA_UpdatePos(3,1);
+    return true;
+}
+
+static int xfer_prepare(void)
+{
+    struct gf1t_fixture fixture;
+    uint32_t base=xfer_alloc(&xfer_selector);
+    if (base<GF1T_WINDOW_MIN || base>GF1T_WINDOW_END-0x8000)
+        return 0;
+    xfer_base=(base+0x3fff)&~UINT32_C(0x3fff); /* aligned within own allocation */
+    fixture.window_base=xfer_base;
+    fixture.window_bytes=0x4000;
+    fixture.dram=sample_ram;
+    fixture.dram_bytes=sizeof sample_ram;
+    fixture.read=xfer_read;
+    fixture.context=NULL;
+    if (!gf1t_init(&xfer_tx,fixture)) return 0;
+    FerricGus_SharedDMA_Enable();
+    return 1;
+}
+static void xfer_cleanup(void)
+{
+    if (xfer_selector>=0) {
+        __dpmi_free_dos_memory(xfer_selector);
+        xfer_selector=-1;
+        xfer_base=0;
+    }
+}
+
+static int xfer_transport(unsigned rm, uint16_t port, unsigned width,
+                           int write, uint32_t *value)
+{
+    unsigned reg= gus.core.selected;
+    unsigned high= width==2 ? (*value>>8)&255u : *value&255u;
+    unsigned committed= (width==1 && port==0x345) || (width==2 && port==0x344);
+    unsigned relevant = (port==0x344 && width==2) || (port==0x345 && width==1);
+    /* Watch before stock VDMA mutates its shared flip-flop and DMA3 slot.
+     * Only the stock trap handles those ports. Never hook IRQ7 or PIC. */
+    if (width==1 && write) {
+        if (port==6 || port==7) {
+            unsigned bit=port==6 ? 1u : 2u;
+            ++xfer_epoch;
+            if (FerricGus_XferFlip()) xfer_written|=bit;
+            else xfer_written&=~bit;
+        } else if (port==0x82 || (port==0x0b && (*value&3)==3)) {
+            ++xfer_epoch;
+            xfer_written |= port==0x82 ? 4u : 8u;
+        } else if (port==0x0d) {
+            ++xfer_epoch;
+            xfer_written=0;
+        }
+    }
+    if (rm && width==1 && !write && port>=0x33a && port<=0x33d) {
+        unsigned answer;
+        if (port<0x33d)
+            answer=(xfer_base>>((port-0x33a)*8))&255u;
+        else {
+            gf1t_pump(&xfer_tx,xfer_epoch,VDMA_IsMasked(3)!=0,false,GF1T_SLICE);
+            answer=xfer_tx.state==GF1T_ACTIVE ? 1 : xfer_tx.state==GF1T_DONE ? 2 : 0;
+        }
+        *value=(*value&~UINT32_C(255))|answer;
+        return 1;
+    }
+    if (reg==GF1_RESET && write && committed && !(high&1)) {
+        gf1t_pump(&xfer_tx,xfer_epoch,false,true,0);
+        gf1t_take_tc(&xfer_tx,xfer_tx.generation);
+        ++xfer_epoch;
+        xfer_written=xfer_dst=xfer_control=0;
+    }
+    if ((reg==0x41 || reg==0x42) && (port==0x344 || port==0x345)) {
+        uint16_t pair=(uint16_t)*value;
+        if (!gf1_guest_access(&gus,port,width,write,&pair)) return 0;
+        if (write && committed) {
+            if (reg==0x42) {
+                xfer_dst=gus.core.data;
+                ++xfer_epoch;
+            } else if (!(high&1)) {
+                gf1t_pump(&xfer_tx,xfer_epoch,false,true,0);
+                xfer_control=0;
+            } else {
+                uint32_t base=VDMA_GetBase(3);
+                int32_t count=VDMA_GetCount(3);
+                struct gf1t_program p;
+                if (!(gus.core.reset&1) || VDMA_GetPos(3) || FerricGus_XferTC() ||
+                    count<=0 || count>65536L)
+                    return 1;
+                p.generation=xfer_epoch;
+                p.page=(uint8_t)(base>>16);
+                p.address=(uint16_t)base;
+                p.count_minus_one=(uint16_t)(count-1);
+                p.dram_paragraph=xfer_dst;
+                p.mode=(uint8_t)(FerricGus_XferMode()|3);
+                p.control=(uint8_t)high;
+                p.programmed=xfer_written==15;
+                p.masked=VDMA_IsMasked(3)!=0;
+                if (gf1t_begin(&xfer_tx,p)) {
+                    xfer_control=(uint8_t)high;
+                    xfer_written=0;
+                }
+            }
+        }
+        if (!write) {
+            unsigned report=reg==0x42 ? xfer_dst : 0;
+            uint32_t mask=width==2 ? 65535u : 255u;
+            if (reg==0x41 && relevant) {
+                unsigned tc=gf1t_take_tc(&xfer_tx,xfer_tx.generation);
+                report=((xfer_control&~1u)|(xfer_tx.state==GF1T_ACTIVE ? 1u : 0u)|(tc ? 0x40u : 0))<<8;
+            }
+            if (width==1 && port==0x345) report>>=8;
+            *value=(*value&~mask)|(report&mask);
+        }
+        return 1;
+    }
+    return 0;
+}
