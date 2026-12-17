@@ -15,7 +15,7 @@ import zipfile
 
 root=Path(__file__).resolve().parents[3]
 smoke=runpy.run_path(str(root/"crates/ferric-audio-provider/qemu-smoke.py"))
-base, drop, qpi=map(Path,sys.argv[1:])
+base, drop, qpi, fres=map(Path,sys.argv[1:])
 archive=subprocess.check_output(["curl","--proto","=https","-fsSL","--max-time","45",
     "https://github.com/Baron-von-Riedesel/HX/releases/download/v2.24/HXRT224.zip"])
 with zipfile.ZipFile(io.BytesIO(archive)) as z:
@@ -108,4 +108,28 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
     print(evidence,flush=True)
     (base.parent/"GF1PAIR.COM").write_bytes(guest.read_bytes())
     (base.parent/"GF1PAIR.WAV").write_bytes(wav.read_bytes())
-    (base.parent/"GF1PAIR.TXT").write_text(serial+"\n"+evidence+"\n")
+    # Use the real same-build ALIASET JLM, not the busy DOS INT2F stub.
+    # ICH QEMU has no native ALi, so provider *discovery* must succeed while
+    # the passive op5 route check safely refuses status 1.
+    discovery=orig(base,[(guest,"GF1PAIR.COM"),(drop/"GUSALI.EXE","GUSALI.EXE"),
+        (base.parent/"ALIASET.JLM","ALIASET.JLM"),(base.parent/"ALISCHK.COM","ALISCHK.COM"),
+        (fres,"FRES.JLM"),(qpi,"QPIEMU.DLL")],[
+        "JLOAD FRES.JLM > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "JLOAD ALIASET.JLM > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "JLOAD QPIEMU.DLL > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "HDPMI32I -r > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "ALISCHK /G > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "GUSALI /FGUSCHECK > COM1","IF NOT ERRORLEVEL 1 GOTO BAD",
+        "GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
+        "IF NOT ERRORLEVEL 1 GOTO BAD",
+        "ALISCHK /G > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "ECHO ALIAUD-SMOKE-PASS > COM1","GOTO DONE",
+        ":BAD","ECHO ALIAUD-SMOKE-FAIL > COM1",
+        ":DONE","ECHO ALIAUD-SMOKE-DONE > COM1"
+    ],fixtures=[("HDPMI32I.EXE",host)])
+    assert "FD0D provider absent" not in discovery
+    assert "GUSALI: checking native ALi admission" not in discovery
+    assert discovery.count("GUSALI: FD0D readiness refused before trap checks (status=1)")==2
+    marker="GUSALI: real ALIASET V86 identity and ABI verified; no native route as expected PASS"
+    print(marker,flush=True)
+    (base.parent/"GF1PAIR.TXT").write_text(serial+"\n"+evidence+"\n"+discovery+"\n"+marker+"\n")
