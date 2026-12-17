@@ -94,7 +94,7 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
     # Use the real same-build ALIASET JLM, not the busy DOS INT2F stub.
     # ICH QEMU has no native ALi, so provider *discovery* must succeed while
     # the passive op5 route check safely refuses status 1.
-    discovery=orig(base,[(guest,"GF1PAIR.COM"),(drop/"GUSALI.EXE","GUSALI.EXE"),
+    discovery=orig(base,[(drop/"GUSCHK.EXE","GUSCHK.EXE"),(drop/"GUSALI.EXE","GUSALI.EXE"),
         (base.parent/"ALIASET.JLM","ALIASET.JLM"),(base.parent/"ALISCHK.COM","ALISCHK.COM"),
         (fres,"FRES.JLM"),(qpi,"QPIEMU.DLL")],[
         "JLOAD FRES.JLM > COM1","IF ERRORLEVEL 1 GOTO BAD",
@@ -103,8 +103,11 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
         "HDPMI32I -r > COM1",
         "ALISCHK /G > COM1","IF ERRORLEVEL 1 GOTO BAD",
         "SET BLASTER=","GUSALI /FGUSCHECK > COM1","IF NOT ERRORLEVEL 1 GOTO BAD",
+        "GUSCHK > COM1","IF ERRORLEVEL 2 GOTO BAD","IF NOT ERRORLEVEL 1 GOTO BAD",
         "SET BLASTER=A220 I99 D9 H9 T9",
         "GUSALI /FGUSCHECK > COM1","IF NOT ERRORLEVEL 1 GOTO BAD",
+        "GUSCHK > COM1","IF ERRORLEVEL 2 GOTO BAD","IF NOT ERRORLEVEL 1 GOTO BAD",
+        "GUSCHK /FGUSALI > COM1","IF ERRORLEVEL 3 GOTO BAD","IF NOT ERRORLEVEL 2 GOTO BAD",
         "SET BLASTER=A220 I5 D1 H5 T6",
         "GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
         "IF NOT ERRORLEVEL 1 GOTO BAD",
@@ -117,13 +120,16 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
     assert "FD0D provider absent" not in discovery
     assert "GUSALI: checking native ALi admission" not in discovery
     assert discovery.count("GUSALI: FD0D readiness refused before trap checks (status=1)")==3
+    assert discovery.count("GUSCHK: FD0D readiness refused before trap checks (status=1)")==2
+    assert discovery.count("GUSCHK: check-only; arguments refused before FD0D lookup")==1
     marker="GUSALI: real ALIASET V86 identity and ABI verified; no native route as expected PASS"
     print(marker,flush=True)
-    serial=runner(base,[(busy,"ALIBUSY.JLM"),(guest,"GF1PAIR.COM"),(drop/"GUSPROBE.EXE","GUSPROBE.EXE"),
+    serial=runner(base,[(drop/"GUSCHK.EXE","GUSCHK.EXE"),(busy,"ALIBUSY.JLM"),(guest,"GF1PAIR.COM"),(drop/"GUSPROBE.EXE","GUSPROBE.EXE"),
         (drop/"GUSALI.EXE","GUSALI.EXE"),(drop/"ICHIRQ.DRV","ICH.DRV"),(qpi,"QPIEMU.DLL")],[
         "JLOAD QPIEMU.DLL > COM1","IF ERRORLEVEL 1 GOTO BAD","HDPMI32I -r > COM1",
         "SET BLASTER=A220 I5 D1 H5 T6",
         "GUSALI > COM1","IF NOT ERRORLEVEL 1 GOTO BAD",
+        "GUSCHK > COM1","IF ERRORLEVEL 2 GOTO BAD","IF NOT ERRORLEVEL 1 GOTO BAD",
         "GUSALI /FGUSALI /I5 /D1 /H5 /T6 /P0 > COM1","IF NOT ERRORLEVEL 1 GOTO BAD",
         "GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
         "IF NOT ERRORLEVEL 1 GOTO BAD",
@@ -132,7 +138,9 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
         "GUSALI /FGUSALI /I5 /D1 /H5 /T6 /P0 > COM1","IF NOT ERRORLEVEL 1 GOTO BAD",
         "GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
         "IF NOT ERRORLEVEL 1 GOTO BAD",
+        "GUSCHK > COM1","IF ERRORLEVEL 2 GOTO BAD","IF NOT ERRORLEVEL 1 GOTO BAD",
         "JLOAD ALIBUSY.JLM > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "GUSCHK > COM1","IF ERRORLEVEL 2 GOTO BAD","IF NOT ERRORLEVEL 1 GOTO BAD",
         "GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
         "IF NOT ERRORLEVEL 1 GOTO BAD","GF1PAIR > COM1","IF ERRORLEVEL 1 GOTO BAD",
         "ECHO ALIAUD-SMOKE-PASS > COM1","GOTO DONE",":BAD","ECHO ALIAUD-SMOKE-FAIL > COM1",
@@ -142,6 +150,8 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
     assert serial.count("GUSALI: FD0D provider absent; no SB probe or trap changes")==4
     assert "GUSALI: checking native ALi admission" not in serial
     assert serial.count("GUSALI: FD0D readiness refused before trap checks (status=7)")==1
+    assert serial.count("GUSCHK: FD0D provider absent; no SB probe or trap changes")==2
+    assert serial.count("GUSCHK: FD0D readiness refused before trap checks (status=7)")==1
     assert serial.count("resident shared-DMA mixer armed")==1
     markers=["both voices","left only","both stopped"]
     offsets=[serial.index("GF1PAIR: "+m) for m in markers]
