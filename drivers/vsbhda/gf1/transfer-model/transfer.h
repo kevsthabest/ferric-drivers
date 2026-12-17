@@ -46,7 +46,10 @@ static inline bool gf1t_init(struct gf1t_transfer *t, struct gf1t_fixture f)
         f.window_bytes > GF1T_WINDOW_END - f.window_base ||
         !f.dram_bytes || f.dram_bytes > GF1T_DRAM_MAX)
         return false;
-    *t = (struct gf1t_transfer){ .fixture = f };
+    t->fixture = f;
+    t->generation = t->source_offset = t->dest = t->length = t->copied = 0;
+    t->xor_mask = 0;
+    t->state = GF1T_IDLE;
     return true;
 }
 
