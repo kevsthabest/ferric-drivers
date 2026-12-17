@@ -170,3 +170,35 @@ or independent bus observation exposing outstanding read completion.
 Do not free or write the stopped ring as a test; do not use ordinary
 STOP, empty flags, unchanged CSO, delay-alone, or read-after-copy as a
 proof of DMA exclusion. Keep native MPU and any combined staging on HOLD.
+
+
+### Canonical software blocks with committed-prefix accounting
+
+A software-only integration need not stop the chip between writes. The
+host-tested alternative renders one 64-frame TinySoundFont effects block
+exactly once in private, copies only the accepted prefix, and resumes at
+the next unsubmitted frame without replaying the synth at different block
+lengths. The live synth and frozen FIFO batch publish only when the block
+is fully submitted. Submission count is distinct from synth publication
+and from physical playback; a receipt does not establish when the DAC
+played each sample. If the non-reusable device generation or event ticket
+changes during a partial block, do not consume the MIDI events or reuse
+the suffix. The next session would need an explicit fresh synth/parser
+reset. This is an allocation-free transaction after foreground setup, not
+an implementation of the actual writer or IRQ9.
+
+For native integration, retain the current whole-frame refill guard,
+producer and stock SB path. Add a separate opt-in count-returning copy
+entry at the one existing native ring producer, after the guard clamps
+the request and before publishing the producer (never substitute the
+legacy boolean return); report only synchronous bytes copied. Do not let
+a second producer write from a callback or re-enable interrupts during
+ownership transfer. The actual ring owner must supply a real lifetime
+generation and single-producer serialization, including stop, detach and
+failed start. The protocol owner must pin a complete-event FIFO ticket
+independently. Prove one-output-lane mixing so a retained MIDI suffix is
+neither skipped nor copied over a second SB output; do not advance an SB
+DMA cursor speculatively. The host sink only supplies those witnesses
+synthetically. Retaining existing refill safety does not prove PCI
+drain, wall-clock/per-game MPU timing, arbitrary IRQ9, or M5451
+acceptance on the actual DynaBook. No runtime entry is enabled.
