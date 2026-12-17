@@ -113,6 +113,11 @@ jobs:
             -isystem "$RUNNER_TEMP/audio-vsbhda/src/tsf" \
             drivers/vsbhda/mpu401/test_tsf_transaction.c -lm -o /tmp/test-tsf-transaction
           /tmp/test-tsf-transaction /tmp/ali-sf-fixture.sf2
+          cc -std=c99 -Wall -Wextra -Werror -Wno-unused-function -pedantic -fsanitize=undefined \
+            -I"$stubs" -I"$RUNNER_TEMP/audio-vsbhda/include" -I"$RUNNER_TEMP/audio-vsbhda/src" \
+            -isystem "$RUNNER_TEMP/audio-vsbhda/src/tsf" \
+            drivers/vsbhda/test_native_mpu_pcm.c -lm -o /tmp/test-native-mpu
+          /tmp/test-native-mpu /tmp/ali-sf-fixture.sf2
           out/sf2ali/sf2ali /tmp/ali-sf-fixture.sf2 /tmp/ali-sf-fixture.asb
           /tmp/test-ferric-native /tmp/ali-sf-fixture.asb
           mkdir -p out/vsbhda
