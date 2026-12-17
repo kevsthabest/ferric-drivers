@@ -91,8 +91,8 @@ def wav_stats(path, after_bytes=0):
     if not path.exists():
         return 0, 0, 0
     with wave.open(str(path), "rb") as src:
-        if src.getsampwidth() != 2:
-            raise ValueError("expected PCM16 capture")
+        if src.getsampwidth() != 2 or src.getframerate() != 48000:
+            raise ValueError("expected identical 48 kHz PCM16 capture")
         frames = src.getnframes()
         # Byte watermark includes the header, conservatively treating it as
         # PCM data. Exclude another half second for host/device buffering.
@@ -116,7 +116,7 @@ def run(base, tmp, game, mute, candidate=None):
         command = list(command)
         command[command.index("-m") + 1] = "256"
         proc = subprocess.Popen(command + ["-drive", f"file={disk},format=raw,if=ide,index=0",
-                               "-audiodev", f"wav,id=st,path={capture}",
+                               "-audiodev", f"wav,id=st,path={capture},out.frequency=48000",
                                "-device", "AC97,audiodev=st" if candidate else "gus,audiodev=st"], *args, **kwargs)
         def observe():
             # Read-only FAT snapshots from the host. A marker only counts if
@@ -149,10 +149,14 @@ def run(base, tmp, game, mute, candidate=None):
                  (drop / "GUSSTAT.COM", "GUSSTAT.COM"), (qpi, "QPIEMU.DLL"), (dpmi, "HDPMI32I.EXE")]
         setup = [
             "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
-            "HDPMI32I -r > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            # The resident host prints its status but does not guarantee a
+            # DOS success ERRORLEVEL. Preserve the exact #268 invocation.
+            "HDPMI32I -r > COM1",
             "SET BLASTER=A220 I5 D1 H5 T6",
+            "ECHO FERRIC-DOSKUTSU-STARTING > COM1",
             "GUSXFER /FGUSIRQ7 /I5 /D1 /H5 /T6 /P0 /F48000 /B2 /PS2048 > COM1",
             "IF ERRORLEVEL 1 GOTO BAD", "ECHO FERRIC-DOSKUTSU-RESIDENT > COM1",
+            "SET BLASTER=",
         ]
         # This existing read-only observer runs after the game has exited.
         # The game itself never invokes a private port or the test transfer pump.
@@ -218,7 +222,8 @@ def run(base, tmp, game, mute, candidate=None):
     if mute and total_audible:
         raise SystemExit("SFX-off control not silent")
     if candidate:
-        if "FERRIC-DOSKUTSU-RESIDENT" not in serial or "GUSSTAT:" not in serial:
+        if ("FERRIC-DOSKUTSU-RESIDENT" not in serial or "GUSSTAT:" not in serial
+                or "HDPMI32 now resident" not in serial):
             raise SystemExit("Ferric residency or post-run GF1 observer not confirmed")
         # Report compatibility honestly rather than silently calling no audio good.
         # Comparing stock game output does not involve a private pump.
@@ -235,7 +240,9 @@ def main():
     if len(comparison) not in (0, 4):
         raise SystemExit("usage: doskutsu-gameplay-reference.py native.img [ferric.img drop QPIEMU HDPMI]")
     if comparison:
-        assert hashlib.sha256(comparison[3].read_bytes()).hexdigest() ==             "5289ec1bab63d82b1ded2ce84be53534c6eca9f1c7d1f3d45f40e7e4d39b1058"
+        assert hashlib.sha256(comparison[3].read_bytes()).hexdigest() == (
+            "5289ec1bab63d82b1ded2ce84be53534c6eca9f1c7d1f3d45f40e7e4d39b1058"
+        )
         for binary in (comparison[1] / "GUSXFER.EXE", comparison[1] / "ICHIRQ.DRV"):
             print(f"DOSKUTSU FERRIC {binary.name} SHA256={hashlib.sha256(binary.read_bytes()).hexdigest()}",
                   flush=True)
