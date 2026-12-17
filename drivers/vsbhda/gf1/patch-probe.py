@@ -21,13 +21,16 @@ edit("MAIN.C", [
     ('    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;',
      '''#if GUS_NATIVE_LAUNCHER
     bOMode = OM_DOS;
-    if (argc < 2 || strcmp(argv[1], "/FGUSALI")) {
+    if ((argc != 2 || strcmp(argv[1], "/FGUSCHECK")) &&
+        (argc < 2 || strcmp(argv[1], "/FGUSALI"))) {
         printf("GUSALI: %s\\n","explicit /FGUSALI required");
         return 1;
     }
     pio_review=coex_mode=1;
+    if (strcmp(argv[1], "/FGUSCHECK")) {
     memmove(&argv[1], &argv[2], (argc-1)*sizeof(*argv));
     --argc;
+    }
 #else
     if (argc == 2 && !strcmp(argv[1], "/FGUSRES")) {
         bOMode = OM_DOS;
@@ -54,36 +57,19 @@ edit("MAIN.C", [
     /* Never touch the SB DSP reset port to decide whether to proceed. If
      * changing this gate, preserve refusal BEFORE QPI/HDPMI trap probing. */
     {
-        __dpmi_regs presence = {0};
-        presence.x.ax = 0x1684;
-        presence.x.bx = 0xfd0d;
-        if (__dpmi_simulate_real_mode_interrupt(0x2f,&presence) ||
-            !(presence.x.es | presence.x.di)) {
-            printf("GUSALI: %s\\n","FD0D provider absent; no SB probe or trap changes");
+        extern const char *ferric_native_check_fd0d(int *);
+        int status = 0;
+        const char *reason = ferric_native_check_fd0d(&status);
+        if (reason) {
+            if (status)
+                printf("GUSALI: %s (status=%d)\\n",reason,status);
+            else
+                printf("GUSALI: %s\\n",reason);
             return 1;
         }
-        {
-            __dpmi_regs v = {0}, abi = {0}, ready = {0};
-            v.x.cs=abi.x.cs=ready.x.cs=presence.x.es;
-            v.x.ip=abi.x.ip=ready.x.ip=presence.x.di;
-            if (__dpmi_simulate_real_mode_procedure_retf(&v) || (v.x.flags&1) ||
-                v.x.ax!=0x0101 || v.x.bx!=0xfd0d || v.x.cx!=0x484c || v.x.dx!=0x414c) {
-                printf("GUSALI: %s\\n","FD0D identity refused before trap checks");
-                return 1;
-            }
-            abi.x.ax=ready.x.ax=8;
-            abi.x.cx=ready.x.cx=0x5052;
-            ready.x.si=5;
-            if (__dpmi_simulate_real_mode_procedure_retf(&abi) || (abi.x.flags&1) ||
-                abi.x.ax || abi.x.bx!=4 || abi.x.cx!=0x5052 || abi.x.dx!=0x414c) {
-                printf("GUSALI: %s\\n","FD0D preflight ABI refused before trap checks");
-                return 1;
-            }
-            if (__dpmi_simulate_real_mode_procedure_retf(&ready) || (ready.x.flags&1) ||
-                ready.x.ax || ready.x.bx!=1 || ready.x.cx!=0x5052 || ready.x.dx!=0x414c) {
-                printf("GUSALI: FD0D readiness refused before trap checks (status=%u)\\n",ready.x.ax);
-                return 1;
-            }
+        if (argc == 2 && !strcmp(argv[1], "/FGUSCHECK")) {
+            printf("GUSALI: %s\\n","FD0D passive readiness confirmed; no SB probe or trap changes");
+            return 0;
         }
     }
 #else
