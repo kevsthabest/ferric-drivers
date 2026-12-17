@@ -1,0 +1,51 @@
+name: GUS copy-only quarantine package
+on:
+  pull_request:
+    paths:
+      - .github/workflows/gus-quarantine.yml
+      - drivers/vsbhda/gf1/package-ali-quarantine.py
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify-and-wrap:
+    if: github.repository == 'kevsthabest/ferric-drivers'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Download and verify the pinned Actions artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/kevsthabest/ferric-drivers/actions/artifacts/17060945660/zip > "$RUNNER_TEMP/review.zip"
+          python3 drivers/vsbhda/gf1/package-ali-quarantine.py "$RUNNER_TEMP/review.zip" "$RUNNER_TEMP/gus-quarantine"
+          test "$(find "$RUNNER_TEMP/gus-quarantine" -type f | wc -l)" -eq 3
+          (
+            cd "$RUNNER_TEMP/gus-quarantine"
+            tr -d '\r' < SHA256.TXT | sha256sum --check -
+          )
+          if python3 drivers/vsbhda/gf1/package-ali-quarantine.py \
+              "$RUNNER_TEMP/review.zip" "$RUNNER_TEMP/gus-quarantine"; then
+            echo 'Reusing a quarantine directory was not refused' >&2
+            exit 1
+          fi
+          if python3 drivers/vsbhda/gf1/package-ali-quarantine.py \
+              /dev/null "$RUNNER_TEMP/invalid-quarantine"; then
+            echo 'An invalid archive was not refused' >&2
+            exit 1
+          fi
+          test ! -e "$RUNNER_TEMP/invalid-quarantine"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gus252-inert-copy-only-quarantine
+          path: |
+            ${{ runner.temp }}/gus-quarantine/GUS252.ZIP
+            ${{ runner.temp }}/gus-quarantine/HOLD.TXT
+            ${{ runner.temp }}/gus-quarantine/SHA256.TXT
+          if-no-files-found: error
