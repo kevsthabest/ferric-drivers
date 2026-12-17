@@ -690,7 +690,7 @@ static int ferric_int31_installed;
     tsf.write_bytes(source.replace("\n","\r\n").encode("ascii"))
 
     for name in ("ferric_loader_gate.h", "ferric_loader_test.h", "ferric_xms_probe.h",
-                 "ferric_native.c", "ali_voice0.c", "ali_voice0.h",
+                 "ferric_native.c", "ferric_fd0d_probe.h", "ali_voice0.c", "ali_voice0.h",
                  "ali_voice0_pm.c", "ali_voice0_pm.h", "ali_synth_probe.h", "alilease.h",
                  "ali_midi_policy.h", "ali_midi_bank.h", "ali_midi_stream.h", "ali_sf_bank.h", "ali_hw_midi.c", "sf2ali_core.h", "sf2ali_dos.h"):
         shutil.copyfile(Path(__file__).parent / name, root / "src" / name)

@@ -155,5 +155,24 @@ assert b"/FGUSALI" not in (p.parent / "GUSPROBE.EXE").read_bytes()
 b[off+1] = ord("X")
 p.write_bytes(b)
 PYGUSALI
+        # Dedicated diagnostic: explicitly link only console startup, DPMI,
+        # and linear-memory helpers, not MAIN/VDMA/PTRAP or the VSBHDA library.
+        wcc386 -q -mf -oxa -ecc -5s -i=src -i="$src" -fo=ow/GUSCHK.obj "$src/gf1/guschk.c"
+        wlink format win pe runtime console \
+            file ow/CSTRTDHX.obj,ow/GUSCHK.obj,ow/DPMI.obj,ow/LINEAR.obj \
+            name ow/GUSCHK.EXE libpath "$WATCOM/lib386/dos:$WATCOM/lib386" \
+            op q,stub=res/LOADPERO.BIN,stack=0x10000,heap=0x1000 segment CONST readonly segment CONST2 readonly
+        python3 - "$out/GUSCHK.EXE" <<'PYGUSCHK'
+from pathlib import Path
+from struct import unpack_from
+import sys
+b = bytearray(Path("ow/GUSCHK.EXE").read_bytes())
+off, = unpack_from("<I", b, 0x3c)
+assert b[off:off+4] == b"PE\0\0"
+assert b"GUSCHK: check-only" in b and b"FD0D passive readiness" in b
+assert all(flag not in b for flag in (b"/FGUSALI", b"/FGUSCHECK", b"GF1PAIR", b"VSBHDA not installed"))
+b[off+1] = ord("X")
+Path(sys.argv[1]).write_bytes(b)
+PYGUSCHK
     fi
 fi

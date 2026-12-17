@@ -237,6 +237,18 @@ jobs:
           name: gus-ali-copy-review
           path: out/gus-ali-copy-review/
           if-no-files-found: error
+      - name: Seal nonresident FD0D check-only package
+        env:
+          FERRIC_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 drivers/vsbhda/gf1/package-check.py
+          cd out/gus-check-only
+          sha256sum --check GUSCHK-REVIEW.zip.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gus-fd0d-check-only
+          path: out/gus-check-only/
+          if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sf2ali-linux-x64
