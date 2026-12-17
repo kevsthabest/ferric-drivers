@@ -19,8 +19,8 @@ base, drop, qpi=map(Path,sys.argv[1:4])
 right_slot=int(sys.argv[4])
 assert right_slot in (1,31)
 mode=sys.argv[5] if len(sys.argv)>5 else 'manual'
-assert mode in ('manual','auto','none')
-mode_arg={'manual':'/FGUSXFER','auto':'/FGUSAUTO','none':'/FGUSNP'}[mode]
+assert mode in ('manual','auto','none','irq')
+mode_arg={'manual':'/FGUSXFER','auto':'/FGUSAUTO','none':'/FGUSNP','irq':'/FGUSIRQ7'}[mode]
 print(f'GF1DMA: mode={mode} slots=0/{right_slot}',flush=True)
 archive=subprocess.check_output(["curl","--proto","=https","-fsSL","--max-time","45",
     "https://github.com/Baron-von-Riedesel/HX/releases/download/v2.24/HXRT224.zip"])
@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory(prefix="gf1-dma-dos-") as d:
     d=Path(d)
     wav=d/"xfer.wav"
     guest=d/"GF1DMA.COM"
-    defines={"manual":[],"auto":["-DAUTO_DMA=1"],"none":["-DNO_DMA=1"]}[mode]
+    defines={"manual":[],"auto":["-DAUTO_DMA=1"],"none":["-DNO_DMA=1"],"irq":["-DIRQ_DMA=1"]}[mode]
     subprocess.run(["nasm",f"-DRIGHT_SLOT={right_slot}",*defines,"-f","bin",str(Path(__file__).with_name("multi-dma-dos.asm")),
                     "-o",str(guest)],check=True)
     def launch(command,*args,**kwargs):
@@ -88,6 +88,10 @@ with tempfile.TemporaryDirectory(prefix="gf1-dma-dos-") as d:
         "ECHO ALIAUD-SMOKE-PASS > COM1","GOTO DONE",
         ":BAD","ECHO ALIAUD-SMOKE-FAIL > COM1",":DONE","ECHO ALIAUD-SMOKE-DONE > COM1"
     ],fixtures=[("HDPMI32I.EXE",host)])
+    if mode=="irq":
+        assert serial.count("GF1IRQ7: masked completion, exactly one ordinary IRQ7, exact bytes and specific EOI PASS")==1,serial
+        assert "GF1DMA: both voices" not in serial,serial
+        sys.exit(0)
     if mode=="none":
         assert serial.count("GUSXFER: negative control: no transfer service armed")==1,serial
         assert serial.count("GF1DMA: BIOS ticked; ordinary status polls did not advance an unserviced transfer PASS")==1,serial
