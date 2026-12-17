@@ -247,6 +247,22 @@ int main(int argc, char **argv)
         assert(k.first == 256 && k.last == 256 && !k.cursor_moved && k.ticks == 2048);
         assert(k.running == 1 && k.enabled == 1 && !k.pending);
         assert(k.lba == 0x100000UL && k.eso_delta == 0x03ff0eb3UL);
+        assert(k.fence_count == NATIVE_FENCE_SAMPLES);
+        assert(k.fence[0].cursor == 256 && k.fence[0].usable &&
+               k.fence[0].after - k.fence[0].before == 1);
+        assert(k.fence[7].before - k.fence[0].before == 7 * 256U);
+        {
+            struct native_fence_point f = {0};
+            native_fence_point(&f, timer - 256U);
+            assert(!f.usable);
+            reg[0x80/4] = 0;
+            native_fence_point(&f, timer);
+            assert(!f.usable);
+            reg[0x80/4] = 1; reg[0xa0/4] = 1;
+            native_fence_point(&f, timer);
+            assert(!f.usable && f.cursor == 0xffff);
+            reg[0xa0/4] = 0;
+        }
         moving_cursor = 1;
         reg[0xd4/4] = 0x80000001U;
         native_kick_sample(&k);
@@ -256,6 +272,7 @@ int main(int argc, char **argv)
         reg[0xa0/4] |= 1; stuck_timer = 1;
         native_kick_sample(&k);
         assert(k.first == 0xffff && k.last == 0xffff && !k.cursor_moved && !k.ticks);
+        assert(k.fence_count == 1 && !k.fence[0].usable);
         assert(k.lba == UINT32_MAX && k.eso_delta == UINT32_MAX);
         reg[0xa0/4] &= ~1U; stuck_timer = 0;
         assert(io_writes == writes_before);

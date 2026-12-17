@@ -131,3 +131,42 @@ Connecting the two would still require a separately qualified exact-copy
 window, a serialized and bounded protocol/parser handoff, and an observed
 native progress clock. Neither new helper is enabled in the shipping
 driver. No executable is provided for staging.
+
+
+### STOP evidence and read-only Option 2 capture
+
+The [pinned Linux ALi driver](https://code.googlesource.com/linux/torvalds/linux/+/bfdc0edd11f9501b891a069b5bbd3b16731941e1/sound/pci/ali5451/ali5451.c#606) issues a
+channel bit to STOP; the implementation does not furnish an acknowledgment
+that all outstanding PCI reads or prefetched data retired. Ferric's
+[existing quiet-retain path](../ali_voice0.c) deliberately keeps the DMA
+ring pinned even after STOP, interrupt disable, and the applicable
+PCI-command readback. No identified device-specific primary document
+guarantees retirement from those readbacks or licenses immediate re-use.
+Neither quiet readback nor disabling bus mastering is promoted to a fence.
+
+This draft appends up to eight `ALIFENCE` tuples to the existing opt-in
+`/FALITRACE` startup report, inside the same bounded sampling loop. Each tuple
+gives raw STIMER before/after, observed CSO, CIR voice before/after, START
+running bitmap before/after and a usable flag. Invalid, stopped,
+wrong-voice or delayed brackets are rejected. It adds no register writes,
+new standby/stop/restart command, cursor mutation, polling loop, or default
+activation. Host tests only verify readout and refusal semantics.
+
+After separate authorization, first confirm an attended cold Option 2
+boot with no other audio driver. A separately reviewed data-only bench
+order should capture the identical read-only receipt at full speed and
+THROTTLE 5 with the existing native Voice 0 route, recording exact
+bench package/source/HDPMI hashes, controller revision, actual rate,
+ring geometry, and all tuples (including unusable points). Compare
+successive valid intervals modulo STIMER and CSO, including a CSO wrap,
+not merely total movement at startup. If there is no wrap in this short
+capture, mark that gate inconclusive. Unusable points, missing tuples,
+unstable selection/run state or unexplained deltas do not qualify timing.
+
+This capture cannot qualify a stopped read, a different START generation,
+a PCI drain, or a restart. Those require a separate owned stop/restart
+diagnostic with pinned buffer retention and a primary retirement guarantee
+or independent bus observation exposing outstanding read completion.
+Do not free or write the stopped ring as a test; do not use ordinary
+STOP, empty flags, unchanged CSO, delay-alone, or read-after-copy as a
+proof of DMA exclusion. Keep native MPU and any combined staging on HOLD.
