@@ -33,6 +33,14 @@ edit("MAIN.C", [
      'printf("GUSXFER: %s\\n","resident polling-transfer mixer armed");'),
 ])
 edit("gf1/probe.inc", [
+    ("static struct gf1_register_engine pio_voice1;",
+     "static struct gf1_register_engine pio_extra[GF1_PIO_MAX_EXTRA];"),
+    ("gf1_pio_pair_mix(&dma.gf1,&pio_voice1,pcm,frames)",
+     "gf1_pio_mix(&dma.gf1,pio_extra,GF1_PIO_MAX_EXTRA,pcm,frames)"),
+    ("gf1_pio_pair_access(&dma.gf1,&pio_voice1,port,width,write,&pair)",
+     "gf1_pio_access(&dma.gf1,pio_extra,GF1_PIO_MAX_EXTRA,port,width,write,&pair)"),
+    ("gf1_pio_voice1_init(&pio_voice1,&gus);",
+     "gf1_pio_init(pio_extra,GF1_PIO_MAX_EXTRA,&gus);"),
     ("int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *value)",
      '#include "gf1/dma-dos.inc"\n\nint ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *value)'),
     ("    if (resident_mode && rm && width==1 && port>=0x33a && port<=0x33d) {",
