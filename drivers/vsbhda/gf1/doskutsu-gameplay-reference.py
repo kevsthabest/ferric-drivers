@@ -105,7 +105,7 @@ def wav_stats(path, after_bytes=0):
 
 
 def run(base, tmp, game, mute, candidate=None):
-    name = "FERRIC" if candidate else ("MUTED" if mute else "GUS")
+    name = ("FERRIC-MUTED" if mute else "FERRIC") if candidate else ("MUTED" if mute else "GUS")
     cfg = ("AUDIO_BACKEND=gus\r\nMUSIC_OFF=1\r\n" + ("SFX_OFF=1\r\n" if mute else ""))
     (game / "DOSKUTSU.CFG").write_bytes(cfg.encode("ascii"))
     disk, part = medium(tmp, game)
@@ -200,6 +200,13 @@ def run(base, tmp, game, mute, candidate=None):
     stages = [int(n) for n in re.findall(r"entering\s+stage\s*[=:>#( ]*([0-9]+)", trace, re.I)]
     warp = bool(re.search(r"warp.{0,64}\b12\b", trace, re.I))
     replay_opened = "replay opened" in trace.lower()
+    gf1 = re.search(r"GUS GF1 detect: present=(\d+) base=(0x[0-9a-f]+) irq=(\d+) "
+                    r"dma=(\d+) dram=(\d+)KB voices=(\d+) rate=(\d+)Hz", trace, re.I)
+    up = re.search(r"GUS device up: [^\r\n]*upload=(\w+)", trace, re.I)
+    detected = gf1.groups() if gf1 else None
+    transport = up.group(1).lower() if up else None
+    print(f"DOSKUTSU {name}: game-reported GF1 "
+          f"(present, base, irq, dma, KiB, voices, rate_Hz)={detected}, upload={transport}", flush=True)
     print(f"DOSKUTSU {name}: stages={stages}, warp12={warp}, replay_opened={replay_opened}",
           flush=True)
     # On this exact release the authored replay reports stages 72 -> 13 -> 18,
@@ -221,14 +228,18 @@ def run(base, tmp, game, mute, candidate=None):
         raise SystemExit("real-time gameplay marker unavailable; whole-capture PCM is inconclusive")
     if mute and total_audible:
         raise SystemExit("SFX-off control not silent")
+    if not mute and (not gf1 or detected[:4] != ("1", "0x240", "7", "3") or transport != "pio"):
+        raise SystemExit("game did not attest the native GF1 PIO backend")
     if candidate:
         if ("FERRIC-DOSKUTSU-RESIDENT" not in serial or "GUSSTAT:" not in serial
                 or "HDPMI32 now resident" not in serial):
             raise SystemExit("Ferric residency or post-run GF1 observer not confirmed")
         # Report compatibility honestly rather than silently calling no audio good.
         # Comparing stock game output does not involve a private pump.
-        print(f"DOSKUTSU FERRIC {'AUDIBLE' if gameplay_audible >= 300 else 'SILENT'} "
+        print(f"DOSKUTSU {name} {'AUDIBLE' if gameplay_audible >= 300 else 'SILENT'} "
               f"after gameplay guard, samples={gameplay_audible}", flush=True)
+        if not mute and gameplay_audible < 300:
+            raise SystemExit("Ferric GF1 PIO detected, but no gameplay effects")
     elif not mute and gameplay_audible < 300:
         raise SystemExit("native GUS did not produce PCM after the live gameplay marker and guard")
     return stages
@@ -292,10 +303,13 @@ def main():
         print(f"DOSKUTSU NATIVE REFERENCE PASS: matching gameplay stages {sequences[0]}, "
               "native GUS SFX audible, SFX-off silent", flush=True)
         if comparison:
-            with tempfile.TemporaryDirectory(dir=tmp) as run_dir:
-                candidate_stages = run(comparison[0], Path(run_dir), game, False, comparison[1:])
-            if candidate_stages != sequences[0]:
-                raise SystemExit("Ferric and native GUS observed different game stages")
+            for mute in (False, True):
+                with tempfile.TemporaryDirectory(dir=tmp) as run_dir:
+                    candidate_stages = run(comparison[0], Path(run_dir), game, mute, comparison[1:])
+                if candidate_stages != sequences[0]:
+                    raise SystemExit("Ferric and native GUS observed different game stages")
+            print("DOSKUTSU COMPARISON PASS: native and Ferric GF1 PIO gameplay audible; "
+                  "both SFX-off controls silent at 48 kHz capture", flush=True)
 
 
 if __name__ == "__main__":
