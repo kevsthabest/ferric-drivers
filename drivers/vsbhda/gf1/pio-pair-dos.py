@@ -100,7 +100,7 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
         "JLOAD FRES.JLM > COM1","IF ERRORLEVEL 1 GOTO BAD",
         "JLOAD ALIASET.JLM > COM1","IF ERRORLEVEL 1 GOTO BAD",
         "JLOAD QPIEMU.DLL > COM1","IF ERRORLEVEL 1 GOTO BAD",
-        "HDPMI32I -r > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "HDPMI32I -r > COM1",
         "ALISCHK /G > COM1","IF ERRORLEVEL 1 GOTO BAD",
         "SET BLASTER=","GUSALI /FGUSCHECK > COM1","IF NOT ERRORLEVEL 1 GOTO BAD",
         "SET BLASTER=A220 I99 D9 H9 T9",
@@ -113,6 +113,7 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
         ":BAD","ECHO ALIAUD-SMOKE-FAIL > COM1",
         ":DONE","ECHO ALIAUD-SMOKE-DONE > COM1"
     ],fixtures=[("HDPMI32I.EXE",host)])
+    assert "HDPMI32 now resident" in discovery
     assert "FD0D provider absent" not in discovery
     assert "GUSALI: checking native ALi admission" not in discovery
     assert discovery.count("GUSALI: FD0D readiness refused before trap checks (status=1)")==3
