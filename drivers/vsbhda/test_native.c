@@ -171,6 +171,28 @@ int main(int argc, char **argv)
     assert(defaults_writes==2 && reg[0xd4/4]==0x80000001UL && !reg[0xa8/4]);
     assert(ferric_native_playing(&a) && native_position(&a)==1024);
     {
+        unsigned cursor = UINT32_MAX, writes = io_writes;
+        a.sampleshift_card = 1;
+        a.card_buffer_protection = 64;
+        assert(native_exact_window(&a, 240, &cursor) && cursor == 1024);
+        assert(!native_exact_window(&a, 241, &cursor)); /* no truncation */
+        a.card_dmalastput = 1024;
+        assert(!native_exact_window(&a, 1, &cursor)); /* equality ambiguous */
+        a.card_dmalastput = 4000;
+        assert(native_exact_window(&a, 264, &cursor) && cursor == 1024);
+        assert(!native_exact_window(&a, 265, &cursor));
+        a.card_dmalastput = 0;
+        reg[0xa0/4] = 1;
+        assert(!native_exact_window(&a, 1, &cursor));
+        reg[0xa0/4] = 0;
+        reg[0x80/4] = 0;
+        assert(!native_exact_window(&a, 1, &cursor)); /* stopped hardware */
+        reg[0x80/4] = UINT32_MAX;
+        assert(!native_exact_window(&a, 1, &cursor)); /* floating bus */
+        reg[0x80/4] = 1;
+        assert(io_writes == writes && !a.card_dmalastput);
+    }
+    {
         unsigned writes_before = io_writes;
         unsigned snapshot_writes_before;
         a.sampleshift_card = 1;
