@@ -107,8 +107,17 @@ jobs:
           python3 -c 'import pathlib,runpy; f=runpy.run_path("crates/ferric-audio-provider/qemu-smoke.py"); pathlib.Path("/tmp/ali-sf-fixture.sf2").write_bytes(f["soundfont_fixture"]())'
           out/sf2ali/sf2ali /tmp/ali-sf-fixture.sf2 /tmp/ali-sf-fixture.asb
           /tmp/test-ferric-native /tmp/ali-sf-fixture.asb
-          mkdir -p out/vsbhda
-          docker run --rm -e FERRIC_VSBHDA_GUS_REHEARSAL=1 -e FERRIC_VSBHDA_MODEL=1 -e FERRIC_VSBHDA_STANDALONE=1 -e FERRIC_VSBHDA_GUARDED_REVIEW=1 -v "$PWD:/src:ro" \
+          wide=fcda5c436ceca8a704d2f4173c6b5080ac73e72a
+          wide_repo="$(mktemp -d)"
+          git init -q "$wide_repo"
+          git -C "$wide_repo" fetch -q --depth=1 "https://github.com/kevsthabest/ferric-drivers" "$wide"
+          test "$(git -C "$wide_repo" rev-parse FETCH_HEAD)" = "$wide"
+          mkdir -p out/gf1-wide-pinned out/vsbhda
+          for f in register_engine.c register_engine.h; do
+            git -C "$wide_repo" show "FETCH_HEAD:drivers/vsbhda/gf1/$f" > "out/gf1-wide-pinned/$f"
+          done
+          echo "GF1DMA: isolated high voice renderer source $wide"
+          docker run --rm -e FERRIC_VSBHDA_GUS_REHEARSAL=1 -e FERRIC_VSBHDA_GUS_DMA_DOS=1 -e FERRIC_VSBHDA_MODEL=1 -e FERRIC_VSBHDA_STANDALONE=1 -e FERRIC_VSBHDA_GUARDED_REVIEW=1 -v "$PWD:/src:ro" \
             -v "$PWD/out/vsbhda:/drop" -v "$RUNNER_TEMP/audio-vsbhda:/vsbhda:ro" \
             -v "$RUNNER_TEMP/audio-jwasm:/jwasm:ro" ferric-audio-check sh /src/drivers/vsbhda/build.sh /drop
       - name: Verify real DOS ABI and refusals in QEMU
@@ -155,6 +164,12 @@ jobs:
             out/GUSTONE-RAMP-FERRIC.WAV
             out/GUSTONE-RAMP-FERRIC.TXT
           if-no-files-found: error
+      - name: Verify repeatable GF1 sample uploads in disposable FreeDOS
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work ferric-audio-check sh -ec '
+            python3 drivers/vsbhda/gf1/transfer-model/run-dma-dos.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL 1
+            python3 drivers/vsbhda/gf1/transfer-model/run-dma-dos.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL 31
+          '
       - name: Verify simultaneous GF1 voices and independent stop in FreeDOS
         run: |
           docker run --rm -v "$PWD:/work" -v "$RUNNER_TEMP/audio-fres/out:/fres:ro" -w /work ferric-audio-check sh -ec '

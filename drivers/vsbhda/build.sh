@@ -155,5 +155,25 @@ assert b"/FGUSALI" not in (p.parent / "GUSPROBE.EXE").read_bytes()
 b[off+1] = ord("X")
 p.write_bytes(b)
 PYGUSALI
+        if [ "${FERRIC_VSBHDA_GUS_DMA_DOS:-0}" = 1 ]; then
+            cp "$src/gf1/transfer-model/transfer.h" src/gf1/gf1_transfer.h
+            cp "$src/gf1/transfer-model/dma-dos.inc" src/gf1/
+            cp "$src/../../out/gf1-wide-pinned/register_engine.c" "$src/../../out/gf1-wide-pinned/register_engine.h" src/gf1/
+            python3 "$src/gf1/transfer-model/patch-dma-dos.py"
+            make -s -f Linux.mak -W src/MAIN.C -W src/VDMA.C ow/VSBHDA.EXE CC=wcc386 CPP=wpp386 LIB=wlib LINK=wlink ASM="$asm" USEJWL=0
+            python3 - "$out/GUSXFER.EXE" <<'PYGUSDMA'
+from pathlib import Path
+from struct import unpack_from
+import sys
+p = Path(sys.argv[1])
+b = bytearray(Path("ow/VSBHDA.EXE").read_bytes())
+off, = unpack_from("<I", b, 0x3c)
+assert b[off:off+4] == b"PE\0\0" and b"/FGUSXFER" in b and b"/FGUSALI" not in b
+for released in ("GUSALI.EXE", "GUSPROBE.EXE", "VSBHDA.EXE"):
+    assert b"/FGUSXFER" not in (p.parent/released).read_bytes()
+b[off+1] = ord("X")
+p.write_bytes(b)
+PYGUSDMA
+        fi
     fi
 fi
