@@ -1,0 +1,33 @@
+name: DOSkutsu gameplay native GUS reference
+on:
+  pull_request:
+    paths:
+      - 'drivers/vsbhda/gf1/doskutsu-gameplay-reference.py'
+      - '.github/workflows/doskutsu-reference.yml'
+permissions:
+  contents: read
+jobs:
+  native-gus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build pinned FreeDOS/QEMU test image
+        run: |
+          if ! docker build -t ferric-game-reference .; then
+            for prefix in mirror.gcr.io/library public.ecr.aws/docker/library; do
+              sed "s|^FROM debian:|FROM $prefix/debian:|" Dockerfile > "$RUNNER_TEMP/Dockerfile.game"
+              if docker build -f "$RUNNER_TEMP/Dockerfile.game" -t ferric-game-reference .; then exit 0; fi
+            done
+            exit 1
+          fi
+      - name: Execute isolated First Cave replay with and without sound effects
+        run: |
+          docker run --rm -v "$PWD:/work:ro" -w /work ferric-game-reference sh -ec '
+            sh scripts/build-freedos-qemu-floppy.sh /tmp/dosgame.img
+            printf "FILES=30\r\nBUFFERS=20\r\nLASTDRIVE=E\r\nSHELL=COMMAND.COM /P /E:2048\r\n" >/tmp/CONFIG.SYS
+            mcopy -i /tmp/dosgame.img /tmp/CONFIG.SYS ::/
+            python3 drivers/vsbhda/gf1/doskutsu-gameplay-reference.py /tmp/dosgame.img
+          '
