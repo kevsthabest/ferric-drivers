@@ -2,6 +2,16 @@
 bits 16
 org 100h
 
+%ifdef PAIR_SLOT31
+  %define RIGHT_SLOT 31
+  %define VOICE_COUNT 32
+  %define FREQ 09f2h
+%else
+  %define RIGHT_SLOT 1
+  %define VOICE_COUNT 14
+  %define FREQ 045ah
+%endif
+
 %macro reg 2
     mov dx,343h
     mov al,%1
@@ -17,7 +27,7 @@ org 100h
 %endmacro
 %macro begin_voice 4
     select %1
-    reg 1,045ah               ; ~1 source sample/frame at 14 voices, 48k sink
+    reg 1,FREQ                ; ~1 source sample/frame at the programmed rate
     reg 2,0
     reg 3,((%2 << 9) & 0xffff)
     reg 2,(%2 >> 7)
@@ -33,7 +43,7 @@ org 100h
     reg 4ch,0000h
     reg 4ch,0100h
     reg 4ch,0300h
-    reg 0eh,0d00h
+    reg 0eh,((VOICE_COUNT - 1) << 8)
     mov si,tone0
     xor bx,bx
     call upload
@@ -41,11 +51,11 @@ org 100h
     mov bx,256
     call upload
     begin_voice 0,0,192,0
-    begin_voice 1,256,448,15
+    begin_voice RIGHT_SLOT,256,448,15
     mov dx,both_msg
     call print
     call wait_phase
-    select 1
+    select RIGHT_SLOT
     reg 00h,0300h
     mov dx,left_msg
     call print

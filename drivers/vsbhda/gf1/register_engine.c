@@ -143,37 +143,77 @@ unsigned gf1_register_pump(struct gf1_register_engine *e, unsigned budget)
     return n;
 }
 
-/* Review PIO lane only: shared DRAM and global controls, two bounded voices.
- * DMA stays on the primary engine; the second engine cannot read guest DMA. */
+/* Bounded PIO bank: per-slot playback registers and shared DRAM, global
+ * controls and DMA on the primary only. Extra entries never own DMA. */
+void gf1_pio_init(struct gf1_register_engine *extra, unsigned count,
+                  struct gf1_guest *g)
+{
+    unsigned i;
+    if (count>GF1_PIO_MAX_EXTRA) return;
+    for (i=0;i<count;++i) {
+        gf1_register_engine_init(&extra[i],g,NULL,NULL,0);
+        extra[i].voice_index=(uint8_t)(i+1);
+    }
+}
+
+int gf1_pio_access(struct gf1_register_engine *primary,
+                   struct gf1_register_engine *extra, unsigned count,
+                   unsigned port, unsigned width, int write, uint16_t *value)
+{
+    struct gf1 *g=&primary->guest->core;
+    unsigned reg=g->selected, slot=g->voice, i;
+    int data=port==0x344 || port==0x345;
+    struct gf1_register_engine *target=primary;
+    if (count>GF1_PIO_MAX_EXTRA) return 0;
+    if (data && slot && slot<=count && (reg<=0x0d || reg==0x80))
+        target=&extra[slot-1];
+    if (!gf1_register_access(target,port,width,write,value))
+        return 0;
+    if (data && write && (port==0x345 || width==2)) {
+        unsigned hi=port==0x345 ? *value&255 : *value>>8;
+        if (reg==GF1_RESET && !(hi&1)) gf1_pio_init(extra,count,primary->guest);
+        if (reg==0x0e)
+            for (i=0;i<count;++i)
+                gf1_register_set_voice_count(&extra[i],primary->active_voices);
+    }
+    return 1;
+}
+
+unsigned gf1_pio_mix(struct gf1_register_engine *primary,
+                     struct gf1_register_engine *extra, unsigned count,
+                     int16_t *pcm, unsigned frames)
+{
+    unsigned i,n;
+    if (count>GF1_PIO_MAX_EXTRA) return 0;
+    n=gf1_sample_mix(&primary->sample,pcm,frames);
+    /* Hardware scans only the programmed DAC voices. Without a count use
+     * the 14-voice minimum for slot admission, but keep fixture pitch. */
+    if (count>=(primary->active_voices ? primary->active_voices : 14))
+        count=(primary->active_voices ? primary->active_voices : 14)-1;
+    for (i=0;i<count;++i) {
+        unsigned mixed;
+        if (!extra[i].sample.playing) continue;
+        mixed=gf1_sample_mix(&extra[i].sample,pcm,frames);
+        if (mixed>n) n=mixed;
+    }
+    return n;
+}
+
 void gf1_pio_voice1_init(struct gf1_register_engine *extra, struct gf1_guest *g)
 {
-    gf1_register_engine_init(extra,g,NULL,NULL,0);
-    extra->voice_index=1;
+    gf1_pio_init(extra,1,g);
 }
 
 int gf1_pio_pair_access(struct gf1_register_engine *primary,
                         struct gf1_register_engine *extra, unsigned port,
                         unsigned width, int write, uint16_t *value)
 {
-    struct gf1 *g=&primary->guest->core;
-    unsigned reg=g->selected;
-    int data=port==0x344 || port==0x345;
-    int second=data && g->voice==1 && (reg<=0x0d || reg==0x80);
-    if (!gf1_register_access(second ? extra : primary,port,width,write,value))
-        return 0;
-    if (data && write && (port==0x345 || width==2)) {
-        unsigned hi=port==0x345 ? *value&255 : *value>>8;
-        if (reg==GF1_RESET && !(hi&1)) gf1_pio_voice1_init(extra,primary->guest);
-        if (reg==0x0e) gf1_register_set_voice_count(extra,primary->active_voices);
-    }
-    return 1;
+    return gf1_pio_access(primary,extra,1,port,width,write,value);
 }
 
 unsigned gf1_pio_pair_mix(struct gf1_register_engine *primary,
                           struct gf1_register_engine *extra,
                           int16_t *pcm, unsigned frames)
 {
-    unsigned a=gf1_sample_mix(&primary->sample,pcm,frames);
-    unsigned b=gf1_sample_mix(&extra->sample,pcm,frames);
-    return a>b ? a : b;
+    return gf1_pio_mix(primary,extra,1,pcm,frames);
 }

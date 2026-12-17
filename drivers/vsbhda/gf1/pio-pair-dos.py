@@ -150,4 +150,25 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
     print(evidence,flush=True)
     (base.parent/"GF1PAIR.COM").write_bytes(guest.read_bytes())
     (base.parent/"GF1PAIR.WAV").write_bytes(wav.read_bytes())
-    (base.parent/"GF1PAIR.TXT").write_text(serial+"\n"+evidence+"\n"+discovery+"\n"+marker+"\n")
+    # Separate disposable boot, same tone/readback criteria, but right is
+    # physical GF1 slot 31. The packaged GF1PAIR.COM above stays at 0/1.
+    highest=Path(tmp)/"GF1HI.COM"
+    wav=Path(tmp)/"high.wav"
+    subprocess.run(["nasm","-DPAIR_SLOT31=1","-f","bin",
+                    str(Path(__file__).with_suffix(".asm")),"-o",str(highest)],check=True)
+    high_serial=runner(base,[(highest,"GF1HI.COM"),(drop/"GUSPROBE.EXE","GUSPROBE.EXE"),
+        (drop/"ICHIRQ.DRV","ICH.DRV"),(qpi,"QPIEMU.DLL")],[
+        "JLOAD QPIEMU.DLL > COM1","IF ERRORLEVEL 1 GOTO BAD","HDPMI32I -r > COM1",
+        "SET BLASTER=A220 I5 D1 H5 T6",
+        "GUSPROBE /FGUSPIO /I5 /D1 /H5 /T6 /P0 /F48000 /B2 /PS2048 > COM1",
+        "IF ERRORLEVEL 1 GOTO BAD","GF1HI > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "ECHO ALIAUD-SMOKE-PASS > COM1","GOTO DONE",":BAD","ECHO ALIAUD-SMOKE-FAIL > COM1",
+        ":DONE","ECHO ALIAUD-SMOKE-DONE > COM1"
+    ],fixtures=[("HDPMI32I.EXE",host)])
+    assert "resident shared-DMA mixer armed" in high_serial
+    offsets=[high_serial.index("GF1PAIR: "+m) for m in markers]
+    assert sorted(offsets)==offsets
+    high_evidence=qualify(wav).replace("GF1PAIR:", "GF1PIO slots 0/31:", 1)+" PASS"
+    print(high_evidence,flush=True)
+    (base.parent/"GF1PAIR.TXT").write_text(
+        serial+"\n"+evidence+"\n"+discovery+"\n"+marker+"\n"+high_serial+"\n"+high_evidence+"\n")

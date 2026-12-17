@@ -28,6 +28,65 @@ static void reg(struct gf1_register_engine *e,unsigned r,uint16_t v)
     out(e,0x344,2,v);
 }
 
+static void pio_out(struct gf1_register_engine *e,struct gf1_register_engine *extra,
+                    unsigned count,unsigned p,unsigned w,uint16_t v)
+{
+    assert(gf1_pio_access(e,extra,count,p,w,1,&v));
+}
+static void pio_reg(struct gf1_register_engine *e,struct gf1_register_engine *extra,
+                    unsigned count,unsigned r,uint16_t v)
+{
+    pio_out(e,extra,count,0x343,1,(uint16_t)r);
+    pio_out(e,extra,count,0x344,2,v);
+}
+static void pio_start(struct gf1_register_engine *e,struct gf1_register_engine *extra,
+                      unsigned count,unsigned slot,unsigned pan)
+{
+    pio_out(e,extra,count,0x342,1,(uint16_t)slot);
+    pio_reg(e,extra,count,1,0x09f2);
+    pio_reg(e,extra,count,5,0x0200);
+    pio_reg(e,extra,count,0x0c,(uint16_t)(pan<<8));
+    pio_reg(e,extra,count,0x09,0xfff0);
+    pio_reg(e,extra,count,0,0x0800);
+}
+
+static void test_pio_slots(void)
+{
+    struct gf1_guest g;
+    struct gf1_register_engine e;
+    struct gf1_register_engine extra[GF1_PIO_MAX_EXTRA];
+    int16_t pcm[2]={0};
+    assert(gf1_guest_init(&g,1,free_port,NULL,ram,sizeof(ram)));
+    gf1_register_engine_init(&e,&g,NULL,NULL,0);
+    gf1_pio_init(extra,GF1_PIO_MAX_EXTRA,&g);
+    pio_reg(&e,extra,GF1_PIO_MAX_EXTRA,0x4c,0x0100);
+    pio_reg(&e,extra,GF1_PIO_MAX_EXTRA,0x4c,0x0300);
+    pio_reg(&e,extra,GF1_PIO_MAX_EXTRA,0x0e,0x1f00);
+    ram[0]=16;
+    pio_start(&e,extra,GF1_PIO_MAX_EXTRA,0,0);
+    pio_start(&e,extra,GF1_PIO_MAX_EXTRA,7,15);
+    pio_start(&e,extra,GF1_PIO_MAX_EXTRA,31,15);
+    assert(e.sample.playing && extra[6].sample.playing && extra[30].sample.playing);
+    assert(gf1_pio_mix(&e,extra,GF1_PIO_MAX_EXTRA,pcm,1)==1);
+    assert(pcm[0]==4096 && pcm[1]==8192);
+    pio_reg(&e,extra,GF1_PIO_MAX_EXTRA,0x0e,0x0d00);
+    assert(e.active_voices==14 && extra[30].active_voices==14);
+    pcm[0]=pcm[1]=0;
+    assert(gf1_pio_mix(&e,extra,GF1_PIO_MAX_EXTRA,pcm,1)==1);
+    assert(pcm[0]==4096 && pcm[1]==4096);
+    pio_reg(&e,extra,GF1_PIO_MAX_EXTRA,0x00,0x0300); /* Select stayed at 31. */
+    assert(!extra[30].sample.playing && extra[6].sample.playing);
+    pio_reg(&e,extra,GF1_PIO_MAX_EXTRA,0x4c,0);
+    assert(!e.sample.playing && !extra[6].sample.playing && !extra[30].sample.playing);
+    assert(ram[0]==16);
+    pio_reg(&e,extra,1,0x4c,0x0100);
+    pio_reg(&e,extra,1,0x4c,0x0300);
+    pio_start(&e,extra,1,31,15); /* Native preview retains its two-slot limit. */
+    assert(!e.sample.playing && !extra[0].sample.playing && !extra[30].sample.playing);
+    assert(!gf1_pio_mix(&e,extra,1,pcm,1));
+    puts("GF1PIO: slots 0/7/31 overlap, DAC count gate, independent stop, reset and native two-slot scope PASS");
+}
+
 int main(void)
 {
     struct gf1_guest g;
@@ -106,5 +165,6 @@ int main(void)
     reg(&e,0x4c,0);
     assert(!e.sample.playing && !e.terminal && ram[0x200]==0x20);
     puts("GF1 guest DMA/voice registers to deterministic PCM PASS");
+    test_pio_slots();
     return 0;
 }
