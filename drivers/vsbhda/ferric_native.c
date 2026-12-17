@@ -155,6 +155,39 @@ invalid:
     return 0;
 }
 
+/* Instantaneous exact-room witness for a future transactional writer.
+ * Never derive elapsed frames or hold a reservation from this modulo CSO.
+ * Unlike native_position, this path never substitutes the producer.
+ * It observes the currently selected voice without changing its selector.
+ */
+static int native_exact_window(struct audioout_info_s *aui, unsigned frames,
+                               unsigned *cursor_bytes)
+{
+    struct native_card *c = aui->card_private_data;
+    unsigned cursor, put = aui->card_dmalastput, room;
+    uint32_t running;
+    if (!cursor_bytes || !c || !c->mapped || !c->adapter.started ||
+        !aui->card_pDmaBuffer || aui->card_dmasize != NATIVE_BYTES ||
+        aui->sampleshift_card != 1 || !frames || frames >= NATIVE_BYTES / 4 ||
+        put >= NATIVE_BYTES || (put & 3) ||
+        (inpd(NATIVE_BASE + CIR) & 0x1f) != 0)
+        return 0;
+    running = inpd(NATIVE_BASE + START);
+    if (running == UINT32_MAX || !(running & 1))
+        return 0;
+    cursor = inpw(NATIVE_BASE + 0xe2);
+    if (cursor >= NATIVE_BYTES / 4 ||
+        (inpd(NATIVE_BASE + CIR) & 0x1f) != 0)
+        return 0;
+    cursor *= 4;
+    if (cursor == put) return 0;
+    room = cursor > put ? cursor - put : NATIVE_BYTES - put + cursor;
+    if (room < frames * 4U || room - frames * 4U < aui->card_buffer_protection)
+        return 0;
+    *cursor_bytes = cursor;
+    return 1;
+}
+
 static int native_interrupt(void *opaque)
 {
     struct native_card *c = opaque;

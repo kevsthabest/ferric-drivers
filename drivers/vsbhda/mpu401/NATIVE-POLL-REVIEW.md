@@ -111,3 +111,23 @@ state checkpoint. Leave the existing API and working boot route untouched.
 
 If neither scope can prove these prerequisites, keep native MPU bench
 packaging on HOLD rather than stage a fallback that advances uncommitted time.
+
+### Transactional software prerequisite (source only)
+
+The pinned TinySoundFont adapter in `tsf_transaction.h` reserves all voice
+and 16 channel state in the foreground, renders complete admitted channel
+events to private PCM, and publishes progress only after an exact sink
+receipt. Zero discards private state; an unexpected nonzero short receipt
+latches HOLD. Tests compare byte-exact PCM against an independent real
+TinySoundFont instance and verify both voice/controller rollback and no
+allocations during rendering. The extra scratch instance includes the
+pinned synth's lookup tables, so measured resident and interrupt costs
+remain prerequisites before using it on the DynaBook.
+
+The native callback's strict exact-room query refuses stopped/invalid
+hardware or insufficient room without clipping or synthesizing a cursor.
+It is not a work-duration, no-lap, or write-ownership guarantee.
+Connecting the two would still require a separately qualified exact-copy
+window, a serialized and bounded protocol/parser handoff, and an observed
+native progress clock. Neither new helper is enabled in the shipping
+driver. No executable is provided for staging.

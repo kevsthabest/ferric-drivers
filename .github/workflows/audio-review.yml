@@ -108,6 +108,11 @@ jobs:
           cp drivers/vsbhda/ALI-SF2-REVIEW.md out/sf2ali/README.md
           (cd out/sf2ali && sha256sum sf2ali README.md > SHA256SUMS)
           python3 -c 'import pathlib,runpy; f=runpy.run_path("crates/ferric-audio-provider/qemu-smoke.py"); pathlib.Path("/tmp/ali-sf-fixture.sf2").write_bytes(f["soundfont_fixture"]())'
+          echo '6470cb8cc83c42c854fef9dcdaf3939bc8d4cd2e891275650e00bb93c9a68b18  '"$RUNNER_TEMP/audio-vsbhda/src/tsf/TSF.H" | sha256sum -c -
+          cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=undefined \
+            -isystem "$RUNNER_TEMP/audio-vsbhda/src/tsf" \
+            drivers/vsbhda/mpu401/test_tsf_transaction.c -lm -o /tmp/test-tsf-transaction
+          /tmp/test-tsf-transaction /tmp/ali-sf-fixture.sf2
           out/sf2ali/sf2ali /tmp/ali-sf-fixture.sf2 /tmp/ali-sf-fixture.asb
           /tmp/test-ferric-native /tmp/ali-sf-fixture.asb
           mkdir -p out/vsbhda
