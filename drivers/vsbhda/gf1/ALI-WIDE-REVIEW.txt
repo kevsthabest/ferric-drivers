@@ -1,0 +1,39 @@
+GUSALI wide PIO preview for DynaBook SS 2000M
+OFF-MACHINE REVIEW ONLY. HOLD FOR HARDWARE until separately cleared.
+This archive is for review, not staging. Not a DOS game build. Do not modify CONFIG.SYS or AUTOEXEC.BAT,
+overwrite installed files, or add this to Option 6. No automatic reboot.
+Keep both working boot options untouched.
+
+Proposed first test, pending review of the remaining incumbent gate:
+1. Verify the archive and every SHA256SUMS member; use a fresh directory.
+2. Cold boot a clean JemmEx bench profile with no Ferric core, no resident
+   FRES/FD0B, no FD0D provider, no other VSBHDA/SB emulator, and no already
+   initialized audio module. If any is resident, abort; do not unload it.
+3. In that directory, JLOAD the packaged FRES.JLM, then ALIASET.JLM, then
+   QPIEMU.DLL. Stop on any error. Verify HDPMI using HDPMI.TXT and run the
+   known-good 3.24 executable with -r. Do NOT use the 3.20 root copy.
+   GUSALI /FGUSCHECK verifies FD0D identity, ABI and passive route only,
+   in the same protected-mode context as the launcher, before any trap
+   probing or lease acquisition. It does not install anything. Stop if it
+   reports absence, unavailable lookup, or a nonzero refusal status.
+4. SET BLASTER=A220 I5 D1 H5 T6
+   GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 /B2 /PS2048 /F48000
+5. If native admission, local reset, PCM/DMA preparation, voice movement,
+   or trap installation fails, record the exact screen. Do not retry or
+   force bus mastering, the DMA aperture, routing, or a lease. Power off
+   completely, then use the unchanged working profile.
+6. Only after successful resident startup, run GF1PAIR. Expected: two
+   distinct stereo tones overlap; the right tone stops first;
+   the left continues briefly; then silence and a clean DOS prompt.
+   ALITRACE may be captured if /FALITRACE was used at startup; report the
+   actual heard result separately. Power off before returning to Option 6.
+
+Up to 32 GF1 PIO slots are addressable. Do not stage or run this review build until separately cleared. No general GUS DMA, protected
+mode GUS IRQ7, MPU, game readiness, or actual M5451 playback is claimed.
+The same-bundle QEMU test cannot exercise an already-granted physical
+ALi lease. A clean boot is mandatory, not merely a diagnostic suggestion.
+
+CHECK exact success: GUSALI: FD0D passive readiness confirmed; no SB probe or trap changes
+PAIR: overlap, right off first, left off last. Capture heard result.
+GAME, separately approved and on a fresh boot: unmodified DOSkutsu v1.7.0, AUDIO_BACKEND=gus, MUSIC_OFF=1. Clear BLASTER after launcher starts. Require its log to confirm GF1 at 240h, IRQ7/DMA3, 1024KiB, 20 voices, 30870Hz, upload=pio; listen during actual gameplay. Repeat from cold with SFX_OFF=1 and require silence, same replay. The #270 QEMU comparison is not a native hardware result. One attempt per cold boot; stop on refusal, hang, or unexpected behavior.
+Vanilla DOOM is separate and unqualified. No game assets or HDPMI binary included.
