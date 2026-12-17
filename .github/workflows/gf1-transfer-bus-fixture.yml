@@ -1,0 +1,30 @@
+name: GF1 pinned VDMA transfer fixture
+on:
+  pull_request:
+    paths:
+      - 'drivers/vsbhda/gf1/transfer-model/**'
+      - 'drivers/vsbhda/gf1/shared-vdma/**'
+      - 'drivers/vsbhda/gf1/gf1.c'
+      - '.github/workflows/gf1-transfer-bus-fixture.yml'
+
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Build and run fixture with pinned VSBHDA VDMA and Ferric GF1 core
+        run: |
+          d="$(mktemp -d)"
+          src=drivers/vsbhda/gf1
+          upstream=d14149613d26caa5680d65748c6b8ed0283a6d12
+          git init -q "$d/upstream"
+          git -C "$d/upstream" fetch -q --depth=1 https://github.com/Baron-von-Riedesel/VSBHDA "$upstream"
+          test "$(git -C "$d/upstream" rev-parse FETCH_HEAD)" = "$upstream"
+          git -C "$d/upstream" show FETCH_HEAD:src/VDMA.C > "$d/vdma.c"
+          python3 "$src/shared-vdma/adapt.py" "$d/vdma.c" "$d/candidate.c"
+          for f in CONFIG PLATFORM DPMI LINEAR DMA VDMA VSB PTRAP; do : > "$d/$f.H"; done
+          cc -std=c99 -Wall -Wextra -Wno-sign-compare -O1 -g -no-pie \
+            -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -I"$d" -I"$src" -I"$src/shared-vdma" \
+            "$src/transfer-model/vdma_fixture.c" "$src/gf1.c" -o "$d/test"
+          "$d/test"
