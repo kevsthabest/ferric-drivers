@@ -15,7 +15,9 @@ import zipfile
 
 ROOT=Path(__file__).resolve().parents[4]
 smoke=runpy.run_path(str(ROOT/"crates/ferric-audio-provider/qemu-smoke.py"))
-base, drop, qpi=map(Path,sys.argv[1:])
+base, drop, qpi=map(Path,sys.argv[1:4])
+right_slot=int(sys.argv[4])
+assert right_slot in (1,31)
 archive=subprocess.check_output(["curl","--proto","=https","-fsSL","--max-time","45",
     "https://github.com/Baron-von-Riedesel/HX/releases/download/v2.24/HXRT224.zip"])
 with zipfile.ZipFile(io.BytesIO(archive)) as z:
@@ -53,13 +55,13 @@ def qualify(path):
         if lquiet and rquiet and left>=3:
             quiet+=1
     assert min(overlap,left,quiet)>=3,(overlap,left,quiet)
-    print(f"GF1DMA: 500/750Hz WAV overlap={overlap} left-only={left} quiet={quiet} PASS")
+    print(f"GF1DMA: slots 0/{right_slot} 500/750Hz WAV overlap={overlap} left-only={left} quiet={quiet} PASS")
 
 with tempfile.TemporaryDirectory(prefix="gf1-dma-dos-") as d:
     d=Path(d)
     wav=d/"xfer.wav"
     guest=d/"GF1DMA.COM"
-    subprocess.run(["nasm","-f","bin",str(Path(__file__).with_name("multi-dma-dos.asm")),
+    subprocess.run(["nasm",f"-DRIGHT_SLOT={right_slot}","-f","bin",str(Path(__file__).with_name("multi-dma-dos.asm")),
                     "-o",str(guest)],check=True)
     def launch(command,*args,**kwargs):
         assert command[0]=="qemu-system-i386"
