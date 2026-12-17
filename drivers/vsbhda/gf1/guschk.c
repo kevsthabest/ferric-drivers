@@ -1,9 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Nonresident protected-mode diagnostic. Unconditionally rejects arguments.
  * Link only HX/Watcom startup and the pinned DPMI/linear helpers. */
-#include <dos.h>
 #include <stdint.h>
-#include <string.h>
 #include "ferric_fd0d_probe.h"
 
 static unsigned long alloc_probe(int *);
@@ -21,10 +19,19 @@ static unsigned long alloc_probe(int *);
     parm [ecx] \
     modify exact [bx dx eax]
 
+/* Match pinned VSBHDA DPRINTF's OM_DOS route. No protected-mode far
+ * buffer pointer crosses into the DOS translation layer: each byte is DL. */
+static void dos_stdout_char(unsigned char);
+#pragma aux dos_stdout_char = \
+    "mov ah, 2" \
+    "int 21h" \
+    parm [dl] \
+    modify exact [eax edx]
+
 static void say(const char *s)
 {
-    unsigned written;
-    (void)_dos_write(1, s, strlen(s), &written);
+    while (*s)
+        dos_stdout_char((unsigned char)*s++);
 }
 
 static void status_line(int status)
