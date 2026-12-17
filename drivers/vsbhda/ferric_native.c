@@ -2,12 +2,10 @@
  * Included in the pinned review build's AU_CARDS.C. Never autodetected. */
 #include <conio.h>
 #include <stdio.h>
-#include "DPMI.H"
-#include "LINEAR.H"
+#include "ferric_fd0d_probe.h"
 #include "ali_voice0.c"
 #include "ali_voice0_pm.c"
 #include "ali_synth_probe.h"
-#include "ferric_fd0d_probe.h"
 
 #define NATIVE_BASE 0xed00U
 #define NATIVE_BYTES 4096U
