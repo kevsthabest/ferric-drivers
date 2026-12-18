@@ -137,7 +137,15 @@ jobs:
       - name: Build pinned unmodified upstream GUSTONE
         run: |
           sh drivers/vsbhda/gf1/build-gustone.sh "$RUNNER_TEMP/gustone"
+          "$RUNNER_TEMP/gustone/djgpp/bin/i586-pc-msdosdjgpp-gcc" -march=i486 -O2 -Wall -Wextra -Werror \
+            -o "$RUNNER_TEMP/gustone/PMIRQ5.EXE" drivers/vsbhda/gf1/pm-sb-irq5.c
           cp "$RUNNER_TEMP/gustone/GUSTONE.EXE" out/vsbhda/
+      - name: Compare protected-mode SB IRQ5 without DMA
+        run: |
+          docker run --rm -v "$PWD:/work" -v "$RUNNER_TEMP/gustone/PMIRQ5.EXE:/pmirq5.exe:ro" \
+            -w /work ferric-audio-check sh -ec '
+            python3 drivers/vsbhda/gf1/pm-sb-irq5.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL /pmirq5.exe
+          '
       - name: Compare upstream GUSTONE on reference GUS and Ferric
         run: |
           docker run --rm -v "$PWD:/work" -w /work ferric-audio-check sh -ec '
