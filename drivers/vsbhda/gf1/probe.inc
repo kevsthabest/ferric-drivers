@@ -263,6 +263,9 @@ static uint8_t never_called(uint16_t port, uint8_t value, uint16_t flags)
 static const PORT_TRAP_HANDLER ports[] = {
     never_called,never_called,never_called,never_called,never_called
 };
+static const PORT_TRAP_HANDLER pio_reg_ports[] = {
+    never_called,never_called,never_called,never_called,never_called,never_called
+};
 static void out_byte(unsigned, unsigned);
 #pragma aux out_byte = "out dx,al" parm [edx] [eax] modify exact []
 static void out_word(unsigned, unsigned);
@@ -347,8 +350,9 @@ static int gus_coex_prepare(void)
     if (pio_review) {
         if (!gf1_guest_init(&gus,1,no_claim,NULL,sample_ram,sizeof(sample_ram)) ||
             !PTRAP_AddRange(0x240,0x801,ports) ||
-            !PTRAP_AddRange(0x342,0x2f,ports) ||
-            !PTRAP_AddRange(0x33e,1,ports)) return 0;
+            /* 33Eh diagnostic + 342h/343h/344h/345h/347h (six bits).
+             * Keep a slot for the DSP after PIC and DMA registration. */
+            !PTRAP_AddRange(0x33e,0x2f1,pio_reg_ports)) return 0;
         gf1_register_engine_init(&dma.gf1,&gus,NULL,NULL,0);
         gf1_pio_init(pio_extra,PIO_EXTRA,&gus);
         shared_mode=5;
