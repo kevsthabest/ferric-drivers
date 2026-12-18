@@ -63,6 +63,7 @@ static unsigned shared_mode, coex_mode, coex_armed;
 static int coex_code_sel=-1;
 static __dpmi_raddr coex_old_timer;
 static unsigned coex_timer_live, coex_virtual_isr, coex_virtual_eois, coex_pm_upload, coex_width;
+static unsigned coex_pm_test, coex_pm_attempt;
 static unsigned resident_mode, client_phase, client_completed;
 static unsigned irq_mode, delivery_pending, irq_pumps, irq_eois;
 static unsigned dma_mode, dma_ports_done, output_calls, output_samples;
@@ -80,6 +81,26 @@ int ferric_gus_virtual_pic_eoi(uint16_t port,uint8_t command)
         PTRAP_SetPICPortTrap(0);
     }
     return 1; /* Explicit guest IRQ7 EOI is consumed, even if TC is still owed. */
+}
+
+/* Disposable PM IRQ experiment. Never choose a stored far selector and
+ * never run this from the V86 timer. The DPMI host routes INT 0Fh in the
+ * accepted sound-IRQ context; the client checks which handler ran. */
+static void coex_pm_dispatch(void);
+#pragma aux coex_pm_dispatch = "pushad" "push ds" "push es" "int 0fh" "pop es" "pop ds" "popad" modify exact []
+void ferric_gus_pm_irq7_probe(void)
+{
+    if (pio_review || !coex_mode || !coex_pm_test || !coex_pm_upload ||
+        !coex_armed || !dma.gf1.terminal || coex_pm_attempt ||
+        coex_virtual_isr || VIRQ_Irq!=-1) return;
+    coex_pm_attempt=1;
+    coex_virtual_isr=1;
+    PTRAP_SetPICPortTrap(1);
+    coex_pm_dispatch();
+    if (coex_virtual_isr) {
+        coex_virtual_isr=0;
+        PTRAP_SetPICPortTrap(0);
+    }
 }
 
 unsigned ferric_gus_render(int16_t *pcm, unsigned frames)
@@ -179,6 +200,12 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
             *value=(*value & ~UINT32_C(0xff))|v;
         }
         return 1; /* No physical 240h/24Bh configuration writes. */
+    }
+    if (coex_mode && !pio_review && !rm && width==1 && port==0x33e) {
+        if (flags & TRAPF_OUT) {
+            if (!coex_armed && (*value & 0xff)==0x71) coex_pm_test=1;
+        } else *value=(*value & ~UINT32_C(0xff))|coex_pm_attempt;
+        return 1; /* Cooperative disposable client; not a GUS register. */
     }
     if (coex_mode && rm && width==1 && port==0x33e && !(flags & TRAPF_OUT)) {
         unsigned reply=0;
