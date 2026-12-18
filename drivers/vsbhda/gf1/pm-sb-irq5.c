@@ -28,6 +28,57 @@ static void write_port(unsigned short port, unsigned char value)
     __asm__ volatile("outb %0,%w1" : : "a"(value), "d"(port) : "memory");
 }
 
+
+/* Same ordinary GF1 PIO programming as the real-mode GF1PAIR control.
+ * This client uses protected-mode port I/O and no private driver calls. */
+static void gf1_write(unsigned char reg, unsigned short value)
+{
+    write_port(0x343, reg);
+    __asm__ volatile("outw %0,%w1" : : "a"(value), "d"(0x344) : "memory");
+}
+
+static void gf1_wait(void)
+{
+    clock_t start = clock();
+    while (clock() - start < CLOCKS_PER_SEC) {}
+}
+
+static int gf1_pio(int audible)
+{
+    gf1_write(0x4c, 0);
+    gf1_write(0x4c, 0x100);
+    gf1_write(0x4c, 0x300);
+    gf1_write(0x0e, 31 << 8);
+    for (unsigned i = 0; i < 192; ++i) {
+        gf1_write(0x43, i);
+        gf1_write(0x44, 0);
+        write_port(0x347, i % 96 < 48 ? 32 : 224);
+    }
+    for (unsigned i = 0; i < 192; ++i) {
+        gf1_write(0x43, i);
+        gf1_write(0x44, 0);
+        if (read_port(0x347) != (i % 96 < 48 ? 32u : 224u)) {
+            puts("PMGF1: PIO sample readback failed"); return 1;
+        }
+    }
+    write_port(0x342, 31);
+    gf1_write(0x01, 0x09f2);
+    gf1_write(0x02, 0);
+    gf1_write(0x03, 0);
+    gf1_write(0x04, 192 >> 7);
+    gf1_write(0x05, (192u << 9) & 0xffff);
+    gf1_write(0x0a, 0);
+    gf1_write(0x0b, 0);
+    gf1_write(0x0c, 0);
+    gf1_write(0x09, 0xfff0);
+    gf1_write(0x00, audible ? 0x0800 : 0x0300);
+    gf1_wait();
+    gf1_write(0x00, 0x0300);
+    gf1_wait();
+    puts(audible ? "PMGF1: protected PIO voice 31 PASS" : "PMGF1: protected PIO muted control PASS");
+    return 0;
+}
+
 static int wait_dsp(unsigned short port, unsigned mask, unsigned want)
 {
     clock_t start = clock();
@@ -113,6 +164,8 @@ int main(int argc, char **argv)
     int dma_selector, dma_segment = -1, dma_armed = 0, result = 1;
     unsigned long dma_address = 0;
 
+    if (argc == 2 && (!strcmp(argv[1], "gf1") || !strcmp(argv[1], "gf1mute")))
+        return gf1_pio(!strcmp(argv[1], "gf1"));
     if (argc > 2 || (argc == 2 && !quiet && !dma)) return 2;
     if (_go32_dpmi_lock_data((void *)&irq_count, sizeof(irq_count)) ||
         _go32_dpmi_lock_code((void *)pm_irq5, 128)) {
