@@ -119,13 +119,27 @@ edit("MAIN.C", [
 ])
 edit("PTRAP.C", [
     ('static struct ptrap_s ptrap;', 'static struct ptrap_s ptrap;\n'
-     'static int ferric_trap_range_overflow;'),
+     'static int ferric_trap_range_overflow;\n'
+     'static unsigned ferric_first_dropped_port;\n'
+     '#include <stdio.h>'),
     ('    if ( i >= countof(portranges) ) {',
-     '    if ( i >= countof(portranges) ) {\n        ferric_trap_range_overflow = 1;'),
+     '    if ( i >= countof(portranges) ) {\n'
+     '        if (!ferric_trap_range_overflow) ferric_first_dropped_port = start;\n'
+     '        ferric_trap_range_overflow = 1;'),
     ('    struct _hdpmi_traphandler traphandler;\n\n#ifdef DPMI16',
      '    struct _hdpmi_traphandler traphandler;\n\n'
      '    /* Some inherited registrars do not check their AddRange result. */\n'
-     '    if (ferric_trap_range_overflow) return false;\n\n#ifdef DPMI16'),
+     '    if (ferric_trap_range_overflow) {\n'
+     '        printf("GUS TRAPS: table full at %04x (%u ranges)\\n", ferric_first_dropped_port, (unsigned)ptrap.cntranges);\n'
+     '        return false;\n'
+     '    }\n\n#ifdef DPMI16'),
+    ('                                                              &traphandler )))\n                return false;',
+     '                                                              &traphandler ))) {\n'
+     '                printf("GUS TRAPS: HDPMI rejected %04x-%04x (%u of %u)\\n",\n'
+     '                       (unsigned)portranges[i].start, (unsigned)portranges[i].end,\n'
+     '                       (unsigned)(i + 1), (unsigned)ptrap.cntranges);\n'
+     '                return false;\n'
+     '            }'),
     ('static void RM_TrapHandler( __dpmi_regs * regs)',
      'extern int ferric_gus_transport(unsigned, uint16_t, unsigned, uint32_t *);\n\n'
      'static void RM_TrapHandler( __dpmi_regs * regs)'),
