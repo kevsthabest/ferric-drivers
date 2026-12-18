@@ -67,7 +67,9 @@ def lane(driver, mode, quiet, opl):
 
 failures = []
 for driver, mode in (("VSBHDA.EXE", ""), ("GUSPROBE.EXE", " /FGUSPIO")):
-    for opl in (0, 1):
+    # Keep the unmodified reference on its working default. Stock /OPL0
+    # clears bitmap bits but keeps the OPL callbacks in its dense table.
+    for opl in ((0, 1) if mode else (1,)):
         for quiet in (True, False):
             try:
                 lane(driver, mode, quiet, opl)
