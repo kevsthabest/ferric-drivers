@@ -65,6 +65,42 @@ def verify_dma_tone(path, refill):
         print(f"PMIRQ5: DMA tone PASS ({len(found)} matching WAV blocks)", flush=True)
 
 
+
+def verify_gf1(path, audible):
+    with wave.open(str(path), "rb") as wav:
+        assert wav.getnchannels() == 2 and wav.getsampwidth() == 2
+        rate = wav.getframerate()
+        pcm = array("h", wav.readframes(wav.getnframes()))
+    if sys.byteorder != "little":
+        pcm.byteswap()
+    assert len(pcm) >= rate * 2, "GF1 capture did not cover a full second"
+    left = pcm[::2]
+    n = 4096
+    # 96 sample period at the calibrated GF1 rate (~48 kHz).
+    ref = [(cos(2 * pi * 500 * i / rate), sin(2 * pi * 500 * i / rate))
+           for i in range(n)]
+    tone = []
+    silent = []
+    for start in range(0, len(left) - n + 1, n):
+        block = left[start:start+n]
+        mean = sum(block) / n
+        centered = [v - mean for v in block]
+        power = sum(v*v for v in centered)
+        if power / n < 160**2:
+            silent.append(start)
+        else:
+            a = sum(v*c for v, (c, _) in zip(centered, ref))
+            b = sum(v*s for v, (_, s) in zip(centered, ref))
+            if 2*(a*a+b*b)/(n*power) > .25:
+                tone.append(start)
+    if audible:
+        assert len(tone) >= 3, f"protected GF1 tone missing ({len(tone)} blocks)"
+        assert sum(x > tone[-1] for x in silent) >= 3, "voice did not stop cleanly"
+    else:
+        assert max(abs(v) for v in pcm) < 160, "muted GF1 control produced audio"
+    print(f"PMGF1: captured 500Hz blocks={len(tone)} muted={not audible}", flush=True)
+
+
 def lane(driver, mode, probe, opl):
     with tempfile.TemporaryDirectory(prefix="pm-irq5-") as tmp:
         wav = Path(tmp) / "capture.wav"
@@ -107,10 +143,14 @@ def lane(driver, mode, probe, opl):
                        line.endswith(" PM=8)") for line in serial.splitlines()), serial
         expected = {"quiet": "PMIRQ5: quiet PASS", "f2": "PMIRQ5: forced IRQ5 PASS",
                     "dma": "PMIRQ5: DMA IRQ5 PASS",
-                    "refill": "PMIRQ5: DMA refill IRQ5 PASS"}[probe]
+                    "refill": "PMIRQ5: DMA refill IRQ5 PASS",
+                    "gf1": "PMGF1: protected PIO voice 31 PASS",
+                    "gf1mute": "PMGF1: protected PIO muted control PASS"}[probe]
         assert serial.count(expected) == 1
         if probe in ("dma", "refill"):
             verify_dma_tone(wav, refill=probe == "refill")
+        if probe in ("gf1", "gf1mute"):
+            verify_gf1(wav, audible=probe == "gf1")
         print(f"{driver}{mode} opl={opl}: {expected}", flush=True)
 
 failures = []
@@ -123,5 +163,10 @@ for driver, mode in (("VSBHDA.EXE", ""), ("GUSPROBE.EXE", " /FGUSPIO")):
                 lane(driver, mode, probe, opl)
             except (SystemExit, AssertionError) as exc:
                 failures.append(f"{driver}{mode} opl={opl} probe={probe}: {exc}")
+for probe in ("gf1", "gf1mute"):
+    try:
+        lane("GUSPROBE.EXE", " /FGUSPIO", probe, 1)
+    except (SystemExit, AssertionError) as exc:
+        failures.append(f"protected GF1 {probe}: {exc}")
 if failures:
     raise SystemExit("\n".join(failures))
