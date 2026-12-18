@@ -70,7 +70,7 @@ uint8_t bOMode;'''),
     if (argc > 1 && (!strcmp(argv[1], "/FGUSSB") || !strcmp(argv[1], "/FGUSPIO") ||
                      !strcmp(argv[1], "/FGUSPM7"))) {
         pio_review=!strcmp(argv[1], "/FGUSPIO");
-        coex_pm_test=!strcmp(argv[1], "/FGUSPM7"); /* Disposable only. */
+        coex_pm_test=coex_pm_auto=!strcmp(argv[1], "/FGUSPM7"); /* Disposable only. */
         coex_mode=1;
         memmove(&argv[1], &argv[2], (argc-1)*sizeof(*argv));
         --argc;
