@@ -342,9 +342,9 @@ static int guest_timer_irq(void)
 
 static int shared_dma_byte(void *unused,uint32_t offset,uint8_t *value)
 {
-    (void)unused;
     uint32_t base=VDMA_GetBase(3);
     unsigned n=coex_mode ? coex_width : 3;
+    (void)unused;
     if (VDMA_IsMasked(3) || offset!=VDMA_GetPos(3) || offset>=n ||
         (coex_mode && base!=source)) return 0;
     if (coex_mode)
