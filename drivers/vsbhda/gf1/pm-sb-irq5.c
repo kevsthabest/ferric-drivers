@@ -79,6 +79,93 @@ static int gf1_pio(int audible)
     return 0;
 }
 
+
+static volatile unsigned gf1_irq_count, gf1_irq_status;
+static void pm_irq7(void)
+{
+    unsigned short status;
+    __asm__ volatile("outb %%al,%%dx" : : "a"(0x41), "d"(0x343) : "memory");
+    __asm__ volatile("inw %%dx,%%ax" : "=a"(status) : "d"(0x344) : "memory");
+    gf1_irq_status = status;
+    ++gf1_irq_count;
+    __asm__ volatile("outb %%al,%%dx" : : "a"(0x67), "d"(0x20) : "memory");
+}
+
+static unsigned char gf1_pattern(unsigned i)
+{
+    return (unsigned char)(17u + i * 73u);
+}
+
+/* Scratch guest only: private conventional DOS allocation, ordinary DMA3
+ * registers and an actual PM vector. No simulated interrupt or PIO upload. */
+static int gf1_dma_irq(void)
+{
+    enum { N = 192, DEST = 0x200 };
+    unsigned char src[N];
+    int selector, result = 1;
+    _go32_dpmi_seginfo original, hook, got;
+    if (_go32_dpmi_lock_data((void *)&gf1_irq_count, sizeof(gf1_irq_count)) ||
+        _go32_dpmi_lock_data((void *)&gf1_irq_status, sizeof(gf1_irq_status)) ||
+        _go32_dpmi_lock_code((void *)pm_irq7, 128)) return 1;
+    int segment = __dpmi_allocate_dos_memory(32, &selector);
+    if (segment < 0) return 1;
+    unsigned long address = (((unsigned long)segment << 4) + 255u) & ~255ul;
+    for (unsigned i = 0; i < N; ++i) src[i] = gf1_pattern(i);
+    dosmemput(src, N, address);
+    _go32_dpmi_get_protected_mode_interrupt_vector(0x0f, &original);
+    hook.pm_selector = _go32_my_cs();
+    hook.pm_offset = (unsigned long)pm_irq7;
+    if (_go32_dpmi_allocate_iret_wrapper(&hook)) {
+        __dpmi_free_dos_memory(selector); return 1;
+    }
+    _go32_dpmi_set_protected_mode_interrupt_vector(0x0f, &hook);
+    _go32_dpmi_get_protected_mode_interrupt_vector(0x0f, &got);
+    if (got.pm_selector != hook.pm_selector || got.pm_offset != hook.pm_offset)
+        goto restore;
+    gf1_write(0x4c, 0x0700);
+    gf1_write(0x4c, 0x0700);
+    for (unsigned i = 0; i < N + 2u; ++i) {
+        gf1_write(0x43, DEST - 1 + i);
+        gf1_write(0x44, 0);
+        write_port(0x347, 0xa5);
+    }
+    write_port(0x0a, 7);
+    write_port(0x0c, 0);
+    write_port(0x06, address & 255);
+    write_port(0x06, (address >> 8) & 255);
+    write_port(0x07, N - 1);
+    write_port(0x07, 0);
+    write_port(0x82, (address >> 16) & 255);
+    write_port(0x0b, 0x4b);
+    write_port(0x0a, 3);
+    gf1_write(0x42, DEST >> 4);
+    gf1_write(0x41, 0x2100);
+    gf1_wait();
+    write_port(0x0a, 7);
+    unsigned seen = gf1_irq_count, status = gf1_irq_status, mismatches = 0;
+    gf1_write(0x41, 0);
+    for (unsigned i = 0; i < N + 2u; ++i) {
+        gf1_write(0x43, DEST - 1 + i);
+        gf1_write(0x44, 0);
+        unsigned expected = i == 0 || i == N + 1u ? 0xa5 : gf1_pattern(i - 1);
+        if (read_port(0x347) != expected) ++mismatches;
+    }
+    printf("PMGF1DMA: mismatches=%u irq7=%u status=%04x\n", mismatches, seen, status);
+    if (!mismatches && seen == 1 && (status & 0x4000) && gf1_irq_count == seen)
+        result = 0;
+restore:
+    _go32_dpmi_set_protected_mode_interrupt_vector(0x0f, &original);
+    _go32_dpmi_get_protected_mode_interrupt_vector(0x0f, &got);
+    if (got.pm_selector != original.pm_selector || got.pm_offset != original.pm_offset) {
+        puts("PMGF1DMA: protected vector restore refused"); fflush(stdout);
+        for (;;) {}
+    }
+    _go32_dpmi_free_iret_wrapper(&hook);
+    if (__dpmi_free_dos_memory(selector)) result = 1;
+    if (!result) puts("PMGF1DMA: exact upload and protected IRQ7 PASS");
+    return result;
+}
+
 static int wait_dsp(unsigned short port, unsigned mask, unsigned want)
 {
     clock_t start = clock();
@@ -164,6 +251,7 @@ int main(int argc, char **argv)
     int dma_selector, dma_segment = -1, dma_armed = 0, result = 1;
     unsigned long dma_address = 0;
 
+    if (argc == 2 && !strcmp(argv[1], "gf1dma")) return gf1_dma_irq();
     if (argc == 2 && (!strcmp(argv[1], "gf1") || !strcmp(argv[1], "gf1mute")))
         return gf1_pio(!strcmp(argv[1], "gf1"));
     if (argc > 2 || (argc == 2 && !quiet && !dma)) return 2;
