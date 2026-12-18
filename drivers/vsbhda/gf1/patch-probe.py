@@ -225,6 +225,19 @@ edit("PTRAP.C", [
     if (ferric_gus_transport(0, port, flags, &payload)) return payload;'''),
 ])
 
+edit("VSB.C", [
+    ('void VSB_Init(int addr, int irq, int ldma, int hdma, int type, void *hAU )',
+     '''/* Handler arrays are dense: one function per set bitmap bit.
+      * With OPL off the remaining bits are DSP offsets 4,5,6,A,C,E,F. */
+static const PORT_TRAP_HANDLER SB_no_opl_ph[] = {
+    DSP_Acc04, DSP_Acc05, DSP_Acc06, DSP_Acc0A, DSP_Acc0C, DSP_Acc0E, DSP_Acc0F
+};
+
+void VSB_Init(int addr, int irq, int ldma, int hdma, int type, void *hAU )'''),
+    ('    PTRAP_AddRange( addr, portmap, SB_ph );',
+     '    PTRAP_AddRange( addr, portmap, gvars.opl3 ? SB_ph : SB_no_opl_ph );'),
+])
+
 edit("SNDISR.C", [
     ("static int SNDISR_Interrupt( void )", '''/* Disposable GUS fixture. No change to the shipping VSBHDA. */
 typedef void (*gus_pcm_writer)(void *, int16_t *, unsigned);
