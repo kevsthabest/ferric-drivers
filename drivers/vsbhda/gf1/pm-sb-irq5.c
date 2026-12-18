@@ -37,7 +37,8 @@ static int wait_dsp(unsigned short port, unsigned mask, unsigned want)
     return 0;
 }
 
-enum { SAMPLE_COUNT = 12288, DMA_ALIGN = 16384 };
+enum { SAMPLE_COUNT = 12288, DMA_ALIGN = 16384,
+       HALF_COUNT = SAMPLE_COUNT / 2, REFILL_IRQS = 8 };
 static unsigned char samples[SAMPLE_COUNT];
 
 static int dsp_send(unsigned char command)
@@ -47,12 +48,13 @@ static int dsp_send(unsigned char command)
     return 1;
 }
 
-static int start_dma(unsigned long address)
+static int start_dma(unsigned long address, int refill)
 {
-    static const unsigned char commands[] = {
+    unsigned block = (refill ? HALF_COUNT : SAMPLE_COUNT) - 1;
+    const unsigned char commands[] = {
         0xd1, 0x41, 0x56, 0x22, /* speaker on, 22050 Hz */
-        0xc0, 0x00,             /* single-cycle, unsigned mono 8-bit SB16 */
-        (SAMPLE_COUNT - 1) & 0xff, (SAMPLE_COUNT - 1) >> 8
+        refill ? 0xc4 : 0xc0, 0x00, /* auto-init or single-cycle, unsigned mono */
+        block & 0xff, block >> 8
     };
     write_port(0x0a, 5);
     write_port(0x0c, 0);
@@ -61,11 +63,36 @@ static int start_dma(unsigned long address)
     write_port(0x83, (address >> 16) & 0xff);
     write_port(0x03, (SAMPLE_COUNT - 1) & 0xff);
     write_port(0x03, (SAMPLE_COUNT - 1) >> 8);
-    write_port(0x0b, 0x49);
+    write_port(0x0b, refill ? 0x59 : 0x49);
     write_port(0x0a, 1);
     for (unsigned i = 0; i < sizeof(commands); ++i)
         if (!dsp_send(commands[i])) return 0;
     return 1;
+}
+
+/* Refill only the completed half of the ring. Each pair of refills
+ * changes pitch so stale DMA contents cannot pass the host WAV check. */
+static int run_refills(unsigned long address)
+{
+    if (!start_dma(address, 1)) return 0;
+    for (unsigned done = 1; done <= REFILL_IRQS; ++done) {
+        clock_t start = clock();
+        while (irq_count < done && clock() - start < 3 * CLOCKS_PER_SEC) {}
+        if (irq_count != done) {
+            printf("PMIRQ5: refill expected IRQ %u, got %u\n", done, irq_count);
+            return 0;
+        }
+        if (done == REFILL_IRQS) return dsp_send(0xd0);
+        unsigned period = done <= 2 ? 48 : done <= 4 ? 64 : 32;
+        for (unsigned i = 0; i < HALF_COUNT; ++i)
+            samples[i] = (i % period >= period / 2) ? 0xe0 : 0x20;
+        dosmemput(samples, HALF_COUNT, address + ((done - 1) & 1u) * HALF_COUNT);
+        if (irq_count != done) {
+            printf("PMIRQ5: missed refill deadline at IRQ %u\n", done);
+            return 0;
+        }
+    }
+    return 0;
 }
 
 static void observe(unsigned wait_for_irq)
@@ -81,7 +108,8 @@ int main(int argc, char **argv)
     _go32_dpmi_seginfo original, hook, got;
     unsigned baseline, after, settled;
     int quiet = argc == 2 && !strcmp(argv[1], "quiet");
-    int dma = argc == 2 && !strcmp(argv[1], "dma");
+    int refill = argc == 2 && !strcmp(argv[1], "refill");
+    int dma = refill || (argc == 2 && !strcmp(argv[1], "dma"));
     int dma_selector, dma_segment = -1, dma_armed = 0, result = 1;
     unsigned long dma_address = 0;
 
@@ -123,17 +151,23 @@ int main(int argc, char **argv)
     if (got.pm_selector != hook.pm_selector || got.pm_offset != hook.pm_offset) {
         puts("PMIRQ5: protected vector readback mismatch"); goto restore;
     }
-    printf("PMIRQ5: vector installed; mode=%s\n", dma ? "dma" : quiet ? "quiet" : "F2");
+    printf("PMIRQ5: vector installed; mode=%s\n", refill ? "refill" : dma ? "dma" : quiet ? "quiet" : "F2");
     fflush(stdout);
     observe(0);
     baseline = irq_count;
     if (baseline) goto restore;
     if (dma) {
         dma_armed = 1;
-        if (!start_dma(dma_address)) {
-            puts("PMIRQ5: DMA programming refused"); goto restore;
+        if (refill) {
+            if (!run_refills(dma_address)) {
+                puts("PMIRQ5: DMA refill failed"); goto restore;
+            }
+        } else {
+            if (!start_dma(dma_address, 0)) {
+                puts("PMIRQ5: DMA programming refused"); goto restore;
+            }
+            observe(1);
         }
-        observe(1);
     } else if (!quiet) {
         if (!dsp_send(0xf2)) goto restore;
         observe(1);
@@ -142,7 +176,7 @@ int main(int argc, char **argv)
     observe(0);
     settled = irq_count;
     printf("PMIRQ5: before=%u after=%u settled=%u\n", baseline, after, settled);
-    if (after == !quiet && settled == after) result = 0;
+    if (after == (unsigned)(refill ? REFILL_IRQS : !quiet) && settled == after) result = 0;
 
 restore:
     if (dma_armed) {
@@ -158,7 +192,8 @@ restore:
     }
     _go32_dpmi_free_iret_wrapper(&hook);
     if (dma_segment >= 0 && __dpmi_free_dos_memory(dma_selector)) result = 1;
-    if (!result) puts(dma ? "PMIRQ5: DMA IRQ5 PASS" :
+    if (!result) puts(refill ? "PMIRQ5: DMA refill IRQ5 PASS" :
+                      dma ? "PMIRQ5: DMA IRQ5 PASS" :
                       quiet ? "PMIRQ5: quiet PASS" : "PMIRQ5: forced IRQ5 PASS");
     return result;
 }
