@@ -118,6 +118,10 @@ edit("MAIN.C", [
     ('errexit:\n', 'errexit:\n    if (coex_mode) gus_coex_restore();\n'),
 ])
 edit("PTRAP.C", [
+    ('#define MAXRANGES 8', '#define MAXRANGES 10 /* logical ranges, not HDPMI registrations */\n'
+     '#define FERRIC_PM_MAXRANGES 8'),
+    ('static uint16_t PortState[48]; /* todo: should be allocated dynamically */',
+     'static uint16_t PortState[64];'),
     ('static struct ptrap_s ptrap;', 'static struct ptrap_s ptrap;\n'
      'static int ferric_trap_range_overflow;\n'
      'static unsigned ferric_first_dropped_port;\n'
@@ -133,10 +137,67 @@ edit("PTRAP.C", [
      '        printf("GUS TRAPS: table full at %04x (%u ranges)\\n", ferric_first_dropped_port, (unsigned)ptrap.cntranges);\n'
      '        return false;\n'
      '    }\n\n#ifdef DPMI16'),
+    ('    int i;\n    struct _hdpmi_traphandler traphandler;',
+     '''    int i, slave = -1, pages = -1;
+    unsigned int rm_ports = 0, pm_ranges;
+    struct _hdpmi_traphandler traphandler;
+
+    /* Keep each logical handler and each sparse V86 trap unchanged.
+     * HDPMI takes contiguous spans. Combine the DMA page ports and slave
+     * PIC mask only when no other range would overlap the new span. */
+    for (i = 0; i < ptrap.cntranges; ++i) {
+        const struct PortRange_s *r = &portranges[i];
+        uint32_t bits = r->portmap;
+        while (bits) {
+            rm_ports += bits & 1u;
+            bits >>= 1;
+        }
+        if (r->start == 0xa1 && r->end == 0xa1 && r->portmap == 1)
+            slave = i;
+        if (r->start == 0x81 && r->end <= 0x8b &&
+            r->portmap && !(r->portmap & ~0x406u))
+            pages = i;
+    }
+    pm_ranges = ptrap.cntranges;
+    if (bPM && pm_ranges > FERRIC_PM_MAXRANGES && slave >= 0 && pages >= 0) {
+        for (i = 0; i < ptrap.cntranges; ++i) {
+            if (i != slave && i != pages &&
+                portranges[i].start <= 0xa1 && portranges[i].end >= 0x82)
+                break;
+        }
+        if (i == ptrap.cntranges)
+            --pm_ranges;
+        else
+            slave = pages = -1;
+    } else
+        slave = pages = -1;
+    if ((bRM && rm_ports > countof(PortState)) ||
+        (bPM && pm_ranges > FERRIC_PM_MAXRANGES)) {
+        printf("GUS TRAPS: capacity refused (RM=%u PM=%u)\\n", rm_ports, pm_ranges);
+        return false;
+    }
+    if (pages >= 0)
+        printf("GUS TRAPS: compact PM DMA/PIC (RM=%u PM=%u)\\n", rm_ports, pm_ranges);'''),
+    ('        if ( bPM )\n'
+     '            if (!(portranges[i].traphdl = _hdpmi_install_trap( portranges[i].start,\n'
+     '                                                              portranges[i].end - portranges[i].start + 1,',
+     '        if ( bPM && i != slave )\n'
+     '            if (!(portranges[i].traphdl = _hdpmi_install_trap( i == pages ? 0x82 : portranges[i].start,\n'
+     '                                                              i == pages ? 32 : portranges[i].end - portranges[i].start + 1,'),
+    ('    for( i = 0, k = 0; i < ptrap.cntranges; i++ ) {',
+     '    for( i = 0, k = 0; i < ptrap.cntranges && k < ptrap.cntports; i++ ) {'),
+    ('        for( port = portranges[i].start, v = portranges[i].portmap; v; port++, v >>= 1 ) {',
+     '        for( port = portranges[i].start, v = portranges[i].portmap; v && k < ptrap.cntports; port++, v >>= 1 ) {'),
+    ('    for( port = pr->start, v = pr->portmap; v; port++, v >>= 1 ) {',
+     '    for( port = pr->start, v = pr->portmap; v && idx < countof(PortState); port++, v >>= 1 ) {'),
+    ('    if ( bPM ) {\n        /* reset hdpmi=32 option in case it is set */',
+     '    if (bRM && (unsigned)ptrap.cntports != rm_ports) return false;\n\n'
+     '    if ( bPM ) {\n        /* reset hdpmi=32 option in case it is set */'),
     ('                                                              &traphandler )))\n                return false;',
      '                                                              &traphandler ))) {\n'
      '                printf("GUS TRAPS: HDPMI rejected %04x-%04x (%u of %u)\\n",\n'
-     '                       (unsigned)portranges[i].start, (unsigned)portranges[i].end,\n'
+     '                       i == pages ? 0x82u : (unsigned)portranges[i].start,\n'
+     '                       i == pages ? 0xa1u : (unsigned)portranges[i].end,\n'
      '                       (unsigned)(i + 1), (unsigned)ptrap.cntranges);\n'
      '                return false;\n'
      '            }'),
