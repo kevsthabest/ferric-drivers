@@ -204,7 +204,7 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
     if (coex_mode && !pio_review && !rm && width==1 && port==0x33e) {
         if (flags & TRAPF_OUT) {
             if (!coex_armed && (*value & 0xff)==0x71) coex_pm_test=1;
-        } else *value=(*value & ~UINT32_C(0xff))|coex_pm_attempt;
+        } else *value=(*value & ~UINT32_C(0xff))|(coex_pm_attempt | (coex_virtual_eois ? 2u : 0u));
         return 1; /* Cooperative disposable client; not a GUS register. */
     }
     if (coex_mode && rm && width==1 && port==0x33e && !(flags & TRAPF_OUT)) {
