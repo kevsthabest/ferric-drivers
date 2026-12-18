@@ -24,7 +24,7 @@ with zipfile.ZipFile(io.BytesIO(raw)) as archive:
     host = archive.read("BIN/HDPMI32i.EXE")
 assert hashlib.sha256(host).hexdigest() == "5289ec1bab63d82b1ded2ce84be53534c6eca9f1c7d1f3d45f40e7e4d39b1058"
 
-def verify_dma_tone(path):
+def verify_dma_tone(path, refill):
     with wave.open(str(path), "rb") as wav:
         assert wav.getnchannels() == 2 and wav.getsampwidth() == 2
         rate = wav.getframerate()
@@ -33,21 +33,36 @@ def verify_dma_tone(path):
         pcm.byteswap()
     left = pcm[::2]
     n = 4096
-    phase = 2 * pi * (22050 / 32) / rate
-    ref = [(cos(phase * i), sin(phase * i)) for i in range(n)]
-    hits = 0
+    periods = (32, 48, 64) if refill else (32,)
+    refs = []
+    for period in periods:
+        phase = 2 * pi * (22050 / period) / rate
+        refs.append([(cos(phase * i), sin(phase * i)) for i in range(n)])
+    found = []
     for start in range(0, len(left) - n + 1, n):
         block = left[start:start+n]
         avg = sum(block) / n
-        a = b = energy = 0
-        for sample, (c, s) in zip(block, ref):
-            x = sample - avg
-            a += x * c
-            b += x * s
-            energy += x * x
-        hits += energy / n > 250**2 and 2 * (a*a + b*b) / (n * energy) > 0.22
-    assert hits >= 2, f"DMA tone missing: {hits} matching WAV blocks"
-    print(f"PMIRQ5: DMA tone PASS ({hits} matching WAV blocks)", flush=True)
+        centered = [sample - avg for sample in block]
+        energy = sum(x*x for x in centered)
+        if energy / n <= 250**2:
+            continue
+        scores = []
+        for ref in refs:
+            a = sum(x*c for x, (c, _) in zip(centered, ref))
+            b = sum(x*s for x, (_, s) in zip(centered, ref))
+            scores.append(2 * (a*a + b*b) / (n * energy))
+        best = max(range(len(refs)), key=scores.__getitem__)
+        if scores[best] > 0.22:
+            found.append(periods[best])
+    if refill:
+        remaining = iter(found)
+        assert all(any(block == period for block in remaining)
+                   for period in (32, 32, 48, 48, 64, 64)), (
+            f"ordered DMA refill tones missing: {found}")
+        print(f"PMIRQ5: DMA refill tones PASS ({found})", flush=True)
+    else:
+        assert len(found) >= 2, f"DMA tone missing: {len(found)} matching WAV blocks"
+        print(f"PMIRQ5: DMA tone PASS ({len(found)} matching WAV blocks)", flush=True)
 
 
 def lane(driver, mode, probe, opl):
@@ -91,10 +106,11 @@ def lane(driver, mode, probe, opl):
             assert any(line.startswith("GUS TRAPS: compact PM DMA/PIC (RM=") and
                        line.endswith(" PM=8)") for line in serial.splitlines()), serial
         expected = {"quiet": "PMIRQ5: quiet PASS", "f2": "PMIRQ5: forced IRQ5 PASS",
-                    "dma": "PMIRQ5: DMA IRQ5 PASS"}[probe]
+                    "dma": "PMIRQ5: DMA IRQ5 PASS",
+                    "refill": "PMIRQ5: DMA refill IRQ5 PASS"}[probe]
         assert serial.count(expected) == 1
-        if probe == "dma":
-            verify_dma_tone(wav)
+        if probe in ("dma", "refill"):
+            verify_dma_tone(wav, refill=probe == "refill")
         print(f"{driver}{mode} opl={opl}: {expected}", flush=True)
 
 failures = []
@@ -102,7 +118,7 @@ for driver, mode in (("VSBHDA.EXE", ""), ("GUSPROBE.EXE", " /FGUSPIO")):
     # Keep the unmodified reference on its working default. Stock /OPL0
     # clears bitmap bits but keeps the OPL callbacks in its dense table.
     for opl in ((0, 1) if mode else (1,)):
-        for probe in ("quiet", "f2", "dma"):
+        for probe in ("quiet", "f2", "dma", "refill"):
             try:
                 lane(driver, mode, probe, opl)
             except (SystemExit, AssertionError) as exc:
