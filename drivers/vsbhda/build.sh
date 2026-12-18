@@ -126,7 +126,7 @@ if [ "${FERRIC_VSBHDA_GUS_REHEARSAL:-0}" = 1 ]; then
     python3 "$src/gf1/shared-vdma/adapt.py" src/VDMA.C vdma-candidate.c
     mv vdma-candidate.c src/VDMA.C
     python3 "$src/gf1/patch-probe.py"
-    make -s -f Linux.mak -W src/MAIN.C -W src/PTRAP.C -W src/SNDISR.C -W src/AU_CARDS.C -W src/VDMA.C -W src/VIRQ.C ow/VSBHDA.EXE CC=wcc386 CPP=wpp386 LIB=wlib LINK=wlink ASM="$asm" USEJWL=0
+    make -s -f Linux.mak -W src/MAIN.C -W src/PTRAP.C -W src/SNDISR.C -W src/AU_CARDS.C -W src/VDMA.C -W src/VIRQ.C -W src/VSB.C ow/VSBHDA.EXE CC=wcc386 CPP=wpp386 LIB=wlib LINK=wlink ASM="$asm" USEJWL=0
     python3 - "$out/GUSPROBE.EXE" <<'PYGUS'
 from pathlib import Path
 from struct import unpack_from
