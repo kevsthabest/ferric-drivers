@@ -7,7 +7,7 @@
 #include "gf1/dma3.c"
 #include "VDMA.H"
 extern void FerricGus_SharedDMA_Enable(void);
-extern int FerricGus_SharedDMA_Ready(void);
+extern int FerricGus_SharedDMA_Ready(unsigned);
 extern int8_t VIRQ_Irq;
 extern uint32_t dwDS;
 static unsigned probe_stack_selector(void);
@@ -62,7 +62,7 @@ static uint8_t pio_mix, pio_irq_latch, pio_dma_latch;
 static unsigned shared_mode, coex_mode, coex_armed;
 static int coex_code_sel=-1;
 static __dpmi_raddr coex_old_timer;
-static unsigned coex_timer_live, coex_virtual_isr, coex_virtual_eois, coex_pm_upload;
+static unsigned coex_timer_live, coex_virtual_isr, coex_virtual_eois, coex_pm_upload, coex_width;
 static unsigned resident_mode, client_phase, client_completed;
 static unsigned irq_mode, delivery_pending, irq_pumps, irq_eois;
 static unsigned dma_mode, dma_ports_done, output_calls, output_samples;
@@ -183,7 +183,7 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
     if (coex_mode && rm && width==1 && port==0x33e && !(flags & TRAPF_OUT)) {
         unsigned reply=0;
         if (coex_armed && dma.gf1.sample.active)
-            gf1_register_pump(&dma.gf1,3);
+            gf1_register_pump(&dma.gf1,coex_pm_upload ? 32 : 3);
         if (coex_armed && !coex_pm_upload && !coex_virtual_isr && !coex_virtual_eois &&
             dma.gf1.terminal && VIRQ_Irq==-1) {
             coex_virtual_isr=1;
@@ -203,11 +203,14 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
              (port==0x345 && width==1 && (pair&1)));
         if (start) {
             uint32_t candidate=VDMA_GetBase(3);
-            /* Read-only, exact three-byte fixture scope; no general ownership. */
-            if (pio_review || coex_armed || !FerricGus_SharedDMA_Ready() ||
-                candidate<0x5000 || candidate>0x9fffd ||
-                (candidate&0xffff)>0xfffd) return 1;
+            /* Scratch guest only. Keep the legacy RM fixture at three bytes. */
+            unsigned n=rm ? 3 : 192;
+            if (pio_review || coex_armed || !FerricGus_SharedDMA_Ready(n) ||
+                candidate<0x5000 || candidate>0xa0000u-n ||
+                (candidate&0xffff)>0x10000u-n) return 1;
             source=candidate;
+            coex_width=n;
+            dma.gf1.count=n;
         }
         if (pio_review && !pio_requested && write && gus.core.selected==0x00 &&
             !gus.core.voice && ((port==0x344 && width==2 && !(pair&0x0300)) ||
@@ -340,8 +343,13 @@ static int guest_timer_irq(void)
 static int shared_dma_byte(void *unused,uint32_t offset,uint8_t *value)
 {
     (void)unused;
-    if (VDMA_IsMasked(3) || offset!=VDMA_GetPos(3) || offset>=3 ||
-        !guest_byte(NULL,VDMA_GetBase(3)+offset,value)) return 0;
+    uint32_t base=VDMA_GetBase(3);
+    unsigned n=coex_mode ? coex_width : 3;
+    if (VDMA_IsMasked(3) || offset!=VDMA_GetPos(3) || offset>=n ||
+        (coex_mode && base!=source)) return 0;
+    if (coex_mode)
+        *value=*(const uint8_t *)NearPtr(base+offset);
+    else if (!guest_byte(NULL,base+offset,value)) return 0;
     VDMA_UpdatePos(3,1);
     return 1;
 }
