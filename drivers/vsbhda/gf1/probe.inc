@@ -62,7 +62,7 @@ static uint8_t pio_mix, pio_irq_latch, pio_dma_latch;
 static unsigned shared_mode, coex_mode, coex_armed;
 static int coex_code_sel=-1;
 static __dpmi_raddr coex_old_timer;
-static unsigned coex_timer_live, coex_virtual_isr, coex_virtual_eois;
+static unsigned coex_timer_live, coex_virtual_isr, coex_virtual_eois, coex_pm_upload;
 static unsigned resident_mode, client_phase, client_completed;
 static unsigned irq_mode, delivery_pending, irq_pumps, irq_eois;
 static unsigned dma_mode, dma_ports_done, output_calls, output_samples;
@@ -184,7 +184,7 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
         unsigned reply=0;
         if (coex_armed && dma.gf1.sample.active)
             gf1_register_pump(&dma.gf1,3);
-        if (coex_armed && !coex_virtual_isr && !coex_virtual_eois &&
+        if (coex_armed && !coex_pm_upload && !coex_virtual_isr && !coex_virtual_eois &&
             dma.gf1.terminal && VIRQ_Irq==-1) {
             coex_virtual_isr=1;
             PTRAP_SetPICPortTrap(1); /* Reuse stock QPI PIC owner for the V86 ISR only. */
@@ -204,7 +204,7 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
         if (start) {
             uint32_t candidate=VDMA_GetBase(3);
             /* Read-only, exact three-byte fixture scope; no general ownership. */
-            if (!rm || coex_armed || !FerricGus_SharedDMA_Ready() ||
+            if (pio_review || coex_armed || !FerricGus_SharedDMA_Ready() ||
                 candidate<0x5000 || candidate>0x9fffd ||
                 (candidate&0xffff)>0xfffd) return 1;
             source=candidate;
@@ -222,6 +222,7 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
         if (!(pio_review ? gf1_pio_access(&dma.gf1,pio_extra,PIO_EXTRA,port,width,write,&pair)
                          : gf1_register_access(&dma.gf1,port,width,write,&pair))) return 0;
         if (start && dma.gf1.sample.active) {
+            coex_pm_upload=!rm; /* Lab-only: do not deliver a PM request to the V86 vector. */
             coex_armed=1;
             if (resident_sleep) *resident_sleep=0;
         }
