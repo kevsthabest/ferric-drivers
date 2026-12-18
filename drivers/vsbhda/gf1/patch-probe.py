@@ -67,8 +67,10 @@ uint8_t bOMode;'''),
         bOMode = OM_DOS;
         return ferric_gus_rehearse(!strcmp(argv[1], "/FGUSRM"), !strcmp(argv[1], "/FGUSWAV") ? 2 : !strcmp(argv[1], "/FGUSIRQ") ? 3 : !strcmp(argv[1], "/FGUSSHARED") ? 5 : !strcmp(argv[1], "/FSBDMA") ? 6 : !strcmp(argv[1], "/FGUSDMA"));
     }
-    if (argc > 1 && (!strcmp(argv[1], "/FGUSSB") || !strcmp(argv[1], "/FGUSPIO"))) {
+    if (argc > 1 && (!strcmp(argv[1], "/FGUSSB") || !strcmp(argv[1], "/FGUSPIO") ||
+                     !strcmp(argv[1], "/FGUSPM7"))) {
         pio_review=!strcmp(argv[1], "/FGUSPIO");
+        coex_pm_test=!strcmp(argv[1], "/FGUSPM7"); /* Disposable only. */
         coex_mode=1;
         memmove(&argv[1], &argv[2], (argc-1)*sizeof(*argv));
         --argc;
