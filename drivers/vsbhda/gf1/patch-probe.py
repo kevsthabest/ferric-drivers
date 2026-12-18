@@ -239,9 +239,12 @@ void VSB_Init(int addr, int irq, int ldma, int hdma, int type, void *hAU )'''),
 ])
 
 edit("SNDISR.C", [
+    ("    if ( VSB_GetIRQStatus() )\n        VIRQ_Invoke();",
+     "    if ( VSB_GetIRQStatus() )\n        VIRQ_Invoke();\n\n    ferric_gus_pm_irq7_probe();"),
     ("static int SNDISR_Interrupt( void )", '''/* Disposable GUS fixture. No change to the shipping VSBHDA. */
 typedef void (*gus_pcm_writer)(void *, int16_t *, unsigned);
 extern unsigned ferric_gus_render(int16_t *, unsigned);
+extern void ferric_gus_pm_irq7_probe(void);
 
 void FerricGUS_OutputMix(int16_t *pcm, unsigned frames, gus_pcm_writer write, void *ctx)
 {
