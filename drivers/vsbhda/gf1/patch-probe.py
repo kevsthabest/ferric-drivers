@@ -118,6 +118,14 @@ edit("MAIN.C", [
     ('errexit:\n', 'errexit:\n    if (coex_mode) gus_coex_restore();\n'),
 ])
 edit("PTRAP.C", [
+    ('static struct ptrap_s ptrap;', 'static struct ptrap_s ptrap;\n'
+     'static int ferric_trap_range_overflow;'),
+    ('    if ( i >= countof(portranges) ) {',
+     '    if ( i >= countof(portranges) ) {\n        ferric_trap_range_overflow = 1;'),
+    ('    struct _hdpmi_traphandler traphandler;\n\n#ifdef DPMI16',
+     '    struct _hdpmi_traphandler traphandler;\n\n'
+     '    /* Some inherited registrars do not check their AddRange result. */\n'
+     '    if (ferric_trap_range_overflow) return false;\n\n#ifdef DPMI16'),
     ('static void RM_TrapHandler( __dpmi_regs * regs)',
      'extern int ferric_gus_transport(unsigned, uint16_t, unsigned, uint32_t *);\n\n'
      'static void RM_TrapHandler( __dpmi_regs * regs)'),
