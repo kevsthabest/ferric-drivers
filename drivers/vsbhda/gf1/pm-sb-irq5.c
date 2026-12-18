@@ -98,7 +98,7 @@ static unsigned char gf1_pattern(unsigned i)
 
 /* Scratch guest only: private conventional DOS allocation, ordinary DMA3
  * registers and an actual PM vector. No simulated interrupt or PIO upload. */
-static int gf1_dma_irq(void)
+static int gf1_dma_irq(int dispatch)
 {
     enum { N = 192, DEST = 0x200 };
     unsigned char src[N];
@@ -139,10 +139,12 @@ static int gf1_dma_irq(void)
     write_port(0x0b, 0x4b);
     write_port(0x0a, 3);
     gf1_write(0x42, DEST >> 4);
+    if (dispatch) write_port(0x33e, 0x71);
     gf1_write(0x41, 0x2100);
     gf1_wait();
     write_port(0x0a, 7);
     unsigned seen = gf1_irq_count, status = gf1_irq_status, mismatches = 0;
+    unsigned delivered = read_port(0x33e);
     write_port(0x343, 0x41);
     unsigned short pending;
     __asm__ volatile("inw %%dx,%%ax" : "=a"(pending) : "d"(0x344) : "memory");
@@ -153,9 +155,12 @@ static int gf1_dma_irq(void)
         unsigned expected = i == 0 || i == N + 1u ? 0xa5 : gf1_pattern(i - 1);
         if (read_port(0x347) != expected) ++mismatches;
     }
-    printf("PMGF1DMA: mismatches=%u irq7=%u status=%04x pending=%04x\n", mismatches, seen, status, (unsigned)pending);
-    /* Distinguish a completed upload from the still-unwired PM delivery. */
-    if (!mismatches && seen == 0 && (pending & 0x4000) && gf1_irq_count == 0)
+    printf("PMGF1DMA: mismatches=%u irq7=%u status=%04x pending=%04x probe=%02x\n",
+           mismatches, seen, status, (unsigned)pending, delivered);
+    if (!mismatches && gf1_irq_count == seen &&
+        (dispatch ? (seen == 1 && (status & 0x4000) && delivered == 3 &&
+                     !(pending & 0x4000)) :
+                    (seen == 0 && (pending & 0x4000) && delivered == 0)))
         result = 0;
 restore:
     _go32_dpmi_set_protected_mode_interrupt_vector(0x0f, &original);
@@ -166,7 +171,8 @@ restore:
     }
     _go32_dpmi_free_iret_wrapper(&hook);
     if (__dpmi_free_dos_memory(selector)) result = 1;
-    if (!result) puts("PMGF1DMA: bounded upload PASS; protected IRQ7 not delivered");
+    if (!result) puts(dispatch ? "PMGF1DMA: cooperative protected IRQ7 PASS" :
+                      "PMGF1DMA: bounded upload PASS; protected IRQ7 unarmed");
     return result;
 }
 
@@ -255,7 +261,8 @@ int main(int argc, char **argv)
     int dma_selector, dma_segment = -1, dma_armed = 0, result = 1;
     unsigned long dma_address = 0;
 
-    if (argc == 2 && !strcmp(argv[1], "gf1dma")) return gf1_dma_irq();
+    if (argc == 2 && !strcmp(argv[1], "gf1dma")) return gf1_dma_irq(0);
+    if (argc == 2 && !strcmp(argv[1], "gf1irq")) return gf1_dma_irq(1);
     if (argc == 2 && (!strcmp(argv[1], "gf1") || !strcmp(argv[1], "gf1mute")))
         return gf1_pio(!strcmp(argv[1], "gf1"));
     if (argc > 2 || (argc == 2 && !quiet && !dma)) return 2;
