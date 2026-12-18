@@ -63,7 +63,7 @@ static unsigned shared_mode, coex_mode, coex_armed;
 static int coex_code_sel=-1;
 static __dpmi_raddr coex_old_timer;
 static unsigned coex_timer_live, coex_virtual_isr, coex_virtual_eois, coex_pm_upload, coex_width;
-static unsigned coex_pm_test, coex_pm_attempt;
+static unsigned coex_pm_test, coex_pm_attempt, coex_pm_auto;
 static unsigned resident_mode, client_phase, client_completed;
 static unsigned irq_mode, delivery_pending, irq_pumps, irq_eois;
 static unsigned dma_mode, dma_ports_done, output_calls, output_samples;
@@ -232,7 +232,10 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
             uint32_t candidate=VDMA_GetBase(3);
             /* Scratch guest only. Keep the legacy RM fixture at three bytes. */
             unsigned n=rm ? 3 : 192;
-            if (pio_review || coex_armed || !FerricGus_SharedDMA_Ready(n) ||
+            int can_repeat=coex_pm_auto && !rm && coex_pm_upload &&
+                !coex_virtual_isr && !dma.gf1.sample.active && !dma.gf1.terminal &&
+                coex_pm_attempt && coex_virtual_eois==1;
+            if (pio_review || (coex_armed && !can_repeat) || !FerricGus_SharedDMA_Ready(n) ||
                 candidate<0x5000 || candidate>0xa0000u-n ||
                 (candidate&0xffff)>0x10000u-n) return 1;
             source=candidate;
@@ -252,6 +255,7 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
         if (!(pio_review ? gf1_pio_access(&dma.gf1,pio_extra,PIO_EXTRA,port,width,write,&pair)
                          : gf1_register_access(&dma.gf1,port,width,write,&pair))) return 0;
         if (start && dma.gf1.sample.active) {
+            if (coex_armed) { coex_pm_attempt=0; coex_virtual_eois=0; }
             coex_pm_upload=!rm; /* Lab-only: do not deliver a PM request to the V86 vector. */
             coex_armed=1;
             if (resident_sleep) *resident_sleep=0;
