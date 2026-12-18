@@ -362,7 +362,7 @@ static int gus_coex_prepare(void)
     irq_code=probe_alloc(&coex_code_sel);
     if (!irq_code ||
         !gf1_guest_init(&gus,1,no_claim,NULL,sample_ram,sizeof(sample_ram)) ||
-        !PTRAP_AddRange(0x342,0x2f,ports) || !PTRAP_AddRange(0x33e,1,ports))
+        !PTRAP_AddRange(0x33e,0x2f1,pio_reg_ports))
         return 0;
     memcpy(NearPtr(irq_code),gus_blob,sizeof(gus_blob));
     gf1_register_engine_init(&dma.gf1,&gus,shared_dma_byte,NULL,3);
