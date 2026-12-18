@@ -139,7 +139,7 @@ static int gf1_dma_irq(int dispatch)
     write_port(0x0b, 0x4b);
     write_port(0x0a, 3);
     gf1_write(0x42, DEST >> 4);
-    if (dispatch) write_port(0x33e, 0x71);
+    if (dispatch == 1) write_port(0x33e, 0x71);
     gf1_write(0x41, 0x2100);
     gf1_wait();
     write_port(0x0a, 7);
@@ -173,6 +173,7 @@ restore:
     if (__dpmi_free_dos_memory(selector)) result = 1;
     if (!result) puts(dispatch ? "PMGF1DMA: cooperative protected IRQ7 PASS" :
                       "PMGF1DMA: bounded upload PASS; protected IRQ7 unarmed");
+    if (!result && dispatch == 2) puts("PMGF1DMA: ordinary protected DMA and IRQ7 PASS");
     return result;
 }
 
@@ -263,6 +264,7 @@ int main(int argc, char **argv)
 
     if (argc == 2 && !strcmp(argv[1], "gf1dma")) return gf1_dma_irq(0);
     if (argc == 2 && !strcmp(argv[1], "gf1irq")) return gf1_dma_irq(1);
+    if (argc == 2 && !strcmp(argv[1], "gf1auto")) return gf1_dma_irq(2);
     if (argc == 2 && (!strcmp(argv[1], "gf1") || !strcmp(argv[1], "gf1mute")))
         return gf1_pio(!strcmp(argv[1], "gf1"));
     if (argc > 2 || (argc == 2 && !quiet && !dma)) return 2;
