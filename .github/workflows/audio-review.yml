@@ -113,6 +113,7 @@ jobs:
             -v "$PWD/out/vsbhda:/drop" -v "$RUNNER_TEMP/audio-vsbhda:/vsbhda:ro" \
             -v "$RUNNER_TEMP/audio-jwasm:/jwasm:ro" ferric-audio-check sh /src/drivers/vsbhda/build.sh /drop
       - name: Verify real DOS ABI and refusals in QEMU
+        id: make_audio_guest
         run: |
           docker run --rm -v "$PWD:/work" -v "$RUNNER_TEMP/audio-fres/out:/fres:ro" -w /work ferric-audio-check sh -ec '
             sh crates/gate1-svc/build.sh
@@ -135,12 +136,15 @@ jobs:
             python3 drivers/vsbhda/gf1/sb-coex.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL
           '
       - name: Build pinned unmodified upstream GUSTONE
+        id: build_pm_client
+        if: ${{ !cancelled() && steps.make_audio_guest.outcome == 'success' }}
         run: |
           sh drivers/vsbhda/gf1/build-gustone.sh "$RUNNER_TEMP/gustone"
           "$RUNNER_TEMP/gustone/djgpp/bin/i586-pc-msdosdjgpp-gcc" -march=i486 -O2 -Wall -Wextra -Werror \
             -o "$RUNNER_TEMP/gustone/PMIRQ5.EXE" drivers/vsbhda/gf1/pm-sb-irq5.c
           cp "$RUNNER_TEMP/gustone/GUSTONE.EXE" out/vsbhda/
       - name: Compare protected-mode SB IRQ5 without DMA
+        if: ${{ !cancelled() && steps.build_pm_client.outcome == 'success' }}
         run: |
           docker run --rm -v "$PWD:/work" -v "$RUNNER_TEMP/gustone/PMIRQ5.EXE:/pmirq5.exe:ro" \
             -w /work ferric-audio-check sh -ec '
