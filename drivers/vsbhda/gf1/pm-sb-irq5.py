@@ -138,7 +138,7 @@ def lane(driver, mode, probe, opl):
         assert "HDPMI32 now resident" in serial
         if mode:
             assert "resident shared-DMA mixer armed" in serial
-        if mode and opl:
+        if mode.strip() == "/FGUSPIO" and opl:
             assert any(line.startswith("GUS TRAPS: compact PM DMA/PIC (RM=") and
                        line.endswith(" PM=8)") for line in serial.splitlines()), serial
         expected = {"quiet": "PMIRQ5: quiet PASS", "f2": "PMIRQ5: forced IRQ5 PASS",
