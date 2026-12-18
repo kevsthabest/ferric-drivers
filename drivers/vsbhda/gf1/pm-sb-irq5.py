@@ -131,6 +131,8 @@ def lane(driver, mode, probe, opl):
             "IF ERRORLEVEL 1 GOTO BAD",
             "PMIRQ5" + (f" {probe}" if probe != "f2" else "") + " > COM1",
             "IF ERRORLEVEL 1 GOTO BAD",
+            *(["PMIRQ5 refill > COM1", "IF ERRORLEVEL 1 GOTO BAD"]
+              if probe == "gf1auto" else []),
             "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO DONE",
             ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1",
             ":DONE", "ECHO ALIAUD-SMOKE-DONE > COM1",
@@ -147,10 +149,13 @@ def lane(driver, mode, probe, opl):
                     "gf1": "PMGF1: protected PIO voice 31 PASS",
                     "gf1mute": "PMGF1: protected PIO muted control PASS",
                     "gf1dma": "PMGF1DMA: bounded upload PASS; protected IRQ7 unarmed",
-                    "gf1irq": "PMGF1DMA: cooperative protected IRQ7 PASS"}[probe]
+                    "gf1irq": "PMGF1DMA: cooperative protected IRQ7 PASS",
+                    "gf1auto": "PMGF1DMA: ordinary protected DMA and IRQ7 PASS"}[probe]
         assert serial.count(expected) == 1
-        if probe in ("dma", "refill"):
-            verify_dma_tone(wav, refill=probe == "refill")
+        if probe == "gf1auto":
+            assert serial.count("PMIRQ5: DMA refill IRQ5 PASS") == 1, serial
+        if probe in ("dma", "refill", "gf1auto"):
+            verify_dma_tone(wav, refill=probe != "dma")
         if probe in ("gf1", "gf1mute"):
             verify_gf1(wav, audible=probe == "gf1")
         print(f"{driver}{mode} opl={opl}: {expected}", flush=True)
@@ -170,9 +175,9 @@ for probe in ("gf1", "gf1mute"):
         lane("GUSPROBE.EXE", " /FGUSPIO", probe, 1)
     except (SystemExit, AssertionError) as exc:
         failures.append(f"protected GF1 {probe}: {exc}")
-for probe in ("gf1dma", "gf1irq"):
+for probe in ("gf1dma", "gf1irq", "gf1auto"):
     try:
-        lane("GUSPROBE.EXE", " /FGUSSB", probe, 1)
+        lane("GUSPROBE.EXE", " /FGUSPM7" if probe == "gf1auto" else " /FGUSSB", probe, 1)
     except (SystemExit, AssertionError) as exc:
         failures.append(f"protected GF1 DMA3 {probe}: {exc}")
 if failures:
