@@ -146,7 +146,7 @@ def lane(driver, mode, probe, opl):
                     "refill": "PMIRQ5: DMA refill IRQ5 PASS",
                     "gf1": "PMGF1: protected PIO voice 31 PASS",
                     "gf1mute": "PMGF1: protected PIO muted control PASS",
-                    "gf1dma": "PMGF1DMA: exact upload and protected IRQ7 PASS"}[probe]
+                    "gf1dma": "PMGF1DMA: bounded upload PASS; protected IRQ7 not delivered"}[probe]
         assert serial.count(expected) == 1
         if probe in ("dma", "refill"):
             verify_dma_tone(wav, refill=probe == "refill")
