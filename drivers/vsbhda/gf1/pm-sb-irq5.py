@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Compare protected-mode SB IRQ delivery on stock and GUS PIO in FreeDOS."""
+from array import array
+from math import cos, pi, sin
 from pathlib import Path
 import hashlib
 import io
@@ -8,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import types
+import wave
 import zipfile
 
 root = Path(__file__).resolve().parents[3]
@@ -21,7 +24,33 @@ with zipfile.ZipFile(io.BytesIO(raw)) as archive:
     host = archive.read("BIN/HDPMI32i.EXE")
 assert hashlib.sha256(host).hexdigest() == "5289ec1bab63d82b1ded2ce84be53534c6eca9f1c7d1f3d45f40e7e4d39b1058"
 
-def lane(driver, mode, quiet, opl):
+def verify_dma_tone(path):
+    with wave.open(str(path), "rb") as wav:
+        assert wav.getnchannels() == 2 and wav.getsampwidth() == 2
+        rate = wav.getframerate()
+        pcm = array("h", wav.readframes(wav.getnframes()))
+    if sys.byteorder != "little":
+        pcm.byteswap()
+    left = pcm[::2]
+    n = 4096
+    phase = 2 * pi * (22050 / 32) / rate
+    ref = [(cos(phase * i), sin(phase * i)) for i in range(n)]
+    hits = 0
+    for start in range(0, len(left) - n + 1, n):
+        block = left[start:start+n]
+        avg = sum(block) / n
+        a = b = energy = 0
+        for sample, (c, s) in zip(block, ref):
+            x = sample - avg
+            a += x * c
+            b += x * s
+            energy += x * x
+        hits += energy / n > 250**2 and 2 * (a*a + b*b) / (n * energy) > 0.22
+    assert hits >= 2, f"DMA tone missing: {hits} matching WAV blocks"
+    print(f"PMIRQ5: DMA tone PASS ({hits} matching WAV blocks)", flush=True)
+
+
+def lane(driver, mode, probe, opl):
     with tempfile.TemporaryDirectory(prefix="pm-irq5-") as tmp:
         wav = Path(tmp) / "capture.wav"
 
@@ -49,7 +78,7 @@ def lane(driver, mode, quiet, opl):
             "SET BLASTER=A220 I5 D1 H5 T6",
             f"VSBDOS{mode} /I5 /D1 /H5 /T6 /P0 /OPL{opl} /F48000 /B2 /PS2048 > COM1",
             "IF ERRORLEVEL 1 GOTO BAD",
-            "PMIRQ5" + (" quiet" if quiet else "") + " > COM1",
+            "PMIRQ5" + (f" {probe}" if probe != "f2" else "") + " > COM1",
             "IF ERRORLEVEL 1 GOTO BAD",
             "ECHO ALIAUD-SMOKE-PASS > COM1", "GOTO DONE",
             ":BAD", "ECHO ALIAUD-SMOKE-FAIL > COM1",
@@ -61,8 +90,11 @@ def lane(driver, mode, quiet, opl):
         if mode and opl:
             assert any(line.startswith("GUS TRAPS: compact PM DMA/PIC (RM=") and
                        line.endswith(" PM=8)") for line in serial.splitlines()), serial
-        expected = "PMIRQ5: quiet PASS" if quiet else "PMIRQ5: forced IRQ5 PASS"
+        expected = {"quiet": "PMIRQ5: quiet PASS", "f2": "PMIRQ5: forced IRQ5 PASS",
+                    "dma": "PMIRQ5: DMA IRQ5 PASS"}[probe]
         assert serial.count(expected) == 1
+        if probe == "dma":
+            verify_dma_tone(wav)
         print(f"{driver}{mode} opl={opl}: {expected}", flush=True)
 
 failures = []
@@ -70,10 +102,10 @@ for driver, mode in (("VSBHDA.EXE", ""), ("GUSPROBE.EXE", " /FGUSPIO")):
     # Keep the unmodified reference on its working default. Stock /OPL0
     # clears bitmap bits but keeps the OPL callbacks in its dense table.
     for opl in ((0, 1) if mode else (1,)):
-        for quiet in (True, False):
+        for probe in ("quiet", "f2", "dma"):
             try:
-                lane(driver, mode, quiet, opl)
+                lane(driver, mode, probe, opl)
             except (SystemExit, AssertionError) as exc:
-                failures.append(f"{driver}{mode} opl={opl} quiet={quiet}: {exc}")
+                failures.append(f"{driver}{mode} opl={opl} probe={probe}: {exc}")
 if failures:
     raise SystemExit("\n".join(failures))
