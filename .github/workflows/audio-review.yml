@@ -239,24 +239,6 @@ jobs:
             out/ali-native-release/ALI-NATIVE-GAME.zip
             out/ali-native-release/ALI-NATIVE-GAME.zip.sha256
           if-no-files-found: error
-      - name: Seal attended native ALi GUS bench candidate
-        if: ${{ success() && steps.pm_gus_audio.outcome == 'success' && (github.head_ref == 'agent/brocolli/gus-pm-irq5' || github.ref_name == 'agent/brocolli/gus-pm-irq5') }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FERRIC_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-          FERRIC_GUS_DOOM_BENCH: '1'
-        run: |
-          gh api "/repos/kevsthabest/ferric-drivers/actions/artifacts/17082150733/zip" > "$RUNNER_TEMP/gus258.zip"
-          python3 drivers/vsbhda/gf1/seal-ali-wide-review.py "$RUNNER_TEMP/gus258.zip"
-          (cd out/gus-ali-wide-review && sha256sum -c GUS-ALI-DOOM-BENCH.zip.sha256)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: ${{ success() && steps.pm_gus_audio.outcome == 'success' && (github.head_ref == 'agent/brocolli/gus-pm-irq5' || github.ref_name == 'agent/brocolli/gus-pm-irq5') }}
-        with:
-          name: gus-ali-doom-bench
-          path: |
-            out/gus-ali-wide-review/GUS-ALI-DOOM-BENCH.zip
-            out/gus-ali-wide-review/GUS-ALI-DOOM-BENCH.zip.sha256
-          if-no-files-found: error
       - name: Verify and seal exact base with the wide PIO executable
         if: ${{ github.head_ref != 'agent/brocolli/gus-pm-irq5' && github.ref_name != 'agent/brocolli/gus-pm-irq5' }}
         env:
