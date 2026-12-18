@@ -100,7 +100,7 @@ static unsigned char gf1_pattern(unsigned i)
  * registers and an actual PM vector. No simulated interrupt or PIO upload. */
 static int gf1_dma_irq(int dispatch)
 {
-    enum { N = 192, DEST = 0x200 };
+    enum { N = 192 };
     unsigned char src[N];
     int selector, result = 1;
     _go32_dpmi_seginfo original, hook, got;
@@ -110,8 +110,6 @@ static int gf1_dma_irq(int dispatch)
     int segment = __dpmi_allocate_dos_memory(32, &selector);
     if (segment < 0) return 1;
     unsigned long address = (((unsigned long)segment << 4) + 255u) & ~255ul;
-    for (unsigned i = 0; i < N; ++i) src[i] = gf1_pattern(i);
-    dosmemput(src, N, address);
     _go32_dpmi_get_protected_mode_interrupt_vector(0x0f, &original);
     hook.pm_selector = _go32_my_cs();
     hook.pm_offset = (unsigned long)pm_irq7;
@@ -124,8 +122,13 @@ static int gf1_dma_irq(int dispatch)
         goto restore;
     gf1_write(0x4c, 0x0700);
     gf1_write(0x4c, 0x0700);
+    unsigned cycles = dispatch == 2 ? 3 : 1;
+    for (unsigned cycle = 0; cycle < cycles; ++cycle) {
+      const unsigned dest = 0x200 + cycle * 0x100;
+      for (unsigned i = 0; i < N; ++i) src[i] = gf1_pattern(i + cycle * 13);
+      dosmemput(src, N, address);
     for (unsigned i = 0; i < N + 2u; ++i) {
-        gf1_write(0x43, DEST - 1 + i);
+        gf1_write(0x43, dest - 1 + i);
         gf1_write(0x44, 0);
         write_port(0x347, 0xa5);
     }
@@ -138,7 +141,7 @@ static int gf1_dma_irq(int dispatch)
     write_port(0x82, (address >> 16) & 255);
     write_port(0x0b, 0x4b);
     write_port(0x0a, 3);
-    gf1_write(0x42, DEST >> 4);
+    gf1_write(0x42, dest >> 4);
     if (dispatch == 1) write_port(0x33e, 0x71);
     gf1_write(0x41, 0x2100);
     gf1_wait();
@@ -150,18 +153,21 @@ static int gf1_dma_irq(int dispatch)
     __asm__ volatile("inw %%dx,%%ax" : "=a"(pending) : "d"(0x344) : "memory");
     gf1_write(0x41, 0);
     for (unsigned i = 0; i < N + 2u; ++i) {
-        gf1_write(0x43, DEST - 1 + i);
+        gf1_write(0x43, dest - 1 + i);
         gf1_write(0x44, 0);
-        unsigned expected = i == 0 || i == N + 1u ? 0xa5 : gf1_pattern(i - 1);
+        unsigned expected = i == 0 || i == N + 1u ? 0xa5 : gf1_pattern(i - 1 + cycle * 13);
         if (read_port(0x347) != expected) ++mismatches;
     }
-    printf("PMGF1DMA: mismatches=%u irq7=%u status=%04x pending=%04x probe=%02x\n",
-           mismatches, seen, status, (unsigned)pending, delivered);
-    if (!mismatches && gf1_irq_count == seen &&
-        (dispatch ? (seen == 1 && (status & 0x4000) && delivered == 3 &&
+    unsigned tc = read_port(0x08) & 8;
+    printf("PMGF1DMA: cycle=%u mismatches=%u irq7=%u status=%04x pending=%04x probe=%02x tc=%u\n",
+           cycle + 1, mismatches, seen, status, (unsigned)pending, delivered, tc);
+    if (mismatches || gf1_irq_count != seen ||
+        (dispatch ? !(seen == cycle + 1 && (status & 0x4000) && delivered == 3 &&
                      !(pending & 0x4000)) :
-                    (seen == 0 && (pending & 0x4000) && delivered == 0)))
-        result = 0;
+                    !(seen == 0 && (pending & 0x4000) && delivered == 0)) ||
+        (dispatch == 2 && !tc)) goto restore;
+    }
+    result = 0;
 restore:
     _go32_dpmi_set_protected_mode_interrupt_vector(0x0f, &original);
     _go32_dpmi_get_protected_mode_interrupt_vector(0x0f, &got);
