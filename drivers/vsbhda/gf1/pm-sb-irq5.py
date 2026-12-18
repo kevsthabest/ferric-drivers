@@ -145,7 +145,8 @@ def lane(driver, mode, probe, opl):
                     "dma": "PMIRQ5: DMA IRQ5 PASS",
                     "refill": "PMIRQ5: DMA refill IRQ5 PASS",
                     "gf1": "PMGF1: protected PIO voice 31 PASS",
-                    "gf1mute": "PMGF1: protected PIO muted control PASS"}[probe]
+                    "gf1mute": "PMGF1: protected PIO muted control PASS",
+                    "gf1dma": "PMGF1DMA: exact upload and protected IRQ7 PASS"}[probe]
         assert serial.count(expected) == 1
         if probe in ("dma", "refill"):
             verify_dma_tone(wav, refill=probe == "refill")
@@ -168,5 +169,9 @@ for probe in ("gf1", "gf1mute"):
         lane("GUSPROBE.EXE", " /FGUSPIO", probe, 1)
     except (SystemExit, AssertionError) as exc:
         failures.append(f"protected GF1 {probe}: {exc}")
+try:
+    lane("GUSPROBE.EXE", " /FGUSSB", "gf1dma", 1)
+except (SystemExit, AssertionError) as exc:
+    failures.append(f"protected GF1 DMA3 and IRQ7: {exc}")
 if failures:
     raise SystemExit("\n".join(failures))
