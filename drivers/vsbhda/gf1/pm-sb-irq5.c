@@ -100,7 +100,7 @@ static unsigned char gf1_pattern(unsigned i)
  * registers and an actual PM vector. No simulated interrupt or PIO upload. */
 static int gf1_dma_irq(void)
 {
-    enum { N = 3, DEST = 0x200 };
+    enum { N = 192, DEST = 0x200 };
     unsigned char src[N];
     int selector, result = 1;
     _go32_dpmi_seginfo original, hook, got;
