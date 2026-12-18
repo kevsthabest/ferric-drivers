@@ -21,7 +21,7 @@ with zipfile.ZipFile(io.BytesIO(raw)) as archive:
     host = archive.read("BIN/HDPMI32i.EXE")
 assert hashlib.sha256(host).hexdigest() == "5289ec1bab63d82b1ded2ce84be53534c6eca9f1c7d1f3d45f40e7e4d39b1058"
 
-def lane(driver, mode, quiet):
+def lane(driver, mode, quiet, opl):
     with tempfile.TemporaryDirectory(prefix="pm-irq5-") as tmp:
         wav = Path(tmp) / "capture.wav"
 
@@ -47,7 +47,7 @@ def lane(driver, mode, quiet):
             "JLOAD QPIEMU.DLL > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "HDPMI32I -r > COM1",
             "SET BLASTER=A220 I5 D1 H5 T6",
-            f"VSBDOS{mode} /I5 /D1 /H5 /T6 /P0 /F48000 /B2 /PS2048 > COM1",
+            f"VSBDOS{mode} /I5 /D1 /H5 /T6 /P0 /OPL{opl} /F48000 /B2 /PS2048 > COM1",
             "IF ERRORLEVEL 1 GOTO BAD",
             "PMIRQ5" + (" quiet" if quiet else "") + " > COM1",
             "IF ERRORLEVEL 1 GOTO BAD",
@@ -58,16 +58,20 @@ def lane(driver, mode, quiet):
         assert "HDPMI32 now resident" in serial
         if mode:
             assert "resident shared-DMA mixer armed" in serial
+        if mode and opl:
+            assert any(line.startswith("GUS TRAPS: compact PM DMA/PIC (RM=") and
+                       line.endswith(" PM=8)") for line in serial.splitlines()), serial
         expected = "PMIRQ5: quiet PASS" if quiet else "PMIRQ5: forced IRQ5 PASS"
         assert serial.count(expected) == 1
-        print(f"{driver}{mode}: {expected}", flush=True)
+        print(f"{driver}{mode} opl={opl}: {expected}", flush=True)
 
 failures = []
 for driver, mode in (("VSBHDA.EXE", ""), ("GUSPROBE.EXE", " /FGUSPIO")):
-    for quiet in (True, False):
-        try:
-            lane(driver, mode, quiet)
-        except (SystemExit, AssertionError) as exc:
-            failures.append(f"{driver}{mode} quiet={quiet}: {exc}")
+    for opl in (0, 1):
+        for quiet in (True, False):
+            try:
+                lane(driver, mode, quiet, opl)
+            except (SystemExit, AssertionError) as exc:
+                failures.append(f"{driver}{mode} opl={opl} quiet={quiet}: {exc}")
 if failures:
     raise SystemExit("\n".join(failures))
