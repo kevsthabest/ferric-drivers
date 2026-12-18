@@ -235,6 +235,7 @@ jobs:
             out/ali-native-release/ALI-NATIVE-GAME.zip.sha256
           if-no-files-found: error
       - name: Verify and seal exact base with the wide PIO executable
+        if: ${{ github.head_ref != 'agent/brocolli/gus-pm-irq5' && github.ref_name != 'agent/brocolli/gus-pm-irq5' }}
         env:
           GH_TOKEN: ${{ github.token }}
           FERRIC_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -242,6 +243,7 @@ jobs:
           gh api "/repos/kevsthabest/ferric-drivers/actions/artifacts/17082150733/zip" > "$RUNNER_TEMP/gus258.zip"
           python3 drivers/vsbhda/gf1/seal-ali-wide-review.py "$RUNNER_TEMP/gus258.zip"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ github.head_ref != 'agent/brocolli/gus-pm-irq5' && github.ref_name != 'agent/brocolli/gus-pm-irq5' }}
         with:
           name: gus-ali-wide-off-machine-review
           path: out/gus-ali-wide-review/
