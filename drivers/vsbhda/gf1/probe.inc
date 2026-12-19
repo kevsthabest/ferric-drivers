@@ -210,8 +210,15 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
     }
     if (coex_mode && rm && width==1 && port==0x33e && !(flags & TRAPF_OUT)) {
         unsigned reply=0;
-        if (coex_armed && dma.gf1.sample.active)
-            gf1_register_pump(&dma.gf1,coex_pm_upload ? 512 : 3);
+        if (coex_armed && dma.gf1.sample.active) {
+            unsigned budget=coex_pm_upload ? 512 : 3;
+#if !GUS_NATIVE_LAUNCHER
+            /* Measure a bounded larger copy on the same BIOS callback.
+             * Do not change native, legacy RM, or cooperative PM cadence. */
+            if (coex_pm_auto && coex_pm_upload) budget=2048;
+#endif
+            gf1_register_pump(&dma.gf1,budget);
+        }
         if (coex_armed && !coex_pm_upload && !coex_virtual_isr && !coex_virtual_eois &&
             dma.gf1.terminal && VIRQ_Irq==-1) {
             coex_virtual_isr=1;
