@@ -210,7 +210,7 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
     if (coex_mode && rm && width==1 && port==0x33e && !(flags & TRAPF_OUT)) {
         unsigned reply=0;
         if (coex_armed && dma.gf1.sample.active)
-            gf1_register_pump(&dma.gf1,coex_pm_upload ? 32 : 3);
+            gf1_register_pump(&dma.gf1,coex_pm_upload ? 512 : 3);
         if (coex_armed && !coex_pm_upload && !coex_virtual_isr && !coex_virtual_eois &&
             dma.gf1.terminal && VIRQ_Irq==-1) {
             coex_virtual_isr=1;
@@ -231,11 +231,12 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
         if (start) {
             uint32_t candidate=VDMA_GetBase(3);
             /* Scratch guest only. Keep the legacy RM fixture at three bytes. */
-            unsigned n=rm ? 3 : 192;
+            unsigned n=rm ? 3 : coex_pm_auto ? VDMA_GetCount(3) : 192;
             int can_repeat=coex_pm_auto && !rm && coex_pm_upload &&
                 !coex_virtual_isr && !dma.gf1.sample.active && !dma.gf1.terminal &&
                 coex_pm_attempt && coex_virtual_eois==1;
-            if (pio_review || (coex_armed && !can_repeat) || !FerricGus_SharedDMA_Ready(n) ||
+            if (pio_review || !n || n>8195 || (coex_armed && !can_repeat) ||
+                !FerricGus_SharedDMA_Ready(n) ||
                 candidate<0x5000 || candidate>0xa0000u-n ||
                 (candidate&0xffff)>0x10000u-n) return 1;
             source=candidate;
