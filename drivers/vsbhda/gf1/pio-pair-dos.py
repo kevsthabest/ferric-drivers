@@ -108,6 +108,8 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
         "SET BLASTER=A220 I5 D1 H5 T6",
         "GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
         "IF NOT ERRORLEVEL 1 GOTO BAD",
+        "GUSALI /FGUSALIDMA /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
+        "IF NOT ERRORLEVEL 1 GOTO BAD",
         "ALISCHK /G > COM1","IF ERRORLEVEL 1 GOTO BAD",
         "ECHO ALIAUD-SMOKE-PASS > COM1","GOTO DONE",
         ":BAD","ECHO ALIAUD-SMOKE-FAIL > COM1",
@@ -116,7 +118,7 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
     assert "HDPMI32 now resident" in discovery
     assert "FD0D provider absent" not in discovery
     assert "GUSALI: checking native ALi admission" not in discovery
-    assert discovery.count("GUSALI: FD0D readiness refused before trap checks (status=1)")==3
+    assert discovery.count("GUSALI: FD0D readiness refused before trap checks (status=1)")==4
     marker="GUSALI: real ALIASET V86 identity and ABI verified; no native route as expected PASS"
     print(marker,flush=True)
     serial=runner(base,[(busy,"ALIBUSY.JLM"),(guest,"GF1PAIR.COM"),(drop/"GUSPROBE.EXE","GUSPROBE.EXE"),
@@ -132,16 +134,20 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
         "GUSALI /FGUSALI /I5 /D1 /H5 /T6 /P0 > COM1","IF NOT ERRORLEVEL 1 GOTO BAD",
         "GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
         "IF NOT ERRORLEVEL 1 GOTO BAD",
+        "GUSALI /FGUSALIDMA /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
+        "IF NOT ERRORLEVEL 1 GOTO BAD",
         "JLOAD ALIBUSY.JLM > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "GUSALI /FGUSALIDMA /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
+        "IF NOT ERRORLEVEL 1 GOTO BAD",
         "GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
         "IF NOT ERRORLEVEL 1 GOTO BAD","GF1PAIR > COM1","IF ERRORLEVEL 1 GOTO BAD",
         "ECHO ALIAUD-SMOKE-PASS > COM1","GOTO DONE",":BAD","ECHO ALIAUD-SMOKE-FAIL > COM1",
         ":DONE","ECHO ALIAUD-SMOKE-DONE > COM1"
     ],fixtures=[("HDPMI32I.EXE",host)])
     assert "GUSALI: explicit /FGUSALI required" in serial
-    assert serial.count("GUSALI: FD0D provider absent; no SB probe or trap changes")==4
+    assert serial.count("GUSALI: FD0D provider absent; no SB probe or trap changes")==5
     assert "GUSALI: checking native ALi admission" not in serial
-    assert serial.count("GUSALI: FD0D readiness refused before trap checks (status=7)")==1
+    assert serial.count("GUSALI: FD0D readiness refused before trap checks (status=7)")==2
     assert serial.count("resident shared-DMA mixer armed")==1
     markers=["both voices","left only","both stopped"]
     offsets=[serial.index("GF1PAIR: "+m) for m in markers]
