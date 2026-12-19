@@ -106,8 +106,8 @@ void ferric_gus_pm_irq7_probe(void)
 unsigned ferric_gus_render(int16_t *pcm, unsigned frames)
 {
     /* The coexistence test requires positive receipt of ordinary PIC EOI. */
-    if (coex_mode && !pio_review && coex_virtual_eois!=1) return 0;
-    if (pio_review) {
+    if (coex_mode && !pio_review && !coex_pm_auto && coex_virtual_eois!=1) return 0;
+    if (pio_review || coex_pm_auto) {
         uint32_t before=dma.gf1.sample.volume32;
         unsigned n=gf1_pio_mix(&dma.gf1,pio_extra,PIO_EXTRA,pcm,frames);
         if (before!=dma.gf1.sample.volume32) pio_ramp_advanced=1;
@@ -186,7 +186,8 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
         }
         return 1; /* Guest EOI never changes physical PIC state. */
     }
-    if (pio_review && width==1 && (port==0x240 || port==0x24b || port==0x33e)) {
+    if (width==1 && ((pio_review && port==0x33e) ||
+        ((pio_review || coex_pm_auto) && (port==0x240 || port==0x24b)))) {
         uint8_t v=(uint8_t)*value;
         if (flags & TRAPF_OUT) {
             if (port==0x240) pio_mix=v;
@@ -253,7 +254,7 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
                 dma.gf1.current!=dma.gf1.first || dma.gf1.first>=dma.gf1.end)
                 pio_blocker|=4;
         }
-        if (!(pio_review ? gf1_pio_access(&dma.gf1,pio_extra,PIO_EXTRA,port,width,write,&pair)
+        if (!((pio_review || coex_pm_auto) ? gf1_pio_access(&dma.gf1,pio_extra,PIO_EXTRA,port,width,write,&pair)
                          : gf1_register_access(&dma.gf1,port,width,write,&pair))) return 0;
         if (start && dma.gf1.sample.active) {
             if (coex_armed) { coex_pm_attempt=0; coex_virtual_eois=0; }
@@ -403,10 +404,12 @@ static int gus_coex_prepare(void)
     irq_code=probe_alloc(&coex_code_sel);
     if (!irq_code ||
         !gf1_guest_init(&gus,1,no_claim,NULL,sample_ram,sizeof(sample_ram)) ||
+        (coex_pm_auto && !PTRAP_AddRange(0x240,0x801,ports)) ||
         !PTRAP_AddRange(0x33e,0x2f1,pio_reg_ports))
         return 0;
     memcpy(NearPtr(irq_code),gus_blob,sizeof(gus_blob));
     gf1_register_engine_init(&dma.gf1,&gus,shared_dma_byte,NULL,3);
+    if (coex_pm_auto) gf1_pio_init(pio_extra,PIO_EXTRA,&gus);
     FerricGus_SharedDMA_Enable();
     shared_mode=5;
     dma_mode=1;
