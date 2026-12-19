@@ -146,9 +146,19 @@ static int gf1_dma_irq(int dispatch)
     write_port(0x0a, 3);
     gf1_write(0x42, dest >> 4);
     if (dispatch == 1) write_port(0x33e, 0x71);
+    clock_t posted = clock();
     gf1_write(0x41, 0x2100);
-    gf1_wait();
-    if (N > 192) gf1_wait();
+    if (dispatch) {
+        /* Measure time to the real client interrupt, not the old fixed wait.
+         * Only read the handler's counter here, not the emulated device. */
+        while (gf1_irq_count < cycle + 1 &&
+               clock() - posted < 3 * CLOCKS_PER_SEC) {}
+        clock_t elapsed = clock() - posted;
+        printf("PMGF1TIME: bytes=%u reached=%u elapsed_clocks=%lu clocks_per_sec=%lu\n",
+               N, gf1_irq_count == cycle + 1, (unsigned long)elapsed,
+               (unsigned long)CLOCKS_PER_SEC);
+        gf1_wait(); /* Preserve the original check for duplicate delivery. */
+    } else gf1_wait();
     write_port(0x0a, 7);
     unsigned seen = gf1_irq_count, status = gf1_irq_status, mismatches = 0;
     unsigned delivered = read_port(0x33e);
