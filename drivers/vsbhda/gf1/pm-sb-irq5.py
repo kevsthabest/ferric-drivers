@@ -129,6 +129,8 @@ def lane(driver, mode, probe, opl):
             "SET BLASTER=A220 I5 D1 H5 T6",
             f"VSBDOS{mode} /I5 /D1 /H5 /T6 /P0 /OPL{opl} /F48000 /B2 /PS2048 > COM1",
             "IF ERRORLEVEL 1 GOTO BAD",
+            *(["PMIRQ5 gf1 > COM1", "IF ERRORLEVEL 1 GOTO BAD"]
+              if probe == "gf1auto" else []),
             "PMIRQ5" + (f" {probe}" if probe != "f2" else "") + " > COM1",
             "IF ERRORLEVEL 1 GOTO BAD",
             *(["PMIRQ5 refill > COM1", "IF ERRORLEVEL 1 GOTO BAD"]
@@ -154,6 +156,8 @@ def lane(driver, mode, probe, opl):
         assert serial.count(expected) == 1
         if probe == "gf1auto":
             assert serial.count("PMIRQ5: DMA refill IRQ5 PASS") == 1, serial
+            assert serial.count("PMGF1: protected PIO voice 31 PASS") == 1, serial
+            verify_gf1(wav, audible=True)
         if probe in ("dma", "refill", "gf1auto"):
             verify_dma_tone(wav, refill=probe != "dma")
         if probe in ("gf1", "gf1mute"):
