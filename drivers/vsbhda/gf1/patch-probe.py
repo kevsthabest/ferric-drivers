@@ -50,11 +50,15 @@ uint8_t bOMode;'''),
             printf("GUSALI: %s\\n","FD0D passive readiness confirmed; no SB probe or trap changes");
         return result;
     }
-    if (argc < 2 || strcmp(argv[1], "/FGUSALI")) {
+    if (argc < 2 || (strcmp(argv[1], "/FGUSALI") && strcmp(argv[1], "/FGUSALIDMA"))) {
         printf("GUSALI: %s\\n","explicit /FGUSALI required");
         return 1;
     }
-    pio_review=coex_mode=1;
+    /* Draft ALi route: distinct explicit command, same passive/provider gate.
+     * Existing /FGUSALI remains byte-for-byte PIO behavior at runtime. */
+    coex_mode=1;
+    coex_pm_test=coex_pm_auto=!strcmp(argv[1], "/FGUSALIDMA");
+    pio_review=!coex_pm_auto;
     memmove(&argv[1], &argv[2], (argc-1)*sizeof(*argv));
     --argc;
 #else
