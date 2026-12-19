@@ -211,14 +211,16 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
     if (coex_mode && rm && width==1 && port==0x33e && !(flags & TRAPF_OUT)) {
         unsigned reply=0;
         if (coex_armed && dma.gf1.sample.active) {
-            unsigned slices=1, budget=coex_pm_upload ? 512 : 3;
 #if !GUS_NATIVE_LAUNCHER
-            /* Each pump has its own 512-byte clamp. Measure up to four
-             * existing slices without changing the native or RM limits. */
-            if (coex_pm_auto && coex_pm_upload) slices=4;
+            if (coex_pm_auto && coex_pm_upload) {
+                /* Cap the lab callback at 2 KiB; preserve the engine slice
+                 * limit and stop on short source reads or terminal count. */
+                unsigned slices=2048u/GF1_UPLOAD_SLICE;
+                while (slices-- && dma.gf1.sample.active)
+                    if (gf1_register_pump(&dma.gf1,GF1_UPLOAD_SLICE)!=GF1_UPLOAD_SLICE) break;
+            } else
 #endif
-            while (slices-- && dma.gf1.sample.active)
-                if (gf1_register_pump(&dma.gf1,budget)!=budget) break;
+                gf1_register_pump(&dma.gf1,coex_pm_upload ? 512 : 3);
         }
         if (coex_armed && !coex_pm_upload && !coex_virtual_isr && !coex_virtual_eois &&
             dma.gf1.terminal && VIRQ_Irq==-1) {
