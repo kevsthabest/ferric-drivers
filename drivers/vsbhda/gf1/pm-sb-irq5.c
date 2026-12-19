@@ -93,23 +93,26 @@ static void pm_irq7(void)
 
 static unsigned char gf1_pattern(unsigned i)
 {
-    return (unsigned char)(17u + i * 73u);
+    return (unsigned char)(17u + i * 73u + (i >> 8) * 19u);
 }
 
 /* Scratch guest only: private conventional DOS allocation, ordinary DMA3
  * registers and an actual PM vector. No simulated interrupt or PIO upload. */
 static int gf1_dma_irq(int dispatch)
 {
-    enum { N = 192 };
-    unsigned char src[N];
+    enum { MAX_SAMPLE = 8195 };
+    static unsigned char src[MAX_SAMPLE];
+    static const unsigned lengths[] = {192, 4097, MAX_SAMPLE};
+    static const unsigned destinations[] = {0x200, 0x1000, 0x4000};
     int selector, result = 1;
     _go32_dpmi_seginfo original, hook, got;
     if (_go32_dpmi_lock_data((void *)&gf1_irq_count, sizeof(gf1_irq_count)) ||
         _go32_dpmi_lock_data((void *)&gf1_irq_status, sizeof(gf1_irq_status)) ||
         _go32_dpmi_lock_code((void *)pm_irq7, 128)) return 1;
-    int segment = __dpmi_allocate_dos_memory(32, &selector);
+    int segment = __dpmi_allocate_dos_memory((0x10000 + MAX_SAMPLE + 15) / 16,
+                                            &selector);
     if (segment < 0) return 1;
-    unsigned long address = (((unsigned long)segment << 4) + 255u) & ~255ul;
+    unsigned long address = (((unsigned long)segment << 4) + 0xfffful) & ~0xfffful;
     _go32_dpmi_get_protected_mode_interrupt_vector(0x0f, &original);
     hook.pm_selector = _go32_my_cs();
     hook.pm_offset = (unsigned long)pm_irq7;
@@ -124,7 +127,7 @@ static int gf1_dma_irq(int dispatch)
     gf1_write(0x4c, 0x0700);
     unsigned cycles = dispatch == 2 ? 3 : 1;
     for (unsigned cycle = 0; cycle < cycles; ++cycle) {
-      const unsigned dest = 0x200 + cycle * 0x100;
+      const unsigned dest = destinations[cycle], N = lengths[cycle];
       for (unsigned i = 0; i < N; ++i) src[i] = gf1_pattern(i + cycle * 13);
       dosmemput(src, N, address);
     for (unsigned i = 0; i < N + 2u; ++i) {
@@ -137,7 +140,7 @@ static int gf1_dma_irq(int dispatch)
     write_port(0x06, address & 255);
     write_port(0x06, (address >> 8) & 255);
     write_port(0x07, N - 1);
-    write_port(0x07, 0);
+    write_port(0x07, (N - 1) >> 8);
     write_port(0x82, (address >> 16) & 255);
     write_port(0x0b, 0x4b);
     write_port(0x0a, 3);
@@ -145,6 +148,7 @@ static int gf1_dma_irq(int dispatch)
     if (dispatch == 1) write_port(0x33e, 0x71);
     gf1_write(0x41, 0x2100);
     gf1_wait();
+    if (N > 192) gf1_wait();
     write_port(0x0a, 7);
     unsigned seen = gf1_irq_count, status = gf1_irq_status, mismatches = 0;
     unsigned delivered = read_port(0x33e);
@@ -159,8 +163,8 @@ static int gf1_dma_irq(int dispatch)
         if (read_port(0x347) != expected) ++mismatches;
     }
     unsigned tc = read_port(0x08) & 8;
-    printf("PMGF1DMA: cycle=%u mismatches=%u irq7=%u status=%04x pending=%04x probe=%02x tc=%u\n",
-           cycle + 1, mismatches, seen, status, (unsigned)pending, delivered, tc);
+    printf("PMGF1DMA: cycle=%u bytes=%u mismatches=%u irq7=%u status=%04x pending=%04x probe=%02x tc=%u\n",
+           cycle + 1, N, mismatches, seen, status, (unsigned)pending, delivered, tc);
     if (mismatches || gf1_irq_count != seen ||
         (dispatch ? !(seen == cycle + 1 && (status & 0x4000) && delivered == 3 &&
                      !(pending & 0x4000)) :
