@@ -87,6 +87,42 @@ static void test_pio_slots(void)
     puts("GF1PIO: slots 0/7/31 overlap, DAC count gate, independent stop, reset and native two-slot scope PASS");
 }
 
+/* Record the current limitation separately from any future compatibility
+ * change: the two transfers are identical and neither overlaps voice data. */
+static void test_dma_during_pio_playback(void)
+{
+    enum { COUNT=GF1_PIO_MAX_EXTRA, DEST=0x200 };
+    uint8_t bytes[]={0x20,0xe0,0x7f};
+    struct gf1_guest g;
+    struct gf1_register_engine e, extra[COUNT];
+    for (unsigned slot=0; slot<=31; slot+=31) {
+        int16_t pcm[2]={0};
+        assert(gf1_guest_init(&g,1,free_port,NULL,ram,sizeof(ram)));
+        gf1_register_engine_init(&e,&g,read_byte,bytes,sizeof(bytes));
+        gf1_pio_init(extra,COUNT,&g);
+        pio_reg(&e,extra,COUNT,0x4c,0x0700);
+        pio_reg(&e,extra,COUNT,0x0e,0x1f00);
+        ram[0]=16;
+        for (unsigned i=DEST-1;i<=DEST+sizeof(bytes);++i) ram[i]=0xa5;
+        pio_start(&e,extra,COUNT,slot,0);
+        struct gf1_register_engine *voice=slot ? &extra[slot-1] : &e;
+        assert(voice->sample.playing);
+        assert(gf1_pio_mix(&e,extra,COUNT,pcm,1)==1 && pcm[0]==4096);
+        pio_reg(&e,extra,COUNT,0x42,DEST>>4);
+        pio_reg(&e,extra,COUNT,0x41,0x2100);
+        unsigned copied=gf1_register_pump(&e,sizeof(bytes));
+        assert(copied==(slot ? sizeof(bytes) : 0));
+        assert(!!e.terminal==!!slot);
+        for (unsigned i=0;i<sizeof(bytes);++i)
+            assert(ram[DEST+i]==(slot ? bytes[i] : 0xa5));
+        assert(ram[DEST-1]==0xa5 && ram[DEST+sizeof(bytes)]==0xa5);
+        assert(voice->sample.playing);
+        pcm[0]=pcm[1]=0;
+        assert(gf1_pio_mix(&e,extra,COUNT,pcm,1)==1 && pcm[0]==4096);
+    }
+    puts("GF1DMA overlap baseline: voice 0 blocks upload; voice 31 preserves upload and playback");
+}
+
 int main(void)
 {
     struct gf1_guest g;
@@ -166,5 +202,6 @@ int main(void)
     assert(!e.sample.playing && !e.terminal && ram[0x200]==0x20);
     puts("GF1 guest DMA/voice registers to deterministic PCM PASS");
     test_pio_slots();
+    test_dma_during_pio_playback();
     return 0;
 }
