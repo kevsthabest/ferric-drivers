@@ -100,6 +100,7 @@ static void test_dma_during_pio_playback(void)
         assert(gf1_guest_init(&g,1,free_port,NULL,ram,sizeof(ram)));
         gf1_register_engine_init(&e,&g,read_byte,bytes,sizeof(bytes));
         gf1_pio_init(extra,COUNT,&g);
+        pio_reg(&e,extra,COUNT,0x4c,0x0100); /* Release reset. */
         pio_reg(&e,extra,COUNT,0x4c,0x0700);
         pio_reg(&e,extra,COUNT,0x0e,0x1f00);
         ram[0]=16;
