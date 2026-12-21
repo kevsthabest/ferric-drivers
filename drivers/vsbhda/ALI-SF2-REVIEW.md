@@ -43,7 +43,7 @@ To check a SoundFont without writing a bank:
 This reports the flattened region total, largest bank/program and projected
 ASB bytes, then checks admission for the 24 and 32 MiB live loader modes.
 It uses the actual converter's deduplication and projection rules. The
-2048-region and 128-region-per-preset limits apply in either mode. A pass
+4096-region and 128-region-per-preset limits apply in either mode. A pass
 does not guarantee that all notes fit the live voice budget or that DOS
 has enough free extended memory. Nothing is written by inspection.
 
@@ -55,8 +55,10 @@ pan, filter/modulation/FX, exclusive groups, or sustained release tails.
 For looped regions it plays the sustain loop directly (no attack prefix):
 the existing ALi loop wraps to the base of each DMA sample. Out-of-range
 pitches saturate; long samples are box-filtered down to fit the hardware
-length field. Unsupported sizes/layouts are refused. The converter’s bank size cap is 32 MiB; the default DOS loader still
-admits 24 MiB. Both have 2048 regions, 128 per preset, 65536 frames per sample, and
+length field. Unsupported sizes/layouts are refused. The host converter's
+bank size cap is 32 MiB; the default DOS loader admits 24 MiB per slot
+(32 MiB with `/FALIVE32`). Both enforce 4096 regions per bank,
+128 per preset, 65536 frames per sample, and
 eight layers per note. If a note asks for more layers than the hardware
 voice scheduler can admit, it is refused rather than half-played.
 Do not treat the preview as a substitute for software /SF rendering
