@@ -1,5 +1,10 @@
 # Ferric Drivers — Stage I: independent driver distribution
 
+## ATHJOIN diagnostic candidate
+
+- Keep #77 first-connect behaviour and DMA retention. Build and review v3, which carries an optional typed failure reason without changing DOS exit code 7. Do not rerun the older package just for a detail line it cannot print.
+
+
 ## Standalone ATH5K reconnect: focused follow-up
 
 - Hold the PR #76 hardware candidate after first-connect resets. Preserve PR #75 and working Option 1 separately.

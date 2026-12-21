@@ -134,23 +134,45 @@ impl PausePoint{
     }
 }
 
-pub fn resume(
+/// Stable ATHJOIN diagnostic numbers. Zero is reserved for untagged replies.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub(crate) enum RejoinDetail {
+    RetainedState = 1, Endpoint = 2, TxPending = 3, RawRxEntry = 4,
+    Authentication = 5, Association = 6, Handshake = 7, Transport = 8,
+    KeyInstall = 9, RawRxRestore = 10,
+    #[cfg(feature="reconnect-bench")] ConnectedFilter = 11,
+    InvalidInput = 12,
+}
+impl From<Error> for RejoinDetail {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Invalid => Self::InvalidInput,
+            Error::Authentication => Self::Authentication,
+            Error::Association => Self::Association,
+            Error::Handshake => Self::Handshake,
+            Error::Transport => Self::Transport,
+            Error::KeyInstall => Self::KeyInstall,
+        }
+    }
+}
+pub(crate) fn resume(
     io:&mut impl TransportIo,point:PausePoint,sta:[u8;6],req:&WifiConnectReq,
     snonce:[u8;32],srev:u32,
-)->Result<Link,Error>{
-    if !valid(req,&snonce)||!point.matches(point.region,req){return Err(Error::Invalid);}
-    if srev==0||srev==u32::MAX||io.read(0x4020)!=srev
-        ||!transport::tx_slot_retired(io,point.region)||!transport::enable_raw_rx(io,srev){
-        return Err(Error::Transport);
-    }
+)->Result<Link,RejoinDetail>{
+    use RejoinDetail as D;
+    if !valid(req,&snonce)||!point.matches(point.region,req){return Err(D::InvalidInput);}
+    if srev==0||srev==u32::MAX||io.read(0x4020)!=srev{return Err(D::Endpoint);}
+    if !transport::tx_slot_retired(io,point.region){return Err(D::TxPending);}
+    if !transport::enable_raw_rx(io,srev){return Err(D::RawRxEntry);}
     let t=Transport{io,region:point.region,sta,ap:req.bssid,rx_index:point.rx_index};
     let mut raw=RawHandshake{transport:t,previous:point.group_replay,rx:None};
     let connected=connection::connect(&mut raw,sta,req.bssid,
         &req.ssid[..usize::from(req.ssid_len)],&req.passphrase[..usize::from(req.pass_len)],snonce)?;
-    let rx=raw.rx.ok_or(Error::KeyInstall)?;
-    if !transport::enable_raw_rx(raw.transport.io,srev){return Err(Error::Transport);}
+    let rx=raw.rx.ok_or(D::KeyInstall)?;
+    if !transport::enable_raw_rx(raw.transport.io,srev){return Err(D::RawRxRestore);}
     #[cfg(feature="reconnect-bench")]
-    if !radio::ar2413_set_connected_rx_filter(raw.transport.io){return Err(Error::Transport);}
+    if !radio::ar2413_set_connected_rx_filter(raw.transport.io){return Err(D::ConnectedFilter);}
     Ok(Link{channel:req.channel,connected,sta,ap:req.bssid,rx_index:raw.transport.rx_index,pn:1,raw_rx:Some(rx)})
 }
 

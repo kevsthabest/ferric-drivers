@@ -52,7 +52,7 @@ pub extern "C" fn ath_dos_connect(dma:u32,seg:u32,off:u32)->u32{
     let auto=dma==IMAGE_ARENA_TAG&&req.channel==0&&req.bssid==[0;6];
     let status=if cfg!(feature="connect-checkpoints")&&(dma!=IMAGE_ARENA_TAG||!crate::checkpoint::eligible()){
         5
-    }else if dma==0{ath_reconnect(&req,nonce)}else{
+    }else if dma==0{ath_reconnect(&req,nonce,&mut None)}else{
         crate::checkpoint::mark(crate::checkpoint::Stage::Enter);
         #[cfg(feature="auto-beacon")]
         if auto{
@@ -103,11 +103,17 @@ pub extern "C" fn ath_dos_rejoin(seg:u32,off:u32)->u32{
     let mut req=unsafe{core::ptr::read_unaligned(src as *const WifiConnectReq)};
     let mut nonce=unsafe{core::ptr::read_unaligned((src+160)as *const [u8;32])};
     for i in 0..192{unsafe{core::ptr::write_volatile((src+i)as *mut u8,0)}}
+    let mut detail=None;
     let status=if !state().dma.image_owned()||!crate::checkpoint::eligible(){5}
         else if crate::packet_api::ath_packet_busy()!=0{2}
-        else{ath_reconnect(&req,nonce)};
+        else{ath_reconnect(&req,nonce,&mut detail)};
     for b in &mut req.passphrase{unsafe{core::ptr::write_volatile(b,0)}}
     for b in &mut nonce{unsafe{core::ptr::write_volatile(b,0)}}
+    // Keep the low word, including ERRORLEVEL, exactly as before.
+    // Version tag in the top byte; only 0x2e uses the optional detail word.
+    if status==7 {
+        if let Some(reason)=detail{return 0xa700_0007|((reason as u32)<<16);}
+    }
     status
 }
 const RETAIN_RESPONSE_LEN:usize=14;
