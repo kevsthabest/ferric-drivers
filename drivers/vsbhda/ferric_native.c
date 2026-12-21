@@ -717,3 +717,5 @@ int ferric_native_playing(void *h)
     aui->card_infobits |= AUI_CARDINFOBIT_PLAYING;
     return 1;
 }
+
+#include "ali_hw_midi.c"

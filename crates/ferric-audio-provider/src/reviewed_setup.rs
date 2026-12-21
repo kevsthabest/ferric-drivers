@@ -504,7 +504,7 @@ pub extern "C" fn aud_setup_preflight(op: u32, token: u32) -> u32 {
         }
         return u32::from(next) << 16;
     }
-    if !matches!(op, 2 | 3 | 4 | 6 | 7) { return 4; }
+    if !matches!(op, 2 | 3 | 4 | 6 | 7 | 8) { return 4; }
     let Some(prior) = (unsafe { (*PREFLIGHT.0.get()).held }) else { return 4; };
     if token != u32::from(prior.token) { return 4; }
     if unsafe { aud_setup_fres_ready() } != 0x0001_0000 { set_grade(1); return 7; }
@@ -522,7 +522,7 @@ pub extern "C" fn aud_setup_preflight(op: u32, token: u32) -> u32 {
         unsafe { (*PREFLIGHT.0.get()).held = Some(Preflight { playback_held: true, ..prior }); }
         return token << 16;
     }
-    if op == 7 {
+    if op == 7 || op == 8 {
         // Explicit experimental grant: no writes to controller, PCI, or PIC.
         // The endpoint is already exclusively reserved in FRES. Only voice 0
         // may be live and voice 1's interrupt must not be pending or enabled.
@@ -534,7 +534,7 @@ pub extern "C" fn aud_setup_preflight(op: u32, token: u32) -> u32 {
             return 7;
         }
         unsafe { (*PREFLIGHT.0.get()).held = Some(Preflight { synth_granted: true, ..prior }); }
-        return 3 << 16; // voice mask 0b11, not a replacement token
+        return if op == 7 { 3 << 16 } else { 0x4d32 << 16 }; // bounded builtin synth profile
     }
     if op == 6 {
         // Only the already-promoted, idle 00:06.0 audio function. The
