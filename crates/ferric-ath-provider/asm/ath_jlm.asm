@@ -520,6 +520,9 @@ dispatch:
 .packet_state_done:
  mov [ebp+CLIENT_EAX],eax
  mov word [ebp+CLIENT_EBX],0x5758
+ xor eax,eax
+ in al,0xa1
+ mov [ebp+CLIENT_ECX],eax
  jmp .done
 %endif
 %ifdef PACKET_TELEMETRY
@@ -845,11 +848,9 @@ packet_install:
     VMMCall VMM_HOOK_V86_INT_CHAIN
     jc .rollback
     mov dword [timer_hooked],1
-    mov eax,IRQ11_VECTOR
-    mov esi,_irq11_hookproc
-    VMMCall VMM_HOOK_V86_INT_CHAIN
-    jc .rollback
-    mov dword [irq11_hooked],1
+    ; Polling-only (Fix iii-b): do not hook IRQ11_VECTOR so AR2413 never
+    ; shares level-triggered IRQ 11 or reads MMIO on peer IRQ 11s; INT 1Ch
+    ; timer_hook drains RX. Leave irq11_hooked at 0 so packet_remove skips it.
 %ifdef PACKET_BENCH
     ; Do not publish over an incumbent that changed during admission.
     mov eax,[old_vector]
@@ -1107,6 +1108,7 @@ _net_drain_upcalls:
     pop edi
     pop esi
     VMMCall VMM_BEGIN_NEST_EXEC
+    and dword [ebp + CLIENT_EFLAGS], ~0x200 ; keep IF=0 across nested upcall
     cmp dword [net_upcall_buf + 4], 0
     jne .net_phase1
     mov dword [ebp + CLIENT_EAX], 0     ; phase 0: offer a buffer

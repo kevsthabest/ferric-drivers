@@ -64,6 +64,8 @@ class PacketClient(unittest.TestCase):
                     vm.mem_write((g(UC_X86_REG_ES)<<4)+g(UC_X86_REG_DI),struct.pack("<18I",*sample))
                 s(UC_X86_REG_AX,(0 if ready else 5) if telemetry else int(ready))
                 s(UC_X86_REG_BX,marker)
+                if not telemetry:
+                    s(UC_X86_REG_CX,0x85)
                 c(False)
             elif number == 0x60:
                 # Unicorn reports software INT without dispatching the IVT.
@@ -108,6 +110,11 @@ class PacketClient(unittest.TestCase):
         self.assertIsInstance(dot[-1],int)
         name = "ATHNET" if telemetry else "ATHPKT"
         self.assertIn(f"{name}: status={dot[-1]}".encode(),output)
+        if not telemetry:
+            if resident and marker == 0x5758:
+                self.assertIn(b"a1=85",output)
+            else:
+                self.assertNotIn(b"a1=",output)
         self.assertEqual(vm.reg_read(UC_X86_REG_SS),program)
         return (dot[-1], funcs, bytes(output)) if telemetry else (dot[-1], funcs)
 
@@ -192,7 +199,7 @@ class PacketInstall(unittest.TestCase):
             service,device=struct.unpack("<HH",vm.mem_read(eip,4))
             calls.append((device,service))
             self.assertIn((device,service),[(1,4),(1,0x24),(0xfd0b,3),(0xfd0b,4)])
-            if race and calls.count((1,4))==3:
+            if race and calls.count((1,4))==2:
                 vm.mem_write(0x180,struct.pack("<I",0x71000000))
             vm.reg_write(UC_X86_REG_EAX,0)
             vm.reg_write(UC_X86_REG_EFLAGS,vm.reg_read(UC_X86_REG_EFLAGS)&~1)
@@ -209,12 +216,12 @@ class PacketInstall(unittest.TestCase):
 
     def test_owners_are_installed_only_after_both_claims_and_hooks(self):
         self.assertEqual(self.run_install(),(0,0x60000000,0x6000,
-                         [(0xfd0b,3),(0xfd0b,3),(1,4),(1,4),(1,4)]))
+                         [(0xfd0b,3),(0xfd0b,3),(1,4),(1,4)]))
 
     def test_changed_incumbent_is_not_overwritten_and_admission_unwinds(self):
         self.assertEqual(self.run_install(race=True),(2,0x71000000,0,
-                         [(0xfd0b,3),(0xfd0b,3),(1,4),(1,4),(1,4),
-                          (1,0x24),(1,0x24),(1,0x24),(0xfd0b,4),(0xfd0b,4)]))
+                         [(0xfd0b,3),(0xfd0b,3),(1,4),(1,4),
+                          (1,0x24),(1,0x24),(0xfd0b,4),(0xfd0b,4)]))
 
     def run_hook(self, name, *, owner=True, recursive=False):
         vm=Uc(UC_ARCH_X86,UC_MODE_32)
