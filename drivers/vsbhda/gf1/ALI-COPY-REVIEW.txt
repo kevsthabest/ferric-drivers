@@ -12,6 +12,10 @@ Proposed first test, pending review of the remaining incumbent gate:
 3. In that directory, JLOAD the packaged FRES.JLM, then ALIASET.JLM, then
    QPIEMU.DLL. Stop on any error. Verify HDPMI using HDPMI.TXT and run the
    known-good 3.24 executable with -r. Do NOT use the 3.20 root copy.
+   GUSALI /FGUSCHECK verifies FD0D identity, ABI and passive route only,
+   in the same protected-mode context as the launcher, before any trap
+   probing or lease acquisition. It does not install anything. Stop if it
+   reports absence, unavailable lookup, or a nonzero refusal status.
 4. SET BLASTER=A220 I5 D1 H5 T6
    GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 /B2 /PS2048 /F48000
 5. If native admission, local reset, PCM/DMA preparation, voice movement,

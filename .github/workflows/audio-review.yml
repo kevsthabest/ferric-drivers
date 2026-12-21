@@ -157,8 +157,8 @@ jobs:
           if-no-files-found: error
       - name: Verify simultaneous GF1 voices and independent stop in FreeDOS
         run: |
-          docker run --rm -v "$PWD:/work" -w /work ferric-audio-check sh -ec '
-            python3 drivers/vsbhda/gf1/pio-pair-dos.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL
+          docker run --rm -v "$PWD:/work" -v "$RUNNER_TEMP/audio-fres/out:/fres:ro" -w /work ferric-audio-check sh -ec '
+            python3 drivers/vsbhda/gf1/pio-pair-dos.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL /fres/FRES.JLM
           '
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

@@ -17,10 +17,39 @@ assert 0 < len(blob) <= 256
 Path("src/gf1/probe_blob.h").write_text(
     "static const uint8_t gus_blob[] = {" + ",".join(map(str,blob)) + "};\n")
 edit("MAIN.C", [
-    ('uint8_t bOMode;', '#define GUS_NATIVE_LAUNCHER 0\n#include "gf1/probe.inc"\nuint8_t bOMode;'),
+    ('uint8_t bOMode;', '''#define GUS_NATIVE_LAUNCHER 0
+#include "gf1/probe.inc"
+#if GUS_NATIVE_LAUNCHER
+static int gus_fd0d_check(void)
+{
+    extern const char *ferric_native_check_fd0d(int *);
+    int status = 0;
+    const char *reason = ferric_native_check_fd0d(&status);
+    if (!reason)
+        return 0;
+    if (status)
+        printf("GUSALI: %s (status=%d)\\n",reason,status);
+    else
+        printf("GUSALI: %s\\n",reason);
+    return 1;
+}
+#endif
+uint8_t bOMode;'''),
     ('    bOMode = IsDebuggerPresent() ? OM_DEBUGGER : OM_DOS;',
      '''#if GUS_NATIVE_LAUNCHER
     bOMode = OM_DOS;
+    if (argc == 2 && !strcmp(argv[1], "/FGUSCHECK")) {
+        int selector = 0;
+        int result;
+        _linear_rmstack = _get_linear_rmstack(&selector);
+        result = gus_fd0d_check();
+        if (selector)
+            __dpmi_free_dos_memory(selector);
+        _linear_rmstack = 0;
+        if (!result)
+            printf("GUSALI: %s\\n","FD0D passive readiness confirmed; no SB probe or trap changes");
+        return result;
+    }
     if (argc < 2 || strcmp(argv[1], "/FGUSALI")) {
         printf("GUSALI: %s\\n","explicit /FGUSALI required");
         return 1;
@@ -53,16 +82,8 @@ edit("MAIN.C", [
      '''#if GUS_NATIVE_LAUNCHER
     /* Never touch the SB DSP reset port to decide whether to proceed. If
      * changing this gate, preserve refusal BEFORE QPI/HDPMI trap probing. */
-    {
-        __dpmi_regs presence = {0};
-        presence.x.ax = 0x1684;
-        presence.x.bx = 0xfd0d;
-        if (__dpmi_simulate_real_mode_interrupt(0x2f,&presence) ||
-            !(presence.x.es | presence.x.di)) {
-            printf("GUSALI: %s\\n","FD0D provider absent; no SB probe or trap changes");
-            return 1;
-        }
-    }
+    if (gus_fd0d_check())
+        return 1;
 #else
     if ( IsInstalled() ) {
         printf("SB found - probably VSBHDA already installed\\n" );

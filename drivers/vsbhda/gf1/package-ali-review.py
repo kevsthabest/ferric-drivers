@@ -10,6 +10,8 @@ out=Path("out")
 check=(out/"GF1PAIR.TXT").read_text()
 assert "GF1PAIR: 500/750Hz stereo overlap=" in check
 assert check.count("GUSALI: FD0D provider absent; no SB probe or trap changes")==4
+assert check.count("GUSALI: FD0D readiness refused before trap checks (status=7)")==1
+assert "GUSALI: real ALIASET V86 identity and ABI verified; no native route as expected PASS" in check
 with ZipFile(out/"ali-native-release/ALI-NATIVE-GAME.zip") as z:
     members={n:z.read(n) for n in ("ALIASET.JLM","FRES.JLM","QPIEMU.DLL","ALITRACE.COM")}
     members["NATIVE.TXT"]=z.read("PROVENANCE.TXT")
@@ -18,7 +20,7 @@ members["GUSALI.EXE"]=(out/"vsbhda/GUSALI.EXE").read_bytes()
 members["GF1PAIR.COM"]=(out/"GF1PAIR.COM").read_bytes()
 b=members["GUSALI.EXE"]
 off,=unpack_from("<I",b,0x3c)
-assert b[off:off+4]==b"PX\0\0" and b"/FGUSALI" in b and b"FALINATIVE" in b
+assert b[off:off+4]==b"PX\0\0" and b"/FGUSALI" in b and b"FALINATIVE" in b and b"/FGUSCHECK" in b
 assert b"/FGUSALI" not in (out/"vsbhda/VSBHDA.EXE").read_bytes()
 members["HDPMI.TXT"]=(
     "Reference rehearsal: HX RT 2.24 HDPMI32i.EXE (3.24)\r\n"

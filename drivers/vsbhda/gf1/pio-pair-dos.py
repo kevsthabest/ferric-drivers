@@ -5,6 +5,7 @@ from pathlib import Path
 from array import array
 import hashlib
 import io
+import struct
 import runpy
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import zipfile
 
 root=Path(__file__).resolve().parents[3]
 smoke=runpy.run_path(str(root/"crates/ferric-audio-provider/qemu-smoke.py"))
-base, drop, qpi=map(Path,sys.argv[1:])
+base, drop, qpi, fres=map(Path,sys.argv[1:])
 archive=subprocess.check_output(["curl","--proto","=https","-fsSL","--max-time","45",
     "https://github.com/Baron-von-Riedesel/HX/releases/download/v2.24/HXRT224.zip"])
 with zipfile.ZipFile(io.BytesIO(archive)) as z:
@@ -63,6 +64,22 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
     guest=Path(tmp)/"GF1PAIR.COM"
     subprocess.run(["nasm","-f","bin",str(Path(__file__).with_suffix(".asm")),
                     "-o",str(guest)],check=True)
+    # Build a test-only *Jemm JLM*, since a chained DOS INT2F TSR does
+    # not provide the same FD0D discovery behavior in the V86 route.
+    # The ordinary matching ALIASET.JLM remains unchanged and is tested below.
+    obj=Path(tmp)/"busy.obj"
+    dll=Path(tmp)/"busy.dll"
+    busy=Path(tmp)/"ALIBUSY.JLM"
+    subprocess.run(["nasm","-DAUDIO_SETUP=1","-DGUS_TEST_BUSY=1","-f","win32",
+                    "-o",str(obj),str(root/"crates/ferric-audio-provider/asm/aliaud_jlm.asm")],check=True)
+    subprocess.run(["wlink","format","windows","nt","dll","runtime","native",
+                    "file",f"{obj},{(base.parent/'aliaset_core.obj').resolve()}",
+                    "name",str(dll),"option","start=DllMain,quiet","export","_ddb.1"],check=True)
+    payload=bytearray(dll.read_bytes())
+    offset,=struct.unpack_from("<I",payload,60)
+    assert payload[offset:offset+4] == b"PE\0\0"
+    payload[offset+1]=ord("X")
+    busy.write_bytes(payload)
     def launch(command,*args,**kwargs):
         assert command[0]=="qemu-system-i386"
         command=list(command)
@@ -74,7 +91,35 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
         "subprocess":types.SimpleNamespace(Popen=launch,run=subprocess.run,
             DEVNULL=subprocess.DEVNULL,TimeoutExpired=subprocess.TimeoutExpired)},
         argdefs=orig.__defaults__)
-    serial=runner(base,[(guest,"GF1PAIR.COM"),(drop/"GUSPROBE.EXE","GUSPROBE.EXE"),
+    # Use the real same-build ALIASET JLM, not the busy DOS INT2F stub.
+    # ICH QEMU has no native ALi, so provider *discovery* must succeed while
+    # the passive op5 route check safely refuses status 1.
+    discovery=orig(base,[(guest,"GF1PAIR.COM"),(drop/"GUSALI.EXE","GUSALI.EXE"),
+        (base.parent/"ALIASET.JLM","ALIASET.JLM"),(base.parent/"ALISCHK.COM","ALISCHK.COM"),
+        (fres,"FRES.JLM"),(qpi,"QPIEMU.DLL")],[
+        "JLOAD FRES.JLM > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "JLOAD ALIASET.JLM > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "JLOAD QPIEMU.DLL > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "HDPMI32I -r > COM1",
+        "ALISCHK /G > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "SET BLASTER=","GUSALI /FGUSCHECK > COM1","IF NOT ERRORLEVEL 1 GOTO BAD",
+        "SET BLASTER=A220 I99 D9 H9 T9",
+        "GUSALI /FGUSCHECK > COM1","IF NOT ERRORLEVEL 1 GOTO BAD",
+        "SET BLASTER=A220 I5 D1 H5 T6",
+        "GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
+        "IF NOT ERRORLEVEL 1 GOTO BAD",
+        "ALISCHK /G > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "ECHO ALIAUD-SMOKE-PASS > COM1","GOTO DONE",
+        ":BAD","ECHO ALIAUD-SMOKE-FAIL > COM1",
+        ":DONE","ECHO ALIAUD-SMOKE-DONE > COM1"
+    ],fixtures=[("HDPMI32I.EXE",host)])
+    assert "HDPMI32 now resident" in discovery
+    assert "FD0D provider absent" not in discovery
+    assert "GUSALI: checking native ALi admission" not in discovery
+    assert discovery.count("GUSALI: FD0D readiness refused before trap checks (status=1)")==3
+    marker="GUSALI: real ALIASET V86 identity and ABI verified; no native route as expected PASS"
+    print(marker,flush=True)
+    serial=runner(base,[(busy,"ALIBUSY.JLM"),(guest,"GF1PAIR.COM"),(drop/"GUSPROBE.EXE","GUSPROBE.EXE"),
         (drop/"GUSALI.EXE","GUSALI.EXE"),(drop/"ICHIRQ.DRV","ICH.DRV"),(qpi,"QPIEMU.DLL")],[
         "JLOAD QPIEMU.DLL > COM1","IF ERRORLEVEL 1 GOTO BAD","HDPMI32I -r > COM1",
         "SET BLASTER=A220 I5 D1 H5 T6",
@@ -86,6 +131,9 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
         "IF ERRORLEVEL 1 GOTO BAD",
         "GUSALI /FGUSALI /I5 /D1 /H5 /T6 /P0 > COM1","IF NOT ERRORLEVEL 1 GOTO BAD",
         "GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
+        "IF NOT ERRORLEVEL 1 GOTO BAD",
+        "JLOAD ALIBUSY.JLM > COM1","IF ERRORLEVEL 1 GOTO BAD",
+        "GUSALI /FGUSALI /FALINATIVE /I5 /D1 /H5 /T6 /P0 > COM1",
         "IF NOT ERRORLEVEL 1 GOTO BAD","GF1PAIR > COM1","IF ERRORLEVEL 1 GOTO BAD",
         "ECHO ALIAUD-SMOKE-PASS > COM1","GOTO DONE",":BAD","ECHO ALIAUD-SMOKE-FAIL > COM1",
         ":DONE","ECHO ALIAUD-SMOKE-DONE > COM1"
@@ -93,6 +141,7 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
     assert "GUSALI: explicit /FGUSALI required" in serial
     assert serial.count("GUSALI: FD0D provider absent; no SB probe or trap changes")==4
     assert "GUSALI: checking native ALi admission" not in serial
+    assert serial.count("GUSALI: FD0D readiness refused before trap checks (status=7)")==1
     assert serial.count("resident shared-DMA mixer armed")==1
     markers=["both voices","left only","both stopped"]
     offsets=[serial.index("GF1PAIR: "+m) for m in markers]
@@ -101,4 +150,4 @@ with tempfile.TemporaryDirectory(prefix="gf1-pair-") as tmp:
     print(evidence,flush=True)
     (base.parent/"GF1PAIR.COM").write_bytes(guest.read_bytes())
     (base.parent/"GF1PAIR.WAV").write_bytes(wav.read_bytes())
-    (base.parent/"GF1PAIR.TXT").write_text(serial+"\n"+evidence+"\n")
+    (base.parent/"GF1PAIR.TXT").write_text(serial+"\n"+evidence+"\n"+discovery+"\n"+marker+"\n")
