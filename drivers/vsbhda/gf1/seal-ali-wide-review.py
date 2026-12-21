@@ -1,0 +1,55 @@
+"""Seal a review-only delta against the independently pinned #258 archive."""
+from hashlib import sha256
+from io import BytesIO
+import os
+from pathlib import Path
+import sys
+from zipfile import ZipFile, ZIP_DEFLATED
+
+def digest(b):
+    return sha256(b).hexdigest()
+
+outer = Path(sys.argv[1]).read_bytes()
+assert digest(outer) == "5b3019b0712c162e875949e1fcd0ffd565de1540835b980edc22ac90b60707fd"
+with ZipFile(BytesIO(outer)) as z:
+    original = z.read("GUS-ALI-COPY-REVIEW.zip")
+assert digest(original) == "9a4e8a6fa2ed447d5f2328e53940796be7fe56357c15498397a38a253d981f5c"
+with ZipFile(BytesIO(original)) as z:
+    assert len(z.namelist()) == len(set(z.namelist()))
+    members = {n: z.read(n) for n in z.namelist()}
+old = dict(members)
+manifest = dict((n, h) for h, n in (line.split() for line in old["SHA256SUMS"].decode().splitlines()))
+assert set(manifest) == set(old) - {"SHA256SUMS"}
+for n, h in manifest.items():
+    assert digest(old[n]) == h
+assert b"source_head=ce8e678373859ac0aa20994c7e0a5157be0a1812" in old["NATIVE.TXT"]
+for n, prefix in {"FRES.JLM":"0b3ba728","ALIASET.JLM":"f8beafc1","QPIEMU.DLL":"005ed2b7","ALITRACE.COM":"8569bafd"}.items():
+    assert manifest[n].startswith(prefix)
+    print(f"Preserved {n} SHA256={manifest[n]}")
+assert b"5289ec1bab63d82b1ded2ce84be53534c6eca9f1c7d1f3d45f40e7e4d39b1058" in old["HDPMI.TXT"]
+check = Path("out/GF1PAIR.TXT").read_text()
+assert "500/750Hz stereo overlap=" in check
+assert "FD0D readiness refused before trap checks (status=7)" in check
+assert "real ALIASET V86 identity and ABI verified; no native route as expected PASS" in check
+exe = Path("out/vsbhda/GUSALI.EXE").read_bytes()
+assert exe != old["GUSALI.EXE"]
+assert all(x in exe for x in (b"/FGUSCHECK", b"/FGUSALI", b"FALINATIVE"))
+assert all(x not in exe for x in (b"/FGUSXFER", b"/FGUSAUTO", b"/FGUSIRQ7"))
+assert b"/FGUSALI" not in Path("out/vsbhda/VSBHDA.EXE").read_bytes()
+members["GUSALI.EXE"] = exe
+members["README.TXT"] = Path("drivers/vsbhda/gf1/ALI-WIDE-REVIEW.txt").read_bytes()
+members["WIDE.TXT"] = ("OFF-MACHINE REVIEW ONLY\r\nBase artifact 17082150733; workflow run 49977504793\r\n"
+                       f"wide_source_head={os.environ['FERRIC_SOURCE_HEAD']}\r\n"
+                       f"old_GUSALI={manifest['GUSALI.EXE']}\r\nnew_GUSALI={digest(exe)}\r\n").encode()
+members["SHA256SUMS"] = "".join(f"{digest(d)}  {n}\n" for n,d in sorted(members.items()) if n!="SHA256SUMS").encode()
+assert {n for n in old if old[n] != members[n]} == {"GUSALI.EXE","README.TXT","SHA256SUMS"}
+out = Path("out/gus-ali-wide-review")
+out.mkdir(exist_ok=True)
+path = out / "GUS-ALI-WIDE-REVIEW.zip"
+with ZipFile(path, "w", ZIP_DEFLATED) as z:
+    for n,d in sorted(members.items()):
+        z.writestr(n,d)
+with ZipFile(path) as z:
+    assert z.testzip() is None and all(z.read(n)==d for n,d in members.items())
+path.with_suffix(".zip.sha256").write_text(f"{digest(path.read_bytes())}  {path.name}\n")
+print("OFF-MACHINE ONLY", digest(path.read_bytes()), "GUSALI SHA256", digest(exe))
