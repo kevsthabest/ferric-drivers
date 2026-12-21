@@ -199,7 +199,22 @@ dispatch:
  push eax
  movzx eax,word [ebp+CLIENT_ESI] ; operation
  push eax
+%ifdef GUS_TEST_BUSY
+ ; Only for the quarantined QEMU JLM built by pio-pair-dos.py. Preserve the
+ ; genuine FD0D DDB/trampoline and ABI discovery but never enter real op 5.
+ mov eax,1
+ cmp word [ebp+CLIENT_ESI],5
+ jne .test_busy_not_ready
+ mov eax,7
+ jmp .test_busy_done
+.test_busy_not_ready:
+ cmp word [ebp+CLIENT_ESI],0
+ jne .test_busy_done
+ mov eax,0x40000
+.test_busy_done:
+%else
  call aud_setup_preflight
+%endif
  mov esp,edi
  pop edi
  mov ecx,eax

@@ -29,10 +29,20 @@ static int moving_cursor, sticky_global, sticky_volume, defaults_drift;
 static unsigned defaults_writes, config_calls;
 static int refuse_config, reset_latches_timer;
 static int busy, pic_masked = 1, absent, bad_codec, mismatch;
+static int lookup_fails, lookup_absent;
+static unsigned lookup_calls;
 void *NearPtr(unsigned long p) { assert(p == _linear_rmstack); return scratch; }
 int __dpmi_simulate_real_mode_procedure_retf(__dpmi_regs *r)
 {
-    if (r->x.ax==0x1684) { r->x.es=0x1000; r->x.di=0x30; return 0; }
+    if (r->x.ax==0x1684) {
+        assert(r->x.bx == 0xfd0d && r->x.cs == _linear_rmstack >> 4 &&
+               r->x.ip == (_linear_rmstack & 15));
+        assert(scratch[0] == 0xcd && scratch[1] == 0x2f && scratch[2] == 0xcb);
+        ++lookup_calls;
+        if (lookup_fails) return -1;
+        if (!lookup_absent) { r->x.es=0x1000; r->x.di=0x30; }
+        return 0;
+    }
     assert(r->x.cs == 0x1000 && r->x.ip == 0x30);
     if (r->x.ax==0) { r->x.ax=0x0101; r->x.bx=0xfd0d; r->x.cx=0x484c; r->x.dx=0x414c; return 0; }
     assert(r->x.ax==8 && r->x.cx==0x5052);
@@ -132,6 +142,25 @@ int main(int argc, char **argv)
 {
     struct audioout_info_s a;
     struct native_card c;
+    int status = 99;
+    const unsigned char expected_scratch[] = {1, 2, 3, 4};
+    init(&a,&c);
+    memcpy(scratch, expected_scratch, sizeof(scratch));
+    _linear_rmstack=0;
+    assert(strstr(ferric_native_check_fd0d(&status), "lookup unavailable") &&
+           status==0 && !lookup_calls);
+    _linear_rmstack=0x2000U;
+    lookup_fails=1;
+    assert(strstr(ferric_native_check_fd0d(&status), "lookup failed") && status==0);
+    assert(!memcmp(scratch, expected_scratch, sizeof(scratch)));
+    lookup_fails=0; lookup_absent=1;
+    assert(strstr(ferric_native_check_fd0d(&status), "provider absent") && status==0);
+    lookup_absent=0;
+    absent=1;
+    assert(strstr(ferric_native_check_fd0d(&status), "readiness refused") && status==1);
+    absent=0;
+    assert(!ferric_native_check_fd0d(&status) && status==0 && lookup_calls==4);
+    assert(!memcmp(scratch, expected_scratch, sizeof(scratch)) && !io_writes && !reserved);
     init(&a,&c); absent=1; assert(!native_detect(&a) && !reserved && !io_writes);
     init(&a,&c); assert(native_detect(&a) && a.card_irq==11 && !reserved);
     assert(!ferric_native_buffer(&a,0x3ffff800UL,ringmem,4096,2048));
