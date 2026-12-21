@@ -28,7 +28,8 @@ struct native_card {
     unsigned rate;
     int mapped;
     volatile uint32_t trace_irqs, trace_blocks, trace_nonzero;
-    uint8_t trace_snapshot[18];
+    volatile uint32_t trace_refill_invalid, trace_refill_equal, trace_refill_room;
+    uint8_t trace_snapshot[32];
 };
 
 static int native_request(struct native_card *c, uint16_t op, uint16_t token,
@@ -117,26 +118,41 @@ static unsigned native_position(struct audioout_info_s *aui)
 
 /* A modulo cursor cannot establish how many laps elapsed. Recheck only
  * the current write window, and refuse ambiguous equality or invalid CSO.
- * Do not advance the producer on refusal: the next IRQ may have room. */
-static int native_refill_fits(struct audioout_info_s *aui, unsigned samples)
+ * Return only whole stereo frames that fit with the same safety gap.
+ * Zero means no valid write window; the caller must not advance on zero. */
+static unsigned native_refill_limit(struct audioout_info_s *aui, unsigned samples)
 {
     struct native_card *c = aui->card_private_data;
-    unsigned cursor, put = aui->card_dmalastput, room;
+    unsigned cursor, put = aui->card_dmalastput, room, limit;
     if (!c->adapter.started || aui->card_dmasize != NATIVE_BYTES ||
         aui->sampleshift_card != 1 || !samples || samples > NATIVE_BYTES / 2 ||
         (samples & 1) || put >= NATIVE_BYTES || (put & 3) ||
         (inpd(NATIVE_BASE + 0xa0) & 0x1f) != 0)
-        return 0;
+        goto invalid;
     cursor = inpw(NATIVE_BASE + 0xe2);
     if (cursor >= NATIVE_BYTES / 4 ||
         (inpd(NATIVE_BASE + 0xa0) & 0x1f) != 0)
-        return 0;
+        goto invalid;
     cursor *= 4;
-    if (cursor == put)
+    if (cursor == put) {
+        if (ferric_native_trace_requested)
+            c->trace_refill_equal++;
         return 0;
+    }
     room = cursor > put ? cursor - put : NATIVE_BYTES - put + cursor;
-    return room > aui->card_buffer_protection &&
-        samples * 2 <= room - aui->card_buffer_protection;
+    limit = room > aui->card_buffer_protection ?
+        ((room - aui->card_buffer_protection) / 4U) * 2U : 0;
+    if (samples > limit) {
+        if (ferric_native_trace_requested)
+            c->trace_refill_room++;
+        return limit;
+    }
+    return samples;
+
+invalid:
+    if (ferric_native_trace_requested)
+        c->trace_refill_invalid++;
+    return 0;
 }
 
 static int native_interrupt(void *opaque)
@@ -197,7 +213,7 @@ int ferric_native_trace_read(void *h, unsigned index)
     uint16_t cso;
     uint8_t *d;
     if (!ferric_native_trace_requested || !ferric_native_selected(h) ||
-        index < 0xe0 || index >= 0xe0 + 18)
+        index < 0xe0 || index > 0xff)
         return -1;
     c = aui->card_private_data;
     if (!c->adapter.started)
@@ -213,6 +229,11 @@ int ferric_native_trace_read(void *h, unsigned index)
         trace_dword(d + 6, c->trace_irqs);
         trace_dword(d + 10, c->trace_blocks);
         trace_dword(d + 14, c->trace_nonzero);
+        /* Keep the original 18-byte report ABI; append an optional trailer. */
+        d[18] = 'R'; d[19] = 'F';
+        trace_dword(d + 20, c->trace_refill_invalid);
+        trace_dword(d + 24, c->trace_refill_equal);
+        trace_dword(d + 28, c->trace_refill_room);
     }
     return d[index - 0xe0];
 }

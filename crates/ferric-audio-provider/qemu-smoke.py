@@ -248,6 +248,9 @@ def main():
             "VSBHDA /FSFTEST:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "VSBHDA /FMIX16:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
             "VSBHDA /FMIX64:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "VSBHDA /FASFCHECK:FXTONE.SF2 > COM1", "IF ERRORLEVEL 1 GOTO BAD",
+            "VSBHDA /FASFCHECK:MISSING.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
+            "VSBHDA /FASFCHECK:FXBAD.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
             "VSBHDA /FSFTEST:MISSING.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
             "VSBHDA /FSFTEST:FXBAD.SF2 > COM1", "IF NOT ERRORLEVEL 1 GOTO BAD",
         ] if args.require_loader_guard else []
@@ -280,6 +283,8 @@ def main():
                 raise SystemExit("VSBHDA checked XMS ring probe failed")
             if serial.count("FERRIC-SF-RENDER-PASS") != 1 or serial.count("FERRIC-SF-REFUSED 1") != 2:
                 raise SystemExit("VSBHDA SoundFont synthesis or negative controls failed")
+            if serial.count("ALISF: direct load PASS") != 1 or serial.count("ALISF: direct load refused") != 2:
+                raise SystemExit("Direct hardware SoundFont XMS load or negative controls failed")
             for cap in (16, 64):
                 marker = f"ALIMIXBENCH: cap={cap} peak={cap} min={cap} pcm_blocks=128 frames=65536 rate=48000"
                 if serial.count(marker) != 1:

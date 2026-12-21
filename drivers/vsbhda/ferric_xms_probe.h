@@ -34,31 +34,31 @@ static int ferric_xms_call(const struct ferric_xms_entry *entry,
     return 1;
 }
 static int ferric_xms_info(const struct ferric_xms_entry *entry,
-                           uint16_t handle, unsigned locks)
+                           uint16_t handle, unsigned locks, unsigned kib)
 {
     __dpmi_regs r;
     return ferric_xms_call(entry, 0x0e00, handle, &r) &&
-        r.h.bh == locks && r.x.dx == FXMS_KIB;
+        r.h.bh == locks && r.x.dx == kib;
 }
 
 enum ferric_xms_state { FXMS_EMPTY, FXMS_PINNED, FXMS_RETAINED };
 struct ferric_xms_ring {
     struct ferric_xms_entry xms;
     __dpmi_meminfo map;
-    uint16_t handle;
+    uint16_t handle, kib;
     uint32_t physical;
     enum ferric_xms_state state;
 };
 
 static int ferric_xms_release_lock(struct ferric_xms_ring *ring)
 {
-    if (!ferric_xms_info(&ring->xms, ring->handle, 1) ||
+    if (!ferric_xms_info(&ring->xms, ring->handle, 1, ring->kib) ||
         !ferric_xms_call(&ring->xms, 0x0d00, ring->handle, 0) ||
-        !ferric_xms_info(&ring->xms, ring->handle, 0))
+        !ferric_xms_info(&ring->xms, ring->handle, 0, ring->kib))
         return 10;
     if (!ferric_xms_call(&ring->xms, 0x0a00, ring->handle, 0))
         return 11;
-    ring->handle = 0;
+    ring->handle = ring->kib = 0;
     ring->physical = 0;
     ring->map.address = 0;
     ring->state = FXMS_EMPTY;
@@ -76,41 +76,47 @@ static int ferric_xms_unpin(struct ferric_xms_ring *ring)
     return ferric_xms_release_lock(ring);
 }
 
-static int ferric_xms_pin(struct ferric_xms_ring *ring)
+static int ferric_xms_pin_size(struct ferric_xms_ring *ring, unsigned kib)
 {
     __dpmi_regs r;
-    if (ring->state != FXMS_EMPTY)
+    if (ring->state != FXMS_EMPTY || !kib || kib > 24U * 1024U)
         return 12;
     if (!ferric_xms_entry(&ring->xms))
         return 1;
     ring->state = FXMS_RETAINED;
-    if (!ferric_xms_call(&ring->xms, 0x0900, FXMS_KIB, &r) || !r.x.dx)
+    ring->kib = (uint16_t)kib;
+    if (!ferric_xms_call(&ring->xms, 0x0900, ring->kib, &r) || !r.x.dx)
         return 2;
     ring->handle = r.x.dx;
-    if (!ferric_xms_info(&ring->xms, ring->handle, 0))
+    if (!ferric_xms_info(&ring->xms, ring->handle, 0, ring->kib))
         return 3;
     if (!ferric_xms_call(&ring->xms, 0x0c00, ring->handle, &r))
         return 4;
     ring->physical = ((uint32_t)r.x.dx << 16) | r.x.bx;
-    if (!ferric_xms_info(&ring->xms, ring->handle, 1))
+    if (!ferric_xms_info(&ring->xms, ring->handle, 1, ring->kib))
         return 5;
     if (ring->physical < 0x100000UL || (ring->physical & 1023U) ||
-        ring->physical > 0x3fffffffUL - (FXMS_BYTES - 1U)) {
+        ring->physical > 0x3fffffffUL - (ring->kib * 1024UL - 1U)) {
         int result = ferric_xms_release_lock(ring);
         return result ? result : 6;
     }
     ring->map.address = ring->physical;
-    ring->map.size = FXMS_BYTES;
+    ring->map.size = ring->kib * 1024UL;
     /* Do not guess whether an unconfirmed mapping or lock is still live. */
     if (__dpmi_physical_address_mapping(&ring->map))
         return 7;
     ring->state = FXMS_PINNED;
-    if (!ring->map.address || ring->map.address > 0xffffffffUL - (FXMS_BYTES - 1U) ||
+    if (!ring->map.address || ring->map.address > 0xffffffffUL - (ring->kib * 1024UL - 1U) ||
         (ring->map.address & 3U)) {
         int result = ferric_xms_unpin(ring);
         return result ? result : 8;
     }
     return 0;
+}
+
+static int ferric_xms_pin(struct ferric_xms_ring *ring)
+{
+    return ferric_xms_pin_size(ring, FXMS_KIB);
 }
 
 static int ferric_xms_probe(void)
