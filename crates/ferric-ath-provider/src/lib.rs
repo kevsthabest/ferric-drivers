@@ -391,22 +391,13 @@ pub extern "C" fn ath_irq_ack()->u32{
     ferric_ath5k::engine::ack_irq(&mut mmio)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn ath_irq_enable(enable:u32){
+pub extern "C" fn ath_irq_enable(_enable:u32){
     let s=state();
     if s.linear==0{return;}
     let mut mmio=registers::Mmio(s.linear);
-    ferric_ath5k::engine::set_irq_rx(&mut mmio,enable!=0);
-    #[cfg(target_arch="x86")]
-    if enable!=0 {
-        // Unmask IRQ 11 on slave PIC (0xA1 bit 3) and cascade IRQ 2 on master PIC (0x21 bit 2).
-        unsafe {
-            let mut m: u8;
-            core::arch::asm!("in al, 0xa1", out("al") m, options(nomem, nostack));
-            core::arch::asm!("out 0xa1, al", in("al") m & !0x08, options(nomem, nostack));
-            core::arch::asm!("in al, 0x21", out("al") m, options(nomem, nostack));
-            core::arch::asm!("out 0x21, al", in("al") m & !0x04, options(nomem, nostack));
-        }
-    }
+    // Polling-only (Fix iii-b): keep AR2413 RX IRQs masked and do not touch
+    // shared level-triggered PCI IRQ 11 on the PIC; INT 1Ch timer_hook drains RX.
+    ferric_ath5k::engine::set_irq_rx(&mut mmio,false);
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn ath_timer_tick(){

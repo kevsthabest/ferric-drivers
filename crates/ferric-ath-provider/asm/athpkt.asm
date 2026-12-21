@@ -21,6 +21,8 @@ start:
  jc .not_ready
  cmp bx,0x5758
  jne .not_ready
+ mov [pic_a1],cl
+ mov byte [pic_a1_ok],1
  cmp ax,1
  jne .not_ready
  mov ax,0x3560
@@ -77,14 +79,38 @@ start:
  add dl,'0'
  mov ah,2
  int 0x21
+ cmp byte [pic_a1_ok],1
+ jne .no_a1
+ mov dx,msg_a1
+ mov ah,9
+ int 0x21
+ mov dl,[pic_a1]
+ shr dl,4
+ call .print_hex_nibble
+ mov dl,[pic_a1]
+ call .print_hex_nibble
+.no_a1:
  mov dx,crlf
  mov ah,9
  int 0x21
  mov al,[status]
  mov ah,0x4c
  int 0x21
+.print_hex_nibble:
+ and dl,0x0f
+ add dl,'0'
+ cmp dl,'9'
+ jbe .emit_hex
+ add dl,7
+.emit_hex:
+ mov ah,2
+ int 0x21
+ ret
 entry: dd 0
 addr: times 6 db 0
 status: db 0
+pic_a1: db 0
+pic_a1_ok: db 0
 msg: db 'ATHPKT: status=$'
+msg_a1: db ' a1=$'
 crlf: db 13,10,'$'
