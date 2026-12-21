@@ -17,6 +17,53 @@ def once(text, old, new):
 
 VSBHDA_SNDISR_SHA = "90966c2c012a3b14cb995db19476cfbee7943577d9539f2be5c38d43e8154aa4"
 VSBHDA_VMPU_SHA = "5050ff0df9428e9c6615ac1a2aec7042769fb85efc83c14f24b760646100998d"
+VSBHDA_PTRAP_SHA = "073aa852d449e797cb3e0d30c61a2534b5b3022e08f14b73b31a3aff0257c7af"
+VSBHDA_STACKISR_SHA = "b43b5af9768b50dbb848c49315c18d88abbb39ad1493186feeac88e2ac2b492b"
+
+
+def patch_ptrap(path):
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != VSBHDA_PTRAP_SHA:
+        raise SystemExit("VSBHDA PTRAP.C is not the pinned preimage")
+    source = raw.decode("ascii")
+    crlf = "\r\n" in source
+    source = source.replace("\r\n", "\n")
+    source = once(source, "extern struct globalvars gvars;\n",
+                  "extern struct globalvars gvars;\nextern int ferric_no_cli_handler;\n")
+    source = once(source, "_hdpmi_set_cli_handler( _hdpmi_CliHandler );",
+                  "if ( !ferric_no_cli_handler ) _hdpmi_set_cli_handler( _hdpmi_CliHandler );")
+    source = once(source, "_hdpmi_set_cli_handler( NULL );",
+                  "if ( !ferric_no_cli_handler ) _hdpmi_set_cli_handler( NULL );")
+    if crlf:
+        source = source.replace("\n", "\r\n")
+    path.write_bytes(source.encode("ascii"))
+
+
+def patch_stackisr(path):
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != VSBHDA_STACKISR_SHA:
+        raise SystemExit("VSBHDA STACKISR.ASM is not the pinned preimage")
+    source = raw.decode("ascii")
+    crlf = "\r\n" in source
+    source = source.replace("\r\n", "\n")
+    source = once(source, '''if not SETIF
+;--- v1.6: if SETIF is 1, then interrupts were enabled inside the sound ISR;
+;---       else they must be reenabled now.
+\tpush eax
+\tinsPUSHF
+\tmov ax,901h
+\tcall cs:[oldint31]
+\tpop eax
+endif''', '''\t;--- Interrupts were disabled before PIC_SendEOI so a shared level-triggered
+\t;--- IRQ cannot re-enter before __djgpp_stack_top unwinds; re-enable now.
+\tpush eax
+\tinsPUSHF
+\tmov ax,901h
+\tcall cs:[oldint31]
+\tpop eax''')
+    if crlf:
+        source = source.replace("\n", "\r\n")
+    path.write_bytes(source.encode("ascii"))
 
 
 def patch_vmpu(path):
@@ -97,6 +144,7 @@ extern tsf *tsfrenderer;
 extern struct globalvars gvars;
 int ferric_native_requested;
 int ferric_native_trace_requested;
+int ferric_no_cli_handler;
 static int ferric_native_note_requested, ferric_native_midi_requested;
 static const char *ferric_bank_path, *ferric_sf_path, *ferric_alt_path;
 static int ferric_live_requested;
@@ -759,7 +807,13 @@ static int ferric_int31_installed;
                 ferric_native_trace_requested = 1;
                 continue;
             }
+            if (strlen(argv[i]) == 6 && !memicmp(argv[i], "FNOCLI", 6)) {
+                ferric_no_cli_handler = 1;
+                continue;
+            }
             for( j = 0;''')
+    text = once(text, 'PTRAP_Uninstall_PortTraps( gvars.rm, gvars.rm );',
+                'PTRAP_Uninstall_PortTraps( gvars.rm, gvars.pm );')
     text = once(text, '    if ( (gm.hAU = AU_init( &gvars ) ) == 0 ) {',
                 '''    if (ferric_live_requested && (!ferric_native_midi_requested || ferric_alt_path ||
                                   !gvars.rm || !gvars.pm || gvars.base != 0x220)) {
@@ -854,7 +908,12 @@ ferric_pair_tsr:
     code = once(code, "static int SNDISR_Interrupt( void )", "extern void ferric_native_midi_tick(void *);\n\nstatic int SNDISR_Interrupt( void )")
     code = once(code, "    if( !AU_isirq( isr.hAU ) )\n        return(0);",
                 "    if( !AU_isirq( isr.hAU ) )\n        return(0);\n    ferric_native_midi_tick(isr.hAU);")
+    code = once(code, "isrexit:\n    PIC_SendEOI( isr.SndIrq );",
+                "isrexit:\n#if SETIF\n    _disable_ints();\n#endif\n    PIC_SendEOI( isr.SndIrq );")
     isr.write_bytes(code.replace("\n", "\r\n").encode("ascii"))
+
+    patch_ptrap(root / "src" / "PTRAP.C")
+    patch_stackisr(root / "src" / "STACKISR.ASM")
 
     tsf = root / "src" / "TSF.C"
     raw = tsf.read_bytes()
