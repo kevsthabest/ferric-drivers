@@ -29,6 +29,8 @@ if (b"FALINATIVE" not in members["VSBHDA.EXE"]
         or b"ALIKICK: lba=" not in members["VSBHDA.EXE"]
         or b"FALITRACE" not in members["VSBHDA.EXE"]
         or b"FALIMIDI" not in members["VSBHDA.EXE"]
+        or b"FABANK:" not in members["VSBHDA.EXE"]
+        or b"direct SF2" not in members["VSBHDA.EXE"]
         or b"ALITRACE v1:" not in members["ALITRACE.COM"]
         or b"ALIREFILL v1:" not in members["ALITRACE.COM"]
         or b"ALIASET " not in members["ALIASET.JLM"]
@@ -48,8 +50,15 @@ Use the known-good C:\\VSBTEST\\HDPMI32I.EXE -r (v3.24 on the DynaBook).
 Do not use the root copy from the bench boot (v3.20); VSBHDA needs v3.21+.
 Set BLASTER=A220 I5 D1 H5 T6 P330 and run:
   VSBHDA /FALINATIVE /FALIMIDI /P330 /I5 /D1 /H5 /T6 /B2 /PS2048 /F48000 /OPL1
-This selects the built-in hardware MIDI bank. Omit /SF, /MV and /FALINOTE.
-The software SoundFont path remains available separately without /FALIMIDI.
+That command without a file selects the built-in bank. Add /SF:MT32.SF2
+to load a local SoundFont once at DOS startup, directly to hardware sample
+memory; no WSL tool or cached file is needed. To swap banks use a fresh
+boot and change the filename. Omit /MV and /FALINOTE in hardware mode.
+Optional /FABANK:GAME.ASB selects a preconverted hardware SoundFont. Use
+the sf2ali host converter described in drivers/vsbhda/ALI-SF2-REVIEW.md.
+This is a test candidate for the ALi wavetable subset, not exact SF2
+rendering or a new software synthesizer. The software /SF path remains
+available separately without /FALIMIDI.
 /DF is not allowed with /FALINATIVE. This build uses the
 known existing ED00/IRQ11 route; a cold/unrouted or busy controller
 refuses. It does not reset a cold codec or move PCI/IRQ resources.
@@ -81,9 +90,12 @@ prompt before and after a single short game session, not inside the game.
 Save ALITRACE v1 and ALIREFILL v1 before and after the game.
 ALIREFILL v1 contains three little-endian 32-bit cumulative counts:
 invalid state, geometry or cursor; producer equals cursor; and insufficient
-safe space. For each count subtract the before value from the after value.
-Use the same boot and compare with the ALITRACE PCM block delta. A refusal
-does not advance the producer or change the DMA safety policy.
+safe space for the full request. For each count subtract before from after.
+A short window now copies only the whole stereo frames that fit, preserving
+the same safety gap. A zero-frame result still leaves the producer untouched.
+The third counter includes short writes and zero-frame refusals; compare
+with the ALITRACE PCM block delta in the same boot. A remaining nonzero
+count does not mean the entire block was dropped.
 For the scratchy-SFX check use full speed, turn game MIDI off, and leave
 SB16 effects at A220 I5 D1 H5. Record whether the scratchiness reproduces.
  Bytes in order: raw-CSO validity (one byte),

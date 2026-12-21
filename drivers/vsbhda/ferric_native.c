@@ -118,11 +118,12 @@ static unsigned native_position(struct audioout_info_s *aui)
 
 /* A modulo cursor cannot establish how many laps elapsed. Recheck only
  * the current write window, and refuse ambiguous equality or invalid CSO.
- * Do not advance the producer on refusal: the next IRQ may have room. */
-static int native_refill_fits(struct audioout_info_s *aui, unsigned samples)
+ * Return only whole stereo frames that fit with the same safety gap.
+ * Zero means no valid write window; the caller must not advance on zero. */
+static unsigned native_refill_limit(struct audioout_info_s *aui, unsigned samples)
 {
     struct native_card *c = aui->card_private_data;
-    unsigned cursor, put = aui->card_dmalastput, room;
+    unsigned cursor, put = aui->card_dmalastput, room, limit;
     if (!c->adapter.started || aui->card_dmasize != NATIVE_BYTES ||
         aui->sampleshift_card != 1 || !samples || samples > NATIVE_BYTES / 2 ||
         (samples & 1) || put >= NATIVE_BYTES || (put & 3) ||
@@ -139,13 +140,14 @@ static int native_refill_fits(struct audioout_info_s *aui, unsigned samples)
         return 0;
     }
     room = cursor > put ? cursor - put : NATIVE_BYTES - put + cursor;
-    if (room <= aui->card_buffer_protection ||
-        samples * 2 > room - aui->card_buffer_protection) {
+    limit = room > aui->card_buffer_protection ?
+        ((room - aui->card_buffer_protection) / 4U) * 2U : 0;
+    if (samples > limit) {
         if (ferric_native_trace_requested)
             c->trace_refill_room++;
-        return 0;
+        return limit;
     }
-    return 1;
+    return samples;
 
 invalid:
     if (ferric_native_trace_requested)
