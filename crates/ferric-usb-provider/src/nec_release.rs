@@ -133,6 +133,10 @@ fn refusal(reason: Refusal) -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn usbstand_nec_release() -> u32 {
+    release(false)
+}
+
+fn release(require_root_attachment: bool) -> u32 {
     const UNKNOWN: u32 = 0xffff_0000;
     if usbstand_can_unload() == 0 { return UNKNOWN | 0x41; }
     let Some(slot) = ferric_usb_host::inventory::ss2000m_primary_ohci(super::super::pci_bus0)
@@ -155,22 +159,40 @@ pub extern "C" fn usbstand_nec_release() -> u32 {
                 && bound(slot) == Some(initial)
                 && unsafe { usbstand_ehci_commit(page, initial.bar0) } != 0
             {
-                let mut io = Native { slot, initial, page, clock: Clock { last: None, cycles: 0 } };
-                status = match unsafe { (&mut *SESSION.0.get()).run(&mut io) } {
-                    Outcome::AcknowledgedOnly => 0x40,
-                    Outcome::AlreadyAttempted => 0x41,
-                    Outcome::NoRequest(reason) => 0x50 | refusal(reason),
-                    Outcome::StopAfterRequest(reason) => 0x60 | refusal(reason),
+                // Read only the bound controller before consuming the firmware
+                // release latch, changing PCI COMMAND, or publishing DMA state.
+                use ferric_usb_host::ohci_idle::{root_attachment, RootAttachment};
+                let attachment = if bound(slot) != Some(initial) {
+                    RootAttachment::Unknown
+                } else if require_root_attachment {
+                    root_attachment(&mut |off| unsafe {
+                        core::ptr::read_volatile((page + off) as *const u32)
+                    })
+                } else {
+                    RootAttachment::Present
                 };
-                // After an ambiguous command, keep the interlock even when
-                // the backend rejected a last-moment identity recheck.
-                #[cfg(feature = "ss2000m-takeover")]
-                if status == 0x40 {
-                    unsafe { *ACK_MAP.0.get() = Some(page); }
-                }
-                if status == 0x40 || status & 0xf0 == 0x60 {
-                    unsafe { *RETAIN.0.get() = true; }
-                    return cmd | status;
+                if bound(slot) != Some(initial) {
+                    status = 0x44;
+                } else if attachment != RootAttachment::Present {
+                    status = if attachment == RootAttachment::Empty { 0x43 } else { 0x44 };
+                } else {
+                    let mut io = Native { slot, initial, page, clock: Clock { last: None, cycles: 0 } };
+                    status = match unsafe { (&mut *SESSION.0.get()).run(&mut io) } {
+                        Outcome::AcknowledgedOnly => 0x40,
+                        Outcome::AlreadyAttempted => 0x41,
+                        Outcome::NoRequest(reason) => 0x50 | refusal(reason),
+                        Outcome::StopAfterRequest(reason) => 0x60 | refusal(reason),
+                    };
+                    // After an ambiguous command, keep the interlock even when
+                    // the backend rejected a last-moment identity recheck.
+                    #[cfg(feature = "ss2000m-takeover")]
+                    if status == 0x40 {
+                        unsafe { *ACK_MAP.0.get() = Some(page); }
+                    }
+                    if status == 0x40 || status & 0xf0 == 0x60 {
+                        unsafe { *RETAIN.0.get() = true; }
+                        return cmd | status;
+                    }
                 }
             }
         }
@@ -194,9 +216,9 @@ pub(super) fn still_bound(slot: Slot, pci: PciSnapshot) -> bool {
 }
 
 #[cfg(feature = "ss2000m-takeover")]
-pub(super) fn reach_off(slot: Slot, initial: PciSnapshot) -> Result<(PciSnapshot, u32), u32> {
+pub(super) fn reach_off(slot: Slot, initial: PciSnapshot, require_root_attachment: bool) -> Result<(PciSnapshot, u32), u32> {
     use ferric_usb_host::{ohci_idle::{self, IdleError}, ohci_nec_transition::{self, Error, TransitionIo}};
-    let code = usbstand_nec_release() & 0xff;
+    let code = release(require_root_attachment) & 0xff;
     if code != 0x40 {
         return Err(if usbstand_can_unload() == 0 { start_exit(7, code as u8) }
                    else { start_exit(4, code as u8) });
