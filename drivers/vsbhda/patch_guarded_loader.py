@@ -22,6 +22,7 @@ VSBHDA_STACKISR_SHA = "b43b5af9768b50dbb848c49315c18d88abbb39ad1493186feeac88e2a
 VSBHDA_CONFIG_H_SHA = "31479054f6635090859a25e3e1353485103a6b39933d47c390ea33b352fd7c76"
 VSBHDA_CONFIG_INC_SHA = "edbbf78263469ad87ca18edec11245137235a9b24a88f0299e51d679e17011e1"
 VSBHDA_VIRQ_SHA = "b5b420b5ee6c2c3eba99c594612eaabe51cfdc3ba966f29ec42320ed0eb6c35a"
+VSBHDA_RMCODE1_SHA = "c866a67f12e48810a14b266c6b1a3bc78b5683d9e2eb924f7800843d24d5d6af"
 
 
 def patch_config(root):
@@ -51,6 +52,30 @@ def patch_virq(path):
     source = source.replace("\r\n", "\n")
     source = once(source, "case 0xA1: rc = vpic.Mask[1]; break;",
                   "case 0xA1: rc = UntrappedIO_IN(port); break;")
+    if crlf:
+        source = source.replace("\n", "\r\n")
+    path.write_bytes(source.encode("ascii"))
+
+
+def patch_rmcode1(path):
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != VSBHDA_RMCODE1_SHA:
+        raise SystemExit("VSBHDA RMCODE1.ASM is not the pinned preimage")
+    source = raw.decode("ascii")
+    crlf = "\r\n" in source
+    source = source.replace("\r\n", "\n")
+    source = once(source, '''ife RMPICTRAPDYN
+\tcmp dx, [vars.wPICp]
+\tje is20
+endif''', '''ife RMPICTRAPDYN
+\tcmp dx, [vars.wPICp]
+\tje is20
+\tcmp dx, 0A1h
+\tjne @F
+\ttest cl, 4
+\tjz is20
+@@:
+endif''')
     if crlf:
         source = source.replace("\n", "\r\n")
     path.write_bytes(source.encode("ascii"))
@@ -949,6 +974,7 @@ ferric_pair_tsr:
 
     patch_config(root)
     patch_virq(root / "src" / "VIRQ.C")
+    patch_rmcode1(root / "src" / "RMCODE1.ASM")
     patch_ptrap(root / "src" / "PTRAP.C")
     patch_stackisr(root / "src" / "STACKISR.ASM")
 
