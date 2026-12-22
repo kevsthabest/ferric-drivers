@@ -19,10 +19,23 @@ fn spin_us(){
 fn spin_us(){}
 #[cfg(target_arch="x86")]
 fn delay(ms:u32)->bool{
-    // PIT channel 0 mode 3 counts down by two. Reject implausibly large
-    // deltas at the mode-3 reload boundary; undercount is safe.
+    // Respect PIT channel 0 operating mode via 8254 read-back status (0xE2):
+    // mode 3 (square wave) counts down by two (2387 steps/ms); mode 2 (rate
+    // generator, often programmed by DOS games) counts down by one (1193/ms).
+    fn pit0_ticks_per_ms()->u32{
+        let status:u8;
+        unsafe{
+            core::arch::asm!(
+                "out 0x43, al",
+                "in al, 0x40",
+                inout("al") 0xe2u8=>status,
+                options(nomem,nostack)
+            );
+        }
+        if (status & 0x06) == 0x06 { 2387 } else { 1193 }
+    }
     fn sample()->u16{let lo:u8;let hi:u8;unsafe{core::arch::asm!("out 0x43, al","in al, 0x40",inout("al") 0u8=>lo,options(nomem,nostack));core::arch::asm!("in al, 0x40",out("al") hi,options(nomem,nostack));}u16::from(lo)|(u16::from(hi)<<8)}
-    let target=ms.saturating_mul(2387);let mut elapsed=0u32;let mut prev=sample();
+    let target=ms.saturating_mul(pit0_ticks_per_ms());let mut elapsed=0u32;let mut prev=sample();
     for _ in 0..ms.saturating_mul(200_000).max(200_000){
         let now=sample();let delta=prev.wrapping_sub(now);
         if delta<0x8000{elapsed=elapsed.saturating_add(u32::from(delta));}

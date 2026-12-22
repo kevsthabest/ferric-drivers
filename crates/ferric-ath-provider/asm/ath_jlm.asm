@@ -368,6 +368,8 @@ dispatch:
 %ifdef PACKET_BENCH
  cmp eax,0x2c
  je .packet_state
+ cmp eax,0x30
+ je .packet_poll
 %endif
 %ifdef PACKET_TELEMETRY
  cmp eax,0x2d
@@ -523,6 +525,27 @@ dispatch:
  xor eax,eax
  in al,0xa1
  mov [ebp+CLIENT_ECX],eax
+ jmp .done
+.packet_poll:
+ mov word [ebp+CLIENT_EBX],0x575A
+ call packet_owns_vector
+ test eax,eax
+ jz .packet_poll_refuse
+ call ath_packet_ready
+ test eax,eax
+ jz .packet_poll_refuse
+ cmp dword [pkt_r0_active],0
+ jne .packet_poll_busy
+ cmp dword [net_in_upcall],0
+ jne .packet_poll_busy
+ call _net_drain_upcalls
+ mov dword [ebp+CLIENT_EAX],0
+ jmp .done
+.packet_poll_busy:
+ mov dword [ebp+CLIENT_EAX],2
+ jmp .done
+.packet_poll_refuse:
+ mov dword [ebp+CLIENT_EAX],5
  jmp .done
 %endif
 %ifdef PACKET_TELEMETRY
