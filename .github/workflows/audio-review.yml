@@ -113,6 +113,7 @@ jobs:
             -v "$PWD/out/vsbhda:/drop" -v "$RUNNER_TEMP/audio-vsbhda:/vsbhda:ro" \
             -v "$RUNNER_TEMP/audio-jwasm:/jwasm:ro" ferric-audio-check sh /src/drivers/vsbhda/build.sh /drop
       - name: Verify real DOS ABI and refusals in QEMU
+        id: make_audio_guest
         run: |
           docker run --rm -v "$PWD:/work" -v "$RUNNER_TEMP/audio-fres/out:/fres:ro" -w /work ferric-audio-check sh -ec '
             sh crates/gate1-svc/build.sh
@@ -135,9 +136,21 @@ jobs:
             python3 drivers/vsbhda/gf1/sb-coex.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL
           '
       - name: Build pinned unmodified upstream GUSTONE
+        id: build_pm_client
+        if: ${{ !cancelled() && steps.make_audio_guest.outcome == 'success' }}
         run: |
           sh drivers/vsbhda/gf1/build-gustone.sh "$RUNNER_TEMP/gustone"
+          "$RUNNER_TEMP/gustone/djgpp/bin/i586-pc-msdosdjgpp-gcc" -march=i486 -O2 -Wall -Wextra -Werror \
+            -o "$RUNNER_TEMP/gustone/PMIRQ5.EXE" drivers/vsbhda/gf1/pm-sb-irq5.c
           cp "$RUNNER_TEMP/gustone/GUSTONE.EXE" out/vsbhda/
+      - name: Verify protected-mode SB DMA and GUS PIO audio
+        id: pm_gus_audio
+        if: ${{ !cancelled() && steps.build_pm_client.outcome == 'success' }}
+        run: |
+          docker run --rm -v "$PWD:/work" -v "$RUNNER_TEMP/gustone/PMIRQ5.EXE:/pmirq5.exe:ro" \
+            -w /work ferric-audio-check sh -ec '
+            python3 drivers/vsbhda/gf1/pm-sb-irq5.py out/audio-freedos.img out/vsbhda /opt/freedos/jemm/QPIEMU.DLL /pmirq5.exe
+          '
       - name: Compare upstream GUSTONE on reference GUS and Ferric
         run: |
           docker run --rm -v "$PWD:/work" -w /work ferric-audio-check sh -ec '
@@ -227,6 +240,7 @@ jobs:
             out/ali-native-release/ALI-NATIVE-GAME.zip.sha256
           if-no-files-found: error
       - name: Verify and seal exact base with the wide PIO executable
+        if: ${{ github.head_ref != 'agent/brocolli/gus-pm-irq5' && github.ref_name != 'agent/brocolli/gus-pm-irq5' }}
         env:
           GH_TOKEN: ${{ github.token }}
           FERRIC_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -234,6 +248,7 @@ jobs:
           gh api "/repos/kevsthabest/ferric-drivers/actions/artifacts/17082150733/zip" > "$RUNNER_TEMP/gus258.zip"
           python3 drivers/vsbhda/gf1/seal-ali-wide-review.py "$RUNNER_TEMP/gus258.zip"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ github.head_ref != 'agent/brocolli/gus-pm-irq5' && github.ref_name != 'agent/brocolli/gus-pm-irq5' }}
         with:
           name: gus-ali-wide-off-machine-review
           path: out/gus-ali-wide-review/

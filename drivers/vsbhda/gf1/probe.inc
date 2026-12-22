@@ -7,7 +7,7 @@
 #include "gf1/dma3.c"
 #include "VDMA.H"
 extern void FerricGus_SharedDMA_Enable(void);
-extern int FerricGus_SharedDMA_Ready(void);
+extern int FerricGus_SharedDMA_Ready(unsigned);
 extern int8_t VIRQ_Irq;
 extern uint32_t dwDS;
 static unsigned probe_stack_selector(void);
@@ -62,7 +62,8 @@ static uint8_t pio_mix, pio_irq_latch, pio_dma_latch;
 static unsigned shared_mode, coex_mode, coex_armed;
 static int coex_code_sel=-1;
 static __dpmi_raddr coex_old_timer;
-static unsigned coex_timer_live, coex_virtual_isr, coex_virtual_eois;
+static unsigned coex_timer_live, coex_virtual_isr, coex_virtual_eois, coex_pm_upload, coex_width;
+static unsigned coex_pm_test, coex_pm_attempt, coex_pm_auto;
 static unsigned resident_mode, client_phase, client_completed;
 static unsigned irq_mode, delivery_pending, irq_pumps, irq_eois;
 static unsigned dma_mode, dma_ports_done, output_calls, output_samples;
@@ -82,11 +83,31 @@ int ferric_gus_virtual_pic_eoi(uint16_t port,uint8_t command)
     return 1; /* Explicit guest IRQ7 EOI is consumed, even if TC is still owed. */
 }
 
+/* Disposable PM IRQ experiment. Never choose a stored far selector and
+ * never run this from the V86 timer. The DPMI host routes INT 0Fh in the
+ * accepted sound-IRQ context; the client checks which handler ran. */
+static void coex_pm_dispatch(void);
+#pragma aux coex_pm_dispatch = "pushad" "push ds" "push es" "int 0fh" "pop es" "pop ds" "popad" modify exact []
+void ferric_gus_pm_irq7_probe(void)
+{
+    if (pio_review || !coex_mode || !coex_pm_test || !coex_pm_upload ||
+        !coex_armed || !dma.gf1.terminal || coex_pm_attempt ||
+        coex_virtual_isr || VIRQ_Irq!=-1) return;
+    coex_pm_attempt=1;
+    coex_virtual_isr=1;
+    PTRAP_SetPICPortTrap(1);
+    coex_pm_dispatch();
+    if (coex_virtual_isr) {
+        coex_virtual_isr=0;
+        PTRAP_SetPICPortTrap(0);
+    }
+}
+
 unsigned ferric_gus_render(int16_t *pcm, unsigned frames)
 {
     /* The coexistence test requires positive receipt of ordinary PIC EOI. */
-    if (coex_mode && !pio_review && coex_virtual_eois!=1) return 0;
-    if (pio_review) {
+    if (coex_mode && !pio_review && !coex_pm_auto && coex_virtual_eois!=1) return 0;
+    if (pio_review || coex_pm_auto) {
         uint32_t before=dma.gf1.sample.volume32;
         unsigned n=gf1_pio_mix(&dma.gf1,pio_extra,PIO_EXTRA,pcm,frames);
         if (before!=dma.gf1.sample.volume32) pio_ramp_advanced=1;
@@ -165,7 +186,8 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
         }
         return 1; /* Guest EOI never changes physical PIC state. */
     }
-    if (pio_review && width==1 && (port==0x240 || port==0x24b || port==0x33e)) {
+    if (width==1 && ((pio_review && port==0x33e) ||
+        ((pio_review || coex_pm_auto) && (port==0x240 || port==0x24b)))) {
         uint8_t v=(uint8_t)*value;
         if (flags & TRAPF_OUT) {
             if (port==0x240) pio_mix=v;
@@ -180,11 +202,27 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
         }
         return 1; /* No physical 240h/24Bh configuration writes. */
     }
+    if (coex_mode && !pio_review && !rm && width==1 && port==0x33e) {
+        if (flags & TRAPF_OUT) {
+            if (!coex_armed && (*value & 0xff)==0x71) coex_pm_test=1;
+        } else *value=(*value & ~UINT32_C(0xff))|(coex_pm_attempt | (coex_virtual_eois ? 2u : 0u));
+        return 1; /* Cooperative disposable client; not a GUS register. */
+    }
     if (coex_mode && rm && width==1 && port==0x33e && !(flags & TRAPF_OUT)) {
         unsigned reply=0;
-        if (coex_armed && dma.gf1.sample.active)
-            gf1_register_pump(&dma.gf1,3);
-        if (coex_armed && !coex_virtual_isr && !coex_virtual_eois &&
+        if (coex_armed && dma.gf1.sample.active) {
+#if !GUS_NATIVE_LAUNCHER
+            if (coex_pm_auto && coex_pm_upload) {
+                /* Cap the lab callback at 2 KiB; preserve the engine slice
+                 * limit and stop on short source reads or terminal count. */
+                unsigned slices=2048u/GF1_UPLOAD_SLICE;
+                while (slices-- && dma.gf1.sample.active)
+                    if (gf1_register_pump(&dma.gf1,GF1_UPLOAD_SLICE)!=GF1_UPLOAD_SLICE) break;
+            } else
+#endif
+                gf1_register_pump(&dma.gf1,coex_pm_upload ? 512 : 3);
+        }
+        if (coex_armed && !coex_pm_upload && !coex_virtual_isr && !coex_virtual_eois &&
             dma.gf1.terminal && VIRQ_Irq==-1) {
             coex_virtual_isr=1;
             PTRAP_SetPICPortTrap(1); /* Reuse stock QPI PIC owner for the V86 ISR only. */
@@ -203,11 +241,18 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
              (port==0x345 && width==1 && (pair&1)));
         if (start) {
             uint32_t candidate=VDMA_GetBase(3);
-            /* Read-only, exact three-byte fixture scope; no general ownership. */
-            if (!rm || coex_armed || !FerricGus_SharedDMA_Ready() ||
-                candidate<0x5000 || candidate>0x9fffd ||
-                (candidate&0xffff)>0xfffd) return 1;
+            /* Scratch guest only. Keep the legacy RM fixture at three bytes. */
+            unsigned n=rm ? 3 : coex_pm_auto ? VDMA_GetCount(3) : 192;
+            int can_repeat=coex_pm_auto && !rm && coex_pm_upload &&
+                !coex_virtual_isr && !dma.gf1.sample.active && !dma.gf1.terminal &&
+                coex_pm_attempt && coex_virtual_eois==1;
+            if (pio_review || !n || n>8195 || (coex_armed && !can_repeat) ||
+                !FerricGus_SharedDMA_Ready(n) ||
+                candidate<0x5000 || candidate>0xa0000u-n ||
+                (candidate&0xffff)>0x10000u-n) return 1;
             source=candidate;
+            coex_width=n;
+            dma.gf1.count=n;
         }
         if (pio_review && !pio_requested && write && gus.core.selected==0x00 &&
             !gus.core.voice && ((port==0x344 && width==2 && !(pair&0x0300)) ||
@@ -219,9 +264,11 @@ int ferric_gus_transport(unsigned rm, uint16_t port, unsigned flags, uint32_t *v
                 dma.gf1.current!=dma.gf1.first || dma.gf1.first>=dma.gf1.end)
                 pio_blocker|=4;
         }
-        if (!(pio_review ? gf1_pio_access(&dma.gf1,pio_extra,PIO_EXTRA,port,width,write,&pair)
+        if (!((pio_review || coex_pm_auto) ? gf1_pio_access(&dma.gf1,pio_extra,PIO_EXTRA,port,width,write,&pair)
                          : gf1_register_access(&dma.gf1,port,width,write,&pair))) return 0;
         if (start && dma.gf1.sample.active) {
+            if (coex_armed) { coex_pm_attempt=0; coex_virtual_eois=0; }
+            coex_pm_upload=!rm; /* Lab-only: do not deliver a PM request to the V86 vector. */
             coex_armed=1;
             if (resident_sleep) *resident_sleep=0;
         }
@@ -262,6 +309,9 @@ static uint8_t never_called(uint16_t port, uint8_t value, uint16_t flags)
 }
 static const PORT_TRAP_HANDLER ports[] = {
     never_called,never_called,never_called,never_called,never_called
+};
+static const PORT_TRAP_HANDLER pio_reg_ports[] = {
+    never_called,never_called,never_called,never_called,never_called,never_called
 };
 static void out_byte(unsigned, unsigned);
 #pragma aux out_byte = "out dx,al" parm [edx] [eax] modify exact []
@@ -335,9 +385,14 @@ static int guest_timer_irq(void)
 
 static int shared_dma_byte(void *unused,uint32_t offset,uint8_t *value)
 {
+    uint32_t base=VDMA_GetBase(3);
+    unsigned n=coex_mode ? coex_width : 3;
     (void)unused;
-    if (VDMA_IsMasked(3) || offset!=VDMA_GetPos(3) || offset>=3 ||
-        !guest_byte(NULL,VDMA_GetBase(3)+offset,value)) return 0;
+    if (VDMA_IsMasked(3) || offset!=VDMA_GetPos(3) || offset>=n ||
+        (coex_mode && base!=source)) return 0;
+    if (coex_mode)
+        *value=*(const uint8_t *)NearPtr(base+offset);
+    else if (!guest_byte(NULL,base+offset,value)) return 0;
     VDMA_UpdatePos(3,1);
     return 1;
 }
@@ -347,8 +402,9 @@ static int gus_coex_prepare(void)
     if (pio_review) {
         if (!gf1_guest_init(&gus,1,no_claim,NULL,sample_ram,sizeof(sample_ram)) ||
             !PTRAP_AddRange(0x240,0x801,ports) ||
-            !PTRAP_AddRange(0x342,0x2f,ports) ||
-            !PTRAP_AddRange(0x33e,1,ports)) return 0;
+            /* 33Eh diagnostic + 342h/343h/344h/345h/347h (six bits).
+             * Keep a slot for the DSP after PIC and DMA registration. */
+            !PTRAP_AddRange(0x33e,0x2f1,pio_reg_ports)) return 0;
         gf1_register_engine_init(&dma.gf1,&gus,NULL,NULL,0);
         gf1_pio_init(pio_extra,PIO_EXTRA,&gus);
         shared_mode=5;
@@ -358,10 +414,12 @@ static int gus_coex_prepare(void)
     irq_code=probe_alloc(&coex_code_sel);
     if (!irq_code ||
         !gf1_guest_init(&gus,1,no_claim,NULL,sample_ram,sizeof(sample_ram)) ||
-        !PTRAP_AddRange(0x342,0x2f,ports) || !PTRAP_AddRange(0x33e,1,ports))
+        (coex_pm_auto && !PTRAP_AddRange(0x240,0x801,ports)) ||
+        !PTRAP_AddRange(0x33e,0x2f1,pio_reg_ports))
         return 0;
     memcpy(NearPtr(irq_code),gus_blob,sizeof(gus_blob));
     gf1_register_engine_init(&dma.gf1,&gus,shared_dma_byte,NULL,3);
+    if (coex_pm_auto) gf1_pio_init(pio_extra,PIO_EXTRA,&gus);
     FerricGus_SharedDMA_Enable();
     shared_mode=5;
     dma_mode=1;
