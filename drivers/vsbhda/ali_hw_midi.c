@@ -42,11 +42,13 @@ static struct {
 static int native_midi_running(uint32_t *running)
 {
     uint32_t r = inpd(NATIVE_BASE + START);
+    uint32_t s = inpd(NATIVE_BASE + STOP);
     if ((inpd(NATIVE_BASE + CIR) & 31) != 0 ||
-        inpd(NATIVE_BASE + AINTEN) != 1 || !(r & 1) ||
-        r != inpd(NATIVE_BASE + STOP) || (r & ~(NATIVE_MIDI_MASK | 1UL)))
+        inpd(NATIVE_BASE + AINTEN) != 1 || !(r & 1) || !(s & 1) ||
+        (r & ~(NATIVE_MIDI_MASK | 1UL)) || (s & ~(NATIVE_MIDI_MASK | 1UL)) ||
+        (s & ~r))
         return 0;
-    *running = r;
+    *running = s;
     return 1;
 }
 static int native_midi_voice(unsigned v)
@@ -130,7 +132,7 @@ static int native_midi_program(unsigned v, const struct native_hw_note *n,
         return 0;
     if (launch) {
         outpd(NATIVE_BASE + START, 1UL << v);
-        if (!native_midi_running(&r) || !(r & (1UL << v)))
+        if (!native_midi_running(&r) || (looping && !(r & (1UL << v))))
             return 0;
     }
     return 1;
@@ -345,6 +347,7 @@ static void native_midi_switch(unsigned choice, uint32_t running)
         hw_midi.failed = 1;
         hw_midi.status = 0xff;
         hw_midi.request = 0;
+        VMPU_DiscardHardware();
         return;
     }
     VMPU_DiscardHardware();
@@ -361,11 +364,16 @@ void ferric_native_midi_tick(void *h)
 {
     unsigned v;
     uint32_t running;
-    if (!h || hw_midi.owner != h || hw_midi.failed) return;
+    if (!h || hw_midi.owner != h) return;
+    if (hw_midi.failed) {
+        VMPU_DiscardHardware();
+        return;
+    }
     if (!native_midi_running(&running)) {
         hw_midi.failed = 1;
         if (hw_midi.status) hw_midi.status = 0xff;
         hw_midi.request = 0;
+        VMPU_DiscardHardware();
         return;
     }
     if (hw_midi.request) {
@@ -387,6 +395,7 @@ void ferric_native_midi_tick(void *h)
         if (hw_midi.status) hw_midi.status = 0xff;
         if (native_midi_running(&running) && (running & NATIVE_MIDI_MASK))
             outpd(NATIVE_BASE + STOP, running & NATIVE_MIDI_MASK);
+        VMPU_DiscardHardware();
         /* Fault response never releases the sample block or affects voice 0. */
     }
 }
