@@ -293,8 +293,9 @@ impl<T:TransportIo> Transport<'_,T>{
         self.io.write(0x0840,1);
         let _=self.io.read(0x0840);
         // Spin briefly (~500 us) so fast 36M/18M OFDM frames return without sleeping 1 ms,
-        // then fall back to 1 ms polling up to 100 ms for 1M fallback retries.
-        for iter in 0..600u32{
+        // then fall back to 1 ms polling capped at 15 ms so a lost ACK cannot starve
+        // concurrent audio periods (e.g. VSBHDA 10.67 ms IRQ 11) under Ring-0 CLI.
+        for iter in 0..515u32{
             if tx_completed(self.io.dma_read(TX_STATUS1)) {
                 let status = self.io.dma_read(TX_STATUS0);
                 return if status==u32::MAX{(AuthTx::BadStatus,None)}
