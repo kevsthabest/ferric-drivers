@@ -11,7 +11,7 @@ int ferric_native_requested = 1;
 int ferric_native_trace_requested;
 static unsigned char scratch[4], ringmem[4096];
 static uint32_t reg[64], timer, midi_bank[7];
-static int midi_test, midi_sticky_stop;
+static int midi_test, midi_sticky_stop, midi_oneshot_drop;
 static const unsigned char *pending_midi;
 static unsigned pending_midi_len;
 void VMPU_DrainHardware(void (*sink)(void *, unsigned), void *ctx)
@@ -71,7 +71,7 @@ unsigned long inpd(unsigned int p)
     reads++;
     if(p==0xedc8)return stuck_timer ? 23 : timer++;
     if(p==0xed80 && busy)return 2;
-    if (midi_test && p==0xed84) return reg[0x80/4];
+    if (midi_test && p==0xed84) return midi_oneshot_drop ? (reg[0x80/4] & ~2UL) : reg[0x80/4];
     if (midi_test && p>=0xede0 && (reg[0xa0/4]&31)) {
         assert((reg[0xa0/4]&31)==1);
         return midi_bank[(p-0xede0)/4];
@@ -124,6 +124,7 @@ static void init(struct audioout_info_s *a,struct native_card *c)
     reg[0xa8/4]=0x8080;
     reads=timer_acks=defaults_writes=config_calls=0; refuse_config=reset_latches_timer=0; moving_cursor=sticky_global=sticky_volume=defaults_drift=0; sticky_target=unmask_on_promotion=mix_on_promotion=0;
     stuck_timer=reserve_status=route_changed=absent=busy=bad_codec=mismatch=0; pic_masked=1;
+    midi_oneshot_drop=0;
     /* AC97 ready flags are read-only, keep them set in the simulated part. */
     a->card_handler=&native_card_info;
     a->card_private_data=c;
@@ -353,6 +354,10 @@ int main(int argc, char **argv)
         assert(reg[0x80/4]==3 && reg[0xa4/4]==1 && !(reg[0xa0/4]&31));
         assert(midi_bank[1]==0x200000+2*ALI_BUILTIN_STRIDE);
         assert(reg[0xe4/4]==0x100000);
+        midi_oneshot_drop=1;
+        ferric_native_midi_tick(&a);
+        assert(!hw_midi.failed && reg[0x80/4]==3);
+        midi_oneshot_drop=0;
         pending_midi=off; pending_midi_len=sizeof off;
         ferric_native_midi_tick(&a);
         assert(reg[0x80/4]==1 && reg[0xa4/4]==1 && !(reg[0xa0/4]&31));
@@ -422,13 +427,16 @@ int main(int argc, char **argv)
         ferric_native_midi_tick(&a);
         assert(ferric_native_bank_read(&a,0xcb)==0xff && hw_midi.active==2);
         assert(hw_midi.physical==0x300000 && reg[0x80/4]==3 && reg[0xe4/4]==0x100000);
+        pending_midi=on; pending_midi_len=sizeof on;
+        ferric_native_midi_tick(&a);
+        assert(!pending_midi_len && ferric_native_bank_read(&a,0xcb)==0xff);
         for (unsigned mib = 24; mib <= 32; mib += 8) {
             static uint8_t incoming[8192];
             unsigned i;
             uint32_t capacity = (uint32_t)mib << 20;
             uint32_t excessive = capacity + 2;
             memset(&hw_midi,0,sizeof(hw_midi));
-            midi_test = midi_sticky_stop = 0;
+            midi_test = midi_sticky_stop = midi_oneshot_drop = 0;
             init(&a,&c); assert(native_detect(&a));
             assert(ferric_native_buffer(&a,0x100000,ringmem,4096,2048));
             a.freq_card=48000; native_rate(&a);
