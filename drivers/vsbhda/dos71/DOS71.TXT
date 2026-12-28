@@ -1,4 +1,4 @@
-Ferric ALi / MS-DOS 7.10 audio qualification 01
+Ferric ALi / MS-DOS 7.10 audio qualification
 Separate DOS boot only. No Windows DOS boxes or return to Windows.
 No boot configuration is provided or changed. Do not install this in AUTOEXEC.
 A stock Restart in MS-DOS mode may retain HIMEM or EMM386. Use a clean
@@ -23,8 +23,13 @@ Capture each line. Stop on any failure or unexpected provider/version.
 Verify resident status, then ALIFONT SC55.SF2 from this directory.
 Confirm successful switch with ALIBANK. In a protected-mode game test
 SB16 A220 I5 D1 H5 effects and General MIDI 330 together. Exit to DOS.
-Capture ALITRACE. Try ALIFONT YAMAHA.SF2 and check ALIBANK again.
+Return to the kit directory. Run ALIBANK > SC55.TXT after the game.
+Run ALIFONT YAMAHA.SF2 and confirm success with ALIBANK before play.
 Repeat the game and check for skipped effects, stuck notes or hangs.
+Return to the kit directory and run ALIBANK > YAMAHA.TXT.
+Record the ALIFONT result and listening verdict for each bank. ALIBANK
+identifies only the active slot. The standard launcher leaves tracing
+disabled, so no ALITRACE report is expected.
 No CPU throttling or alternate drivers during baseline. No forced unload,
 warm restart, WIN or same-boot retry. Finish by full power-off.
 Recovery: cold boot original unchanged profile. Remove staging only
