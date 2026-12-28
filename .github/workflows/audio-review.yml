@@ -153,3 +153,26 @@ jobs:
           name: sf2ali-linux-x64
           path: out/sf2ali/
           if-no-files-found: error
+
+      - name: Verify MS-DOS 7.10 admission and seal separate test kit
+        run: |
+          d=drivers/vsbhda/dos71
+          docker run --rm -v "$PWD:/work" -w /work ferric-audio-check sh -ec '
+            nasm -f bin drivers/vsbhda/dos71/check.asm -o D71CHECK.COM
+            cp /opt/freedos/jemm/JEMMEX.EXE /opt/freedos/jemm/JLOAD.EXE /opt/freedos/jemm/Artistic.txt .
+          '
+          python3 -m venv /tmp/d71
+          /tmp/d71/bin/pip install unicorn==2.1.4
+          /tmp/d71/bin/python "$d/test.py"
+          python3 "$d/seal.py"
+          sha256sum D71AUD.zip | tee D71AUD.zip.sha256
+          mkdir /tmp/verify71
+          unzip -q D71AUD.zip -d /tmp/verify71
+          (cd /tmp/verify71 && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dos71-ali-review
+          path: |
+            D71AUD.zip
+            D71AUD.zip.sha256
+          if-no-files-found: error
