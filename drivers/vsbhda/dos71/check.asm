@@ -36,7 +36,7 @@ call far [api]
 test bl,bl
 jnz memory
 ; Two separate 32 MiB allocations plus loader headroom.
-cmp eax,32768
+cmp eax,32772 ; payload plus the mandatory 4 KiB mapping gap
 jb memory
 cmp edx,98304
 jb memory
@@ -70,4 +70,4 @@ ok db 'DOS 7.10 and XMS checks passed. JemmEx must be verified separately.',13,1
 win db 'Refused: Windows is active. Use a dedicated DOS boot.',13,10,'$'
 dos db 'Refused: requires MS-DOS 7.10.',13,10,'$'
 host db 'Refused: a DPMI host is already present.',13,10,'$'
-ram db 'Refused: need XMS 3, 96 MiB free and a 32 MiB block.',13,10,'$'
+ram db 'Refused: need XMS 3, 96 MiB free and a 32772 KiB block.',13,10,'$'

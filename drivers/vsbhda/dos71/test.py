@@ -30,7 +30,7 @@ def run(case, expected):
         elif n == 0xfe and ax >> 8 == 0:
             put(UC_X86_REG_AX, 0x200 if case=='old' else 0x300)
         elif n == 0xfe and ax >> 8 == 0x88:
-            put(UC_X86_REG_EAX, 32767 if case=='fragmented' else 32768)
+            put(UC_X86_REG_EAX, 32771 if case=='fragmented' else 32772)
             put(UC_X86_REG_EDX, 98303 if case=='low' else 98304)
             put(UC_X86_REG_BL, 128 if case=='error' else 0)
         elif n == 0x21 and ax == 0x3306:

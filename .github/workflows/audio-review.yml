@@ -168,7 +168,7 @@ jobs:
           sha256sum D71AUD.zip | tee D71AUD.zip.sha256
           mkdir /tmp/verify71
           unzip -q D71AUD.zip -d /tmp/verify71
-          (cd /tmp/verify71 && sha256sum -c SHA256SUMS)
+          (cd /tmp/verify71 && sha256sum -c FILES.SHA)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: dos71-ali-review
