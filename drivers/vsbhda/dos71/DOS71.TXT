@@ -1,0 +1,31 @@
+Ferric ALi / MS-DOS 7.10 audio qualification 01
+Separate DOS boot only. No Windows DOS boxes or return to Windows.
+No boot configuration is provided or changed. Do not install this in AUTOEXEC.
+A stock Restart in MS-DOS mode may retain HIMEM or EMM386. Use a clean
+cold DOS-only profile with JemmEx 5.87 NOEMS D=64 as sole XMS manager,
+COMMAND.COM with /E:1024, and no other sound, DPMI or FD0D provider.
+Verify JemmEx banner and MEM /C first. Do not run on a Windows desktop.
+No hardware acceptance is implied by the FreeDOS simulation.
+
+After independent review, extract to a fresh C:\D71AUD directory.
+Verify FILES.SHA before staging. Add the owner's HDPMI32I.EXE v3.24
+from HXRT224.zip BIN\HDPMI32i.EXE, verified against HDPMI.TXT.
+Keep JEMMEX.EXE for the separate boot profile only. Never run it here.
+Use the packaged JLOAD.EXE. ENGINE.TXT is background only. Do not mix older VSBHDA or QPIEMU files.
+Keep stock Windows audio and FERRICWT.VXD unchanged.
+
+First collect VER, MEM /C and D71CHECK output. No loading at this stage.
+Checks cover Windows indicators, true DOS version, prior DPMI and XMS.
+The 96 MiB minimum is a conservative test margin for this 256 MiB PC.
+Each 32 MiB payload also needs a 4 KiB guard. An XMS check cannot guarantee two allocations. It cannot identify JemmEx.
+After confirming the clean boot and hashes run D71AUDIO LOAD once.
+Capture each line. Stop on any failure or unexpected provider/version.
+Verify resident status, then ALIFONT SC55.SF2 from this directory.
+Confirm successful switch with ALIBANK. In a protected-mode game test
+SB16 A220 I5 D1 H5 effects and General MIDI 330 together. Exit to DOS.
+Capture ALITRACE. Try ALIFONT YAMAHA.SF2 and check ALIBANK again.
+Repeat the game and check for skipped effects, stuck notes or hangs.
+No CPU throttling or alternate drivers during baseline. No forced unload,
+warm restart, WIN or same-boot retry. Finish by full power-off.
+Recovery: cold boot original unchanged profile. Remove staging only
+after confirming normal Windows startup and stock audio.
